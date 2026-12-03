@@ -23,6 +23,15 @@ const (
 	KindPublisher TokenKind = "publisher"
 )
 
+// WithArticle is the kind with its indefinite article: "an agent", "a
+// user", "a publisher".
+func (k TokenKind) WithArticle() string {
+	if k == KindAgent {
+		return "an " + string(k)
+	}
+	return "a " + string(k)
+}
+
 // Token is a row of tokens. The plain text is never stored; Hash is not
 // exposed either.
 type Token struct {
@@ -68,7 +77,7 @@ func (s *Store) CreateToken(kind TokenKind, name string, pairs []api.Pair) (stri
 		return "", Token{}, fmt.Errorf("create the token %s %q: %w", kind, name, err)
 	}
 	if taken > 0 {
-		return "", Token{}, fmt.Errorf("a %s token named %q already exists; revoke it first", kind, name)
+		return "", Token{}, fmt.Errorf("%s token named %q already exists; revoke it first", kind.WithArticle(), name)
 	}
 	res, err := tx.Exec(`INSERT INTO tokens(kind, name, hash, pairs, created) VALUES (?, ?, ?, ?, ?)`,
 		string(kind), name, hashToken(plain), string(pj), now.Format(timeFormat))

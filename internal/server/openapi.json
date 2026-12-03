@@ -107,10 +107,11 @@
             "in": "query",
             "schema": {
               "type": "integer",
-              "minimum": 0,
-              "default": 0
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 50
             },
-            "description": "Keep the newest N; 0 or absent: all.",
+            "description": "How many, newest first: 1 to 1000; default 50.",
             "required": false
           }
         ],
@@ -292,8 +293,7 @@
             "name": "wait",
             "in": "query",
             "schema": {
-              "type": "string",
-              "default": "the heartbeat"
+              "type": "string"
             },
             "description": "The longest wait, a Go duration such as 30s; capped at the heartbeat, which is the default.",
             "required": false
@@ -2639,10 +2639,7 @@
             "description": "Take the latest versions of the secrets."
           }
         },
-        "additionalProperties": false,
-        "required": [
-          "source"
-        ]
+        "additionalProperties": false
       },
       "PushResult": {
         "type": "object",

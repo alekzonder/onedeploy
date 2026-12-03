@@ -531,3 +531,10 @@ func TestServerRunTLS(t *testing.T) {
 		t.Fatalf("Run with missing TLS files: %v", err)
 	}
 }
+
+func TestHTTPServerTimeouts(t *testing.T) {
+	srv := newEnv(t).s.httpServer()
+	if srv.IdleTimeout != 2*time.Minute || srv.ReadHeaderTimeout != 30*time.Second || srv.Handler == nil {
+		t.Errorf("idle %s, read header %s", srv.IdleTimeout, srv.ReadHeaderTimeout)
+	}
+}

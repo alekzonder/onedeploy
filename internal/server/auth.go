@@ -26,7 +26,7 @@ func (s *Server) authenticate(r *http.Request, rt route) (*store.Token, error) {
 		return nil, errorf(http.StatusUnauthorized, "the token is unknown or revoked")
 	}
 	if !slices.Contains(rt.kinds, tok.Kind) {
-		return tok, errorf(http.StatusForbidden, "a %s token may not call %s %s", tok.Kind, r.Method, r.URL.Path)
+		return tok, errorf(http.StatusForbidden, "%s token may not call %s %s", tok.Kind.WithArticle(), r.Method, r.URL.Path)
 	}
 	if tok.Kind == store.KindPublisher {
 		if product := r.PathValue("product"); product != tok.Name {

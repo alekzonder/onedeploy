@@ -428,6 +428,19 @@ func (c *call) decode(v any) error {
 // stop ends the long polls in flight and refuses to start new ones.
 func (s *Server) stop() { s.stopOnce.Do(func() { close(s.stopping) }) }
 
+// httpServer is the master's HTTP server, without its listener and TLS.
+// An idle keep-alive connection is closed after two minutes, so that
+// clients that went away do not hold connections for ever; the long polls
+// of the agents are not idle.
+func (s *Server) httpServer() *http.Server {
+	return &http.Server{
+		Handler:           s.Handler(),
+		ReadHeaderTimeout: 30 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		ErrorLog:          slog.NewLogLogger(s.log.Handler(), slog.LevelWarn),
+	}
+}
+
 // Run fails the orphan tasks left by a previous run, listens on the
 // configured address (with TLS unless tls is off), resumes the deployments
 // a previous run left running and serves until ctx ends; then it ends the
@@ -442,11 +455,7 @@ func (s *Server) Run(ctx context.Context) error {
 	if err := s.st.ExpireOrphanTasks("the master restarted"); err != nil {
 		return err
 	}
-	srv := &http.Server{
-		Handler:           s.Handler(),
-		ReadHeaderTimeout: 30 * time.Second,
-		ErrorLog:          slog.NewLogLogger(s.log.Handler(), slog.LevelWarn),
-	}
+	srv := s.httpServer()
 	if !s.cfg.TLS.Off {
 		cert, err := tls.LoadX509KeyPair(s.cfg.TLS.Cert, s.cfg.TLS.Key)
 		if err != nil {

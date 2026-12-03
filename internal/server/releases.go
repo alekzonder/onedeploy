@@ -62,19 +62,17 @@ func (s *Server) pushRelease(c *call) (any, error) {
 }
 
 // listReleases lists the releases of a product, newest first; ?limit=N
-// keeps the N newest (0 or absent: all).
+// keeps the N newest, 1 to 1000, default 50.
 func (s *Server) listReleases(c *call) (any, error) {
 	product, err := s.product(c)
 	if err != nil {
 		return nil, err
 	}
-	limit := 0
-	if v := c.r.URL.Query().Get("limit"); v != "" {
-		if limit, err = strconv.Atoi(v); err != nil || limit < 0 {
-			return nil, errorf(http.StatusBadRequest, "limit %q: must be a number, 0 or more", v)
-		}
+	n, err := limit(c)
+	if err != nil {
+		return nil, err
 	}
-	rows, err := s.st.Releases(product, limit)
+	rows, err := s.st.Releases(product, n)
 	if err != nil {
 		return nil, err
 	}

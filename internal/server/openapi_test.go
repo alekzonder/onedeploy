@@ -251,3 +251,23 @@ func TestOpenAPIAgentRoutesCarryTheSession(t *testing.T) {
 		t.Errorf("%v", header)
 	}
 }
+
+// TestOpenAPIOptionalInputs: what a request may leave out is not required,
+// and a default is a value of its schema.
+func TestOpenAPIOptionalInputs(t *testing.T) {
+	doc := openAPIDoc(t)
+	pr := doc["components"].(map[string]any)["schemas"].(map[string]any)["PlanRequest"].(map[string]any)
+	if req, _ := pr["required"].([]any); slices.Contains(req, any("source")) {
+		t.Errorf("PlanRequest requires source: %v", req)
+	}
+	op := doc["paths"].(map[string]any)["/api/v1/agent/tasks"].(map[string]any)["get"].(map[string]any)
+	for _, p := range op["parameters"].([]any) {
+		m := p.(map[string]any)
+		if m["name"] != "wait" {
+			continue
+		}
+		if _, ok := m["schema"].(map[string]any)["default"]; ok {
+			t.Errorf("wait has a default: %v", m["schema"])
+		}
+	}
+}

@@ -47,7 +47,7 @@ func TestAgentsDisableEnable(t *testing.T) {
 		action, detail string
 		ok             bool
 	}{
-		{"agent.disable", "a agent token may not call POST /api/v1/agents/web1/disable", false},
+		{"agent.disable", "an agent token may not call POST /api/v1/agents/web1/disable", false},
 		{"agent.disable", "there is no agent nope", false},
 		{"agent.enable", "agent web1 enabled", true},
 		{"agent.disable", "agent web1 disabled", true},

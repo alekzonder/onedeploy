@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -60,8 +61,11 @@ func TestPushRelease(t *testing.T) {
 	if code, body = e.do("GET", "/api/v1/products/crafter/releases/x", e.user, nil); code != 400 {
 		t.Fatalf("bad number: %d %s", code, body)
 	}
-	if code, body = e.do("GET", "/api/v1/products/crafter/releases?limit=-1", e.user, nil); code != 400 {
-		t.Fatalf("bad limit: %d %s", code, body)
+	for _, bad := range []string{"-1", "0", "1001", "x"} {
+		code, body = e.do("GET", "/api/v1/products/crafter/releases?limit="+bad, e.user, nil)
+		if got := errorOf(t, body); code != 400 || got.Error != fmt.Sprintf("limit %q: must be a number from 1 to 1000", bad) {
+			t.Fatalf("limit %s: %d %s", bad, code, body)
+		}
 	}
 }
 
