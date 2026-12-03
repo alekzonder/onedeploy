@@ -17,7 +17,7 @@
 - Tests use no network (loopback is fine) and write only below `t.TempDir()`. `docker` is a fake executable put first in `PATH`, or a fake behind an interface.
 - Everything the programs print, log or send is English.
 - Unknown keys in any YAML or JSON document read from a person are errors that name the key.
-- Names of products, environments and services: `^[a-z0-9][a-z0-9_-]*$`, at most 40 characters (they form a compose project name `<product>-<environment>-<service>`; dots are not allowed there). Secret names: `^[a-z][a-z0-9_]*$`.
+- Names of products, environments and services: `^[a-z0-9][a-z0-9-]*$`, at most 40 characters (they form a compose project name `<product>_<environment>_<service>`; the underscore is the separator, so it is not allowed in a name, and neither are dots). Secret names: `^[a-z][a-z0-9_]*$`. *(Changed during execution: the first version allowed `_` and joined with `-`, which let two different triples give one project name.)*
 - Files a program keeps are written atomically (temp file + rename): `internal/fsutil.WriteFileAtomic`.
 - A module decides nothing, keeps no history, sends nothing; a failed `release` leaves the previous version serving; every module command is idempotent.
 - Secret values never appear in output, logs, errors or rendered documents; errors name the secret.
@@ -88,8 +88,8 @@ func TestUnknownCommandIsUsageError(t *testing.T) {
 	// Execute([]string{"nope"}, ...) == 2; stderr contains "unknown command" and "Usage:"
 }
 func TestNames(t *testing.T) {
-	// ok: "crafter", "dev-2", "a_b"; errors: "", "Dev", "a.b", "-a", 41 chars
-	// error text: `service name "a.b": must match ^[a-z0-9][a-z0-9_-]*$ and be at most 40 characters`
+	// ok: "crafter", "dev-2"; errors: "", "Dev", "a.b", "a_b", "-a", 41 chars
+	// error text: `service name "a.b": must match ^[a-z0-9][a-z0-9-]*$ and be at most 40 characters`
 	// CheckSecret: ok "db_password"; error "DB", "1a", "a-b"
 }
 ```
@@ -573,6 +573,28 @@ The image (`FROM busybox`): `ARG VERSION`, writes `/www/index.html` with the ver
 - [ ] **Step 7: Commit** `chg: add validate, the documentation site, the release workflow and the installer`.
 
 ---
+
+## Changes made during execution
+
+The reviews and the run on a real docker changed parts of Tasks 7–11 after this
+plan was written. The code and `docs/` are the record; in short:
+
+- Names and the compose project name: see Global Constraints.
+- The docker module keeps explicit state: `compose.<hash>.yaml` and
+  `app.<hash>.env` per version and `state.json` (`completed`, `target`,
+  `drained`) instead of `compose.yaml` / `*.next` / `*.prev`.
+- The failure path of `release` follows one rule, capacity first: a serving
+  container is removed only when the completed version serves in full
+  (`docs/modules/docker.md`, "When something fails").
+- docker commands stay in the module's process group, so killing the module
+  kills them.
+- The e2e test asserts the minimum number of healthy backends during every
+  release, kills the module at three points and was checked against five
+  deliberate breakages of the rollout.
+- Task 12 was added: `internal/params` — a scalar in `params` is delivered as
+  written or refused (`VERSION: 1.10` stays `1.10`).
+- The default modules directory on Linux is `/usr/lib/onedeploy/modules` for
+  every user; `ONEDEPLOY_MODULES` overrides it.
 
 ## What stage 1 leaves for later stages
 
