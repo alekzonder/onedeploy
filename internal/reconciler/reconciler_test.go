@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"path/filepath"
 	"slices"
@@ -178,6 +177,36 @@ type world struct {
 	tick     chan struct{}
 
 	stop func()
+	logs logBuffer // what the reconciler logs, at debug
+}
+
+// logBuffer is a log that tests read while the reconciler writes it.
+type logBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *logBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+// count is how many lines hold every one of the parts.
+func (l *logBuffer) count(parts ...string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n := 0
+	for line := range strings.SplitSeq(l.b.String(), "\n") {
+		all := line != ""
+		for _, p := range parts {
+			all = all && strings.Contains(line, p)
+		}
+		if all {
+			n++
+		}
+	}
+	return n
 }
 
 // envs is testing (auto) and production (approve, after testing) unless
@@ -211,7 +240,7 @@ func newWorld(t *testing.T, envs map[string]config.Environment) *world {
 // master that starts does.
 func (w *world) start() {
 	ctx, cancel := context.WithCancel(context.Background())
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	log := slog.New(slog.NewTextHandler(&w.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	w.dp = deployer.New(ctx, w.st, deployRunner{w.hosts}, time.Minute, func() time.Time { return t0 }, log)
 	w.cd = &countingDeployer{d: w.dp}
 	w.r = New(w.st, w.cfg, w.pl, w.cd, w.fingerprint, w.notify, log)
@@ -587,6 +616,9 @@ func TestApproveWaitsAndSupersedes(t *testing.T) {
 		t.Errorf("%+v", es)
 	}
 	same(t, "events", w.eventKinds(), []string{"plan-ready testing", "plan-ready testing", "apply-succeeded testing"})
+	if n := w.logs.count(`msg="automation: release verified"`, "environment=testing", "release=2"); n != 1 {
+		t.Errorf("the verification at the end of a deployment was logged %d times", n)
+	}
 }
 
 // TestPromotionAfterTesting: production gets a plan only once testing
@@ -717,6 +749,9 @@ func TestFailedPlanRebuiltOnlyOnChange(t *testing.T) {
 	}
 	same(t, "plans after triggers", w.plansText("testing"), []string{"1 release 1 failed auto=true by=automation"})
 	same(t, "events", w.eventKinds(), []string{"plan-failed testing"})
+	if n := w.logs.count(`msg="automation: the plan of the target failed its checks before with these agents: nothing is told again"`, "environment=testing"); n != 5 {
+		t.Errorf("%d passes logged the repeated failure, want 5", n)
+	}
 	if es := w.envState("testing"); es.AutoOutcome != OutcomePlanFailed || es.AutoAgents != "t" || !es.AutoNotified {
 		t.Errorf("%+v", es)
 	}
@@ -973,6 +1008,9 @@ func TestNothingToChangeVerifies(t *testing.T) {
 	w.trigger("testing")
 	if es := w.envState("testing"); es.VerifiedRelease != 1 || es.AutoOutcome != OutcomeApplied || w.cd.count() != 0 {
 		t.Errorf("%+v, starts %d", es, w.cd.count())
+	}
+	if n := w.logs.count(`msg="automation: release verified"`, "environment=testing", "release=1"); n != 1 {
+		t.Errorf("the verification was logged %d times", n)
 	}
 }
 

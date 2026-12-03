@@ -132,6 +132,7 @@ func (r *Reconciler) nothingToChange(pair api.Pair, es store.EnvState, eligible 
 			return err
 		}
 		if grew {
+			r.logVerified(pair.Product, pair.Environment, eligible)
 			r.triggerFollowers(pair.Product, pair.Environment)
 		}
 	}
@@ -241,6 +242,8 @@ func (r *Reconciler) start(pair api.Pair, plan *api.Plan) error {
 func (r *Reconciler) planFailed(pair api.Pair, es store.EnvState, plan *api.Plan, hash, agents string) error {
 	sameFailure := hash == es.AutoTargetHash && es.AutoOutcome == OutcomePlanFailed
 	if sameFailure && es.AutoAgents == agents {
+		r.log.Debug("automation: the plan of the target failed its checks before with these agents: nothing is told again",
+			"product", pair.Product, "environment", pair.Environment)
 		return nil
 	}
 	if err := r.pl.Save(plan); err != nil {
@@ -355,8 +358,16 @@ func (r *Reconciler) noteEnd(d *api.Deployment, plan *api.Plan) (grew bool, err 
 		if grew, err = r.st.VerifyRelease(d.Product, d.Environment, release); err != nil {
 			return false, err
 		}
+		if grew {
+			r.logVerified(d.Product, d.Environment, release)
+		}
 	}
 	return grew, r.st.SetAutoAttempt(d.Product, d.Environment, attempt)
+}
+
+// logVerified logs that the verified release of the pair grew to release.
+func (r *Reconciler) logVerified(product, environment string, release int) {
+	r.log.Info("automation: release verified", "product", product, "environment", environment, "release", release)
 }
 
 func (r *Reconciler) emit(e Event) {
