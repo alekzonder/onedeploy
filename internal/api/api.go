@@ -237,6 +237,10 @@ type Plan struct {
 	// Auto is true for a plan built by automation or from the source
 	// auto; applying it sets no hold.
 	Auto bool `json:"auto,omitempty"`
+	// SecretsUnread is true on a plan just built when its secrets check
+	// failed because the secrets provider could not be read (not because a
+	// secret does not exist). It is neither sent nor stored.
+	SecretsUnread bool `json:"-"`
 }
 
 // Step is one task of a deployment.
@@ -693,8 +697,10 @@ type ResumeResult struct {
 	// after the resume (see Automation); null when there is none to show,
 	// when Confirm was true, or when the master runs no automation.
 	Plan *Plan `json:"plan"`
-	// Automation says, when Confirm was false and the environment is on
-	// hold, what automation will do once it is resumed; absent otherwise.
+	// Automation says what automation will do once the environment is
+	// resumed: when Confirm was false and the environment is on hold, and
+	// when Confirm was true and this call cleared hold (worked out after
+	// clearing it; absent when it could not be). Absent otherwise.
 	Automation *AutomationPreview `json:"automation,omitempty"`
 	// Resumed is true when this call cleared hold.
 	Resumed bool `json:"resumed"`

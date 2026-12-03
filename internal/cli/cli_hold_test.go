@@ -129,6 +129,20 @@ func TestCLIResumeWithYes(t *testing.T) {
 		t.Errorf("--yes: %d %q %q", code, out, errs)
 	}
 	e.expectHeld(auto, false, 1)
+
+	// With --yes the last line says what automation will do, as the
+	// master said after clearing hold; the JSON answer carries it.
+	e.expect("", 0, "crafter/testing is on hold (by alice)\n", "", "hold", "crafter", "testing")
+	approve := "automation will leave this plan of release 5 ready for a person (deploy: approve)"
+	auto.setPreview(&api.Plan{ID: 9}, &api.AutomationPreview{Action: "approve", Text: approve})
+	e.expect("", 0, "automation of crafter/testing resumed: "+approve+"\n", "", "resume", "crafter", "testing", "--yes")
+	e.expectHeld(auto, false, 2)
+	e.expect("", 0, "crafter/testing is on hold (by alice)\n", "", "hold", "crafter", "testing")
+	code, out, errs = e.exec("", "resume", "crafter", "testing", "--yes", "-o", "json")
+	res = api.ResumeResult{}
+	if code != 0 || json.Unmarshal([]byte(out), &res) != nil || res.Automation == nil || res.Automation.Text != approve || res.Plan != nil || errs != "" {
+		t.Errorf("--yes -o json: %d %q %q", code, out, errs)
+	}
 	if code, _, _ = e.exec("", "resume", "crafter"); code != 2 {
 		t.Errorf("one argument: %d", code)
 	}

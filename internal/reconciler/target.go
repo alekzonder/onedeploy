@@ -167,6 +167,11 @@ type verdict int
 const (
 	// verdictFailedBefore: the target failed to deploy; nothing is done.
 	verdictFailedBefore verdict = iota + 1
+	// verdictUnread: the secrets provider could not be read and the
+	// target looks like the desired revision (it kept the desired
+	// revision's versions): nothing is known about the real target, so
+	// nothing is done, stored or told.
+	verdictUnread
 	// verdictAtTarget: the target is the desired revision; nothing is
 	// done (see noteAtTarget).
 	verdictAtTarget
@@ -195,7 +200,9 @@ const (
 // revision of the pair and the plan is not "nothing to change" (an agent
 // is offline, hosts drifted, a host was added, the secrets provider does
 // not answer), nothing is done, nothing is stored and nobody is told;
-// status shows the pair out of sync.
+// status shows the pair out of sync. When the secrets provider could not be
+// read, a target that looks like the desired revision is no target at all:
+// not even the ready plans of another target are superseded (verdictUnread).
 func (r *Reconciler) judge(pair api.Pair, es store.EnvState, plan *api.Plan, agents string, recheck bool) (v verdict, waiting int64, err error) {
 	hash := plan.Target.ContentHash()
 	sameTarget := hash == es.AutoTargetHash
@@ -210,6 +217,8 @@ func (r *Reconciler) judge(pair api.Pair, es store.EnvState, plan *api.Plan, age
 	switch {
 	case sameTarget && es.AutoOutcome == OutcomeDeployFailed, failed:
 		return verdictFailedBefore, 0, nil
+	case desired != nil && desired.ContentHash == hash && plan.SecretsUnread:
+		return verdictUnread, 0, nil
 	case desired != nil && desired.ContentHash == hash:
 		return verdictAtTarget, 0, nil
 	case plan.Status == planner.StatusFailed:
@@ -221,7 +230,9 @@ func (r *Reconciler) judge(pair api.Pair, es store.EnvState, plan *api.Plan, age
 	if r.cfg.Products[pair.Product].Environments[pair.Environment].Deploy != config.DeployApprove {
 		return verdictApply, 0, nil
 	}
-	if sameTarget && es.AutoOutcome == OutcomeWaiting {
+	if sameTarget && (es.AutoOutcome == OutcomeWaiting || es.AutoOutcome == OutcomePlanFailed) {
+		// A re-plan of the target may have failed (an outage) while its
+		// ready plan waited: that plan is still the plan of the target.
 		id, err := r.readyPlanOf(pair, hash)
 		if err != nil {
 			return 0, 0, err
@@ -244,6 +255,9 @@ func (r *Reconciler) decide(pair api.Pair, es store.EnvState, plan *api.Plan, ag
 	case verdictFailedBefore:
 		r.log.Debug("automation: the target failed to deploy; it is not tried again", "product", pair.Product, "environment", pair.Environment)
 		return nil
+	case verdictUnread:
+		r.log.Debug("automation: the secrets provider cannot be read: nothing is done", "product", pair.Product, "environment", pair.Environment)
+		return nil
 	case verdictAtTarget:
 		r.log.Debug("automation: at its target, the hosts differ or cannot be checked: nothing is done",
 			"product", pair.Product, "environment", pair.Environment, "revision", plan.BaseRevision)
@@ -257,7 +271,7 @@ func (r *Reconciler) decide(pair api.Pair, es store.EnvState, plan *api.Plan, ag
 	case verdictWaits:
 		r.log.Debug("automation: the plan of the target waits for a person: nothing is done",
 			"product", pair.Product, "environment", pair.Environment)
-		return nil
+		return r.noteWaiting(pair, es, plan, hash, agents)
 	}
 	if err := r.pl.Save(plan); err != nil {
 		return err
@@ -276,6 +290,18 @@ func (r *Reconciler) decide(pair api.Pair, es store.EnvState, plan *api.Plan, ag
 	r.emit(Event{Kind: EventPlanReady, Product: pair.Product, Environment: pair.Environment, Plan: plan,
 		Text: readyText(plan, fmt.Sprintf("apply with: onedeploy apply %d", plan.ID))})
 	return nil
+}
+
+// noteWaiting remembers that the ready plan of the target waits when the
+// remembered attempt says the re-plan of that target failed (an outage
+// while the plan waited); the failure was told, so nobody is told.
+func (r *Reconciler) noteWaiting(pair api.Pair, es store.EnvState, plan *api.Plan, hash, agents string) error {
+	if es.AutoOutcome == OutcomeWaiting {
+		return nil
+	}
+	release, _ := planner.ReleaseOf(plan.Source)
+	return r.st.SetAutoAttempt(pair.Product, pair.Environment, store.AutoAttempt{
+		TargetHash: hash, TargetRelease: release, Outcome: OutcomeWaiting, Agents: agents, Notified: true})
 }
 
 // noteAtTarget supersedes the ready plans of automation of the pair, which
@@ -318,8 +344,9 @@ func (r *Reconciler) start(pair api.Pair, plan *api.Plan) error {
 	return nil
 }
 
-// planFailed keeps a plan that failed its checks and supersedes the other
-// ready plans of automation of the pair: they are of an older target. A
+// planFailed keeps a plan that failed its checks and supersedes the ready
+// plans of automation of the pair whose target is another one; a ready plan
+// of this very target is kept (the failure may be a passing outage). A
 // target is notified once: a plan of the target that failed before, built
 // again (the online agents changed, a recheck), tells nobody.
 func (r *Reconciler) planFailed(pair api.Pair, es store.EnvState, plan *api.Plan, hash, agents string) error {
@@ -327,7 +354,7 @@ func (r *Reconciler) planFailed(pair api.Pair, es store.EnvState, plan *api.Plan
 	if err := r.pl.Save(plan); err != nil {
 		return err
 	}
-	if err := r.st.SupersedePlans(pair.Product, pair.Environment, plan.ID); err != nil {
+	if err := r.supersedeAway(pair, hash); err != nil {
 		return err
 	}
 	release, _ := planner.ReleaseOf(plan.Source)
@@ -446,21 +473,22 @@ func (r *Reconciler) noteEnd(d *api.Deployment, plan *api.Plan) (grew bool, err 
 	return grew, r.st.SetAutoAttempt(d.Product, d.Environment, attempt)
 }
 
-// supersedeAway supersedes, for a pair at its target (the desired
-// revision, whose content hash is desired), every ready plan of automation
-// whose target is another one: a plan of a pin since removed, or of a
-// target the pair has again (an agent back online, a release whose
-// content is the desired revision). A ready plan whose target is the
-// desired revision, such as one a person built without a source to
-// repair drift, is kept. It writes only the plans it supersedes; a plan
-// that left ready meanwhile is skipped.
-func (r *Reconciler) supersedeAway(pair api.Pair, desired string) error {
+// supersedeAway supersedes every ready plan of automation of the pair whose
+// target is not the one whose content hash is keep. For a pair at its
+// target, keep is the desired revision's: a plan of a pin since removed, or
+// of a target the pair has again (an agent back online, a release whose
+// content is the desired revision) goes, while a plan whose target is the
+// desired revision, such as one a person built without a source to repair
+// drift, is kept. For a plan that failed its checks, keep is its target's
+// (see planFailed). It writes only the plans it supersedes; a plan that
+// left ready meanwhile is skipped.
+func (r *Reconciler) supersedeAway(pair api.Pair, keep string) error {
 	plans, err := r.st.Plans(pair.Product, pair.Environment, recentPlans)
 	if err != nil {
 		return err
 	}
 	for _, p := range plans {
-		if !p.Auto || p.Status != planner.StatusReady || p.Target == nil || p.Target.ContentHash() == desired {
+		if !p.Auto || p.Status != planner.StatusReady || p.Target == nil || p.Target.ContentHash() == keep {
 			continue
 		}
 		var moved *store.PlanStatusError

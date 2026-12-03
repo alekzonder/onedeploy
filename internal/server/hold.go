@@ -141,11 +141,22 @@ func (s *Server) resume(c *call) (any, error) {
 		return nil, err
 	}
 	c.detail = "not on hold"
+	res := api.ResumeResult{Resumed: cleared}
 	if cleared {
 		c.detail = "hold cleared"
+		// What automation will do, by the same rules as the question,
+		// now that hold is cleared and before the pass starts; the hold is
+		// cleared whatever the preview says, so its error is only logged.
+		if a := s.auto(); a != nil {
+			if _, res.Automation, err = s.preview(c, a, pair); err != nil {
+				s.log.Warn("resume: automation could not say what it will do", "product", pair.Product,
+					"environment", pair.Environment, "error", err)
+				res.Automation = nil
+			}
+		}
 		s.trigger(pair)
 	}
-	return api.ResumeResult{Resumed: cleared}, nil
+	return res, nil
 }
 
 // preview asks automation what it would do, with its plan, within the

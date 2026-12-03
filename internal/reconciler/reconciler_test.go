@@ -39,6 +39,8 @@ type hosts struct {
 	busy map[string]bool
 	// failVersion makes the release of this version fail.
 	failVersion string
+	// failPrepare makes the prepare of this version fail.
+	failPrepare string
 	releases    int
 	// duringRelease, when set, runs while a release task runs (outside
 	// the lock).
@@ -113,6 +115,8 @@ func (d deployRunner) Wait(_ context.Context, id int64, _ func([]api.LogLine)) (
 	switch {
 	case t.Kind == "release" && t.Spec.Artifact.Version == d.h.failVersion:
 		res = api.TaskResult{Error: "release failed as scripted"}
+	case t.Kind == "prepare" && t.Spec.Artifact.Version == d.h.failPrepare:
+		res = api.TaskResult{Error: "prepare failed as scripted"}
 	case t.Kind == "release":
 		d.h.releases++
 		if d.h.run[row.Agent] == nil {

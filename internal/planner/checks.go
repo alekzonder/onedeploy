@@ -51,6 +51,7 @@ type build struct {
 	runnable             map[string][]string // by agent: services to ask about, sorted
 	timeoutMS            int64
 	unresolved           map[string]bool // services whose secrets failed the check: not asked about
+	unread               bool            // the secrets provider could not be read (see Plan.SecretsUnread)
 
 	mu       sync.Mutex
 	details  map[string][]string // by check name
@@ -299,8 +300,11 @@ func (b *build) checkSecrets(ctx context.Context, meta secrets.Meta, template st
 			if !ok {
 				b.unresolved[name] = true
 			}
-			if v.unread && running[secret] != 0 {
-				v.version = running[secret]
+			if v.unread {
+				b.unread = true
+				if running[secret] != 0 {
+					v.version = running[secret]
+				}
 			}
 			resolved[secret] = v.version
 		}

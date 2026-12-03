@@ -111,9 +111,11 @@ checks, never for a target automation will not apply. Then the command
 asks "resume automation of <product>/<environment>? [y/N]" (on stderr; the
 answer is read from stdin); it asks also when the environment deploys on
 its own (deploy: auto). Only after a yes is hold cleared, and automation
-then reconciles the environment at once; the last line repeats what it
-will do. Without --yes the input must be a terminal. With --yes the
-command neither shows the plan nor asks.
+then reconciles the environment at once; the last line, "automation of
+<product>/<environment> resumed: <what it will do>", says what it will do,
+as the master says once hold is cleared (also with --yes). Without --yes
+the input must be a terminal. With --yes the command neither shows the
+plan nor asks.
 
 An environment that is not on hold has nothing to resume: the command says
 so and exits 0.
@@ -154,7 +156,7 @@ the input is not a terminal).`,
 }
 
 // resume shows what automation would do and asks, unless yes, then clears
-// hold.
+// hold; the last line says what automation will do.
 func (a *app) resume(s *session, product, environment string, yes bool, output string) error {
 	pair := product + "/" + environment
 	path := pairPath(product, environment) + "/resume"
@@ -180,6 +182,10 @@ func (a *app) resume(s *session, product, environment string, yes bool, output s
 	res, err := a.resumeCall(s, path, true, output)
 	if err != nil || output == outputJSON {
 		return err
+	}
+	if res.Automation != nil {
+		// The master's word after clearing hold, also with --yes.
+		will = res.Automation.Text
 	}
 	switch {
 	case res.Resumed && will != "":

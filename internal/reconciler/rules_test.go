@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/alekzonder/onedeploy/internal/api"
@@ -355,4 +356,165 @@ func TestPreviewSaysWhatAutomationWillDo(t *testing.T) {
 		w.hold("testing")
 		w.preview("testing", PreviewWaiting, "automation waits: no release of shop has been accepted yet")
 	})
+}
+
+// countMoves counts the plans the reconciler moves from one status to
+// another (supersede) from now on.
+func (w *world) countMoves() *atomic.Int32 {
+	var moves atomic.Int32
+	w.r.movePlan = func(id int64, from, to string, d int64) error {
+		moves.Add(1)
+		return w.st.MovePlan(id, from, to, d)
+	}
+	return &moves
+}
+
+// secretVersion is the version of web's secret in the desired revision.
+func (w *world) secretVersion(env, secret string) int {
+	d := w.desired(env)
+	if d == nil {
+		return 0
+	}
+	return d.State.Services["web"].Secrets[secret]
+}
+
+// TestOutageKeepsTheWaitingPlanOfARotation: on approve, the plan of a
+// rotated secret waits; while the secrets provider cannot be read, passes
+// build a target that only looks like the desired revision: they change
+// nothing (the plan stays ready, the stored state is the same, no event)
+// and the preview says that automation waits for the provider. Once it
+// answers, the plan is still there and can be applied.
+func TestOutageKeepsTheWaitingPlanOfARotation(t *testing.T) {
+	w := newWorld(t, map[string]config.Environment{"testing": {Deploy: config.DeployApprove}})
+	v := newVault()
+	v.set("db_password", 1)
+	w.pl.WithSecrets(v, secrets.DefaultPath)
+	w.releaseDoc(secretDoc("1", "db_password"))
+	w.settle()
+	if d := w.apply(w.plans("testing")[0].ID, "alice"); d.Status != "applied" {
+		t.Fatalf("%+v", d)
+	}
+	w.settle()
+	v.set("db_password", 2)
+	w.trigger("testing")
+	same(t, "plans after the rotation", w.plansText("testing"), []string{
+		"1 release 1 applied auto=true by=automation", "2 release 1 ready auto=true by=automation"})
+	before, events := w.envState("testing"), w.eventKinds()
+	moves := w.countMoves()
+
+	v.down(true)
+	for range 3 {
+		w.trigger("testing")
+	}
+	same(t, "plans during the outage", w.plansText("testing"), []string{
+		"1 release 1 applied auto=true by=automation", "2 release 1 ready auto=true by=automation"})
+	if es := w.envState("testing"); es != before {
+		t.Errorf("the stored state changed: %+v, was %+v", es, before)
+	}
+	same(t, "events during the outage", w.eventKinds(), events)
+	if n := moves.Load(); n != 0 {
+		t.Errorf("%d plans were moved during the outage", n)
+	}
+	if n := w.logs.count(`msg="automation: the secrets provider cannot be read: nothing is done"`, "environment=testing"); n != 3 {
+		t.Errorf("the debug line was logged %d times, want 3", n)
+	}
+	w.preview("testing", PreviewWaiting, "automation waits: the secrets provider cannot be read")
+
+	v.down(false)
+	w.trigger("testing")
+	same(t, "plans after the outage", w.plansText("testing"), []string{
+		"1 release 1 applied auto=true by=automation", "2 release 1 ready auto=true by=automation"})
+	if d := w.apply(2, "alice"); d.Status != "applied" {
+		t.Fatalf("%+v", d)
+	}
+	w.settle()
+	if n := w.secretVersion("testing", "db_password"); n != 2 {
+		t.Errorf("the rotation was not applied: version %d", n)
+	}
+}
+
+// TestOutageKeepsDeployFailed: the rotation failed to deploy in prepare,
+// so the desired revision is still the old one; while the secrets
+// provider cannot be read, passes leave the remembered outcome
+// deploy-failed as it is.
+func TestOutageKeepsDeployFailed(t *testing.T) {
+	w := newWorld(t, map[string]config.Environment{"testing": {Deploy: config.DeployAuto}})
+	v := newVault()
+	v.set("db_password", 1)
+	w.pl.WithSecrets(v, secrets.DefaultPath)
+	w.releaseDoc(secretDoc("1", "db_password"))
+	w.settle()
+	w.hosts.mu.Lock()
+	w.hosts.failPrepare = "1"
+	w.hosts.mu.Unlock()
+	v.set("db_password", 2)
+	w.trigger("testing")
+	before, events := w.envState("testing"), w.eventKinds()
+	if before.AutoOutcome != OutcomeDeployFailed {
+		t.Fatalf("%+v %q", before, w.plansText("testing"))
+	}
+	moves := w.countMoves()
+	v.down(true)
+	for range 3 {
+		w.trigger("testing")
+	}
+	if es := w.envState("testing"); es != before {
+		t.Errorf("the stored state changed: %+v, was %+v", es, before)
+	}
+	same(t, "events during the outage", w.eventKinds(), events)
+	if n := moves.Load(); n != 0 {
+		t.Errorf("%d plans were moved during the outage", n)
+	}
+}
+
+// TestFailedReplanKeepsTheWaitingPlanOfItsTarget: on approve, the plan of
+// release 2 waits; during an outage a pass builds the plan of the same
+// target again and it fails: the waiting plan is kept (only plans of
+// another target are superseded), the failure is told as before. When the
+// provider answers again, the waiting plan is the plan of the target: no
+// second plan, no second plan-ready, and it can be applied.
+func TestFailedReplanKeepsTheWaitingPlanOfItsTarget(t *testing.T) {
+	w := newWorld(t, map[string]config.Environment{"testing": {Deploy: config.DeployApprove}})
+	v := newVault()
+	v.set("db_password", 1)
+	w.pl.WithSecrets(v, secrets.DefaultPath)
+	w.releaseDoc(secretDoc("1", "db_password"))
+	w.settle()
+	if d := w.apply(1, "alice"); d.Status != "applied" {
+		t.Fatalf("%+v", d)
+	}
+	w.settle()
+	w.releaseDoc(secretDoc("2", "db_password"))
+	w.settle()
+	same(t, "plans", w.plansText("testing"), []string{
+		"1 release 1 applied auto=true by=automation", "2 release 2 ready auto=true by=automation"})
+
+	v.down(true)
+	w.trigger("testing")
+	w.trigger("testing")
+	same(t, "plans during the outage", w.plansText("testing"), []string{
+		"1 release 1 applied auto=true by=automation", "2 release 2 ready auto=true by=automation",
+		"3 release 2 failed auto=true by=automation"})
+	same(t, "events during the outage", w.eventKinds(), []string{"plan-ready testing", "apply-succeeded testing",
+		"plan-ready testing", "plan-failed testing"})
+
+	v.down(false)
+	w.r.Recheck("shop", "testing")
+	w.settle()
+	w.trigger("testing")
+	same(t, "plans after the outage", w.plansText("testing"), []string{
+		"1 release 1 applied auto=true by=automation", "2 release 2 ready auto=true by=automation",
+		"3 release 2 failed auto=true by=automation"})
+	same(t, "events after the outage", w.eventKinds(), []string{"plan-ready testing", "apply-succeeded testing",
+		"plan-ready testing", "plan-failed testing"})
+	if es := w.envState("testing"); es.AutoOutcome != OutcomeWaiting {
+		t.Errorf("the outcome after the outage: %+v", es)
+	}
+	if d := w.apply(2, "alice"); d.Status != "applied" {
+		t.Fatalf("%+v", d)
+	}
+	w.settle()
+	if v := w.desiredVersion("testing"); v != "2" {
+		t.Errorf("testing runs %q", v)
+	}
 }

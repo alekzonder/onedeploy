@@ -3894,7 +3894,7 @@
       },
       "AutomationPreview": {
         "type": "object",
-        "description": "What automation will do with an environment once it is resumed, by the rules of its passes. Present with confirm false when the environment is on hold and the master runs automation; absent otherwise.",
+        "description": "What automation will do with an environment once it is resumed, by the rules of its passes. With confirm false: present when the environment is on hold and the master runs automation. With confirm true: present when this call cleared hold and the master runs automation (asked once hold is cleared, before automation's pass; absent when it could not be worked out). Absent otherwise.",
         "properties": {
           "action": {
             "type": "string",
@@ -3908,7 +3908,7 @@
               "plan-failed",
               "waiting"
             ],
-            "description": "apply: plan is applied (deploy: auto); approve: plan is left ready for a person; waits: a ready plan of the same target waits already; nothing: nothing to change; at-target: the target is the desired revision, nothing is done, also when the hosts differ; failed-before: the target failed to deploy on the environment and is not applied again (no plan is shown); plan-failed: plan fails its checks and nothing is applied; waiting: no plan can be built now (text says why)."
+            "description": "apply: plan is applied (deploy: auto); approve: plan is left ready for a person; waits: a ready plan of the same target waits already; nothing: nothing to change; at-target: the target is the desired revision, nothing is done, also when the hosts differ; failed-before: the target failed to deploy on the environment and is not applied again (no plan is shown); plan-failed: plan fails its checks and nothing is applied; waiting: no plan can be built now, or the secrets provider cannot be read while the target looks like the desired revision (text says why)."
           },
           "text": {
             "type": "string",

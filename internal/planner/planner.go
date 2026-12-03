@@ -162,6 +162,7 @@ func (p *Planner) Prepare(ctx context.Context, product, environment string, src 
 	plan := &api.Plan{
 		Product: product, Environment: environment, Source: t.source, Target: t.state,
 		Actions: b.actions(reports), Checks: b.checks(), Created: p.now(), By: by, Auto: src.Kind == SourceAuto,
+		SecretsUnread: b.unread,
 	}
 	slices.Sort(b.warnings)
 	plan.Warnings = append(t.warnings, emptyTargetWarning(t.state, plan.Actions)...)

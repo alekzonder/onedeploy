@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -52,6 +53,31 @@ func checkPreview(t *testing.T, got, want *api.AutomationPreview) {
 	}
 }
 
+// checkConfirmedResume resumes, confirmed: the answer says what automation
+// will do, asked after hold is cleared and before the pass is triggered.
+func checkConfirmedResume(t *testing.T, e *env, auto *fakeAutomation) {
+	t.Helper()
+	auto.mu.Lock()
+	auto.preview = &api.AutomationPreview{Action: "apply", Text: "automation will apply this plan of release 1 (deploy: auto)"}
+	auto.order = nil
+	auto.onPrev = func() {
+		if e.envState().Hold {
+			t.Error("the preview of the confirmed resume ran on hold")
+		}
+	}
+	auto.mu.Unlock()
+	res := e.resume(true)
+	if res.Plan != nil || !res.Resumed || res.Hold {
+		t.Errorf("resume, confirmed: %+v", res)
+	}
+	checkPreview(t, res.Automation, auto.preview)
+	auto.mu.Lock()
+	defer auto.mu.Unlock()
+	if strings.Join(auto.order, ",") != "preview,trigger" {
+		t.Errorf("confirmed: calls %q", auto.order)
+	}
+}
+
 func TestHoldAndResumeFlow(t *testing.T) {
 	e := newEnv(t)
 	bob := e.token(store.KindUser, "bob", nil)
@@ -77,10 +103,7 @@ func TestHoldAndResumeFlow(t *testing.T) {
 		t.Error("a resume that was not confirmed cleared hold")
 	}
 
-	res = e.resume(true)
-	if res.Plan != nil || !res.Resumed || res.Hold {
-		t.Errorf("resume, confirmed: %+v", res)
-	}
+	checkConfirmedResume(t, e, auto)
 	if st := e.envState(); st.Hold || st.HoldBy != "" || st.HoldReason != "" {
 		t.Errorf("state after resume %+v", st)
 	}
@@ -88,7 +111,7 @@ func TestHoldAndResumeFlow(t *testing.T) {
 		t.Errorf("confirmed: triggers %q", triggers)
 	}
 	// Nothing to resume: nothing changes, nothing is triggered.
-	if res = e.resume(true); res.Resumed || res.Hold {
+	if res = e.resume(true); res.Resumed || res.Hold || res.Automation != nil {
 		t.Errorf("resume without hold: %+v", res)
 	}
 	if _, triggers = auto.calls(); len(triggers) != 1 {
@@ -103,6 +126,22 @@ func TestHoldAndResumeFlow(t *testing.T) {
 	}
 	if got := e.auditOf("hold.set", "hold.resume"); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("audit:\n%s", strings.Join(got, "\n"))
+	}
+}
+
+// TestConfirmedResumeWhenThePreviewFails: hold is cleared and the pass
+// triggered all the same; the answer says nothing of automation.
+func TestConfirmedResumeWhenThePreviewFails(t *testing.T) {
+	e := newEnv(t)
+	e.hold(e.user, "", api.HoldResult{By: "alice"})
+	auto := e.withAutomation()
+	auto.err = errors.New("the agents did not answer")
+	res := e.resume(true)
+	if !res.Resumed || res.Hold || res.Automation != nil || e.envState().Hold {
+		t.Errorf("resume, confirmed: %+v", res)
+	}
+	if _, triggers := auto.calls(); len(triggers) != 1 {
+		t.Errorf("triggers %q", triggers)
 	}
 }
 

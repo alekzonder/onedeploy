@@ -17,6 +17,9 @@ type fakeAutomation struct {
 	mu       sync.Mutex
 	plan     *api.Plan
 	preview  *api.AutomationPreview
+	err      error    // of Preview
+	onPrev   func()   // called at the start of Preview, when set
+	order    []string // "preview" and "trigger" as they came
 	previews []string
 	triggers []string
 	rechecks []string
@@ -24,8 +27,18 @@ type fakeAutomation struct {
 
 func (f *fakeAutomation) Preview(_ context.Context, product, environment string) (*api.Plan, *api.AutomationPreview, error) {
 	f.mu.Lock()
+	on := f.onPrev
+	f.mu.Unlock()
+	if on != nil {
+		on()
+	}
+	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.previews = append(f.previews, product+"/"+environment)
+	f.order = append(f.order, "preview")
+	if f.err != nil {
+		return nil, nil, f.err
+	}
 	return f.plan, f.preview, nil
 }
 
@@ -33,6 +46,7 @@ func (f *fakeAutomation) Trigger(product, environment string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.triggers = append(f.triggers, product+"/"+environment)
+	f.order = append(f.order, "trigger")
 }
 
 func (f *fakeAutomation) Recheck(product, environment string) {

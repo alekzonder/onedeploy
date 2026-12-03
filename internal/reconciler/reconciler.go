@@ -465,6 +465,8 @@ func previewOf(pair api.Pair, plan *api.Plan, v verdict, ready int64) (*api.Plan
 		return nil, &api.AutomationPreview{Action: PreviewFailedBefore, Text: fmt.Sprintf(
 			"%s failed to deploy here; automation will not apply it again: onedeploy retry %s %s, or wait for a new release",
 			target, pair.Product, pair.Environment)}
+	case verdictUnread:
+		return nil, &api.AutomationPreview{Action: PreviewWaiting, Text: "automation waits: the secrets provider cannot be read"}
 	case verdictAtTarget:
 		return nil, &api.AutomationPreview{Action: PreviewAtTarget, Text: fmt.Sprintf(
 			"the environment is at automation's target (%s); automation acts on a new release or pin only: "+
