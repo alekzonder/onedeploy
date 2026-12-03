@@ -32,7 +32,12 @@ type store struct {
 
 var errUnknown = errors.New("unknown")
 
+// newStore opens the content in dir, made when missing. Uploads a run
+// that ended left in progress are removed: no client can finish them.
 func newStore(dir string) (*store, error) {
+	if err := os.RemoveAll(filepath.Join(dir, "uploads")); err != nil {
+		return nil, err
+	}
 	for _, d := range []string{"blobs/sha256", "uploads", "repos"} {
 		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
 			return nil, err

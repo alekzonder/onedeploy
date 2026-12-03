@@ -3,127 +3,21 @@ package secrets
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/alekzonder/onedeploy/internal/configfile"
+	"github.com/alekzonder/onedeploy/internal/secrets/baotest"
 )
 
 const testToken = "s.the-test-token"
-
-// version is one version of a fake KV v2 entry.
-type version struct {
-	deleted, destroyed bool
-	fields             map[string]any // nil: no data
-}
-
-// fakeBao is an OpenBao KV v2 mount "kv" in memory: entries by path, their
-// versions by number. It records every request and refuses a token other
-// than its own with 403.
-type fakeBao struct {
-	t       *testing.T
-	mu      sync.Mutex
-	token   string
-	entries map[string]map[int]version
-	paths   []string // "METHOD path?query" of every request
-	tokens  []string // the token of every request
-}
-
-func newFakeBao(t *testing.T) (*fakeBao, *httptest.Server) {
-	f := &fakeBao{t: t, token: testToken, entries: map[string]map[int]version{}}
-	ts := httptest.NewServer(f)
-	t.Cleanup(ts.Close)
-	return f, ts
-}
-
-func (f *fakeBao) put(path string, n int, v version) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.entries[path] == nil {
-		f.entries[path] = map[int]version{}
-	}
-	f.entries[path][n] = v
-}
-
-func (f *fakeBao) requests() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]string(nil), f.paths...)
-}
-
-func (f *fakeBao) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	req := r.Method + " " + r.URL.Path
-	if r.URL.RawQuery != "" {
-		req += "?" + r.URL.RawQuery
-	}
-	f.paths = append(f.paths, req)
-	f.tokens = append(f.tokens, r.Header.Get("X-Vault-Token"))
-	if r.Header.Get("X-Vault-Token") != f.token {
-		http.Error(w, `{"errors":["permission denied"]}`, http.StatusForbidden)
-		return
-	}
-	if r.Method != http.MethodGet {
-		http.Error(w, `{"errors":["unsupported"]}`, http.StatusMethodNotAllowed)
-		return
-	}
-	if path, ok := strings.CutPrefix(r.URL.Path, "/v1/kv/metadata/"); ok {
-		f.metadata(w, path)
-		return
-	}
-	if path, ok := strings.CutPrefix(r.URL.Path, "/v1/kv/data/"); ok {
-		f.data(w, path, r.URL.Query().Get("version"))
-		return
-	}
-	http.Error(w, `{"errors":[]}`, http.StatusNotFound)
-}
-
-func (f *fakeBao) metadata(w http.ResponseWriter, path string) {
-	e, ok := f.entries[path]
-	if !ok {
-		http.Error(w, `{"errors":[]}`, http.StatusNotFound)
-		return
-	}
-	versions := map[string]any{}
-	current := 0
-	for n, v := range e {
-		dt := ""
-		if v.deleted {
-			dt = "2026-12-01T10:00:00Z"
-		}
-		versions[strconv.Itoa(n)] = map[string]any{"created_time": "2026-11-01T10:00:00Z", "deletion_time": dt, "destroyed": v.destroyed}
-		current = max(current, n)
-	}
-	writeJSON(w, map[string]any{"data": map[string]any{"current_version": current, "versions": versions}})
-}
-
-func (f *fakeBao) data(w http.ResponseWriter, path, ver string) {
-	n, err := strconv.Atoi(ver)
-	if err != nil {
-		f.t.Errorf("a data request without a version: %q", ver)
-		http.Error(w, `{"errors":[]}`, http.StatusBadRequest)
-		return
-	}
-	v, ok := f.entries[path][n]
-	if !ok || v.deleted || v.destroyed {
-		http.Error(w, `{"errors":[]}`, http.StatusNotFound)
-		return
-	}
-	writeJSON(w, map[string]any{"data": map[string]any{"data": v.fields, "metadata": map[string]any{"version": n}}})
-}
-
-func writeJSON(w http.ResponseWriter, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(v)
-}
 
 // newProvider is an OpenBao over the fake, its token in a file.
 func newProvider(t *testing.T, ts *httptest.Server) *OpenBao {
@@ -140,21 +34,21 @@ func newProvider(t *testing.T, ts *httptest.Server) *OpenBao {
 }
 
 func TestOpenBaoLatestSkipsDestroyed(t *testing.T) {
-	f, ts := newFakeBao(t)
-	f.put("onedeploy/shop/prod/web/db_password", 1, version{})
-	f.put("onedeploy/shop/prod/web/db_password", 2, version{})
-	f.put("onedeploy/shop/prod/web/db_password", 3, version{deleted: true})
-	f.put("onedeploy/shop/prod/web/db_password", 4, version{destroyed: true})
+	f, ts := baotest.Start(t, testToken)
+	f.Put("onedeploy/shop/prod/web/db_password", 1, baotest.Version{})
+	f.Put("onedeploy/shop/prod/web/db_password", 2, baotest.Version{})
+	f.Put("onedeploy/shop/prod/web/db_password", 3, baotest.Version{Deleted: true})
+	f.Put("onedeploy/shop/prod/web/db_password", 4, baotest.Version{Destroyed: true})
 	o := newProvider(t, ts)
 	n, err := o.Latest(context.Background(), "onedeploy/shop/prod/web/db_password")
 	if err != nil || n != 2 {
 		t.Errorf("Latest = %d, %v; want 2", n, err)
 	}
-	f.put("onedeploy/shop/prod/web/api_key", 1, version{deleted: true})
+	f.Put("onedeploy/shop/prod/web/api_key", 1, baotest.Version{Deleted: true})
 	if n, err := o.Latest(context.Background(), "onedeploy/shop/prod/web/api_key"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("Latest of a secret without a usable version = %d, %v; want ErrNotFound", n, err)
 	}
-	for _, r := range f.requests() {
+	for _, r := range f.Requests() {
 		if !strings.HasPrefix(r, "GET /v1/kv/metadata/") {
 			t.Errorf("request %s", r)
 		}
@@ -162,11 +56,11 @@ func TestOpenBaoLatestSkipsDestroyed(t *testing.T) {
 }
 
 func TestOpenBaoUsable(t *testing.T) {
-	f, ts := newFakeBao(t)
+	f, ts := baotest.Start(t, testToken)
 	const path = "onedeploy/shop/prod/web/db_password"
-	f.put(path, 1, version{})
-	f.put(path, 2, version{deleted: true})
-	f.put(path, 3, version{destroyed: true})
+	f.Put(path, 1, baotest.Version{})
+	f.Put(path, 2, baotest.Version{Deleted: true})
+	f.Put(path, 3, baotest.Version{Destroyed: true})
 	o := newProvider(t, ts)
 	for _, c := range []struct {
 		version int
@@ -180,7 +74,7 @@ func TestOpenBaoUsable(t *testing.T) {
 	if got, err := o.Usable(context.Background(), path, 4); got || !errors.Is(err, ErrVersionNotFound) || errors.Is(err, ErrNotFound) {
 		t.Errorf("Usable of a version that never existed = %v, %v", got, err)
 	}
-	for _, r := range f.requests() {
+	for _, r := range f.Requests() {
 		if !strings.HasPrefix(r, "GET /v1/kv/metadata/") {
 			t.Errorf("request %s", r)
 		}
@@ -188,10 +82,10 @@ func TestOpenBaoUsable(t *testing.T) {
 }
 
 func TestOpenBaoRead(t *testing.T) {
-	f, ts := newFakeBao(t)
+	f, ts := baotest.Start(t, testToken)
 	const path = "onedeploy/shop/prod/web/db_password"
-	f.put(path, 1, version{fields: map[string]any{"value": "old $ecret"}})
-	f.put(path, 2, version{fields: map[string]any{"value": "new $ecret\n"}})
+	f.Put(path, 1, baotest.Version{Fields: map[string]any{"value": "old $ecret"}})
+	f.Put(path, 2, baotest.Version{Fields: map[string]any{"value": "new $ecret\n"}})
 	o := newProvider(t, ts)
 	got, err := o.Read(context.Background(), path, 1)
 	if err != nil || string(got) != "old $ecret" {
@@ -201,11 +95,11 @@ func TestOpenBaoRead(t *testing.T) {
 	if err != nil || string(got) != "new $ecret\n" {
 		t.Errorf("Read(2) = %q, %v", got, err)
 	}
-	if r := f.requests(); len(r) != 2 || r[0] != "GET /v1/kv/data/"+path+"?version=1" || r[1] != "GET /v1/kv/data/"+path+"?version=2" {
+	if r := f.Requests(); len(r) != 2 || r[0] != "GET /v1/kv/data/"+path+"?version=1" || r[1] != "GET /v1/kv/data/"+path+"?version=2" {
 		t.Errorf("requests %q", r)
 	}
 
-	f.put(path, 3, version{fields: map[string]any{"password": "hunter2"}})
+	f.Put(path, 3, baotest.Version{Fields: map[string]any{"password": "hunter2"}})
 	_, err = o.Read(context.Background(), path, 3)
 	if err == nil || !strings.Contains(err.Error(), `"value"`) || !strings.Contains(err.Error(), `"b64"`) ||
 		strings.Contains(err.Error(), "hunter2") {
@@ -217,11 +111,11 @@ func TestOpenBaoRead(t *testing.T) {
 }
 
 func TestOpenBaoReadB64(t *testing.T) {
-	f, ts := newFakeBao(t)
+	f, ts := baotest.Start(t, testToken)
 	const path = "onedeploy/shop/prod/web/tls_key"
 	raw := []byte{0, 1, 2, 0xff, '\n'}
-	f.put(path, 1, version{fields: map[string]any{"b64": base64.StdEncoding.EncodeToString(raw)}})
-	f.put(path, 2, version{fields: map[string]any{"b64": "@@@ the-bad-value"}})
+	f.Put(path, 1, baotest.Version{Fields: map[string]any{"b64": base64.StdEncoding.EncodeToString(raw)}})
+	f.Put(path, 2, baotest.Version{Fields: map[string]any{"b64": "@@@ the-bad-value"}})
 	o := newProvider(t, ts)
 	got, err := o.Read(context.Background(), path, 1)
 	if err != nil || string(got) != string(raw) {
@@ -234,8 +128,8 @@ func TestOpenBaoReadB64(t *testing.T) {
 }
 
 func TestOpenBaoNotFound(t *testing.T) {
-	f, ts := newFakeBao(t)
-	f.put("onedeploy/shop/prod/web/db_password", 1, version{deleted: true})
+	f, ts := baotest.Start(t, testToken)
+	f.Put("onedeploy/shop/prod/web/db_password", 1, baotest.Version{Deleted: true})
 	o := newProvider(t, ts)
 	ctx := context.Background()
 	if _, err := o.Latest(ctx, "onedeploy/shop/prod/web/nope"); !errors.Is(err, ErrNotFound) {
@@ -253,8 +147,8 @@ func TestOpenBaoNotFound(t *testing.T) {
 }
 
 func TestOpenBaoSendsToken(t *testing.T) {
-	f, ts := newFakeBao(t)
-	f.put("a/b", 1, version{fields: map[string]any{"value": "v"}})
+	f, ts := baotest.Start(t, testToken)
+	f.Put("a/b", 1, baotest.Version{Fields: map[string]any{"value": "v"}})
 	o := newProvider(t, ts)
 	ctx := context.Background()
 	if _, err := o.Latest(ctx, "a/b"); err != nil {
@@ -263,17 +157,13 @@ func TestOpenBaoSendsToken(t *testing.T) {
 	if _, err := o.Read(ctx, "a/b", 1); err != nil {
 		t.Fatal(err)
 	}
-	f.mu.Lock()
-	tokens := append([]string(nil), f.tokens...)
-	f.mu.Unlock()
+	tokens := f.Tokens()
 	if len(tokens) != 2 || tokens[0] != testToken || tokens[1] != testToken {
 		t.Errorf("tokens %q", tokens)
 	}
 
 	// A rotated token: the file is read again after a 403.
-	f.mu.Lock()
-	f.token = "s.rotated"
-	f.mu.Unlock()
+	f.SetToken("s.rotated")
 	tokenFile := o.tokenFile
 	if _, err := o.Latest(ctx, "a/b"); err == nil || strings.Contains(err.Error(), testToken) || !strings.Contains(err.Error(), "403") {
 		t.Errorf("Latest with a refused token: %v", err)
@@ -290,7 +180,7 @@ func TestOpenBaoSendsToken(t *testing.T) {
 }
 
 func TestOpenBaoErrorsCarryNoToken(t *testing.T) {
-	_, ts := newFakeBao(t)
+	_, ts := baotest.Start(t, testToken)
 	o := newProvider(t, ts)
 	ts.Close()
 	_, err := o.Latest(context.Background(), "a/b")
@@ -345,7 +235,7 @@ func TestNewOpenBaoParams(t *testing.T) {
 }
 
 func TestMetaOnlyHidesRead(t *testing.T) {
-	_, ts := newFakeBao(t)
+	_, ts := baotest.Start(t, testToken)
 	m := MetaOnly(newProvider(t, ts))
 	if _, ok := m.(Reader); ok {
 		t.Error("MetaOnly can be read through")
@@ -396,5 +286,23 @@ func TestOpenBaoNeverFollowsRedirects(t *testing.T) {
 	defer mu.Unlock()
 	if len(elsewhere) != 0 {
 		t.Errorf("the redirect was followed, tokens sent elsewhere: %q", elsewhere)
+	}
+}
+
+// TestOpenBaoParamsTagsAreTheKeys: the yaml tags of OpenBaoParams are
+// exactly the keys ParseOpenBaoParams takes.
+func TestOpenBaoParamsTagsAreTheKeys(t *testing.T) {
+	keys := configfile.Keys(OpenBaoParams{})
+	params := map[string]any{}
+	for _, k := range keys {
+		params[k] = "x"
+	}
+	params["addr"], params["token_file"] = "https://openbao.example.org:8200", "token"
+	if _, err := ParseOpenBaoParams(params); err != nil || len(keys) != 4 {
+		t.Errorf("%q: %v", keys, err)
+	}
+	params["other"] = "x"
+	if _, err := ParseOpenBaoParams(params); err == nil || !strings.Contains(err.Error(), `unknown key "other"`) {
+		t.Errorf("an unknown key: %v", err)
 	}
 }

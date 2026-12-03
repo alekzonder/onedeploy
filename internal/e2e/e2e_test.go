@@ -109,6 +109,9 @@ type world struct {
 	pub     string // the publisher token of shop
 	master  *process
 	agents  map[string]*process
+	// agentExtra ends the agent.yaml of every agent started (top-level
+	// sections; may be empty).
+	agentExtra string
 }
 
 func newWorld(t *testing.T) *world {
@@ -135,6 +138,18 @@ func newMaster(t *testing.T, logLevel, testing string) *world {
 // as "release: { ref: ... }"; empty: none).
 func newMasterWith(t *testing.T, logLevel, testing, release string) *world {
 	t.Helper()
+	return newMasterYAML(t, logLevel, fmt.Sprintf(`    %s
+    environments:
+      %s
+      production: { deploy: approve, after: testing }
+`, release, testing), "")
+}
+
+// newMasterYAML starts a master whose product shop has the body given
+// (its lines indented by four spaces) and whose server.yaml ends with
+// extra (top-level sections; may be empty).
+func newMasterYAML(t *testing.T, logLevel, shop, extra string) *world {
+	t.Helper()
 	mods, err := testmods.BuildFake()
 	if err != nil {
 		t.Fatal(err)
@@ -154,11 +169,7 @@ step_timeout: 30s
 check_timeout: 20s
 products:
   shop:
-    %s
-    environments:
-      %s
-      production: { deploy: approve, after: testing }
-`, logLevel, release, testing))
+%s%s`, logLevel, shop, extra))
 	w.user = w.token("--kind", "user", "--name", "alice")
 	w.pub = w.token("--kind", "publisher", "--name", "shop")
 	w.startMaster()
@@ -240,7 +251,7 @@ paths:
   state: state
 status_interval: 1s
 poll_wait: 1s
-`, name, w.url, strings.Join(lines, "\n"), w.modules))
+%s`, name, w.url, strings.Join(lines, "\n"), w.modules, w.agentExtra))
 	w.agents[name] = start(w.t, "agent "+name, []string{"agent", "-c", cfg}, nil)
 }
 
@@ -885,6 +896,20 @@ func (w *world) waitSynced(env, source string) api.EnvironmentStatus {
 	return st
 }
 
+// waitVerified waits until the verified release of env is at least n and
+// returns the status. A release is verified when automation is told of
+// the end of its deployment, a moment after the deployment is stored as
+// ended (and the environment may show synced).
+func (w *world) waitVerified(env string, n int) api.EnvironmentStatus {
+	w.t.Helper()
+	var st api.EnvironmentStatus
+	w.waitFor(fmt.Sprintf("release %d verified on %s", n, env), func() bool {
+		st = w.envStatus(env)
+		return st.VerifiedRelease >= n
+	})
+	return st
+}
+
 // waitReadyPlan waits for a ready plan of automation of the source on
 // env and returns it.
 func (w *world) waitReadyPlan(env, source string) api.Plan {
@@ -953,8 +978,9 @@ const (
 func (w *world) autoFirstRelease() {
 	t := w.t
 	mustContain(t, "push 1", w.push(autoReleaseDoc(commit(1), "1", "1", "")), "release 1 of shop accepted")
-	st := w.waitSynced("testing", "release 1")
+	w.waitSynced("testing", "release 1")
 	d := w.waitDeployment("testing", "release 1")
+	st := w.waitVerified("testing", 1)
 	if d.By != "automation" || d.Status != "applied" || d.HoldSet != nil {
 		t.Errorf("deployment of release 1 on testing: by %s, %s, hold set %v", d.By, d.Status, d.HoldSet)
 	}
@@ -1060,8 +1086,9 @@ func (w *world) autoHold() {
 		t.Fatal("resume without --yes cleared hold")
 	}
 	mustContain(t, "resume --yes", w.ok("resume", "shop", "testing", "--yes"), "automation of shop/testing resumed")
-	st := w.waitSynced("testing", "release 2")
+	w.waitSynced("testing", "release 2")
 	d := w.waitDeployment("testing", "release 2")
+	st := w.waitVerified("testing", 2)
 	if d.By != "automation" || d.Status != "applied" || st.Hold != nil || st.VerifiedRelease != 2 {
 		t.Errorf("release 2 after resume: by %s, %s, hold %v, verified %d", d.By, d.Status, st.Hold, st.VerifiedRelease)
 	}
@@ -1133,7 +1160,8 @@ func (w *world) autoFailedRelease() {
 func (w *world) autoNextRelease() {
 	t := w.t
 	mustContain(t, "push 4", w.push(autoReleaseDoc(commit(4), "4", "1", "")), "release 4 of shop accepted")
-	st := w.waitSynced("testing", "release 4")
+	w.waitSynced("testing", "release 4")
+	st := w.waitVerified("testing", 4)
 	if d := w.waitDeployment("testing", "release 4"); d.By != "automation" || d.Status != "applied" || st.VerifiedRelease != 4 {
 		t.Errorf("release 4 on testing: by %s, %s, verified %d", d.By, d.Status, st.VerifiedRelease)
 	}

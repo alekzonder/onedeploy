@@ -87,7 +87,7 @@ func serve(ctx context.Context, listen, dir, addrFile string, stderr io.Writer) 
 	if err != nil {
 		return err
 	}
-	srv := &http.Server{Handler: logRequests(reg, stderr), ReadHeaderTimeout: 30 * time.Second}
+	srv := &http.Server{Handler: logRequests(reg, stderr), ReadHeaderTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute}
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(ln) }()
 	addr := ln.Addr().String()

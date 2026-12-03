@@ -49,12 +49,13 @@ type OpenBao struct {
 	mu        sync.Mutex // guards Token and HTTP
 }
 
-// OpenBaoParams are the params of the provider openbao.
+// OpenBaoParams are the params of the provider openbao; the yaml tags
+// name their keys (the configuration page's test reads them).
 type OpenBaoParams struct {
-	Addr      string // addr: the URL of OpenBao, http or https
-	TokenFile string // token_file: the file holding the token
-	Mount     string // mount: the mount of the KV v2 engine, default kv
-	CAFile    string // ca_file: a CA OpenBao's certificate is signed by, for https
+	Addr      string `yaml:"addr"`       // the URL of OpenBao, http or https
+	TokenFile string `yaml:"token_file"` // the file holding the token
+	Mount     string `yaml:"mount"`      // the mount of the KV v2 engine, default kv
+	CAFile    string `yaml:"ca_file"`    // a CA OpenBao's certificate is signed by, for https
 }
 
 // ParseOpenBaoParams reads and checks the params of the provider: every

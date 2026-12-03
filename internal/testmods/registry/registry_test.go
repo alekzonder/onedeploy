@@ -527,3 +527,82 @@ func TestExecutable(t *testing.T) {
 		t.Fatalf("no log line of the request:\n%s", log)
 	}
 }
+
+// TestHostileNamesAndReferences: names and references that could reach
+// outside the registry's directory, or name its own files, are refused
+// with the registry's error codes, and nothing is written outside the
+// directory.
+func TestHostileNamesAndReferences(t *testing.T) {
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "registry")
+	srv := start(t, dir)
+	manifest := []byte(`{"schemaVersion":2,"mediaType":"` + registrytest.OCIManifest + `"}`)
+	short := "sha256:" + strings.Repeat("a", 63)
+	for _, tc := range []struct {
+		method, path string
+		status       int
+		code         string
+	}{
+		{http.MethodPut, "/v2/app/../../escape/manifests/1", http.StatusBadRequest, "NAME_INVALID"},
+		{http.MethodPut, "/v2/app/%2e%2e/%2e%2e/escape/manifests/1", http.StatusBadRequest, "NAME_INVALID"},
+		{http.MethodPut, "/v2/app%2f..%2f..%2fescape/manifests/1", http.StatusBadRequest, "NAME_INVALID"},
+		{http.MethodPut, "/v2/_app/manifests/1", http.StatusBadRequest, "NAME_INVALID"},
+		{http.MethodPut, "/v2/.app/manifests/1", http.StatusBadRequest, "NAME_INVALID"},
+		{http.MethodPut, "/v2/app/_tags/manifests/1", http.StatusBadRequest, "NAME_INVALID"},
+		{http.MethodPut, "/v2/app/manifests/..", http.StatusBadRequest, "TAG_INVALID"},
+		{http.MethodPut, "/v2/app/manifests/%2e%2e", http.StatusBadRequest, "TAG_INVALID"},
+		{http.MethodPut, "/v2/app/manifests/.hidden", http.StatusBadRequest, "TAG_INVALID"},
+		{http.MethodPut, "/v2/app/manifests/" + short, http.StatusBadRequest, "TAG_INVALID"},
+		{http.MethodGet, "/v2/app/manifests/sha512:" + strings.Repeat("a", 128), http.StatusBadRequest, "TAG_INVALID"},
+		{http.MethodGet, "/v2/app/blobs/" + short, http.StatusBadRequest, "DIGEST_INVALID"},
+		{http.MethodGet, "/v2/app/blobs/sha256:" + strings.Repeat("A", 64), http.StatusBadRequest, "DIGEST_INVALID"},
+		// An encoded slash is a slash: these paths are no route at all.
+		{http.MethodGet, "/v2/app/blobs/sha256:..%2f..%2f" + strings.Repeat("a", 58), http.StatusNotFound, "UNSUPPORTED"},
+		{http.MethodPost, "/v2/app/blobs/uploads/?digest=" + short, http.StatusBadRequest, "DIGEST_INVALID"},
+		{http.MethodGet, "/v2/app/blobs/uploads/..%2f..%2fescape", http.StatusNotFound, "UNSUPPORTED"},
+		{http.MethodGet, "/v2/app/blobs/uploads/..", http.StatusNotFound, "BLOB_UPLOAD_UNKNOWN"},
+	} {
+		var body []byte
+		var header []string
+		if tc.method == http.MethodPut {
+			body, header = manifest, []string{"Content-Type", registrytest.OCIManifest}
+		}
+		resp, got := do(t, srv, tc.method, tc.path, body, header...)
+		if resp.StatusCode != tc.status || !strings.Contains(string(got), `"code":"`+tc.code+`"`) {
+			t.Errorf("%s %s: %d %s, want %d %s", tc.method, tc.path, resp.StatusCode, got, tc.status, tc.code)
+		}
+	}
+	err := filepath.WalkDir(parent, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if p != parent && p != dir && !strings.HasPrefix(p, dir+string(filepath.Separator)) {
+			t.Errorf("written outside the registry's directory: %s", p)
+		}
+		if !d.IsDir() {
+			t.Errorf("a file was written: %s", p)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestUploadsOfAnEarlierRunAreRemoved: an upload left in progress by a run
+// that ended is removed when the registry starts on the same directory.
+func TestUploadsOfAnEarlierRunAreRemoved(t *testing.T) {
+	dir := t.TempDir()
+	srv := start(t, dir)
+	resp, body := do(t, srv, http.MethodPost, "/v2/app/blobs/uploads/", nil)
+	want(t, resp, body, http.StatusAccepted, "")
+	entries, err := os.ReadDir(filepath.Join(dir, "uploads"))
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("uploads in progress: %v %v", entries, err)
+	}
+	srv.Close()
+	start(t, dir)
+	if entries, err := os.ReadDir(filepath.Join(dir, "uploads")); err != nil || len(entries) != 0 {
+		t.Errorf("uploads after a new start: %v %v", entries, err)
+	}
+}

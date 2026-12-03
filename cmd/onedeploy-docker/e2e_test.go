@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"debug/elf"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -55,6 +56,7 @@ var (
 	e2eBaseOnce  sync.Once
 	e2eBase      string // the image the test images are built on
 	e2eBaseSkip  string // why there is none
+	e2eBaseErr   error  // the build of e2eBuiltBase failed: a failure, not a skip
 	e2eBaseBuilt bool   // the test built e2eBuiltBase
 	e2eBuildOnce sync.Once
 	e2eBuildErr  error
@@ -106,10 +108,44 @@ func mustDocker(t *testing.T, args ...string) string {
 const e2eNoBase = "nothing is pulled: make the image " + e2eBusybox + " present, or install a statically linked busybox " +
 	"(Debian and Ubuntu: busybox-static) in PATH to build " + e2eBuiltBase + " from"
 
+// e2eApplets are the applets of busybox the images use (the base's
+// Dockerfile, the service, its healthchecks, the tests' docker exec).
+var e2eApplets = []string{"sh", "mkdir", "chmod", "httpd", "wget", "sleep", "test", "touch", "cat", "printf", "echo", "false"}
+
+// usableBusybox checks that bin is a statically linked BusyBox with every
+// applet of e2eApplets.
+func usableBusybox(ctx context.Context, bin string) error {
+	f, err := elf.Open(bin)
+	if err != nil {
+		return fmt.Errorf("not an ELF executable: %w", err)
+	}
+	defer func() { _ = f.Close() }()
+	for _, p := range f.Progs {
+		if p.Type == elf.PT_INTERP {
+			return errors.New("it is dynamically linked; it must be statically linked")
+		}
+	}
+	out, err := exec.CommandContext(ctx, bin, "--list").Output()
+	if err != nil {
+		return fmt.Errorf("it is not BusyBox (%s --list: %w)", bin, err)
+	}
+	have := map[string]bool{}
+	for _, a := range strings.Fields(string(out)) {
+		have[a] = true
+	}
+	for _, a := range e2eApplets {
+		if !have[a] {
+			return fmt.Errorf("it has no applet %s", a)
+		}
+	}
+	return nil
+}
+
 // chooseBase sets e2eBase: busybox:1.37 when it is present, else
 // onedeploy-e2e-base:local built FROM scratch from the busybox in PATH,
-// which must be statically linked (the image runs it). Without either it
-// sets e2eBaseSkip.
+// which must be a statically linked BusyBox with the applets the images
+// use. Without either it sets e2eBaseSkip; a build of the base that fails
+// sets e2eBaseErr.
 func chooseBase(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -127,10 +163,14 @@ func chooseBase(t *testing.T) {
 		e2eBaseSkip = err.Error()
 		return
 	}
+	if err := usableBusybox(ctx, bin); err != nil {
+		e2eBaseSkip = fmt.Sprintf("no base image: %s is not present and %s cannot be the base: %v; %s", e2eBusybox, bin, err, e2eNoBase)
+		return
+	}
 	version, _ := exec.CommandContext(ctx, bin).Output() // busybox prints its usage, the version first
 	describe := fmt.Sprintf("built from %s (%s)", bin, strings.TrimSpace(strings.SplitN(string(version), "\n", 2)[0]))
 	if err := buildBase(ctx, bin); err != nil {
-		e2eBaseSkip = fmt.Sprintf("no base image: %s is not present and %s cannot be the base: %v; %s", e2eBusybox, bin, err, e2eNoBase)
+		e2eBaseErr = fmt.Errorf("build the base image %s from %s: %w", e2eBuiltBase, bin, err)
 		return
 	}
 	e2eBase = e2eBuiltBase
@@ -163,7 +203,7 @@ func buildBase(ctx context.Context, bin string) error {
 }
 
 // e2eSetup skips without docker or without a base image (the build must
-// not pull), and builds the images and the module once.
+// not pull), fails when the base it may build cannot be built, and builds the images and the module once.
 func e2eSetup(t *testing.T) *modules.Info {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -172,6 +212,9 @@ func e2eSetup(t *testing.T) *modules.Info {
 		t.Skipf("no docker: %v", err)
 	}
 	e2eBaseOnce.Do(func() { chooseBase(t) })
+	if e2eBaseErr != nil {
+		t.Fatal(e2eBaseErr)
+	}
 	if e2eBase == "" {
 		t.Skip(e2eBaseSkip)
 	}

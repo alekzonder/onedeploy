@@ -67,3 +67,32 @@ func TestAbsAndDefaults(t *testing.T) {
 		t.Error("loud level accepted")
 	}
 }
+
+func TestKeys(t *testing.T) {
+	type tls struct{ Off bool }
+	type env struct {
+		Deploy string `yaml:"deploy"`
+	}
+	type raw struct {
+		Listen string `yaml:"listen"`
+		TLS    *tls   `yaml:"tls"`
+		Log    struct {
+			Level string `yaml:"level"`
+		} `yaml:"log"`
+		Labels  map[string]string `yaml:"labels"`
+		Params  map[string]any    `yaml:"params"`
+		On      *[]string         `yaml:"on"`
+		Skipped string
+		Serves  []struct {
+			Product string `yaml:"product"`
+		} `yaml:"serves"`
+		Products map[string]struct {
+			Environments map[string]*env `yaml:"environments"`
+		} `yaml:"products"`
+	}
+	got := strings.Join(Keys(raw{}), " ")
+	want := "listen tls log.level labels params on serves[].product products.<product>.environments.<environment>.deploy"
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
