@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/alekzonder/onedeploy/internal/version"
 )
@@ -24,6 +25,24 @@ type Client struct {
 	base  string // the server URL without a trailing slash
 	token string
 	http  *http.Client
+
+	mu      sync.Mutex
+	headers map[string]string // sent with every call
+}
+
+// SetHeader sends the header with every later call; an empty value stops
+// sending it. The agent sends its session this way.
+func (c *Client) SetHeader(name, value string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.headers == nil {
+		c.headers = map[string]string{}
+	}
+	if value == "" {
+		delete(c.headers, name)
+		return
+	}
+	c.headers[name] = value
 }
 
 // Error is an answer of the master that is not a success.
@@ -110,6 +129,11 @@ func (c *Client) Send(ctx context.Context, method, path, contentType string, bod
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("User-Agent", "onedeploy/"+version.String())
+	c.mu.Lock()
+	for k, v := range c.headers {
+		req.Header.Set(k, v)
+	}
+	c.mu.Unlock()
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return fmt.Errorf("%s %s: %w", method, path, err)

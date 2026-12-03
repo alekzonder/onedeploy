@@ -21,7 +21,8 @@ onedeploy agent [-c <file>]
 ```
 
 The agent reads its configuration and its token, registers with the master
-(its hello: name, version, the environments it serves, its labels and its
+(its hello: name, version, the [master-agent protocol](/api#the-master-agent-protocol)
+it speaks, its instance, the environments it serves, its labels and its
 modules), and then loops: deliver the results it still holds, report its
 services when that is due, wait for a task by long poll, run it. It runs
 until SIGINT or SIGTERM; a task that runs then is stopped (the module's
@@ -117,6 +118,18 @@ The token is made on the master's host:
 onedeploy server token create --kind agent --name web-1 --serve crafter/testing > agent.token
 ```
 
+**One name and one token per host.** Do not copy an agent's `agent.yaml`
+and token to a second host (a cloned VM image, a copied configuration):
+while the first host is online, the master refuses the second one's hello,
+`agent web-1 is already connected from another host; give every host its own
+name and token`, and logs it at WARN. Each agent has an instance id, made
+once in its state directory (the file `instance`); a host that replaces one
+that went offline, with the same name and token but a new state directory,
+takes over its name (logged and audited as `instance changed`). Do not copy
+the state directory either: two processes with one instance keep replacing
+each other's session, which the master logs at WARN as `the session of agent
+web-1 was replaced while it was live`.
+
 ## What an agent serves
 
 `serves` names the environments of the host. Every pair must be allowed by
@@ -181,6 +194,7 @@ master to know what it released:
 | `tasks/<id>.json` | the result of a task not yet accepted by the master |
 | `tasks/<id>.refused` | a result the master refused for good, kept for a person to look at; `agent validate` counts them |
 | `journal.log`, `journal.log.1` | the journal, see below |
+| `instance` | the agent's instance id, a random hex string made at the first start (mode `0600`); it tells the master this host from another one that uses the same name and token |
 
 Results are delivered with a retry and a backoff. A result that cannot be
 delivered (the master is down, the network is gone) does not stop the agent

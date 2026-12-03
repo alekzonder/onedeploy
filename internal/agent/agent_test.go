@@ -835,3 +835,96 @@ func TestAgentDoesNotSpinWhenPollsFail(t *testing.T) {
 		t.Fatalf("task: %+v", r)
 	}
 }
+
+// TestAgentInstanceAndSession: the agent makes its instance once (file
+// instance, 0600), says hello with it and the protocol, and sends the
+// session with every later call (the master refuses calls without it).
+func TestAgentInstanceAndSession(t *testing.T) {
+	m := newMaster(t)
+	stateDir := t.TempDir()
+	first := startAgent(t, m, testConfig(t, stateDir))
+	m.online()
+	path := filepath.Join(stateDir, "instance")
+	fi, err := os.Stat(path)
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("instance file: %v %v", fi, err)
+	}
+	data, _ := os.ReadFile(path)
+	instance := strings.TrimSpace(string(data))
+	if s, err := m.st.AgentSession("web1"); err != nil || s.Instance != instance || len(instance) < 16 || s.Session == "" {
+		t.Fatalf("session %+v %v, instance %q", s, err, instance)
+	}
+	if r := m.run(releaseTask("1", nil), nil); !r.OK {
+		t.Fatalf("result: %+v", r)
+	}
+	first.stop(t)
+	startAgent(t, m, testConfig(t, stateDir))
+	m.online()
+	if data2, _ := os.ReadFile(path); string(data2) != string(data) {
+		t.Errorf("the instance changed: %q -> %q", data, data2)
+	}
+}
+
+// helloServer answers every hello with the result and counts them.
+func helloServer(t *testing.T, res api.HelloResult) (*httptest.Server, *atomic.Int32) {
+	var n atomic.Int32
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n.Add(1)
+		_ = json.NewEncoder(w).Encode(res)
+	}))
+	t.Cleanup(ts.Close)
+	return ts, &n
+}
+
+// TestAgentRefusesAMasterOfAnotherProtocol: the hello fails with a message
+// that says which side to upgrade; retried, it is logged once.
+func TestAgentRefusesAMasterOfAnotherProtocol(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		protocol int
+		want     string
+	}{
+		{2, "the master speaks protocol 2, this agent speaks 1: upgrade the agent"},
+		{0, "the master speaks protocol 0, this agent speaks 1: upgrade the master"},
+	} {
+		ts, hellos := helloServer(t, api.HelloResult{Heartbeat: "1s", Protocol: c.protocol, Session: "s"})
+		cl, err := client.New(ts.URL, "od_x", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var logs lockedLog
+		a := New(testConfig(t, t.TempDir()), cl, slog.New(slog.NewTextHandler(&logs, nil)))
+		a.backoffMin, a.backoffMax = time.Millisecond, 2*time.Millisecond
+		if err := a.local.init(); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan bool, 1)
+		go func() { done <- a.helloRetrying(ctx) }()
+		waitFor(t, "several hellos", func() bool { return hellos.Load() >= 5 })
+		cancel()
+		if <-done {
+			t.Errorf("protocol %d: the hello was accepted", c.protocol)
+		}
+		if n := strings.Count(logs.String(), c.want); n != 1 {
+			t.Errorf("protocol %d: logged %d times:\n%s", c.protocol, n, logs.String())
+		}
+	}
+}
+
+type lockedLog struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *lockedLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}

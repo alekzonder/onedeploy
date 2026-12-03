@@ -88,9 +88,10 @@ func (q *Queue) Online(a api.Agent) bool {
 	return q.now().Sub(seen) <= q.timeout
 }
 
-// Seen records that the agent contacted the master now. An unknown agent is
-// store.ErrNotFound.
-func (q *Queue) Seen(agent string) error { return q.st.TouchAgent(agent, q.now()) }
+// Seen records that the agent contacted the master now, in the session.
+// An unknown agent is store.ErrNotFound, a session that is not the agent's
+// current one store.ErrStaleSession.
+func (q *Queue) Seen(agent, session string) error { return q.st.TouchSession(agent, session, q.now()) }
 
 // usable says why the agent cannot take a task now; "" when it can.
 func (q *Queue) usable(agent string) (string, error) {

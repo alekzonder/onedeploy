@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +26,7 @@ import (
 //	tasks/<id>.json                                    a result not yet accepted
 //	tasks/<id>.refused                                 a result the master refused for good
 //	journal.log, journal.log.1                         the journal
+//	instance                                           the agent's instance id
 
 // serviceFile is <service>.json: which module the service was set up with
 // and what was released with success last.
@@ -59,6 +62,30 @@ func (l local) init() error {
 		}
 	}
 	return nil
+}
+
+// instance returns the agent's instance id, made once (random) and kept in
+// the file instance (0600): it tells the master two hosts that use one name
+// and token apart.
+func (l local) instance() (string, error) {
+	path := filepath.Join(l.root, "instance")
+	data, err := os.ReadFile(path)
+	if err == nil {
+		if id := strings.TrimSpace(string(data)); id != "" {
+			return id, nil
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	id := hex.EncodeToString(b)
+	if err := fsutil.WriteFileAtomic(path, []byte(id+"\n"), 0o600); err != nil {
+		return "", err
+	}
+	return id, nil
 }
 
 // readService reads <service>.json; nil, nil when there is none.

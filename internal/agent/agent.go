@@ -49,6 +49,7 @@ type Agent struct {
 	// and the result of the task it was running.
 	stopWait time.Duration
 
+	instance   string        // the agent's instance id, from the state directory
 	heartbeat  time.Duration // from the master's answer to the hello
 	nextStatus time.Time     // when the next status report is due
 	polled     bool          // the session had a successful poll
@@ -101,6 +102,11 @@ func (a *Agent) Run(ctx context.Context) error {
 	if err := a.local.recoverTasks(); err != nil {
 		return fmt.Errorf("the tasks of the state directory: %w", err)
 	}
+	instance, err := a.local.instance()
+	if err != nil {
+		return fmt.Errorf("the instance of the state directory: %w", err)
+	}
+	a.instance = instance
 	idle := 0
 	for a.helloRetrying(ctx) {
 		a.polled = false
@@ -145,8 +151,12 @@ func sleep(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// helloRetrying says hello until the master accepts it; false when ctx ended.
+// helloRetrying says hello until the master accepts it; false when ctx
+// ended. A failure is logged at WARN when its text differs from the one
+// before, else at DEBUG: a master that refuses the agent for good (another
+// protocol, another host connected) does not fill the log.
 func (a *Agent) helloRetrying(ctx context.Context) bool {
+	last := ""
 	for n := 0; ctx.Err() == nil; n++ {
 		err := a.hello(ctx)
 		if err == nil {
@@ -156,7 +166,12 @@ func (a *Agent) helloRetrying(ctx context.Context) bool {
 			return false
 		}
 		d := a.backoff(n)
-		a.log.Warn("the hello failed; trying again", "master", a.cfg.Master, "error", err, "in", d)
+		level := slog.LevelWarn
+		if err.Error() == last {
+			level = slog.LevelDebug
+		}
+		last = err.Error()
+		a.log.Log(ctx, level, "the hello failed; trying again", "master", a.cfg.Master, "error", err, "in", d)
 		if !sleep(ctx, d) {
 			return false
 		}
@@ -166,8 +181,8 @@ func (a *Agent) helloRetrying(ctx context.Context) bool {
 
 func (a *Agent) hello(ctx context.Context) error {
 	h := api.Hello{
-		Name: a.cfg.Name, Version: version.String(), Serves: a.cfg.Serves, Labels: a.cfg.Labels,
-		Modules: a.modules(ctx),
+		Name: a.cfg.Name, Version: version.String(), Protocol: api.ProtocolVersion, Instance: a.instance,
+		Serves: a.cfg.Serves, Labels: a.cfg.Labels, Modules: a.modules(ctx),
 	}
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
@@ -175,11 +190,23 @@ func (a *Agent) hello(ctx context.Context) error {
 	if err := a.c.Do(ctx, "POST", "/api/v1/agent/hello", h, &res); err != nil {
 		return err
 	}
+	if res.Protocol != api.ProtocolVersion {
+		older := "master"
+		if res.Protocol > api.ProtocolVersion {
+			older = "agent"
+		}
+		return fmt.Errorf("the master speaks protocol %d, this agent speaks %d: upgrade the %s",
+			res.Protocol, api.ProtocolVersion, older)
+	}
+	if res.Session == "" {
+		return errors.New("the master answered the hello without a session")
+	}
 	hb, err := time.ParseDuration(res.Heartbeat)
 	if err != nil || hb <= 0 {
 		return fmt.Errorf("the master answered the hello with heartbeat %q, not a positive duration", res.Heartbeat)
 	}
 	a.heartbeat = hb
+	a.c.SetHeader(api.SessionHeader, res.Session)
 	a.log.Info("registered with the master", "master", a.cfg.Master, "heartbeat", hb, "modules", len(h.Modules))
 	return nil
 }

@@ -129,7 +129,9 @@ CREATE TABLE agents (
 	modules    TEXT NOT NULL DEFAULT '[]',
 	registered TEXT NOT NULL,
 	last_seen  TEXT NOT NULL,
-	disabled   INTEGER NOT NULL DEFAULT 0
+	disabled   INTEGER NOT NULL DEFAULT 0,
+	instance   TEXT NOT NULL DEFAULT '',
+	session    TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE agent_services (

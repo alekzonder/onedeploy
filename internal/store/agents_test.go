@@ -164,3 +164,27 @@ func TestAgentTimesKeepSubSeconds(t *testing.T) {
 		t.Errorf("whole seconds: %+v %v", a, err)
 	}
 }
+
+func TestSessions(t *testing.T) {
+	s, _ := openTemp(t)
+	if err := s.TouchSession("a1", "s1", t0); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown agent: %v", err)
+	}
+	h := hello("a1")
+	h.Instance = "i1"
+	if err := s.RegisterAgent(h, "s1", t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.TouchSession("a1", "s1", t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	for _, other := range []string{"s0", ""} {
+		if err := s.TouchSession("a1", other, t0.Add(time.Hour)); !errors.Is(err, ErrStaleSession) {
+			t.Errorf("session %q: %v", other, err)
+		}
+	}
+	r, err := s.AgentSession("a1")
+	if err != nil || r.Instance != "i1" || r.Session != "s1" || !r.LastSeen.Equal(t0.Add(time.Minute)) {
+		t.Errorf("%+v %v", r, err)
+	}
+}

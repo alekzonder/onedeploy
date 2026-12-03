@@ -15,7 +15,8 @@ import (
 
 func helloOf(name string, serves ...api.Pair) api.Hello {
 	return api.Hello{
-		Name: name, Version: "1.2.3", Serves: serves, Labels: map[string]string{"role": "web"},
+		Name: name, Version: "1.2.3", Protocol: api.ProtocolVersion, Instance: "host-of-" + name,
+		Serves: serves, Labels: map[string]string{"role": "web"},
 		Modules: []module.Description{{Protocol: 1, Name: "docker", Version: "1"}},
 	}
 }
@@ -118,9 +119,132 @@ func TestHelloScope(t *testing.T) {
 	if agents, _ := e.st.Agents(); len(agents) != 0 {
 		t.Fatalf("registered: %+v", agents)
 	}
-	code, body := e.do("POST", "/api/v1/agent/hello", e.agent, []byte(`{"name":"web1","version":"1","modules":[],"color":"red"}`))
+}
+
+// The body of an agent route may carry fields the master does not know (a
+// newer agent's optional ones); a user route refuses them.
+func TestAgentBodiesAreLenientUserBodiesStrict(t *testing.T) {
+	e := newEnv(t)
+	code, body := e.do("POST", "/api/v1/agent/hello", e.agent,
+		[]byte(`{"name":"web1","version":"1","protocol":1,"instance":"i1","modules":[],"color":"red"}`))
+	if code != 200 {
+		t.Errorf("unknown field in a hello: %d %s", code, body)
+	}
+	report := []byte(`{"services":[],"weather":"fine"}`)
+	if code, body := e.do("POST", "/api/v1/agent/status", e.agent, report); code != 200 {
+		t.Errorf("unknown field in a status report: %d %s", code, body)
+	}
+	code, body = e.do("POST", plansPath, e.user, []byte(`{"source":"latest","color":"red"}`))
 	if code != 400 || !strings.Contains(errorOf(t, body).Error, "color") {
-		t.Errorf("unknown field: %d %s", code, body)
+		t.Errorf("unknown field in a plan request: %d %s", code, body)
+	}
+}
+
+func TestHelloProtocolMismatch(t *testing.T) {
+	e := newEnv(t)
+	for _, c := range []struct {
+		protocol int
+		want     string
+	}{
+		{0, "agent web1 speaks protocol 0, this master speaks 1: upgrade the agent"},
+		{2, "agent web1 speaks protocol 2, this master speaks 1: upgrade the master"},
+	} {
+		h := helloOf("web1", crafterTesting)
+		h.Protocol = c.protocol
+		code, body := e.do("POST", "/api/v1/agent/hello", e.agent, h)
+		if code != 409 || errorOf(t, body).Error != c.want {
+			t.Errorf("protocol %d: %d %s", c.protocol, code, body)
+		}
+	}
+	if agents, _ := e.st.Agents(); len(agents) != 0 {
+		t.Fatalf("registered: %+v", agents)
+	}
+	code, body := e.do("POST", "/api/v1/agent/hello", e.agent, helloOf("web1", crafterTesting))
+	var res api.HelloResult
+	decode(t, body, &res)
+	if code != 200 || res.Protocol != api.ProtocolVersion || len(res.Session) < 16 {
+		t.Fatalf("hello: %d %s", code, body)
+	}
+}
+
+// TestASupersededSessionIsRefused: after another hello of the same agent,
+// the old session can neither poll nor post a log, a result or a status.
+func TestASupersededSessionIsRefused(t *testing.T) {
+	e := newEnv(t)
+	e.hello()
+	old := e.session(e.agent)
+	r := e.run(checkTask)
+	task := e.poll()
+	e.hello()
+	if e.session(e.agent) == old {
+		t.Fatal("the second hello kept the session")
+	}
+	path := fmt.Sprintf("/api/v1/agent/tasks/%d/", task.ID)
+	for _, c := range []struct {
+		method, path string
+		body         any
+	}{
+		{"GET", "/api/v1/agent/tasks?wait=10ms", nil},
+		{"POST", path + "log", api.LogBatch{Lines: []api.LogLine{{Text: "x"}}}},
+		{"POST", path + "result", api.TaskResult{OK: true}},
+		{"POST", "/api/v1/agent/status", api.StatusReport{Services: []api.ServiceStatus{}}},
+	} {
+		for _, session := range []string{old, ""} {
+			code, body := e.doSession(c.method, c.path, e.agent, session, c.body)
+			if code != 409 || !strings.Contains(errorOf(t, body).Error, "send hello first") {
+				t.Errorf("%s %s with session %q: %d %s", c.method, c.path, session, code, body)
+			}
+		}
+	}
+	if res, _, _ := e.st.TaskResult(task.ID); res != nil {
+		t.Errorf("a result was stored: %+v", res)
+	}
+	if code, body := e.do("POST", path+"result", e.agent, api.TaskResult{OK: true}); code != 200 {
+		t.Fatalf("result with the current session: %d %s", code, body)
+	}
+	r.wait(t)
+	if !strings.Contains(e.logText(), "the session of agent web1 was replaced while it was live") {
+		t.Errorf("no warning in the log:\n%s", e.logText())
+	}
+}
+
+// TestTwoHostsWithOneToken (the review's repro-05): a second host started
+// with a copy of the agent's name and token is refused while the first is
+// online, and takes over once the first is offline.
+func TestTwoHostsWithOneToken(t *testing.T) {
+	e := newEnv(t)
+	e.hello() // host-of-web1
+	other := helloOf("web1", crafterTesting)
+	other.Instance = "a-cloned-host"
+	code, body := e.doSession("POST", "/api/v1/agent/hello", e.agent, "", other)
+	want := "agent web1 is already connected from another host; give every host its own name and token"
+	if code != 409 || errorOf(t, body).Error != want {
+		t.Fatalf("second host: %d %s", code, body)
+	}
+	if code, body := e.do("GET", "/api/v1/agent/tasks?wait=10ms", e.agent, nil); code != 204 {
+		t.Errorf("the first host lost its session: %d %s", code, body)
+	}
+	if !strings.Contains(e.logText(), "level=WARN") || !strings.Contains(e.logText(), "a-cloned-host") {
+		t.Errorf("no warning in the log:\n%s", e.logText())
+	}
+	e.clock.Advance(e.cfg.AgentTimeout + time.Second) // the first host is gone
+	code, body = e.doSession("POST", "/api/v1/agent/hello", e.agent, "", other)
+	if code != 200 {
+		t.Fatalf("the replacing host: %d %s", code, body)
+	}
+	if code, body := e.do("GET", "/api/v1/agent/tasks?wait=10ms", e.agent, nil); code != 409 {
+		t.Errorf("the first host's session after the take-over: %d %s", code, body)
+	}
+	entries, _ := e.st.AuditEntries("", "", 0)
+	var details []string
+	for _, a := range entries {
+		if a.Action == "agent.hello" {
+			details = append(details, fmt.Sprintf("%v %s", a.OK, a.Detail))
+		}
+	}
+	if len(details) != 3 || !strings.HasPrefix(details[0], "true ") || !strings.HasSuffix(details[0], ", instance changed") ||
+		details[1] != "false "+want || !strings.HasPrefix(details[2], "true ") {
+		t.Errorf("audit %q", details)
 	}
 }
 

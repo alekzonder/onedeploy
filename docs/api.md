@@ -73,7 +73,7 @@ Decide by the status code, never by the text:
 | 403 | a token of a kind the route does not allow, a publisher of another product, an agent that names pairs its token does not allow |
 | 404 | an unknown product, environment, release, revision, plan, deployment, agent or task; an unknown route: `no such route: GET /api/v1/nope` |
 | 405 | a known path with another method; the `Allow` header lists the methods |
-| 409 | a conflict with the current state: `nothing to roll back to`, `plan 2 is cancelled: only a ready plan can be applied`, `the environment changed since this plan was built; build a new plan`, `deployment 4 is running for crafter/testing`, `agent web-2 is not registered: send hello first` |
+| 409 | a conflict with the current state: `nothing to roll back to`, `plan 2 is cancelled: only a ready plan can be applied`, `the environment changed since this plan was built; build a new plan`, `deployment 4 is running for crafter/testing`, `agent web-2 is not registered: send hello first`; for an agent also another protocol or another host (see [the agents' side](#the-agents-side)) |
 | 413 | a body larger than 4 MiB |
 | 422 | a request the master understood but cannot carry out: a rejected release, `unknown source "bogus"`, `nothing to retry: the last plan of crafter/testing did not fail`, a state file for another environment |
 | 500 | an internal error, `internal error; see the log of the master` |
@@ -192,15 +192,55 @@ are empty, never `null`.
 ### The agents' side
 
 An agent first sends its hello (`POST /api/v1/agent/hello`: its name, version,
-the pairs it serves, its labels and modules), then loops: it waits for a task
-(`GET /api/v1/agent/tasks`), runs it, streams its log lines
-(`POST .../tasks/{id}/log`), sends the result (`POST .../tasks/{id}/result`)
-and reports its services (`POST /api/v1/agent/status`). A poll for a task or
-a status report of an agent that has not sent a hello yet, or was deleted,
-is 409 `agent web-2 is not registered: send hello first`, and the agent
-sends its hello again.
+the protocol it speaks, its instance, the pairs it serves, its labels and
+modules); the answer holds the heartbeat, the master's protocol and a new
+**session**. Then it loops: it waits for a task (`GET
+/api/v1/agent/tasks`), runs it, streams its log lines (`POST
+.../tasks/{id}/log`), sends the result (`POST .../tasks/{id}/result`) and
+reports its services (`POST /api/v1/agent/status`). Every one of these calls
+carries the session in a header:
+
+```
+X-Onedeploy-Session: 6d1f0c...
+```
+
+A call of an agent that has not sent a hello yet, or was deleted, is 409
+`agent web-2 is not registered: send hello first`; a call without the
+session, or with the session of an earlier hello, is 409 `the session of
+agent web-2 is missing or was replaced by another hello: send hello first`.
+The agent then sends its hello again. Every accepted hello starts a new
+session and ends the one before, so two processes that share one agent's
+name, token and state directory keep replacing each other's session: the
+master logs `the session of agent web-2 was replaced while it was live` at
+WARN each time.
+
+The **instance** is a random id the agent made once and keeps in its state
+directory. A hello with another instance than the agent's current one (a
+second host started with a copy of the agent's configuration and token) is
+409 `agent web-2 is already connected from another host; give every host
+its own name and token` while the current one is online, logged at WARN and
+audited. When the current one is offline, the new instance takes over (a
+replaced host): logged at WARN and audited with `instance changed`.
+
 Every request of an agent counts as a sign of life; see [online and
 offline](/agent#online-and-offline).
+
+### The master-agent protocol
+
+The agent routes are a protocol of their own, version `1` (not the [module
+protocol](/module-protocol)). The hello carries `protocol`, and the answer
+the master's. A master refuses an agent that speaks another number, 409
+`agent web-2 speaks protocol 0, this master speaks 1: upgrade the agent`; an
+agent refuses a master that answers another, `the master speaks protocol 2,
+this agent speaks 1: upgrade the agent`, and keeps trying with its backoff
+(it logs the refusal once, not at every try).
+
+The rule of compatibility: **adding an optional field** to a body of the
+agent routes **does not change the number**, because on these routes both
+sides ignore fields they do not know (the user and publisher routes refuse
+them: `request body: json: unknown field "colour"`). Anything else (a new
+required field, a field whose meaning changes, a new rule) is a new number.
+Upgrade the master first, then the agents.
 
 ## The audit log
 
@@ -222,7 +262,7 @@ action written to the audit log, `-` when the call is not audited.
 | `POST /api/v1/products/{product}/releases` | user, publisher | `release.push` | Push a release document (YAML body); 201 new, 200 known, 422 rejected |
 | `GET /api/v1/products/{product}/releases` | user | - | List the releases of a product, newest first; `limit` |
 | `GET /api/v1/products/{product}/releases/{number}` | user | - | One release with its document; `number` may be `latest` |
-| `POST /api/v1/agent/hello` | agent | `agent.hello` | Register an agent; answers the heartbeat |
+| `POST /api/v1/agent/hello` | agent | `agent.hello` | Register an agent; answers the heartbeat, the protocol and a session |
 | `GET /api/v1/agent/tasks` | agent | - | Wait for the next task; `wait`; 204 when none |
 | `POST /api/v1/agent/tasks/{id}/log` | agent | - | Send log lines of a task |
 | `POST /api/v1/agent/tasks/{id}/result` | agent | - | Send the result of a task |

@@ -164,3 +164,24 @@ func TestClientRawAnswer(t *testing.T) {
 		t.Errorf("raw %q", raw)
 	}
 }
+
+func TestClientSendsItsHeaders(t *testing.T) {
+	var got []string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Header.Get("X-Onedeploy-Session"))
+	}))
+	defer ts.Close()
+	c, err := New(ts.URL, "od_x", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []string{"s1", ""} {
+		c.SetHeader("X-Onedeploy-Session", v)
+		if err := c.Do(context.Background(), "GET", "/", nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if strings.Join(got, ",") != "s1," {
+		t.Errorf("%q", got)
+	}
+}

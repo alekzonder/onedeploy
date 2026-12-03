@@ -15,9 +15,19 @@ func marshalJSON(v any) (string, error) {
 	return string(b), err
 }
 
-// UpsertAgent registers an agent or replaces what it said about itself. The
-// time of registration and the disabled flag of an existing agent stay.
+// ErrStaleSession is returned by TouchSession when the agent's session is
+// not the one given: another hello replaced it, or none was given.
+var ErrStaleSession = errors.New("the session is not current")
+
+// UpsertAgent registers an agent without a session, as RegisterAgent.
 func (s *Store) UpsertAgent(h api.Hello, now time.Time) error {
+	return s.RegisterAgent(h, "", now)
+}
+
+// RegisterAgent registers an agent or replaces what it said about itself,
+// with its instance and the session of this hello. The time of
+// registration and the disabled flag of an existing agent stay.
+func (s *Store) RegisterAgent(h api.Hello, session string, now time.Time) error {
 	serves, err := marshalJSON(nonNilPairs(h.Serves))
 	if err != nil {
 		return err
@@ -34,10 +44,11 @@ func (s *Store) UpsertAgent(h api.Hello, now time.Time) error {
 		mods = "[]"
 	}
 	ts := formatTimeFine(now)
-	_, err = s.db.Exec(`INSERT INTO agents(name, version, serves, labels, modules, registered, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?)
+	_, err = s.db.Exec(`INSERT INTO agents(name, version, serves, labels, modules, registered, last_seen, instance, session)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(name) DO UPDATE SET version = excluded.version, serves = excluded.serves, labels = excluded.labels,
-		modules = excluded.modules, last_seen = excluded.last_seen`,
-		h.Name, h.Version, serves, labels, mods, ts, ts)
+		modules = excluded.modules, last_seen = excluded.last_seen, instance = excluded.instance, session = excluded.session`,
+		h.Name, h.Version, serves, labels, mods, ts, ts, h.Instance, session)
 	if err != nil {
 		return fmt.Errorf("register the agent %s: %w", h.Name, err)
 	}
@@ -66,6 +77,52 @@ func (s *Store) TouchAgent(name string, now time.Time) error {
 		return fmt.Errorf("touch the agent %s: %w", name, err)
 	}
 	return affected(res, "agent "+name)
+}
+
+// TouchSession records that the agent called at now with the session.
+// An unknown agent is ErrNotFound; a session that is not the agent's
+// current one (or empty) is ErrStaleSession, and nothing is recorded.
+func (s *Store) TouchSession(name, session string, now time.Time) error {
+	res, err := s.db.Exec(`UPDATE agents SET last_seen = ? WHERE name = ? AND session = ? AND session != ''`,
+		formatTimeFine(now), name, session)
+	if err != nil {
+		return fmt.Errorf("touch the agent %s: %w", name, err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n > 0 {
+		return err
+	}
+	if _, err := s.AgentSession(name); err != nil {
+		return err
+	}
+	return fmt.Errorf("agent %s: %w", name, ErrStaleSession)
+}
+
+// AgentSessionRow is the instance and session of an agent's last accepted
+// hello, and when it was last seen.
+type AgentSessionRow struct {
+	Instance string
+	Session  string
+	LastSeen time.Time
+}
+
+// AgentSession returns the session of an agent. An unknown agent is
+// ErrNotFound.
+func (s *Store) AgentSession(name string) (*AgentSessionRow, error) {
+	var (
+		r    AgentSessionRow
+		seen string
+	)
+	err := s.db.QueryRow(`SELECT instance, session, last_seen FROM agents WHERE name = ?`, name).Scan(&r.Instance, &r.Session, &seen)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("agent %s: %w", name, ErrNotFound)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the agent %s: %w", name, err)
+	}
+	if r.LastSeen, err = time.Parse(timeFormat, seen); err != nil {
+		return nil, fmt.Errorf("agent %s: last_seen: %w", name, err)
+	}
+	return &r, nil
 }
 
 const agentColumns = `name, version, serves, labels, modules, registered, last_seen, disabled`

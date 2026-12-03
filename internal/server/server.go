@@ -105,9 +105,11 @@ type call struct {
 	status int
 	// detail is the detail of the audit entry.
 	detail string
-	// agentKnown is true when the token is an agent's and the agent is
-	// registered (it was marked seen).
-	agentKnown bool
+	// session is the agent's session (the X-Onedeploy-Session header).
+	session string
+	// lenient is true on the agent routes: unknown fields of the body are
+	// ignored (see api.ProtocolVersion).
+	lenient bool
 	// pair is the pair of the audit entry when the path does not name it.
 	pair *api.Pair
 }
@@ -175,7 +177,7 @@ func (s *Server) routeTable() []route {
 		{"POST /api/v1/products/{product}/releases", []store.TokenKind{store.KindUser, store.KindPublisher}, "release.push", s.pushRelease},
 		{"GET /api/v1/products/{product}/releases", user, "", s.listReleases},
 		{"GET /api/v1/products/{product}/releases/{number}", user, "", s.getRelease},
-		{"POST /api/v1/agent/hello", agent, "agent.hello", s.hello},
+		{helloRoute, agent, "agent.hello", s.hello},
 		{"GET /api/v1/agent/tasks", agent, "", s.pollTask},
 		{"POST /api/v1/agent/tasks/{id}/log", agent, "", s.taskLog},
 		{"POST /api/v1/agent/tasks/{id}/result", agent, "", s.taskResult},
@@ -302,10 +304,14 @@ func (s *Server) serve(rt route, c *call) int {
 	tok, err := s.authenticate(c.r, rt)
 	c.tok = tok
 	var out any
-	if err == nil {
-		if tok.Kind == store.KindAgent {
-			c.agentKnown = s.markSeen(tok.Name)
+	if err == nil && tok.Kind == store.KindAgent {
+		c.lenient = true
+		c.session = c.r.Header.Get(api.SessionHeader)
+		if rt.pattern != helloRoute {
+			err = s.checkSession(c)
 		}
+	}
+	if err == nil {
 		out, err = s.invoke(rt, c)
 	}
 	if tok != nil && rt.audit != "" {
@@ -314,14 +320,33 @@ func (s *Server) serve(rt route, c *call) int {
 	return s.respond(c, out, err)
 }
 
-// markSeen records that an agent called; it reports whether the agent is
-// registered.
-func (s *Server) markSeen(agent string) bool {
-	err := s.queue.Seen(agent)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		s.log.Error("mark the agent seen", "agent", agent, "error", err)
+// helloRoute is the route of an agent's hello: the one agent route that
+// needs no session.
+const helloRoute = "POST /api/v1/agent/hello"
+
+// checkSession admits a call of an agent with the session of its last
+// accepted hello and marks the agent seen; any other call is 409, which
+// tells the agent to say hello again.
+func (s *Server) checkSession(c *call) error {
+	err := s.queue.Seen(c.tok.Name, c.session)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return errorf(http.StatusConflict, "agent %s is not registered: send hello first", c.tok.Name)
+	case errors.Is(err, store.ErrStaleSession):
+		return errorf(http.StatusConflict, "the session of agent %s is missing or was replaced by another hello: send hello first", c.tok.Name)
+	case err != nil:
+		return err
 	}
-	return err == nil
+	return nil
+}
+
+// markSeen records again that an agent called, after a long poll; a
+// session replaced meanwhile is not an error here.
+func (s *Server) markSeen(c *call) {
+	err := s.queue.Seen(c.tok.Name, c.session)
+	if err != nil && !errors.Is(err, store.ErrNotFound) && !errors.Is(err, store.ErrStaleSession) {
+		s.log.Error("mark the agent seen", "agent", c.tok.Name, "error", err)
+	}
 }
 
 // invoke runs the handler; a panic becomes an internal error, logged.
@@ -380,14 +405,17 @@ func (c *call) body() ([]byte, error) {
 }
 
 // decode reads the request body as one JSON document into v; unknown
-// fields are errors.
+// fields are errors, except on the agent routes, where they are ignored
+// (an optional field added by a newer agent; see api.ProtocolVersion).
 func (c *call) decode(v any) error {
 	data, err := c.body()
 	if err != nil {
 		return err
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
+	if !c.lenient {
+		dec.DisallowUnknownFields()
+	}
 	if err := dec.Decode(v); err != nil {
 		return errorf(http.StatusBadRequest, "request body: %v", err)
 	}

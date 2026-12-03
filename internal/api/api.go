@@ -11,6 +11,20 @@ import (
 	"github.com/alekzonder/onedeploy/internal/state"
 )
 
+// ProtocolVersion is the version of the protocol between the master and
+// its agents: the JSON of the agent routes (/api/v1/agent/...) and the
+// session header. It is not the module protocol (pkg/module). Adding an
+// optional field to a body does not change it: both sides ignore fields
+// they do not know on these routes. Anything else does (a new required
+// field, a field whose meaning changes, a new rule), and the master is
+// upgraded first: a master refuses the hello of an agent that speaks
+// another number, and an agent refuses a master that answers another.
+const ProtocolVersion = 1
+
+// SessionHeader is the header that carries an agent's session, from the
+// answer to its hello, on every later call of the agent.
+const SessionHeader = "X-Onedeploy-Session"
+
 // Pair names one environment of one product.
 type Pair struct {
 	Product     string `json:"product"`
@@ -23,6 +37,12 @@ type Hello struct {
 	Name string `json:"name"`
 	// Version is the version of the onedeploy program of the agent.
 	Version string `json:"version"`
+	// Protocol is the master-agent protocol the agent speaks,
+	// ProtocolVersion; required.
+	Protocol int `json:"protocol"`
+	// Instance is a random id the agent made once and keeps in its state
+	// directory: it tells two hosts that use one name and token apart.
+	Instance string `json:"instance"`
 	// Serves lists the pairs of product and environment the agent serves.
 	Serves []Pair `json:"serves,omitempty"`
 	// Labels are free-form labels of the host; services select hosts by them.
@@ -340,6 +360,12 @@ type HelloResult struct {
 	// online, a Go duration such as "30s": a third of agent_timeout. It is
 	// also the longest wait of a poll for tasks.
 	Heartbeat string `json:"heartbeat"`
+	// Protocol is the master-agent protocol the master speaks.
+	Protocol int `json:"protocol"`
+	// Session is a new random id: the agent sends it with every later call
+	// in the X-Onedeploy-Session header. A call without it, or with the
+	// session of an earlier hello, is answered 409.
+	Session string `json:"session"`
 }
 
 // LogBatch is a batch of log lines of a task, sent by an agent. It may be

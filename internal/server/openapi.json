@@ -3,7 +3,7 @@
   "info": {
     "title": "onedeploy master API",
     "version": "v1",
-    "description": "The HTTP API of the onedeploy master. Every answer that is not a success is an Error object. Every mutating call is written to the audit log under the name of its token (x-onedeploy-audit-action names the action). Times are UTC, RFC 3339."
+    "description": "The HTTP API of the onedeploy master. Every answer that is not a success is an Error object. Every mutating call is written to the audit log under the name of its token (x-onedeploy-audit-action names the action). Times are UTC, RFC 3339. The agent routes (/api/v1/agent/...) are the master-agent protocol, version 1 (api.ProtocolVersion, not the module protocol): the hello carries the protocol and the master refuses another (409); every later call of the agent carries the session of its last accepted hello in the X-Onedeploy-Session header (else 409: send hello first). On these routes the master ignores fields of the body it does not know; adding an optional field does not change the protocol version, anything else does, and the master is upgraded first."
   },
   "paths": {
     "/api/v1/products/{product}/releases": {
@@ -228,7 +228,7 @@
     "/api/v1/agent/hello": {
       "post": {
         "summary": "Register an agent",
-        "description": "The name must be the token's; every pair must be allowed by the token and configured on the master (else 403).",
+        "description": "The name must be the token's; every pair must be allowed by the token and configured on the master (else 403). 409 when the agent speaks another protocol, or when another instance of the agent (another host with the same name and token) is online. Every accepted hello starts a new session.",
         "requestBody": {
           "required": true,
           "content": {
@@ -259,6 +259,9 @@
           "403": {
             "$ref": "#/components/responses/E403"
           },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
           "413": {
             "$ref": "#/components/responses/E413"
           },
@@ -280,8 +283,11 @@
     "/api/v1/agent/tasks": {
       "get": {
         "summary": "Wait for the next task of the agent",
-        "description": "A long poll. 409 when the agent has not said hello.",
+        "description": "A long poll. 409 when the agent has not said hello or its session was replaced.",
         "parameters": [
+          {
+            "$ref": "#/components/parameters/Session"
+          },
           {
             "name": "wait",
             "in": "query",
@@ -336,8 +342,11 @@
     "/api/v1/agent/tasks/{id}/log": {
       "post": {
         "summary": "Send log lines of a task",
-        "description": "403 when the task is another agent's.",
+        "description": "403 when the task is another agent's; 409 when the session is not current.",
         "parameters": [
+          {
+            "$ref": "#/components/parameters/Session"
+          },
           {
             "name": "id",
             "in": "path",
@@ -383,6 +392,9 @@
           "404": {
             "$ref": "#/components/responses/E404"
           },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
           "413": {
             "$ref": "#/components/responses/E413"
           },
@@ -403,8 +415,11 @@
     "/api/v1/agent/tasks/{id}/result": {
       "post": {
         "summary": "Send the result of a task",
-        "description": "403 when the task is another agent's.",
+        "description": "403 when the task is another agent's; 409 when the session is not current.",
         "parameters": [
+          {
+            "$ref": "#/components/parameters/Session"
+          },
           {
             "name": "id",
             "in": "path",
@@ -473,7 +488,7 @@
     "/api/v1/agent/status": {
       "post": {
         "summary": "Report the services of the agent",
-        "description": "403 when a service is of a pair the token does not allow; 409 when the agent has not said hello.",
+        "description": "403 when a service is of a pair the token does not allow; 409 when the agent has not said hello or its session was replaced.",
         "requestBody": {
           "required": true,
           "content": {
@@ -521,6 +536,11 @@
         ],
         "x-onedeploy-token-kinds": [
           "agent"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Session"
+          }
         ]
       }
     },
@@ -2216,6 +2236,14 @@
             "type": "string",
             "description": "The version of the onedeploy program of the agent."
           },
+          "protocol": {
+            "type": "integer",
+            "description": "The master-agent protocol the agent speaks: 1. A master that speaks another refuses the hello (409) and says which side to upgrade."
+          },
+          "instance": {
+            "type": "string",
+            "description": "A random id the agent made once and keeps in the file instance of its state directory. A hello with another instance than the agent's current one is refused (409) while that one is online, and takes over when it is offline."
+          },
           "serves": {
             "type": "array",
             "items": {
@@ -2237,10 +2265,10 @@
             }
           }
         },
-        "additionalProperties": false,
         "required": [
           "name",
           "version",
+          "protocol",
           "modules"
         ]
       },
@@ -2251,11 +2279,21 @@
           "heartbeat": {
             "type": "string",
             "description": "How often the agent must contact the master to stay online, a Go duration such as \"30s\"; also the longest wait of a poll."
+          },
+          "protocol": {
+            "type": "integer",
+            "description": "The master-agent protocol the master speaks: 1. An agent refuses a master that answers another."
+          },
+          "session": {
+            "type": "string",
+            "description": "A new random session: the agent sends it in the X-Onedeploy-Session header with every later call. It ends the session of any earlier hello."
           }
         },
         "additionalProperties": false,
         "required": [
-          "heartbeat"
+          "heartbeat",
+          "protocol",
+          "session"
         ]
       },
       "Instance": {
@@ -2339,7 +2377,6 @@
             }
           }
         },
-        "additionalProperties": false,
         "required": [
           "lines"
         ]
@@ -2356,7 +2393,6 @@
             "type": "string"
           }
         },
-        "additionalProperties": false,
         "required": [
           "time",
           "text"
@@ -2785,7 +2821,6 @@
             "format": "date-time"
           }
         },
-        "additionalProperties": false,
         "required": [
           "product",
           "environment",
@@ -2890,7 +2925,6 @@
             }
           }
         },
-        "additionalProperties": false,
         "required": [
           "services"
         ]
@@ -3102,11 +3136,21 @@
             "$ref": "#/components/schemas/StatusResponse"
           }
         },
-        "additionalProperties": false,
         "required": [
           "ok",
           "changed"
         ]
+      }
+    },
+    "parameters": {
+      "Session": {
+        "name": "X-Onedeploy-Session",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "description": "The session from the answer to the agent's last accepted hello. A call without it, or with the session of an earlier hello, is answered 409 (send hello first)."
       }
     }
   }

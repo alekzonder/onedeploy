@@ -60,9 +60,33 @@ type env struct {
 	ts        *httptest.Server
 	clock     *fakeClock
 	logs      *bytes.Buffer
-	user      string // user "alice"
-	publisher string // publisher of crafter
-	agent     string // agent "web1" for crafter/testing
+	logw      *lockedWriter // writes to logs
+	user      string        // user "alice"
+	publisher string        // publisher of crafter
+	agent     string        // agent "web1" for crafter/testing
+
+	mu       sync.Mutex
+	sessions map[string]string // by token: the session of its last accepted hello
+}
+
+// logText is what the server logged so far.
+func (e *env) logText() string {
+	e.logw.mu.Lock()
+	defer e.logw.mu.Unlock()
+	return e.logs.String()
+}
+
+// session is the session do sends with the token; "" when none.
+func (e *env) session(token string) string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.sessions[token]
+}
+
+func (e *env) setSession(token, session string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.sessions[token] = session
 }
 
 func testConfig() *config.Config {
@@ -92,9 +116,10 @@ func newEnvWith(t *testing.T, cfg *config.Config) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	e := &env{t: t, cfg: cfg, st: st, logs: &bytes.Buffer{}}
+	e := &env{t: t, cfg: cfg, st: st, logs: &bytes.Buffer{}, sessions: map[string]string{}}
 	e.clock = &fakeClock{t: time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)}
-	log := slog.New(slog.NewTextHandler(&lockedWriter{w: e.logs}, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	e.logw = &lockedWriter{w: e.logs}
+	log := slog.New(slog.NewTextHandler(e.logw, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	e.s = New(cfg, st, log)
 	e.s.queue = tasks.New(st, cfg.AgentTimeout, e.clock.Now)
 	e.s.queue.SetTick(5 * time.Millisecond)
@@ -128,8 +153,22 @@ func (e *env) token(kind store.TokenKind, name string, pairs []api.Pair) string 
 }
 
 // do calls the server: a []byte body is sent as is, any other non-nil body
-// as JSON.
+// as JSON. The session of the token's last accepted hello is sent with it;
+// an accepted hello sets it.
 func (e *env) do(method, path, token string, body any) (int, []byte) {
+	e.t.Helper()
+	code, data := e.doSession(method, path, token, e.session(token), body)
+	if path == "/api/v1/agent/hello" && code == 200 {
+		var res api.HelloResult
+		if err := json.Unmarshal(data, &res); err == nil {
+			e.setSession(token, res.Session)
+		}
+	}
+	return code, data
+}
+
+// doSession is do with the session given.
+func (e *env) doSession(method, path, token, session string, body any) (int, []byte) {
 	e.t.Helper()
 	var rd io.Reader
 	switch b := body.(type) {
@@ -149,6 +188,9 @@ func (e *env) do(method, path, token string, body any) (int, []byte) {
 	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if session != "" {
+		req.Header.Set(api.SessionHeader, session)
 	}
 	resp, err := e.ts.Client().Do(req)
 	if err != nil {
@@ -328,6 +370,7 @@ func TestServerStartExpiresOrphanTasks(t *testing.T) {
 	go func() {
 		req, _ := http.NewRequest("GET", base+"/api/v1/agent/tasks?wait=10s", nil)
 		req.Header.Set("Authorization", "Bearer "+e.agent)
+		req.Header.Set(api.SessionHeader, e.session(e.agent))
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			polled <- -1

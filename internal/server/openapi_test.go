@@ -218,3 +218,36 @@ func TestOpenAPIIsServedWithoutAToken(t *testing.T) {
 		t.Errorf("audited: %+v %v", entries, err)
 	}
 }
+
+// TestOpenAPIAgentRoutesCarryTheSession: every agent route but the hello
+// documents the session header, and all of them the 409.
+func TestOpenAPIAgentRoutesCarryTheSession(t *testing.T) {
+	doc := openAPIDoc(t)
+	n := 0
+	operations(doc, func(name string, op map[string]any) {
+		if !strings.Contains(name, " /api/v1/agent/") {
+			return
+		}
+		n++
+		if _, ok := op["responses"].(map[string]any)["409"]; !ok {
+			t.Errorf("%s: no 409", name)
+		}
+		hasSession := false
+		params, _ := op["parameters"].([]any)
+		for _, p := range params {
+			if p.(map[string]any)["$ref"] == "#/components/parameters/Session" {
+				hasSession = true
+			}
+		}
+		if hasSession != (name != "POST /api/v1/agent/hello") {
+			t.Errorf("%s: session header %v", name, hasSession)
+		}
+	})
+	if n != 5 {
+		t.Errorf("%d agent routes", n)
+	}
+	header := doc["components"].(map[string]any)["parameters"].(map[string]any)["Session"].(map[string]any)
+	if header["name"] != api.SessionHeader || header["in"] != "header" {
+		t.Errorf("%v", header)
+	}
+}

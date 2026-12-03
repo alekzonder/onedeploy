@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -16,12 +18,24 @@ import (
 
 func pairText(p api.Pair) string { return p.Product + "/" + p.Environment }
 
-// hello registers an agent: the name must be the token's, every pair it
-// serves must be allowed by the token and exist in the configuration.
+// hello registers an agent: it must speak this master's protocol, the name
+// must be the token's, every pair it serves must be allowed by the token
+// and exist in the configuration. A hello from another instance (another
+// host) than the agent's current one is refused while that one is online,
+// and takes over when it is offline. Every accepted hello starts a new
+// session, which ends the previous one.
 func (s *Server) hello(c *call) (any, error) {
 	var h api.Hello
 	if err := c.decode(&h); err != nil {
 		return nil, err
+	}
+	if h.Protocol != api.ProtocolVersion {
+		older := "agent"
+		if h.Protocol > api.ProtocolVersion {
+			older = "master"
+		}
+		return nil, errorf(http.StatusConflict, "agent %s speaks protocol %d, this master speaks %d: upgrade the %s",
+			c.tok.Name, h.Protocol, api.ProtocolVersion, older)
 	}
 	if h.Name != c.tok.Name {
 		return nil, errorf(http.StatusForbidden, "the token is of agent %s, the hello names %s", c.tok.Name, h.Name)
@@ -36,19 +50,60 @@ func (s *Server) hello(c *call) (any, error) {
 		}
 		serves = append(serves, pairText(p))
 	}
-	if err := s.st.UpsertAgent(h, s.queue.Now()); err != nil {
+	now := s.queue.Now()
+	changed, err := s.helloInstance(h, now)
+	if err != nil {
+		return nil, err
+	}
+	session, err := newSession()
+	if err != nil {
+		return nil, err
+	}
+	if err := s.st.RegisterAgent(h, session, now); err != nil {
 		return nil, err
 	}
 	c.detail = fmt.Sprintf("version %s, serves %s", h.Version, strings.Join(serves, ", "))
-	return api.HelloResult{Heartbeat: s.queue.Heartbeat().String()}, nil
+	if changed {
+		c.detail += ", instance changed"
+	}
+	return api.HelloResult{Heartbeat: s.queue.Heartbeat().String(), Protocol: api.ProtocolVersion, Session: session}, nil
 }
 
-// requireKnown refuses a call of an agent that has not said hello.
-func requireKnown(c *call) error {
-	if !c.agentKnown {
-		return errorf(http.StatusConflict, "agent %s is not registered: send hello first", c.tok.Name)
+// helloInstance compares the instance of a hello with the agent's current
+// one: another instance while the current one is online is refused (409);
+// another one when it is offline takes over (changed). Both are logged at
+// WARN, and so is a hello that replaces a session seen within a heartbeat.
+func (s *Server) helloInstance(h api.Hello, now time.Time) (changed bool, err error) {
+	cur, err := s.st.AgentSession(h.Name)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
 	}
-	return nil
+	if err != nil {
+		return false, err
+	}
+	switch {
+	case cur.Instance != "" && cur.Instance != h.Instance && s.queue.Online(api.Agent{LastSeen: cur.LastSeen}):
+		s.log.Warn("a hello from another host was refused: the agent is connected", "agent", h.Name,
+			"instance", h.Instance, "connected_instance", cur.Instance)
+		return false, errorf(http.StatusConflict, "agent %s is already connected from another host; give every host its own name and token", h.Name)
+	case cur.Instance != "" && cur.Instance != h.Instance:
+		s.log.Warn("the agent says hello from another host; it replaces the one that went offline", "agent", h.Name,
+			"instance", h.Instance, "previous_instance", cur.Instance)
+		return true, nil
+	case cur.Session != "" && now.Sub(cur.LastSeen) <= s.queue.Heartbeat():
+		s.log.Warn(fmt.Sprintf("the session of agent %s was replaced while it was live", h.Name), "agent", h.Name,
+			"instance", h.Instance)
+	}
+	return false, nil
+}
+
+// newSession is a new random session id.
+func newSession() (string, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
 }
 
 // pollTask is the long poll: the next task (200) or none within the wait
@@ -63,9 +118,6 @@ func (s *Server) pollTask(c *call) (any, error) {
 		}
 		wait = min(wait, d)
 	}
-	if err := requireKnown(c); err != nil {
-		return nil, err
-	}
 	ctx, cancel := context.WithCancel(c.r.Context())
 	defer cancel()
 	go func() {
@@ -76,7 +128,7 @@ func (s *Server) pollTask(c *call) (any, error) {
 		}
 	}()
 	t, err := s.queue.Next(ctx, c.tok.Name, wait)
-	s.markSeen(c.tok.Name)
+	s.markSeen(c)
 	if err != nil {
 		return nil, err
 	}
@@ -138,9 +190,6 @@ func (s *Server) taskResult(c *call) (any, error) {
 // agentStatus replaces what the master knows of the agent's services; a
 // service of a pair the token does not allow refuses the whole report.
 func (s *Server) agentStatus(c *call) (any, error) {
-	if err := requireKnown(c); err != nil {
-		return nil, err
-	}
 	var rep api.StatusReport
 	if err := c.decode(&rep); err != nil {
 		return nil, err
