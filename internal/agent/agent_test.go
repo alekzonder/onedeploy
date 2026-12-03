@@ -37,9 +37,10 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// agentTimeout of the test master: its heartbeat is a third of it, so an
-// agent seen every heartbeat has a margin of two heartbeats.
-const agentTimeout = 360 * time.Millisecond
+// agentTimeout of the test master: its heartbeat (500 ms) is a third of
+// it, so an agent seen every heartbeat has a second of slack, and the status
+// report, bounded by two heartbeats, leaves half a second.
+const agentTimeout = 1500 * time.Millisecond
 
 // master is a real master over a store in a temporary directory, behind a
 // handler that counts hellos and can refuse result posts.
@@ -56,6 +57,10 @@ type master struct {
 	failResults  atomic.Int32 // result posts still to refuse with 500
 	results      atomic.Int32 // result posts seen
 	resultStatus atomic.Int32 // while not 0, every result post is answered with it
+	statusStatus atomic.Int32 // while not 0, every status post is answered with it
+	resetResults atomic.Bool  // while set, a result post loses its connection
+	resetStatus  atomic.Bool  // while set, a status post loses its connection
+	resetPolls   atomic.Bool  // while set, a poll loses its connection
 
 	mu    sync.Mutex
 	calls []string // "METHOD path" of every call, in order
@@ -111,8 +116,19 @@ func (m *master) handler() http.Handler {
 		switch {
 		case r.URL.Path == "/api/v1/agent/hello":
 			m.hellos.Add(1)
+		case r.URL.Path == "/api/v1/agent/status" && m.resetStatus.Load(),
+			r.URL.Path == "/api/v1/agent/tasks" && m.resetPolls.Load():
+			resetConnection(w)
+			return
+		case r.URL.Path == "/api/v1/agent/status" && m.statusStatus.Load() != 0:
+			http.Error(w, `{"error":"refused by the test"}`, int(m.statusStatus.Load()))
+			return
 		case strings.HasSuffix(r.URL.Path, "/result"):
 			m.results.Add(1)
+			if m.resetResults.Load() {
+				resetConnection(w)
+				return
+			}
 			if code := m.resultStatus.Load(); code != 0 {
 				http.Error(w, `{"error":"refused by the test"}`, int(code))
 				return
@@ -124,6 +140,14 @@ func (m *master) handler() http.Handler {
 		}
 		inner.ServeHTTP(w, r)
 	})
+}
+
+// resetConnection closes the connection of a call without an answer.
+func resetConnection(w http.ResponseWriter) {
+	conn, _, err := http.NewResponseController(w).Hijack()
+	if err == nil {
+		_ = conn.Close()
+	}
 }
 
 // restart stops the master, waits, and starts a new one over the same store
@@ -196,7 +220,7 @@ func testConfig(t *testing.T, stateDir string) *Config {
 		Name: "web1", Serves: []api.Pair{{Product: "crafter", Environment: "testing"}},
 		Labels:         map[string]string{"role": "web"},
 		Paths:          Paths{Modules: fakeDir(t), State: stateDir},
-		StatusInterval: 250 * time.Millisecond, PollWait: time.Second,
+		StatusInterval: time.Second, PollWait: time.Second,
 	}
 }
 
@@ -364,7 +388,7 @@ func TestAgentReportsStatus(t *testing.T) {
 func TestAgentReportsStatusPeriodically(t *testing.T) {
 	m := newMaster(t)
 	cfg := testConfig(t, t.TempDir())
-	cfg.StatusInterval = 50 * time.Millisecond
+	cfg.StatusInterval = 300 * time.Millisecond
 	ta := startAgent(t, m, cfg)
 	m.online()
 	if r := m.run(releaseTask("1", nil), nil); !r.OK {
@@ -406,7 +430,7 @@ func TestAgentStaysOnlineDuringLongTask(t *testing.T) {
 	// Only the heartbeat's empty batches keep it online.
 	startAgent(t, m, cfg, func(a *Agent) { a.logFlush = time.Second })
 	m.online()
-	sleep := 3 * agentTimeout
+	sleep := agentTimeout + agentTimeout/5
 	r := m.run(releaseTask("1", params.Map{"sleep_ms": json.Number(fmt.Sprint(sleep.Milliseconds()))}), nil)
 	if !r.OK {
 		t.Fatalf("result: %+v", r)
@@ -666,6 +690,7 @@ func TestAgentRefusesATaskItCannotRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(tasks, 0o700) })
+	m.failResults.Store(2) // the result is kept in memory and tried again
 	r := m.run(releaseTask("1", nil), nil)
 	if r.OK || !strings.HasPrefix(r.Error, "cannot record the task on this host: ") {
 		t.Errorf("result: %+v", r)
@@ -700,7 +725,7 @@ func TestStatusReportIsBounded(t *testing.T) {
 		got = svcs["web1"]
 		return err == nil && len(got) == 2
 	})
-	if took := time.Since(start); took > 2*time.Second {
+	if took := time.Since(start); took > 3*time.Second {
 		t.Errorf("the report took %s", took)
 	}
 	if got[0].StatusError == "" || got[1].StatusError != "not asked: the status report ran out of time" {
@@ -741,5 +766,72 @@ func TestAgentLeavesAPairItNoLongerServes(t *testing.T) {
 	}
 	if got, err := os.ReadFile(filepath.Join(old, "web.json")); err != nil || string(got) != string(data) {
 		t.Errorf("the old service file changed: %s %v", got, err)
+	}
+}
+
+func TestAgentPollsWhileTheResultRouteIsBroken(t *testing.T) {
+	m := newMaster(t)
+	ta := startAgent(t, m, testConfig(t, t.TempDir()))
+	m.online()
+	m.resetResults.Store(true)
+	first, err := m.st.AddTask("web1", releaseTask("1", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "a result post that lost its connection", func() bool { return m.results.Load() >= 1 })
+	other := releaseTask("1", nil)
+	other.Service = "api"
+	second, err := m.st.AddTask("web1", other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := filepath.Join(filepath.Dir(ta.serviceDir()), "api", "calls")
+	waitFor(t, "the second task runs", func() bool {
+		_, err := os.Stat(api)
+		return err == nil
+	})
+	if n := m.hellos.Load(); n != 1 {
+		t.Errorf("hellos: %d", n)
+	}
+	m.resetResults.Store(false)
+	waitFor(t, "both results", func() bool { return m.result(first) != nil && m.result(second) != nil })
+}
+
+func TestAgentPollsWhenTheStatusPostFails(t *testing.T) {
+	m := newMaster(t)
+	startAgent(t, m, testConfig(t, t.TempDir()))
+	m.online()
+	m.resetStatus.Store(true)
+	if r := m.run(releaseTask("1", nil), nil); !r.OK {
+		t.Fatalf("task: %+v", r)
+	}
+	// The report after the task fails; the next task is still taken.
+	if r := m.run(releaseTask("2", nil), nil); !r.OK {
+		t.Fatalf("task: %+v", r)
+	}
+	m.resetStatus.Store(false)
+	m.statusStatus.Store(http.StatusInternalServerError)
+	if r := m.run(releaseTask("3", nil), nil); !r.OK {
+		t.Fatalf("task: %+v", r)
+	}
+	if n := m.hellos.Load(); n != 1 {
+		t.Errorf("hellos: %d", n)
+	}
+}
+
+func TestAgentDoesNotSpinWhenPollsFail(t *testing.T) {
+	m := newMaster(t)
+	startAgent(t, m, testConfig(t, t.TempDir()), func(a *Agent) { a.backoffMin, a.backoffMax = 100*time.Millisecond, 200*time.Millisecond })
+	m.online()
+	m.resetPolls.Store(true)
+	start := m.hellos.Load()
+	time.Sleep(600 * time.Millisecond)
+	if n := m.hellos.Load() - start; n > 6 {
+		t.Errorf("%d hellos in 600ms while every poll fails", n)
+	}
+	m.resetPolls.Store(false)
+	m.online()
+	if r := m.run(releaseTask("1", nil), nil); !r.OK {
+		t.Fatalf("task: %+v", r)
 	}
 }

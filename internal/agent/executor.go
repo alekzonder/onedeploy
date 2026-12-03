@@ -40,6 +40,20 @@ const (
 // cannot make the result too large to deliver.
 const maxErrorText = 16 << 10
 
+// maxResultJSON bounds the JSON of a result: a larger one (a module's huge
+// check or status answer) could not be delivered.
+const maxResultJSON = 1 << 20
+
+// boundResult replaces a result whose JSON is larger than maxResultJSON by a
+// failed one that says so.
+func boundResult(r api.TaskResult) api.TaskResult {
+	data, err := json.Marshal(r)
+	if err == nil && len(data) <= maxResultJSON {
+		return r
+	}
+	return api.TaskResult{Changed: r.Changed, Error: fmt.Sprintf("the module's answer is too large (%d bytes)", len(data))}
+}
+
 // logTimeout bounds one post of a log batch: ending a task does not wait
 // long for a master that hangs.
 const logTimeout = 5 * time.Second

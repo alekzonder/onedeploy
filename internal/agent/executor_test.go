@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/alekzonder/onedeploy/pkg/module"
+
 	"github.com/alekzonder/onedeploy/internal/api"
 	"github.com/alekzonder/onedeploy/internal/params"
 	"github.com/alekzonder/onedeploy/internal/state"
@@ -261,5 +263,17 @@ func TestLongErrorsAreCut(t *testing.T) {
 	}
 	if cutError("short") != "short" {
 		t.Error("a short error changed")
+	}
+}
+
+func TestLargeResultsAreReplaced(t *testing.T) {
+	big := api.TaskResult{OK: true, Check: &module.CheckResponse{Warnings: []string{strings.Repeat("w", maxResultJSON)}}}
+	got := boundResult(big)
+	if got.OK || got.Check != nil || !strings.HasPrefix(got.Error, "the module's answer is too large (") {
+		t.Errorf("result: %+v", got.Error)
+	}
+	small := api.TaskResult{OK: true, Check: &module.CheckResponse{Warnings: []string{"w"}}}
+	if got := boundResult(small); !got.OK || got.Check == nil {
+		t.Errorf("a small result changed: %+v", got)
 	}
 }

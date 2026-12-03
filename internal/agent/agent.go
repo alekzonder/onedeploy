@@ -30,6 +30,9 @@ const callTimeout = 30 * time.Second
 // time left for.
 const errNotAsked = "not asked: the status report ran out of time"
 
+// errOutOfTime: the status report had no time left to ask a module.
+var errOutOfTime = errors.New("the status report ran out of time")
+
 // Agent is one agent. Run it once.
 type Agent struct {
 	cfg   *Config
@@ -48,7 +51,33 @@ type Agent struct {
 
 	heartbeat  time.Duration // from the master's answer to the hello
 	nextStatus time.Time     // when the next status report is due
+	polled     bool          // the session had a successful poll
+
+	// The delivery of results has a backoff of its own: a broken result
+	// path never stops the poll.
+	resultFailures int
+	resultsRetryAt time.Time
+	unsent         []unsent // results that could not be stored on disk
 }
+
+// unsent is a result kept in memory because it could not be stored: the
+// task was refused before it could be recorded.
+type unsent struct {
+	id    int64
+	res   api.TaskResult
+	tries int
+}
+
+// maxUnsentTries is how often a result kept in memory is sent before it is
+// given up.
+const maxUnsentTries = 5
+
+// localError is a failure of the agent's own state directory, not of the
+// master.
+type localError struct{ err error }
+
+func (e *localError) Error() string { return "the state directory of the agent: " + e.err.Error() }
+func (e *localError) Unwrap() error { return e.err }
 
 // New returns an agent of the configuration that talks to the master
 // through c.
@@ -72,8 +101,25 @@ func (a *Agent) Run(ctx context.Context) error {
 	if err := a.local.recoverTasks(); err != nil {
 		return fmt.Errorf("the tasks of the state directory: %w", err)
 	}
+	idle := 0
 	for a.helloRetrying(ctx) {
+		a.polled = false
 		a.session(ctx)
+		if ctx.Err() != nil {
+			break
+		}
+		if a.polled {
+			idle = 0
+			continue
+		}
+		// The session ended before any poll succeeded: no spinning through
+		// hellos.
+		d := a.backoff(idle)
+		idle++
+		a.log.Warn("no poll succeeded since the hello; waiting before the next one", "in", d)
+		if !sleep(ctx, d) {
+			break
+		}
 	}
 	return nil
 }
@@ -155,15 +201,23 @@ func (a *Agent) modules(ctx context.Context) []module.Description {
 	return out
 }
 
-// needsHello reports whether a failed call means the master must hear a
-// hello first: it asked for one, or the connection was lost.
-func needsHello(err error) bool {
+// helloAgain reports whether the master answered that it wants a hello
+// first (401, 409).
+func helloAgain(err error) bool {
 	var ce *client.Error
-	return !errors.As(err, &ce) || ce.Status == 401 || ce.Status == 409
+	return errors.As(err, &ce) && (ce.Status == 401 || ce.Status == 409)
 }
 
-// session runs steps until ctx ends or a hello is needed. Other failures
-// are tried again after a growing wait.
+// lostConnection reports whether a call failed without an answer of the
+// master: the connection, a timeout.
+func lostConnection(err error) bool {
+	var ce *client.Error
+	return err != nil && !errors.As(err, &ce)
+}
+
+// session runs steps until ctx ends, the master asks for a hello, or a poll
+// fails without an answer. Other failures of the poll are tried again
+// after a growing wait.
 func (a *Agent) session(ctx context.Context) {
 	a.nextStatus = time.Time{}
 	failures := 0
@@ -174,7 +228,7 @@ func (a *Agent) session(ctx context.Context) {
 			failures = 0
 		case ctx.Err() != nil:
 			return
-		case needsHello(err):
+		case helloAgain(err) || lostConnection(err):
 			a.log.Warn("lost the master; saying hello again", "error", err)
 			return
 		default:
@@ -189,24 +243,29 @@ func (a *Agent) session(ctx context.Context) {
 }
 
 // step delivers the stored results, reports the services when that is due,
-// and polls for a task and runs it. A result that cannot be delivered now
-// is kept and tried again before the next poll; it does not stop the poll.
+// and polls for a task and runs it. Only an answer asking for a hello stops
+// it before the poll: a result that cannot be delivered is kept and tried
+// again later, a failed status report waits for the next one.
 func (a *Agent) step(ctx context.Context) error {
-	if err := a.deliverResults(ctx); err != nil {
-		if ctx.Err() != nil || needsHello(err) {
-			return err
-		}
-		a.log.Warn("a result could not be delivered; it is kept and sent again before the next poll", "error", err)
+	if err := a.retryResults(ctx); helloAgain(err) {
+		return err
 	}
 	if !time.Now().Before(a.nextStatus) {
 		a.nextStatus = time.Now().Add(a.cfg.StatusInterval)
 		if err := a.reportStatus(ctx); err != nil {
-			return err
+			if helloAgain(err) || ctx.Err() != nil {
+				return err
+			}
+			a.log.Warn("the status report failed; the next one is due in a status interval", "error", err)
 		}
 	}
 	t, err := a.poll(ctx)
-	if err != nil || t == nil {
+	if err != nil {
 		return err
+	}
+	a.polled = true
+	if t == nil {
+		return nil
 	}
 	a.runTask(ctx, *t)
 	if t.Kind != "check" && t.Kind != "status" {
@@ -244,15 +303,14 @@ func (a *Agent) runTask(ctx context.Context, t api.Task) {
 	if err := a.local.markRunning(t.ID); err != nil {
 		log.Error("cannot record the task; it is refused", "error", err)
 		res := api.TaskResult{Error: cutError("cannot record the task on this host: " + err.Error())}
-		if err := a.deliver(ctx, t.ID, res); err != nil {
-			log.Error("the result of the refused task could not be delivered", "error", err)
-		}
+		a.unsent = append(a.unsent, unsent{id: t.ID, res: res})
+		a.resultsRetryAt = time.Time{} // send it before the next poll
 		return
 	}
 	log.Info("task started")
 	buf := newLogBuffer()
 	stop := a.streamLog(ctx, t.ID, buf)
-	res := a.execute(ctx, t, buf)
+	res := boundResult(a.execute(ctx, t, buf))
 	stop()
 	if res.OK {
 		log.Info("task done", "changed", res.Changed)
@@ -266,17 +324,70 @@ func (a *Agent) runTask(ctx context.Context, t api.Task) {
 		defer cancel()
 	}
 	if err := a.local.storeResult(t.ID, res); err != nil {
-		log.Error("cannot store the result; sending it at once", "error", err)
-		if err := a.deliver(dctx, t.ID, res); err != nil {
-			log.Error("the result of the task is lost", "error", err)
-		}
-		return
+		log.Error("cannot store the result; it is kept in memory and sent before the next poll", "error", err)
+		a.unsent = append(a.unsent, unsent{id: t.ID, res: res})
+		a.resultsRetryAt = time.Time{}
 	}
 	if ctx.Err() != nil {
-		if err := a.deliverResults(dctx); err != nil {
+		if err := a.deliverAll(dctx); err != nil {
 			log.Warn("the result will be delivered at the next start", "error", err)
 		}
 	}
+}
+
+// retryResults delivers the results that wait, unless their backoff says
+// to wait longer. A failure is logged and sets the backoff; it is returned
+// so that an answer asking for a hello can end the session.
+func (a *Agent) retryResults(ctx context.Context) error {
+	if time.Now().Before(a.resultsRetryAt) {
+		return nil
+	}
+	err := a.deliverAll(ctx)
+	if err == nil || ctx.Err() != nil {
+		a.resultFailures, a.resultsRetryAt = 0, time.Time{}
+		return err
+	}
+	d := a.backoff(a.resultFailures)
+	a.resultFailures++
+	a.resultsRetryAt = time.Now().Add(d)
+	var le *localError
+	if errors.As(err, &le) {
+		a.log.Error("cannot handle the stored results", "error", err, "again in", d)
+	} else {
+		a.log.Warn("a result could not be delivered; it is kept and sent again later", "error", err, "again in", d)
+	}
+	return err
+}
+
+// deliverAll delivers the stored results, then those kept in memory.
+func (a *Agent) deliverAll(ctx context.Context) error {
+	return errors.Join(a.deliverResults(ctx), a.deliverUnsent(ctx))
+}
+
+// deliverUnsent sends the results kept in memory; one that failed
+// maxUnsentTries times, or was refused for good, is given up.
+func (a *Agent) deliverUnsent(ctx context.Context) error {
+	var keep []unsent
+	var errs []error
+	for _, u := range a.unsent {
+		err := a.deliver(ctx, u.id, u.res)
+		switch {
+		case err == nil:
+			continue
+		case refusedForGood(err):
+			a.log.Error("the master refused the result for good; it is given up", "task", u.id, "error", err)
+			continue
+		}
+		u.tries++
+		if u.tries >= maxUnsentTries {
+			a.log.Error("the result could not be delivered; it is given up", "task", u.id, "tries", u.tries, "error", err)
+			continue
+		}
+		keep = append(keep, u)
+		errs = append(errs, err)
+	}
+	a.unsent = keep
+	return errors.Join(errs...)
 }
 
 // deliverResults sends every stored result, oldest task first; a result
@@ -286,7 +397,7 @@ func (a *Agent) runTask(ctx context.Context, t api.Task) {
 func (a *Agent) deliverResults(ctx context.Context) error {
 	ids, err := a.local.taskFiles(".json")
 	if err != nil {
-		return err
+		return &localError{err}
 	}
 	for _, id := range ids {
 		res, err := a.local.readResult(id)
@@ -299,7 +410,7 @@ func (a *Agent) deliverResults(ctx context.Context) error {
 		if refusedForGood(err) {
 			a.log.Error("the master refused the result for good; it is kept as tasks/<id>.refused", "task", id, "error", err)
 			if err := a.local.refuse(id); err != nil {
-				return err
+				return &localError{err}
 			}
 			continue
 		}
@@ -307,7 +418,7 @@ func (a *Agent) deliverResults(ctx context.Context) error {
 			return err
 		}
 		if err := removeIfThere(a.local.resultPath(id)); err != nil {
-			return err
+			return &localError{err}
 		}
 	}
 	return nil
@@ -390,6 +501,8 @@ func (a *Agent) serviceStatus(ctx context.Context, p api.Pair, service string) a
 	}
 	resp, err := a.askStatus(ctx, p, service, f)
 	switch {
+	case errors.Is(err, errOutOfTime):
+		x.StatusError = errNotAsked
 	case err != nil && ctx.Err() != nil:
 		x.StatusError = "no answer: the status report ran out of time"
 	case err != nil:
@@ -414,5 +527,9 @@ func (a *Agent) askStatus(ctx context.Context, p api.Pair, service string, f *se
 		return nil, err
 	}
 	deadline, _ := ctx.Deadline()
-	return modules.Status(ctx, info, req, modules.Call{Timeout: time.Until(deadline)})
+	left := time.Until(deadline)
+	if left <= 0 {
+		return nil, errOutOfTime
+	}
+	return modules.Status(ctx, info, req, modules.Call{Timeout: left})
 }
