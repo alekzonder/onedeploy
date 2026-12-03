@@ -246,3 +246,33 @@ func TestListReportsFilesWithBadNames(t *testing.T) {
 		t.Fatalf("infos=%v errs=%v", infos, errs)
 	}
 }
+
+// Minor 5: what is not a module (not executable, a directory, another
+// name) is skipped and never reported; only an executable file with a bad
+// name is.
+func TestListSkipsWhatIsNotAModule(t *testing.T) {
+	dir := t.TempDir()
+	data, err := os.ReadFile(Path(fakeDir, "fake"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(Path(dir, "fake"), data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "onedeploy-docker.bak"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "onedeploy-x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "onedeploy-notes.d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "README"), []byte("modules\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	infos, errs := List(context.Background(), dir)
+	if len(errs) != 0 || len(infos) != 1 || infos[0].Name != "fake" {
+		t.Fatalf("infos=%v errs=%v", infos, errs)
+	}
+}

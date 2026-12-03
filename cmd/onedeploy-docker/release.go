@@ -64,7 +64,13 @@ type releaser struct {
 	created map[string]bool // containers this call created
 	// looked is set once the call read state.json and the containers.
 	looked bool
+	// after is what serves after a failure, read once (whatServes).
+	after *afterFailure
 }
+
+// afterFailure is what serves after a failed release: the module.Serves
+// value and the end of the error.
+type afterFailure struct{ serves, text string }
 
 // release replaces the containers of the service by containers of the
 // request without a moment in which fewer than the wanted number of healthy
@@ -312,13 +318,22 @@ func (rel *releaser) pending(want, cs []container) ([]string, error) {
 }
 
 // drainAndRemove drains the containers, waits drain.wait, then stops and
-// removes all of them at once. state.json records every container before
-// its drain command runs and again, with the time, once the commands
-// returned: a later call runs the command again where it may not have run,
-// and waits only what is left of drain.wait where it did.
+// removes all of them at once.
 func (rel *releaser) drainAndRemove(cs []container) error {
+	if _, err := rel.drain(cs); err != nil {
+		return err
+	}
+	return rel.stopAndRemove(cs)
+}
+
+// drain drains the containers and waits drain.wait; waited says whether it
+// waited at all. state.json records every container before its drain
+// command runs and again, with the time, once the commands returned: a
+// later call runs the command again where it may not have run, and waits
+// only what is left of drain.wait where it did.
+func (rel *releaser) drain(cs []container) (waited bool, err error) {
 	if len(cs) == 0 {
-		return nil
+		return false, nil
 	}
 	rel.changed = true
 	command, wait := rel.p.Drain.Command, time.Duration(rel.p.Drain.Wait)
@@ -343,7 +358,7 @@ func (rel *releaser) drainAndRemove(cs []container) error {
 		}
 	}
 	if err := rel.saveState(); err != nil {
-		return err
+		return false, err
 	}
 	if len(toDrain) > 0 {
 		for _, c := range toDrain {
@@ -357,16 +372,23 @@ func (rel *releaser) drainAndRemove(cs []container) error {
 			rel.st.setDrained(c.ID, &at)
 		}
 		if err := rel.saveState(); err != nil {
-			return err
+			return false, err
 		}
 		rest = wait
 	}
-	if rest > 0 {
-		fmt.Fprintf(rel.log, "wait %s for the drain\n", rest)
-		if err := rel.clock.Sleep(rel.ctx, rest); err != nil {
-			return fmt.Errorf("stopped while draining: %w", err)
-		}
+	if rest <= 0 {
+		return false, nil
 	}
+	fmt.Fprintf(rel.log, "wait %s for the drain\n", rest)
+	if err := rel.clock.Sleep(rel.ctx, rest); err != nil {
+		return true, fmt.Errorf("stopped while draining: %w", err)
+	}
+	return true, nil
+}
+
+// stopAndRemove stops all of the containers at once, each with stop_grace,
+// then removes them.
+func (rel *releaser) stopAndRemove(cs []container) error {
 	errs := make([]error, len(cs))
 	var wg sync.WaitGroup
 	for i, c := range cs {
@@ -458,18 +480,41 @@ func (rel *releaser) converge(other, target []container) error {
 	}
 	// What the call began with is stale now: the new containers may have
 	// died while settling, an old one may have begun to serve.
-	cs, err := rel.e.Containers(rel.ctx, rel.name)
+	cs, err := rel.stillReady(keep, "while settling")
 	if err != nil {
 		return err
+	}
+	old := fresh(append(append(other, broken...), surplus...), cs)
+	waited, err := rel.drain(old)
+	if err != nil {
+		return err
+	}
+	// The new containers took all the traffic while the old ones drained:
+	// they are looked at once more before the old ones are stopped.
+	if waited {
+		if _, err := rel.stillReady(keep, "while the old ones drained"); err != nil {
+			return err
+		}
+	}
+	return rel.stopAndRemove(old)
+}
+
+// stillReady reads the containers again and fails when a container of keep
+// stopped, restarted or is not ready any more; when names the wait for the
+// error. It returns what it read.
+func (rel *releaser) stillReady(keep []container, when string) ([]container, error) {
+	cs, err := rel.e.Containers(rel.ctx, rel.name)
+	if err != nil {
+		return nil, err
 	}
 	pending, err := rel.pending(keep, cs)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(pending) > 0 {
-		return fmt.Errorf("%s stopped being healthy while settling", strings.Join(pending, ", "))
+		return nil, fmt.Errorf("%s stopped being healthy %s", strings.Join(pending, ", "), when)
 	}
-	return rel.drainAndRemove(fresh(append(append(other, broken...), surplus...), cs))
+	return cs, nil
 }
 
 // fresh is the containers of cs that are in list, as cs sees them.
@@ -513,11 +558,12 @@ func (rel *releaser) recreate(other, target []container) error {
 //     first release removes its target.
 //  6. The call is cancelled: nothing is cleaned up, the next call goes on.
 //
-// The answer then says what serves (whatServes): previous after 2, and
-// after 4 and 5 when the completed version started again in full; target
-// when the target serves in full (4, and 1); none when nothing serves;
-// mixed for everything partial (1, 3, failed fallbacks). The table and
-// docs/modules/docker.md "When something fails" tell the same.
+// The answer then says what serves (whatServes): previous when the
+// completed version serves in full (2, a failed rescale of 1, and 4 and 5
+// when the completed version started again); target when the target serves
+// in full (4, and 1); none when nothing serves; mixed for anything else (1,
+// 3, failed fallbacks). docs/modules/docker.md "When something fails" tells
+// the same.
 func (rel *releaser) recover(err error) error {
 	if rel.ctx.Err() != nil { // 6
 		return fmt.Errorf("%w%s", err, rel.describe())
@@ -688,11 +734,16 @@ func (rel *releaser) startCompleted(err error, cs []container) error {
 	fmt.Fprintf(rel.log, "start the previous version %s again\n", c.Version)
 	created, e := rel.up(c.Compose, c.Replicas)
 	if e == nil {
+		// What was created is waited for even when it is too few: it
+		// serves what it can.
 		e = rel.waitHealthy(created)
+	}
+	if e == nil && len(created) < c.Replicas {
+		e = fmt.Errorf("only %d of the %d containers wanted exist after compose up", len(created), c.Replicas)
 	}
 	rel.dropTarget()
 	if e != nil {
-		return fmt.Errorf("%w; starting the previous version failed: %w", err, e)
+		return fmt.Errorf("%w; starting the previous version failed: %w%s", err, e, rel.describe())
 	}
 	return fmt.Errorf("%w; the previous version was started again", err)
 }
@@ -703,18 +754,32 @@ func (rel *releaser) describe() string {
 	return text
 }
 
-// whatServes reads the containers, with a few seconds of its own when the
-// call's time is up, and says what serves after a failure: one of the
-// module.Serves values ("" when it cannot see the containers) and the end
-// of the error. For a release of the completed version, the target is that
-// version: it serves in full with the request's replicas.
+// whatServes says what serves after a failure: one of the module.Serves
+// values ("" when it cannot see the containers) and the end of the error.
+// It reads the containers once, with a few seconds of its own when the
+// call's time is up, at the end of the failure path; the error and the
+// answer's serves come from that one read.
 func (rel *releaser) whatServes() (serves, text string) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(rel.ctx), 5*time.Second)
-	defer cancel()
-	cs, err := rel.e.Containers(ctx, rel.name)
-	if err != nil {
-		return "", ""
+	if rel.after == nil {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(rel.ctx), 5*time.Second)
+		defer cancel()
+		a := afterFailure{}
+		if cs, err := rel.e.Containers(ctx, rel.name); err == nil {
+			a.serves, a.text = rel.servesOf(cs)
+		}
+		rel.after = &a
 	}
+	return rel.after.serves, rel.after.text
+}
+
+// servesOf says what of cs serves: previous when the completed version
+// serves in full, target when the version of the request does, none when
+// nothing serves, mixed for anything else. In full means with at least its
+// replicas and nothing else beside it. For a release of the completed
+// version the two are the same version; target is said when the request's
+// replicas serve, previous when only the completed release's do (a failed
+// rescale up).
+func (rel *releaser) servesOf(cs []container) (serves, text string) {
 	byVersion := map[string]int{}
 	completedServing, targetServing, serving := 0, 0, 0
 	completed := rel.st.Completed
@@ -731,17 +796,16 @@ func (rel *releaser) whatServes() (serves, text string) {
 			targetServing++
 		}
 	}
-	targetInFull := targetServing >= rel.p.Replicas && targetServing == serving
-	completedInFull := !rel.same && completed != nil && completedServing >= completed.Replicas
+	completedInFull := completed != nil && completedServing >= completed.Replicas
 	switch {
+	case serving == 0:
+		return module.ServesNone, "; the service is degraded: no instance serves"
+	case targetServing >= rel.p.Replicas && targetServing == serving:
+		return module.ServesTarget, ""
 	case completedInFull && completedServing == serving:
 		return module.ServesPrevious, keepsServing
 	case completedInFull:
 		return module.ServesMixed, keepsServing
-	case targetInFull:
-		return module.ServesTarget, ""
-	case serving == 0:
-		return module.ServesNone, "; the service is degraded: no instance serves"
 	case completed == nil && targetServing == 0:
 		// Nothing completed here: what serves was not lost by this call.
 		return module.ServesMixed, "; " + servingText(byVersion, serving)

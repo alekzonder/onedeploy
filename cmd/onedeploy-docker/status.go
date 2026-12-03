@@ -32,13 +32,13 @@ func status(ctx context.Context, e engine, req module.Request, _ io.Writer) modu
 		resp.Version, resp.Revision, resp.ConfigHash = completed.Version, completed.Revision, completed.Hash
 		resp.Wanted = completed.Replicas
 	}
+	// A request that names an artifact describes a whole service: absent
+	// params are the defaults. One without asks only what is there.
 	var p Params
-	if hasParams(req.Params) || req.Artifact.Ref != "" {
+	if req.Artifact.Ref != "" {
 		if p, err = decodeParams(req.Params); err != nil {
 			return fail(err)
 		}
-	}
-	if hasParams(req.Params) {
 		resp.Wanted = p.Replicas
 	}
 	allCompleted := true
@@ -69,9 +69,4 @@ func status(ctx context.Context, e engine, req module.Request, _ io.Writer) modu
 		resp.Converged = r.Hash == completed.Hash
 	}
 	return resp
-}
-
-// hasParams reports whether a request carries params.
-func hasParams(raw []byte) bool {
-	return len(raw) > 0 && string(raw) != "null"
 }

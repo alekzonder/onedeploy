@@ -1,10 +1,15 @@
 package module
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -49,7 +54,7 @@ func TestCommandRoundTrip(t *testing.T) {
 			return StatusResponse{Present: true, Instances: []Instance{{ID: "i1", State: "running"}}}
 		},
 	}
-	req := `{"protocol":1,"product":"p","environment":"e","service":"s","artifact":{"ref":"x","version":"1"},"dir":"/d","secrets_dir":"/s","secrets":{"a":2},"future":true}`
+	req := fmt.Sprintf(`{"protocol":1,"product":"p","environment":"e","service":"s","artifact":{"ref":"x","version":"1"},"dir":%q,"secrets_dir":"/s","secrets":{"a":2},"future":true}`, t.TempDir())
 	want := map[string]string{
 		"check":   `"digest":"sha"`,
 		"prepare": `"changed":true`,
@@ -113,11 +118,12 @@ func TestDeadline(t *testing.T) {
 		_, has = ctx.Deadline()
 		return Response{}
 	}}
-	run(m, `{"protocol":1,"dir":"/d","timeout_ms":5000}`, "release")
+	dir := t.TempDir()
+	run(m, fmt.Sprintf(`{"protocol":1,"dir":%q,"timeout_ms":5000}`, dir), "release")
 	if !has {
 		t.Fatal("no deadline with timeout_ms > 0")
 	}
-	run(m, `{"protocol":1,"dir":"/d"}`, "release")
+	run(m, fmt.Sprintf(`{"protocol":1,"dir":%q}`, dir), "release")
 	if has {
 		t.Fatal("deadline with timeout_ms 0")
 	}
@@ -128,7 +134,7 @@ func TestLogGoesToStderr(t *testing.T) {
 		_, _ = io.WriteString(log, "hello\n")
 		return Response{}
 	}}
-	_, out, errs := run(m, `{"protocol":1,"dir":"/d"}`, "prepare")
+	_, out, errs := run(m, fmt.Sprintf(`{"protocol":1,"dir":%q}`, t.TempDir()), "prepare")
 	if errs != "hello\n" || strings.Contains(out, "hello") {
 		t.Fatalf("out %q err %q", out, errs)
 	}
@@ -182,7 +188,133 @@ func TestRequestPathsMustBeAbsolute(t *testing.T) {
 			}
 		}
 	}
-	if code, _, errs := run(m, `{"protocol":1,"dir":"/d","secrets_dir":"","secrets":{}}`, "release"); code != 0 || !called {
+	if code, _, errs := run(m, fmt.Sprintf(`{"protocol":1,"dir":%q,"secrets_dir":"","secrets":{}}`, t.TempDir()), "release"); code != 0 || !called {
 		t.Errorf("no secrets, no secrets_dir: exit %d err %q", code, errs)
+	}
+}
+
+// lockHelperEnv makes the test binary a module process whose release
+// blocks, see TestLockHelperProcess.
+const lockHelperEnv = "ONEDEPLOY_TEST_LOCK_HELPER"
+
+// TestLockHelperProcess is not a test: run with lockHelperEnv set to a
+// request, it is a module process whose release says "began" on stderr and
+// then blocks until it is killed.
+func TestLockHelperProcess(t *testing.T) {
+	req := os.Getenv(lockHelperEnv)
+	if req == "" {
+		return
+	}
+	m := Module{Release: func(_ context.Context, _ Request, log io.Writer) Response {
+		fmt.Fprintln(log, "began")
+		select {}
+	}}
+	os.Exit(Run(m, []string{"release"}, strings.NewReader(req), os.Stdout, os.Stderr))
+}
+
+// lockedOut asserts the answer of a call that another process holds the
+// directory of.
+func lockedOut(t *testing.T, what string, code int, out, dir string) {
+	t.Helper()
+	var resp Response
+	if err := json.Unmarshal([]byte(out), &resp); err != nil || code != 1 || resp.Error == nil ||
+		resp.Error.Message != "another process is working on "+dir {
+		t.Errorf("%s: exit %d, out %q", what, code, out)
+	}
+}
+
+// One process at a time changes a service: while a release runs on a
+// directory, release, prepare and remove on it are refused at once;
+// status and check are answered. The lock goes with the process, also
+// when it is killed.
+func TestRunLocksTheServiceDirectory(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "svc") // created by the first release
+	req := fmt.Sprintf(`{"protocol":1,"dir":%q}`, dir)
+	began, proceed := make(chan struct{}), make(chan struct{})
+	blocking := Module{Release: func(context.Context, Request, io.Writer) Response {
+		close(began)
+		<-proceed
+		return Response{Changed: true}
+	}}
+	var called []string
+	answer := func(cmd string) func(context.Context, Request, io.Writer) Response {
+		return func(context.Context, Request, io.Writer) Response { called = append(called, cmd); return Response{} }
+	}
+	other := Module{
+		Check: func(context.Context, Request, io.Writer) CheckResponse {
+			called = append(called, "check")
+			return CheckResponse{}
+		},
+		Prepare: answer("prepare"), Release: answer("release"), Remove: answer("remove"),
+		Status: func(context.Context, Request, io.Writer) StatusResponse {
+			called = append(called, "status")
+			return StatusResponse{}
+		},
+	}
+
+	done := make(chan int)
+	go func() {
+		code, _, _ := run(blocking, req, "release")
+		done <- code
+	}()
+	<-began
+	for _, cmd := range []string{"release", "prepare", "remove"} {
+		code, out, _ := run(other, req, cmd)
+		lockedOut(t, cmd, code, out, dir)
+	}
+	for _, cmd := range []string{"status", "check"} {
+		if code, _, errs := run(other, req, cmd); code != 0 {
+			t.Errorf("%s: exit %d, err %q", cmd, code, errs)
+		}
+	}
+	if got := strings.Join(called, ","); got != "status,check" {
+		t.Fatalf("called %s", got)
+	}
+	close(proceed)
+	if code := <-done; code != 0 {
+		t.Fatalf("the first release: exit %d", code)
+	}
+	if code, out, _ := run(other, req, "release"); code != 0 {
+		t.Fatalf("after the first: exit %d, out %q", code, out)
+	}
+	if fi, err := os.Stat(filepath.Join(dir, ".lock")); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("the lock file: %v", err)
+	}
+
+	// Another process that holds the lock and is killed.
+	helper := exec.Command(os.Args[0], "-test.run=^TestLockHelperProcess$")
+	helper.Env = append(os.Environ(), lockHelperEnv+"="+req)
+	stderr, err := helper.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := helper.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if line, err := bufio.NewReader(stderr).ReadString('\n'); err != nil || line != "began\n" {
+		_ = helper.Process.Kill()
+		t.Fatalf("helper: %q %v", line, err)
+	}
+	code, out, _ := run(other, req, "release")
+	lockedOut(t, "beside another process", code, out, dir)
+	if err := helper.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = helper.Wait()
+	if code, out, _ := run(other, req, "release"); code != 0 {
+		t.Fatalf("after the other process was killed: exit %d, out %q", code, out)
+	}
+}
+
+// remove of a directory that does not exist takes no lock and creates
+// nothing.
+func TestRunRemoveWithoutDirectory(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "gone")
+	m := Module{Remove: func(context.Context, Request, io.Writer) Response { return Response{} }}
+	if code, out, _ := run(m, fmt.Sprintf(`{"protocol":1,"dir":%q}`, dir), "remove"); code != 0 {
+		t.Fatalf("exit %d, out %q", code, out)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("%s: %v", dir, err)
 	}
 }

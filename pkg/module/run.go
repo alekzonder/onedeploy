@@ -47,27 +47,27 @@ func Run(m Module, args []string, stdin io.Reader, stdout, stderr io.Writer) int
 		if m.Check == nil {
 			return unsupported(m, cmd, stderr)
 		}
-		return serve(stdin, stdout, stderr, m.Check)
+		return serve(stdin, stdout, stderr, noLock, m.Check)
 	case "prepare":
 		if m.Prepare == nil {
 			return unsupported(m, cmd, stderr)
 		}
-		return serve(stdin, stdout, stderr, m.Prepare)
+		return serve(stdin, stdout, stderr, lockCreate, m.Prepare)
 	case "release":
 		if m.Release == nil {
 			return unsupported(m, cmd, stderr)
 		}
-		return serve(stdin, stdout, stderr, m.Release)
+		return serve(stdin, stdout, stderr, lockCreate, m.Release)
 	case "remove":
 		if m.Remove == nil {
 			return unsupported(m, cmd, stderr)
 		}
-		return serve(stdin, stdout, stderr, m.Remove)
+		return serve(stdin, stdout, stderr, lockExisting, m.Remove)
 	case "status":
 		if m.Status == nil {
 			return unsupported(m, cmd, stderr)
 		}
-		return serve(stdin, stdout, stderr, func(ctx context.Context, req Request, log io.Writer) StatusResponse {
+		return serve(stdin, stdout, stderr, noLock, func(ctx context.Context, req Request, log io.Writer) StatusResponse {
 			resp := m.Status(ctx, req, log)
 			if resp.Instances == nil {
 				resp.Instances = []Instance{} // "no instances", never null
@@ -90,8 +90,20 @@ func unsupported(m Module, cmd string, stderr io.Writer) int {
 	return 2
 }
 
-// serve reads one request, runs the command and writes its answer.
-func serve[R any](stdin io.Reader, stdout, stderr io.Writer, fn func(context.Context, Request, io.Writer) R) int {
+// lockMode says whether a command holds the lock of the service directory.
+type lockMode int
+
+const (
+	noLock       lockMode = iota // check and status: they change nothing
+	lockCreate                   // prepare and release: dir is created when missing
+	lockExisting                 // remove: without a dir there is nothing to lock
+)
+
+// serve reads one request, runs the command and writes its answer. A
+// command that changes the service holds the lock of its directory until
+// the answer is written; when another process holds it, the command does
+// not run and the answer is that error, with exit code 1.
+func serve[R any](stdin io.Reader, stdout, stderr io.Writer, lock lockMode, fn func(context.Context, Request, io.Writer) R) int {
 	var req Request
 	if !decode(stdin, stderr, &req) {
 		return 2
@@ -99,6 +111,15 @@ func serve[R any](stdin io.Reader, stdout, stderr io.Writer, fn func(context.Con
 	if err := checkPaths(req); err != nil {
 		fmt.Fprintf(stderr, "invalid request: %v\n", err)
 		return 2
+	}
+	if lock != noLock {
+		unlock, err := lockDir(req.Dir, lock == lockCreate)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			writeJSON(stdout, stderr, Response{Error: Errorf("%v", err)})
+			return 1
+		}
+		defer unlock()
 	}
 	ctx, cancel := requestContext(req.TimeoutMS)
 	defer cancel()

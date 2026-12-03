@@ -55,7 +55,8 @@ func Path(dir, name string) string {
 }
 
 // List describes every module executable in dir. A missing directory is an
-// empty list. Files that are not usable modules are reported in errs.
+// empty list. What is not an executable file is skipped; executable files
+// that are not usable modules are reported in errs.
 func List(ctx context.Context, dir string) (infos []*Info, errs []error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -70,12 +71,14 @@ func List(ctx context.Context, dir string) (infos []*Info, errs []error) {
 			continue
 		}
 		path := filepath.Join(dir, name)
-		if err := names.Check("module", strings.TrimPrefix(name, Prefix)); err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", path, err))
-			continue
-		}
+		// What is not an executable file is not a module: a directory or
+		// a copy such as onedeploy-docker.bak is skipped, not reported.
 		fi, err := os.Stat(path)
 		if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0o111 == 0 {
+			continue
+		}
+		if err := names.Check("module", strings.TrimPrefix(name, Prefix)); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", path, err))
 			continue
 		}
 		info, err := describe(ctx, path)

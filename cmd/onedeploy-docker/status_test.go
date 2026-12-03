@@ -136,3 +136,27 @@ func TestStatusReportsABadState(t *testing.T) {
 		t.Fatalf("%+v", resp)
 	}
 }
+
+// Important 2: a request that names an artifact describes a whole service:
+// without params it wants the defaults. Only a request without an artifact
+// takes wanted from the completed release.
+func TestStatusWantedComesFromTheRequest(t *testing.T) {
+	f := newFakeEngine()
+	v1 := shopRequest(t, "1", `{"replicas": 2}`)
+	mustOK(t, first(doRelease(t, f, v1)), true)
+	for _, params := range []string{"", "null", "{}"} {
+		req := withParams(v1, params)
+		if params == "" {
+			req.Params = nil
+		}
+		if resp := doStatus(t, f, req); resp.Error != nil || resp.Wanted != 1 || resp.Converged || resp.Serving != 2 {
+			t.Fatalf("params %q: %+v", params, resp)
+		}
+	}
+	if resp := doStatus(t, f, v1); resp.Error != nil || resp.Wanted != 2 || !resp.Converged {
+		t.Fatalf("the released params: %+v", resp)
+	}
+	if resp := doStatus(t, f, asked(v1)); resp.Error != nil || resp.Wanted != 2 || resp.Converged {
+		t.Fatalf("without an artifact: %+v", resp)
+	}
+}

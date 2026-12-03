@@ -130,7 +130,17 @@ The containers are named by compose: `crafter_production_api-app-1`,
 above the highest of the project. The module sets no `container_name` and
 publishes no ports: old and new containers must run side by side.
 
-The image is `<artifact.ref>:<artifact.version>`. The module sets
+The image is `<artifact.ref>:<artifact.version>`. `ref` must be an image
+name that docker accepts: an optional registry host (letters, digits, `-`
+and `.`) with an optional `:port` and `/`, then one or more lower-case path
+components separated by `/`, each made of letters and digits joined by `.`,
+`_`, `__` or one or more `-`, such as `registry.example.com:5000/shop/api`. `version`
+must be a docker tag: letters, digits, `_`, `.` and `-`, at most 128
+characters, not starting with `.` or `-`. A digest (`@sha256:...`) is not a
+`ref`, and neither is an upper-case path or an IPv6 host. Any other `ref`
+or `version` is an error of `check`, `prepare` and `release` (`artifact.ref
+"..." is not a valid image name`, `artifact.version "..." is not a valid
+image tag`). The module sets
 `restart: unless-stopped` and `stop_grace_period` from `stop_grace`. This is
 the compose file for the request of [Getting started](/getting-started#deploy-a-service-by-hand-with-the-docker-module),
 with `$DEMO` being `/home/me/onedeploy-demo`:
@@ -369,7 +379,12 @@ Step by step, for a new version when containers of the old one run:
    (from now on they do not count as serving, whatever docker says of their
    health). `drain.command` runs in each old container that serves, the
    time it returned is recorded, then the module waits `drain.wait` once for
-   all of them.
+   all of them. While they drain the new containers get all the traffic, so
+   after the wait the module looks at them again, as after settle: if a new
+   container stopped, restarted or is no longer healthy, the release fails
+   here. The old containers are drained and serve no more, so this is case 5
+   of [When something fails](#when-something-fails): everything goes and the
+   previous version is started again.
 8. **Stop and remove.** All old containers are stopped at the same time,
    each with `docker stop -t <stop_grace>`, then removed with `docker rm -f`.
 9. **Complete.** `state.json` records the new version as `completed` and
@@ -402,7 +417,7 @@ change with `replicas`, `drain`, `rollout`, `keep_images` or the commit
 
 `rollout.strategy: recreate` is for a service that must never run twice (a
 database, a queue, something with a writable volume). With old containers
-present the module does steps 7 and 8 **first**: drain and stop the old
+present the module does steps 7 and 8 **first** (there are no new containers yet to look at): drain and stop the old
 ones. Then it starts `replicas` new containers and waits until they are
 healthy. The service is down between the two. If the new containers do not
 become healthy, the previous version is started again (see below). When there
@@ -494,13 +509,19 @@ what the module does depends on what serves when the release fails:
 
 The answer says the same in `serves` (see
 [the module protocol](/module-protocol#prepare-release-and-remove)), so the
-core does not have to read the English: `previous` after case 2, after a
-successful start of the completed version in cases 4 and 5, and after case 6
-when the completed version still serves in full; `target` when the new
-version serves with all its replicas (case 4, and case 1 when all replicas
-serve); `none` when nothing serves; `mixed` otherwise (cases 1 and 3, and
-every partial outcome). A failure before anything started (case "changes
-nothing" above) has no `serves`. On success the answer carries the
+core does not have to read the English. It is computed from one look at the
+containers at the end of the failed call, the same look the end of the error
+comes from:
+
+| `serves` | Meaning | When |
+|---|---|---|
+| `target` | The version of the request serves with at least the request's `replicas`, and nothing else serves. | Case 4 when the new version serves in full; case 1 when all replicas serve. |
+| `previous` | The completed version serves with at least its `replicas`, and nothing else serves. | Case 2; case 1 when a rescale failed and the completed release still serves in full; a successful start of the completed version in cases 4 and 5; case 6 when the completed version still serves in full. |
+| `none` | No instance serves. | A failed first release (case 5), a failed start of the completed version. |
+| `mixed` | Anything else: fewer instances than wanted, or instances of several versions. | Cases 1 and 3, and every partial outcome, such as a start of the completed version that created or brought up fewer than its replicas. |
+
+A failure before anything started (case "changes nothing" above) has no
+`serves`, and `changed` is `false` then. On success the answer carries the
 `config_hash` that `status` reports from then on.
 
 After cases 2, 3 and 4 (except when the new version serves in full) and 5,
@@ -541,7 +562,10 @@ it does not exist and writes its files with mode `0600`, because the env
 file often holds a password. It writes them atomically (a temporary file,
 then a rename); `state.json` is also synced to disk before and after the
 rename, so a power loss never leaves a half-written one. `remove` deletes
-only files with the names below.
+only files with the names below. The directory also holds `.lock`, the lock
+that `pkg/module` takes for `prepare`, `release` and `remove` (see
+[the module protocol](/module-protocol#one-process-at-a-time)); it is not one
+of the module's files and `remove` leaves it.
 
 | File | What it is |
 |---|---|
@@ -603,8 +627,8 @@ whichever service uses them.
 |---|---|
 | `check` | Validates the params and renders the files, then asks the registry about `<ref>:<version>` without pulling it (`docker buildx imagetools inspect`; without buildx: `docker manifest inspect`, then a pull and `docker image inspect`). Answers with the digest and the commit from the image label `org.opencontainers.image.revision`. A missing tag is `missing: true` (together with an error message); a refusal of the registry (`denied`, `unauthorized`) is an error, never "missing". `downtime` is `true` for `rollout.strategy: recreate`. `release_timeout_ms` is `2 × rollout.timeout + rollout.settle + 2 × (drain.wait + stop_grace) + 60s`: a rollout and a roll back may each wait for health, drain and stop, and docker needs time of its own. Warnings, which stop nothing: `params` has no `healthcheck`; a network of `networks` does not exist on this host; `drain.command` is set and `drain.wait` is not above the healthcheck's `interval × retries`; the compose plugin is older than 2.30.0. |
 | `prepare` | Checks the secret files and the params, then `docker pull <ref>:<version>`. Touches nothing that runs. |
-| `status` | Reads `state.json` and lists every container of the project, also stopped ones: id, name, version, config hash, state, health, whether it serves (running, not drained, healthy or without a healthcheck), start time, restarts. `version`, `revision` and `config_hash` are those of `completed`; `in_progress` is `true` when `state.json` has a `target`; `wanted` is `replicas` of the request's params, or of `completed` when the request has no params; `converged` is `true` when the request renders to the config hash of `completed`, there is no `target`, every container is of that hash and serves, and as many serve as wanted. `present` is true when there is a container or a completed release. An unreadable `state.json` is an error. |
-| `remove` | `docker compose down --remove-orphans` with any compose file of the service (a failure is logged, the next steps run anyway), then stops (`stop_grace`) and removes any container of the project that is left, then deletes the compose files, the env files and `state.json`, in that order. It does not drain, and keeps the service directory, the secrets and the images. Without anything to remove it answers `changed: false`. |
+| `status` | Reads `state.json` and lists every container of the project, also stopped ones: id, name, version, config hash, state, health, whether it serves (running, not drained, healthy or without a healthcheck), start time, restarts. `version`, `revision` and `config_hash` are those of `completed`; `in_progress` is `true` when `state.json` has a `target`; `wanted` is `replicas` of the request's params when the request names an artifact (no params, `null` or `{}` mean the default, `1`), and `replicas` of `completed` when it does not; `converged` is `true` when the request renders to the config hash of `completed`, there is no `target`, every container is of that hash and serves, and as many serve as wanted. `present` is true when there is a container or a completed release. An unreadable `state.json` is an error. |
+| `remove` | `docker compose down --remove-orphans` with any compose file of the service (a failure is logged, the next steps run anyway), then stops (`stop_grace`) and removes any container of the project that is left, then deletes the compose files, the env files and `state.json`, in that order. It does not drain, and keeps the service directory with its `.lock`, the secrets and the images. Without anything to remove it answers `changed: false`. |
 
 ## Who is trusted
 
@@ -633,6 +657,13 @@ it needs.
 - **Docker's DNS ignores health.** Direct calls between services by alias can
   fail for a moment during a rollout; only traffic through a proxy that
   follows health is protected.
+- **A new version that dies after the old containers were stopped** is not
+  noticed by the release: the module looks at the new containers after
+  settle and again after the drain wait, then stops the old ones and records
+  the release as completed. A crash after that is not a failure of the
+  release; the next `status` shows it (`serving` below `wanted`,
+  `converged: false`), and docker restarts the container by
+  `restart: unless-stopped`.
 - **Capacity.** A rolling release needs room for `replicas` extra containers
   for a while.
 - **The time of a call is the sum of its waits.** The wait for health is up to

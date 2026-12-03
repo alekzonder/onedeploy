@@ -161,7 +161,8 @@ func TestRemoveIsIdempotent(t *testing.T) {
 	for _, name := range files {
 		touch(t, filepath.Join(req.Dir, name), "x")
 	}
-	notOurs := []string{"keep.txt", "app.local.env", "compose.yaml", "app.env", "compose.next.yaml"}
+	// .lock is the SDK's lock of the directory: it stays.
+	notOurs := []string{"keep.txt", "app.local.env", "compose.yaml", "app.env", "compose.next.yaml", ".lock"}
 	for _, name := range notOurs {
 		touch(t, filepath.Join(req.Dir, name), "not ours")
 	}

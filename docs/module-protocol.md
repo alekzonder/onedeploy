@@ -19,15 +19,18 @@ A module is a file named `onedeploy-<name>` in the modules directory:
   environment variable `ONEDEPLOY_MODULES`, the default. The default is
   `/usr/lib/onedeploy/modules` on Linux for every user (where `install.sh`
   puts the bundled modules) and `~/.local/lib/onedeploy/modules` on macOS.
-- The file must be a regular file with an executable bit. Files that do not
-  start with `onedeploy-`, and names ending in `.tmp` (a half-copied file),
-  are ignored. A missing directory is an empty list.
+- The file must be a regular file with an executable bit; anything else (a
+  directory, a copy such as `onedeploy-docker.bak` without the executable
+  bit) is ignored. Files that do not start with `onedeploy-`, and names
+  ending in `.tmp` (a half-copied file), are ignored too. A missing
+  directory is an empty list.
 - onedeploy looks into the directory every time it runs, nothing is
   registered: copy a module there and the next run uses it.
 - The part of the file name after `onedeploy-` is the module's name and
   follows the [name rules](/product-file#names): lower-case letters, digits
-  and `-`, at most 40 characters. A file with another name is reported, not
-  used, and a product file cannot name a module outside the directory.
+  and `-`, at most 40 characters. An executable file with another name is
+  reported, not used, and a product file cannot name a module outside the
+  directory.
 - The module has to call itself by the name in its file name: a file
   `onedeploy-docker` whose `describe` says `"name": "other"` is rejected.
 - The protocol of the module must be in the range this onedeploy supports
@@ -70,7 +73,11 @@ implement, an empty or malformed request or a protocol version other than its
 own, or a request whose `dir` is missing or not an absolute path, or whose
 `secrets_dir` is not an absolute path while there are `secrets` (see
 [the request](#the-request)). In these cases it explains itself on stderr,
-for example `invalid request: "dir" must be an absolute path, got ""`.
+for example `invalid request: "dir" must be an absolute path, got ""`. The
+SDK exits with 1 when another process is working on the service (see
+[one process at a time](#one-process-at-a-time)); the answer on stdout then
+has the `error` `another process is working on <dir>`, and stderr says the
+same.
 
 The request carries `timeout_ms`, the time the module has. When it is not 0:
 
@@ -86,6 +93,27 @@ The request carries `timeout_ms`, the time the module has. When it is not 0:
 `describe` has a fixed time of 5 seconds. When onedeploy itself is told to
 stop, it kills the module the same way. A module is therefore never sure to
 finish: see [the rules](#the-rules-a-module-keeps).
+
+### One process at a time
+
+Only one process at a time changes a service. `prepare`, `release` and
+`remove` hold an exclusive lock of the service's `dir` from before the
+command runs until its answer is written: an `flock` of the file
+`<dir>/.lock` (mode `0600`, opened close-on-exec so that nothing the module
+starts inherits it). `prepare` and `release` create `dir` with mode `0700`
+when it is missing; `remove` of a `dir` that does not exist runs without a
+lock. A call that finds the lock taken does not wait and does nothing: it
+exits with 1 and answers
+`{"changed":false,"error":{"message":"another process is working on /var/lib/onedeploy/crafter/production/dev"}}`.
+`check` and `status` take no lock and are answered while a release runs.
+
+The lock belongs to the process: it ends when the process ends, also when it
+is killed, so a module left running by an agent that died is never joined by
+a second one on the same service, and the next call after it works. The SDK
+of `pkg/module` does this for every module built with it; a module in
+another language has to do the same. Nobody else deletes or rewrites
+`.lock`, and a module's `remove` leaves it: the core deletes the service
+directory only after `remove` answered.
 
 ## Commands
 
@@ -203,7 +231,6 @@ may be used to check the config as well.
     "digest": "sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec"
   },
   "missing": false,
-  "downtime": false,
   "release_timeout_ms": 345000,
   "warnings": ["no healthcheck in params: the image's own HEALTHCHECK is used; without one a container counts as healthy after rollout.settle"],
   "error": null
@@ -236,7 +263,7 @@ All three answer the same way:
 | Field | Meaning |
 |---|---|
 | `changed` | `true` when the module changed something on the host, also if it failed halfway. A repeated call that finds everything in place answers `false`. |
-| `serves` | Only after a failed `release`: what serves now. `previous`: the version that completed last, with all its instances. `target`: the version of the request, with all its instances; the cleanup of the rest is pending and the next `release` does it. `mixed`: anything partial, or instances of several versions. `none`: nothing serves. Omitted on success, for the other commands, when the release failed before it touched anything, and when the module cannot tell. |
+| `serves` | Only after a failed `release`: what serves now. `previous`: the version that completed last, with all its instances and nothing else. `target`: the version of the request, with all its instances and nothing else; the cleanup of the rest is pending and the next `release` does it. `none`: nothing serves. `mixed`: anything else, such as fewer instances than wanted or instances of several versions. Omitted on success, for the other commands, when the release failed before it changed anything, and when the module cannot tell. The two omissions after a failure are told apart by `changed`: with `changed: false` the host is as it was before the call; with `changed: true` and no `serves` what serves is unknown. |
 | `config_hash` | Only after a successful `release`: the config hash `status` reports from now on. |
 | `error` | `null`, or `{"message": "..."}`: one line, without a secret value. |
 
@@ -252,9 +279,10 @@ service to the request. `remove` takes it away.
 
 ### status
 
-The request is the usual one. A request with an artifact and params asks
-"is the service exactly this?"; a request without an artifact (only the
-names, `dir` and maybe `params`) asks only what is there. The answer for the
+The request is the usual one. A request with an artifact asks "is the
+service exactly this?", with its params as they are (none means the
+defaults); a request without an artifact (only the names and `dir`) asks
+only what is there. The answer for the
 service of [Getting started](/getting-started#deploy-a-service-by-hand-with-the-docker-module)
 after its first release, wrapped:
 
@@ -290,7 +318,7 @@ after its first release, wrapped:
 | `present` | Whether the service exists on the host: it has at least one instance, or a release of it completed. |
 | `version`, `revision`, `config_hash` | Those of the release the module completed last, whatever runs now. Omitted when none completed. |
 | `in_progress` | `true` when a release of another version began and did not finish (it failed or was killed). |
-| `wanted` | How many instances should serve: the replicas of the request's `params` when the request carries params, else those of the release that completed last; `0` when neither says. |
+| `wanted` | How many instances should serve. For a request with an artifact: the replicas of the request's `params`; a request with an artifact describes a whole service, so absent, `null` or `{}` params mean the module's defaults (for docker `1`). For a request without an artifact: the replicas of the release that completed last, `0` when none completed. |
 | `serving` | How many instances serve, by the module's own rule (for docker: running, not drained, healthy or without a healthcheck). |
 | `converged` | `true` only when the service is exactly what the request describes: the request's artifact, params and secrets are the release that completed last, nothing is in progress, `serving` equals `wanted`, and every instance is of that release and serves. Always `false` for a request without an artifact. |
 | `instances` | One entry per instance; `[]` when there are none, never `null`. |
@@ -301,7 +329,7 @@ after its first release, wrapped:
 | `instances[].serving` | Whether this instance serves by the module's rule; the core does not have to interpret `state` and `health`. |
 | `instances[].started_at` | When it started, RFC 3339. |
 | `instances[].restarts` | How many times it was restarted. |
-| `error` | `null`, or `{"message": "..."}`; then `instances` is `[]`. A module whose own records cannot be read (for docker an unreadable `state.json`) says so here rather than guessing. |
+| `error` | `null`, or `{"message": "..."}`; then `instances` is `[]`. A module whose own records cannot be read (for docker an unreadable `state.json`) says so here rather than guessing. An answer with an `error` means "unknown": the core never reads it as "absent", whatever `present` says. |
 
 ## The rules a module keeps
 
@@ -420,7 +448,7 @@ What `pkg/module` gives you:
 |---|---|
 | `module.Main(m)` | Runs the module with the process arguments and the standard streams and exits with the right code. Call it from `main`. |
 | `module.Module` | The description and the commands: `Check`, `Prepare`, `Release`, `Remove`, `Status`, each `func(ctx, module.Request, log io.Writer) <response>`. A command left `nil` is not supported: calling it exits with 2. |
-| `module.Run(m, args, stdin, stdout, stderr)` | The same without `os.Exit`, for tests. Both refuse a request without an absolute `dir` (and without an absolute `secrets_dir` when there are secrets) before your function is called. |
+| `module.Run(m, args, stdin, stdout, stderr)` | The same without `os.Exit`, for tests. Both refuse a request without an absolute `dir` (and without an absolute `secrets_dir` when there are secrets) before your function is called, and hold the lock of `dir` around `Prepare`, `Release` and `Remove` (see [one process at a time](#one-process-at-a-time)). |
 | `module.DecodeParams(raw, &v)` | Decodes `params` into a struct and makes unknown keys an error. An empty or `null` `params` leaves `v` as it is: set your defaults before. |
 | `module.Errorf(...)` | Builds the `error` of a response. |
 | `module.ServesPrevious`, `ServesTarget`, `ServesMixed`, `ServesNone` | The values of `serves` in the answer of a failed `release`. |
