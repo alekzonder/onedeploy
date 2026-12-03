@@ -91,6 +91,9 @@ func Parse(data []byte) (*Release, error) {
 		}
 		return nil, fmt.Errorf("release: %w", spec.YAMLError(err))
 	}
+	if err := spec.NoMoreDocuments(dec, "release"); err != nil {
+		return nil, err
+	}
 	if raw.Format != Format {
 		return nil, fmt.Errorf("unsupported release format %d", raw.Format)
 	}
@@ -103,6 +106,9 @@ func Parse(data []byte) (*Release, error) {
 	}
 	if r.Revision == "" {
 		return nil, errors.New("release: revision is required")
+	}
+	if r.Created.IsZero() {
+		return nil, errors.New("release: created is required")
 	}
 	if raw.Spec.Kind == 0 {
 		return nil, errors.New("release: spec is required")
@@ -140,7 +146,9 @@ func parseSpec(n *yaml.Node) (*spec.File, error) {
 // Digest is the sha256 (hex) of the canonical JSON encoding of the document:
 // it does not depend on key order or whitespace of the source.
 func (r *Release) Digest() string {
-	b, err := json.Marshal(r)
+	c := *r
+	c.Created = c.Created.UTC() // the same moment in another zone is the same release
+	b, err := json.Marshal(&c)
 	if err != nil {
 		panic(err) // the document holds only JSON-encodable values
 	}

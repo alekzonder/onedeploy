@@ -2,6 +2,7 @@ package state
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"reflect"
 	"strings"
@@ -105,15 +106,58 @@ func TestContentHashIgnoresRevisionAndSource(t *testing.T) {
 	}
 }
 
-func TestEqualNormalisesParams(t *testing.T) {
-	a := Service{Module: "m", Params: map[string]any{"n": 3, "m": map[string]any{"x": 1}}}
-	b := Service{Module: "m", Params: map[string]any{"n": 3.0, "m": map[any]any{"x": int64(1)}}}
+func TestEqualComparesParamsByText(t *testing.T) {
+	a := Service{Module: "m", Params: map[string]any{"n": json.Number("3"), "m": map[string]any{"x": json.Number("1")}}}
+	b := Service{Module: "m", Params: map[string]any{"m": map[string]any{"x": json.Number("1")}, "n": json.Number("3")}}
 	if !a.Equal(b) {
-		t.Fatal("3 and 3.0, or map types, must not matter")
+		t.Fatal("key order must not matter")
 	}
-	b.Params["n"] = 4
+	b.Params["n"] = json.Number("3.0")
 	if a.Equal(b) {
-		t.Fatal("different params are equal")
+		t.Fatal("3 and 3.0 are different texts in the container")
+	}
+	hashA := (&State{Services: map[string]Service{"s": a}}).ContentHash()
+	hashB := (&State{Services: map[string]Service{"s": b}}).ContentHash()
+	if hashA == hashB {
+		t.Fatal("3 and 3.0 must hash differently")
+	}
+	if !(Service{Module: "m"}).Equal(Service{Module: "m", Params: map[string]any{}, Where: map[string]string{}, Secrets: Secrets{}}) {
+		t.Fatal("nil and empty are equal")
+	}
+}
+
+func TestYAMLRoundTripKeepsParamsAndHash(t *testing.T) {
+	doc := head + "    params: {VERSION: \"1.10\", ratio: 0.50, n: 3.0, big: 1147161170000000001, s: \"true\", env: {A: \"0.50\"}}\n"
+	s, err := Parse([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := s.YAML()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`VERSION: "1.10"`, "ratio: 0.50\n", "n: 3.0\n", `s: "true"`, `A: "0.50"`} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	back, err := Parse(out)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if !back.Services["s"].Equal(s.Services["s"]) || back.ContentHash() != s.ContentHash() {
+		t.Fatalf("round trip changed the state:\n%s", out)
+	}
+}
+
+func TestParseRejectsSecondDocumentAndNegativeRevision(t *testing.T) {
+	_, err := Parse([]byte(head + "---\nformat: 1\n"))
+	if err == nil || !strings.Contains(err.Error(), "state holds more than one YAML document") {
+		t.Fatalf("got %v", err)
+	}
+	_, err = Parse([]byte(strings.Replace(head, "format: 1", "format: 1\nrevision: -1", 1)))
+	if err == nil || !strings.Contains(err.Error(), "revision") {
+		t.Fatalf("got %v", err)
 	}
 }
 
@@ -150,7 +194,7 @@ func TestParseRejectsNonFiniteParams(t *testing.T) {
 			"nested": "{a: [{x: " + v + "}]}",
 		} {
 			_, err := Parse([]byte(head + "    params: " + params + "\n"))
-			if err == nil || !strings.Contains(err.Error(), `service "s": params.`) ||
+			if err == nil || !strings.Contains(err.Error(), `params.`) ||
 				!strings.Contains(err.Error(), ".inf and .nan are not allowed") {
 				t.Fatalf("%s %s: got %v", v, name, err)
 			}

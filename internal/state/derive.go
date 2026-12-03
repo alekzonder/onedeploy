@@ -25,7 +25,7 @@ func Derive(rel *release.Release, number int, environment string, pins map[strin
 		r := resolved[name]
 		svc := Service{Module: r.Module, Where: r.Where}
 		if len(r.Params) > 0 {
-			svc.Params = normalizeMap(r.Params)
+			svc.Params = r.Params.Clone()
 		}
 		if len(r.Secrets) > 0 {
 			svc.Secrets = Secrets{}

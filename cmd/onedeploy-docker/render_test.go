@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/alekzonder/onedeploy/internal/schema"
+	"github.com/alekzonder/onedeploy/internal/spec"
 	"github.com/alekzonder/onedeploy/pkg/module"
 )
 
@@ -247,5 +249,51 @@ func TestRenderEnvFileIsContentAddressed(t *testing.T) {
 	}
 	if other.EnvFile == r.EnvFile {
 		t.Fatal("another env, the same file name")
+	}
+}
+
+func TestEnvFromYAMLArrivesVerbatim(t *testing.T) {
+	productFile := func(params string) []byte {
+		return []byte("product: crafter\ndefaults: {module: docker}\nservices:\n  dev:\n    environments:\n      testing:\n        params: " + params + "\n")
+	}
+	resolve := func(params string) []byte {
+		t.Helper()
+		f, err := spec.Parse(productFile(params))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := f.Resolve("testing")
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := json.Marshal(r["dev"].Params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	raw := resolve(`{replicas: 2, env: {RATIO: 0.50, VERSION: 1.10, BIG: 1147161170000000001, EXP: 1e3, FLAG: true, NAME: "a b"}}`)
+	if err := schema.Validate(paramsSchema, json.RawMessage(raw)); err != nil {
+		t.Fatalf("schema: %v", err)
+	}
+	p, err := decodeParams(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := testRequest()
+	req.Secrets = nil
+	r, err := render(req, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "BIG=1147161170000000001\nEXP=1e3\nFLAG=true\nNAME=a b\nRATIO=0.50\nVERSION=1.10\n"
+	if r.Env != want {
+		t.Errorf("env:\n%s\nwant:\n%s", r.Env, want)
+	}
+	if err := schema.Validate(paramsSchema, json.RawMessage(resolve(`{replicas: "2"}`))); err == nil {
+		t.Error("a string where a number is required must be rejected")
+	}
+	if err := schema.Validate(paramsSchema, json.RawMessage(resolve(`{replicas: 2}`))); err != nil {
+		t.Errorf("replicas: 2: %v", err)
 	}
 }

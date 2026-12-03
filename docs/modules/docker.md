@@ -211,8 +211,10 @@ value **verbatim**: no interpolation, no quoting, no comment stripping.
 - Names must match `^[A-Za-z_][A-Za-z0-9_]*$`.
 - A value is a string, a number or a boolean. A boolean is `true` or `false`.
   A number keeps its text as it came in the request: the module does not
-  parse it, so `4` is `4`. (Numbers in a YAML product file are read by the
-  YAML parser first; to be sure of the text, write it as a string.)
+  parse it, so `4` is `4`, and `VERSION: 1.10` in the product file arrives as
+  `1.10`. Numbers and booleans arrive as they were written; a spelling YAML
+  would change (`0x10`, `True`) is refused when the file is read, and you write
+  it in quotes (see [how values in params are read](/product-file#how-values-in-params-are-read)).
 - A value may not contain a newline. `null`, a list or a mapping is an error.
 - An empty string is allowed: `KEY=`.
 

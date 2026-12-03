@@ -160,7 +160,7 @@ services:
 }
 
 func TestValidateKindReleaseWithoutArtifacts(t *testing.T) {
-	f := writeFile(t, "r.yaml", "format: 1\nproduct: shop\nrevision: abc\nspec:\n  product: shop\n  services:\n    web: { module: docker }\n")
+	f := writeFile(t, "r.yaml", "format: 1\nproduct: shop\nrevision: abc\ncreated: 2026-12-03T10:00:00Z\nspec:\n  product: shop\n  services:\n    web: { module: docker }\n")
 	code, out, _ := run("validate", f)
 	if code != 1 || !strings.Contains(out, "unknown key") {
 		t.Errorf("guessed: code=%d out=%q", code, out)

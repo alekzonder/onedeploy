@@ -11,10 +11,12 @@ import (
 	"io"
 	"reflect"
 	"sort"
+	"strconv"
 
 	"gopkg.in/yaml.v3"
 
 	"github.com/alekzonder/onedeploy/internal/names"
+	"github.com/alekzonder/onedeploy/internal/params"
 	"github.com/alekzonder/onedeploy/internal/spec"
 )
 
@@ -97,7 +99,7 @@ type Service struct {
 	Artifact Artifact          `yaml:"artifact" json:"artifact"`
 	Where    map[string]string `yaml:"where,omitempty" json:"where,omitempty"`
 	Secrets  Secrets           `yaml:"secrets,omitempty" json:"secrets,omitempty"`
-	Params   map[string]any    `yaml:"params" json:"params"`
+	Params   params.Map        `yaml:"params" json:"params"`
 }
 
 // State is the desired state of one product in one environment.
@@ -121,6 +123,9 @@ func Parse(data []byte) (*State, error) {
 		}
 		return nil, fmt.Errorf("state: %w", spec.YAMLError(err))
 	}
+	if err := spec.NoMoreDocuments(dec, "state"); err != nil {
+		return nil, err
+	}
 	if s.Format != Format {
 		return nil, fmt.Errorf("unsupported state format %d", s.Format)
 	}
@@ -128,7 +133,6 @@ func Parse(data []byte) (*State, error) {
 		return nil, fmt.Errorf("state: %w", err)
 	}
 	for name, svc := range s.Services {
-		svc.Params = normalizeMap(svc.Params)
 		if len(svc.Params) == 0 {
 			svc.Params = nil
 		}
@@ -150,6 +154,9 @@ func (s *State) validate() error {
 	if err := names.Check("environment", s.Environment); err != nil {
 		return err
 	}
+	if s.Revision < 0 {
+		return fmt.Errorf("revision must not be negative, got %d", s.Revision)
+	}
 	for _, name := range sortedKeys(s.Services) {
 		if err := names.Check("service", name); err != nil {
 			return err
@@ -157,9 +164,6 @@ func (s *State) validate() error {
 		svc := s.Services[name]
 		if svc.Module == "" || svc.Artifact.Ref == "" || svc.Artifact.Version == "" {
 			return fmt.Errorf("service %q needs module, artifact.ref and artifact.version", name)
-		}
-		if err := spec.CheckFinite(svc.Params); err != nil {
-			return fmt.Errorf("service %q: %w", name, err)
 		}
 		for secret := range svc.Secrets {
 			if err := names.CheckSecret(secret); err != nil {
@@ -188,112 +192,53 @@ func (s *State) YAML() ([]byte, error) {
 // ContentHash is the sha256 (hex) of the canonical JSON of the services only;
 // Revision, Source and the artifact revisions do not count.
 func (s *State) ContentHash() string {
-	m := make(map[string]any, len(s.Services))
+	m := make(params.Map, len(s.Services))
 	for name, svc := range s.Services {
 		m[name] = svc.content()
 	}
-	return hashOf(m)
+	sum := sha256.Sum256(params.Canonical(m))
+	return hex.EncodeToString(sum[:])
 }
 
 // Equal reports whether two services describe the same desired content:
-// module, artifact ref and version, where, secrets and params.
+// module, artifact ref and version, where, secrets and params. Params are
+// compared by the text of their values, so 3 and 3.0 differ.
 func (s Service) Equal(o Service) bool {
-	return reflect.DeepEqual(s.content(), o.content())
+	return s.Module == o.Module &&
+		s.Artifact.Ref == o.Artifact.Ref && s.Artifact.Version == o.Artifact.Version &&
+		mapsEqual(s.Where, o.Where) && mapsEqual(s.Secrets, o.Secrets) &&
+		params.Equal(s.Params, o.Params)
 }
 
-// content is the JSON-normalised form that equality and the hash are based on.
-func (s Service) content() any {
+func mapsEqual[V comparable](a, b map[string]V) bool {
+	return len(a) == 0 && len(b) == 0 || reflect.DeepEqual(a, b)
+}
+
+// content is the form that equality and the hash are based on, built of the
+// value types params.Canonical accepts.
+func (s Service) content() map[string]any {
 	m := map[string]any{
 		"module":   s.Module,
 		"artifact": map[string]any{"ref": s.Artifact.Ref, "version": s.Artifact.Version},
 	}
 	if len(s.Where) > 0 {
-		m["where"] = s.Where
+		w := make(map[string]any, len(s.Where))
+		for k, v := range s.Where {
+			w[k] = v
+		}
+		m["where"] = w
 	}
 	if len(s.Secrets) > 0 {
-		m["secrets"] = s.Secrets
+		sec := make(map[string]any, len(s.Secrets))
+		for k, v := range s.Secrets {
+			sec[k] = json.Number(strconv.Itoa(v))
+		}
+		m["secrets"] = sec
 	}
 	if len(s.Params) > 0 {
-		m["params"] = s.Params
+		m["params"] = map[string]any(s.Params)
 	}
-	return roundTrip(m)
-}
-
-// roundTrip passes a value through JSON, so that 3 and 3.0 or different map
-// types become the same value.
-func roundTrip(v any) any {
-	b, err := json.Marshal(normalizeValue(v))
-	if err != nil {
-		panic(err) // params come from a YAML document: always encodable
-	}
-	var out any
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.UseNumber()
-	if err := dec.Decode(&out); err != nil {
-		panic(err)
-	}
-	return normalizeNumbers(out)
-}
-
-// normalizeNumbers makes 3 and 3.0 equal: json.Number keeps the text, so it
-// is rewritten to its float64 value.
-func normalizeNumbers(v any) any {
-	switch t := v.(type) {
-	case json.Number:
-		f, _ := t.Float64()
-		return f
-	case map[string]any:
-		for k, e := range t {
-			t[k] = normalizeNumbers(e)
-		}
-	case []any:
-		for i, e := range t {
-			t[i] = normalizeNumbers(e)
-		}
-	}
-	return v
-}
-
-func hashOf(v any) string {
-	b, err := json.Marshal(roundTrip(v)) // maps are encoded with sorted keys
-	if err != nil {
-		panic(err)
-	}
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])
-}
-
-func normalizeMap(m map[string]any) map[string]any {
-	if m == nil {
-		return nil
-	}
-	out := make(map[string]any, len(m))
-	for k, v := range m {
-		out[k] = normalizeValue(v)
-	}
-	return out
-}
-
-// normalizeValue turns nested map[any]any into map[string]any.
-func normalizeValue(v any) any {
-	switch t := v.(type) {
-	case map[string]any:
-		return normalizeMap(t)
-	case map[any]any:
-		m := make(map[string]any, len(t))
-		for k, e := range t {
-			m[fmt.Sprint(k)] = normalizeValue(e)
-		}
-		return m
-	case []any:
-		l := make([]any, len(t))
-		for i, e := range t {
-			l[i] = normalizeValue(e)
-		}
-		return l
-	default:
-		return v
-	}
+	return m
 }
 
 func sortedKeys[V any](m map[string]V) []string {

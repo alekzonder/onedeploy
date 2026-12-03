@@ -1,6 +1,7 @@
 package spec
 
 import (
+	"encoding/json"
 	"os"
 	"reflect"
 	"strings"
@@ -67,22 +68,6 @@ func TestValidate(t *testing.T) {
 	}
 }
 
-func TestMerge(t *testing.T) {
-	base := map[string]any{"a": 1, "m": map[string]any{"x": 1, "y": 2}, "l": []any{1, 2}}
-	over := map[string]any{"m": map[string]any{"y": 3, "z": 4}, "l": []any{9}}
-	got := Merge(base, over)
-	want := map[string]any{"a": 1, "m": map[string]any{"x": 1, "y": 3, "z": 4}, "l": []any{9}}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("got %v", got)
-	}
-	if !reflect.DeepEqual(base, map[string]any{"a": 1, "m": map[string]any{"x": 1, "y": 2}, "l": []any{1, 2}}) {
-		t.Fatalf("base modified: %v", base)
-	}
-	if !reflect.DeepEqual(over, map[string]any{"m": map[string]any{"y": 3, "z": 4}, "l": []any{9}}) {
-		t.Fatalf("over modified: %v", over)
-	}
-}
-
 func TestResolve(t *testing.T) {
 	f := example(t)
 	testing_, err := f.Resolve("testing")
@@ -104,7 +89,7 @@ func TestResolve(t *testing.T) {
 	if dev.Module != "docker" || dev.Build != "dev" || dev.Artifact != nil {
 		t.Fatalf("dev: %+v", dev)
 	}
-	if dev.Params["port"] != 3000 || dev.Params["replicas"] != 1 ||
+	if dev.Params["port"] != json.Number("3000") || dev.Params["replicas"] != json.Number("1") ||
 		!reflect.DeepEqual(dev.Params["networks"], []any{"crafter"}) {
 		t.Fatalf("dev params: %v", dev.Params)
 	}
@@ -169,7 +154,7 @@ func TestParseRejectsNonFiniteParams(t *testing.T) {
 		}
 	}
 	_, err := Parse([]byte("product: p\nservices: {dev: {module: m, params: {x: .inf}}}\n"))
-	if err == nil || !strings.Contains(err.Error(), `service "dev": params.x: .inf and .nan are not allowed`) {
+	if err == nil || !strings.Contains(err.Error(), `line 2: params.x: .inf and .nan are not allowed`) {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -179,5 +164,31 @@ func TestUnknownKeyErrorHasNoGoTypes(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), `line 5: unknown key "colour"`) ||
 		!strings.HasPrefix(err.Error(), ".onedeploy.yaml: ") || strings.Contains(err.Error(), "type ") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func TestParamsKeepTheirText(t *testing.T) {
+	f, err := Parse([]byte("product: p\ndefaults: {module: m, params: {env: {VERSION: 1.10, RATIO: 0.50}}}\nservices:\n  s:\n    environments:\n      e: {params: {env: {RATIO: 0.250}}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := f.Resolve("e")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(r["s"].Params)
+	if string(b) != `{"env":{"RATIO":0.250,"VERSION":1.10}}` {
+		t.Fatalf("got %s", b)
+	}
+	_, err = Parse([]byte("product: p\nservices:\n  s:\n    module: m\n    params:\n      env: {PORT: 0x10}\n"))
+	if err == nil || !strings.Contains(err.Error(), `line 6: params.env.PORT: write "0x10" in quotes`) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestParseRejectsSecondDocument(t *testing.T) {
+	_, err := Parse([]byte("product: p\nservices: {s: {module: m}}\n---\nproduct: q\n"))
+	if err == nil || !strings.Contains(err.Error(), "holds more than one YAML document") {
+		t.Fatalf("got %v", err)
 	}
 }

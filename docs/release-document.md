@@ -81,7 +81,7 @@ artifact.
 | `product` | string | yes | The product, following the [name rules](/product-file#names). Must be the same as `spec.product`. |
 | `revision` | string | yes | The full commit the release was made at. |
 | `subject` | string | no | The subject line of that commit, for people. |
-| `created` | timestamp | no | When the release was made, an RFC 3339 time such as `2026-12-03T10:00:00Z`. A value that is not a time is an error; the parser does not insist that the key is there. |
+| `created` | timestamp | yes | When the release was made, an RFC 3339 time such as `2026-12-03T10:00:00Z`. A missing key is an error (`release: created is required`) and so is a value that is not a time. The digest uses the time in UTC. |
 | `spec` | mapping | yes | The content of `.onedeploy.yaml` of that commit, read as strictly as the file itself: see [the product file](/product-file). All of its rules and errors apply, and its errors are prefixed `spec:`. |
 | `artifacts` | mapping build name to artifact | no | One artifact per onebuilder build. May be missing or empty when every service has its own `artifact`; but a file without it is not guessed to be a release. |
 
@@ -106,6 +106,8 @@ to (the name of the service when `build` is not set).
 | `format` is not 1 | `unsupported release format 2` |
 | `product` breaks the name rules | `release: product name "Shop": must match ...` |
 | `revision` is missing | `release: revision is required` |
+| `created` is missing | `release: created is required` |
+| The file holds more than one YAML document | `release holds more than one YAML document` |
 | `spec` is missing | `release: spec is required` |
 | `spec` is wrong | `spec: service "web": build and artifact are mutually exclusive` |
 | `spec.product` differs from `product` | `release: spec.product "other" differs from product "crafter"` |
@@ -120,8 +122,9 @@ fine, but `7.4` would be a number, and `7.10` would become `7.1`.
 
 A release has a digest: the sha256, in hex, of its content written as JSON
 with the keys sorted. It does not depend on the order of keys, on
-whitespace or on the way a number is written in the source, so two files
-with the same content have the same digest. The digest is a function of the
+whitespace, or on the time zone of `created`, so two files with the same
+content have the same digest. A number in params counts by its text: `3` and
+`3.0` give different digests. The digest is a function of the
 code (`Release.Digest`); stage 1 has no command that prints it. Stage 2 uses
 it to recognize a release it has seen already.
 

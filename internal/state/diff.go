@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+
+	"github.com/alekzonder/onedeploy/internal/params"
 )
 
 // Action is what a change does to a service.
@@ -83,19 +85,17 @@ func changedFields(a, b Service) []string {
 	if len(a.Where) != len(b.Where) || (len(a.Where) > 0 && !reflect.DeepEqual(a.Where, b.Where)) {
 		fields = append(fields, "where")
 	}
-	pa, _ := roundTrip(a.Params).(map[string]any) // nil params round-trip to nil
-	pb, _ := roundTrip(b.Params).(map[string]any)
 	keys := map[string]bool{}
-	for k := range pa {
+	for k := range a.Params {
 		keys[k] = true
 	}
-	for k := range pb {
+	for k := range b.Params {
 		keys[k] = true
 	}
 	for k := range keys {
-		va, ina := pa[k]
-		vb, inb := pb[k]
-		if ina != inb || !reflect.DeepEqual(va, vb) {
+		va, ina := a.Params[k]
+		vb, inb := b.Params[k]
+		if ina != inb || !params.Equal(params.Map{k: va}, params.Map{k: vb}) {
 			fields = append(fields, "params."+k)
 		}
 	}

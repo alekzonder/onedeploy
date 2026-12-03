@@ -40,6 +40,7 @@ Rules for anyone (human or AI agent) changing this repository.
 | `internal/version` | version string |
 | `internal/fsutil` | atomic file writes |
 | `internal/names` | name rules |
+| `internal/params` | free-form params: read as written, merge, compare |
 | `internal/spec` | the product file `.onedeploy.yaml` |
 | `internal/release` | the release document |
 | `internal/state` | the state document, deriving and diffing |

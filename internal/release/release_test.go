@@ -42,6 +42,9 @@ func TestParseReleaseRejects(t *testing.T) {
 		{"unquoted version", strings.Replace(ex, `version: "14"`, "version: 14", 1), "quoted"},
 		{"artifact without ref", strings.Replace(ex, "ref: registry.example.internal/crafter/probe, ", "", 1), "ref"},
 		{"non-finite param", strings.Replace(ex, "      port: 3000\n      networks", "      port: .inf\n      networks", 1), "params.port: .inf and .nan are not allowed"},
+		{"no created", strings.Replace(ex, "created: 2026-12-03T10:00:00Z", "", 1), "release: created is required"},
+		{"two documents", ex + "---\nformat: 1\n", "release holds more than one YAML document"},
+		{"hex param", strings.Replace(ex, "      port: 3000\n      networks", "      port: 0x10\n      networks", 1), `params.port: write "0x10" in quotes`},
 		{"no spec", ex[:strings.Index(ex, "spec:")] + ex[strings.Index(ex, "artifacts:"):], "spec"},
 	}
 	for _, c := range cases {
@@ -86,6 +89,28 @@ func TestDigestIsStable(t *testing.T) {
 	}
 	if a.Digest() == c.Digest() {
 		t.Fatal("digest did not change with the artifact version")
+	}
+}
+
+func TestDigestUsesUTCAndParamText(t *testing.T) {
+	ex := string(exampleBytes(t))
+	a, err := Parse([]byte(ex))
+	if err != nil {
+		t.Fatal(err)
+	}
+	zone, err := Parse([]byte(strings.Replace(ex, "created: 2026-12-03T10:00:00Z", "created: 2026-12-03T13:00:00+03:00", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Digest() != zone.Digest() {
+		t.Fatal("the same moment in another zone must give the same digest")
+	}
+	text, err := Parse([]byte(strings.Replace(ex, "      port: 3000\n      networks", "      port: 3000.0\n      networks", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Digest() == text.Digest() {
+		t.Fatal("3000 and 3000.0 are different texts and must change the digest")
 	}
 }
 

@@ -155,6 +155,37 @@ The same rule applies to the secrets and `where` of an environment: what
 the environment sets replaces what the service sets, it is not added to it.
 The secrets of a resolved service are sorted.
 
+## How values in params are read
+
+`params` (in `defaults`, a service or an environment, and in a state) are
+free-form and go to the module as JSON. A scalar is delivered **exactly as
+written, or refused** with an error that asks for quotes; it is never
+silently changed. The rules, by what YAML takes the text for:
+
+| You write | What the module gets |
+|---|---|
+| A plain decimal number: `3`, `-0`, `0.50`, `1.10`, `1e3`, `1147161170000000001` | The same text: `VERSION: 1.10` arrives as `1.10`, `0.50` as `0.50`, `1e3` as `1e3`. A number is never rounded or reformatted, and `3` and `3.0` are different values. |
+| Any other number spelling: `0x10`, `0o17`, `010`, `1_000`, `+5`, `.5`, `5.` | An error: `line 14: params.env.PORT: write "0x10" in quotes (only plain decimal numbers are delivered as written)`. Write `"0x10"` to get the text `0x10`. |
+| `.inf`, `-.inf`, `.nan` | An error: `.inf and .nan are not allowed` (JSON cannot carry them). |
+| `true` or `false` | A boolean. |
+| `True`, `TRUE`, `False`, `FALSE` | An error: `write "True" in quotes (only true and false are booleans)`. |
+| `yes`, `no`, `on`, `off` | The strings `yes`, `no`, `on`, `off`. |
+| `~`, `null` or nothing after the colon | `null`. |
+| A date such as `2026-01-01` | The string `2026-01-01`. |
+| A quoted string, `"0.50"` | The string `0.50` (in the docker `env` it is written as `0.50`, the same as the number). |
+| `!!binary`, or any other tag (`!foo`) | An error naming the tag. |
+| A key that is not a string (`1: x`), a key repeated in one mapping, or a merge key (`<<: *base`) | An error; the message names the path. |
+
+Anchors and aliases (`&name`, `*name`) are allowed in params and are
+followed. Errors name the line and the path in `params`
+(`params.env.PORT`, `params.volumes[2]`); the error of a service in the
+product file does not repeat the service name.
+
+The same rules apply when onedeploy writes a state back to YAML: a number is
+written as it came (`0.50`), and a string that would read as a number, a
+boolean or `null` is quoted (`"0.50"`), so a state that is exported and read
+again is the same state with the same content hash.
+
 ## Rules and errors
 
 Reading the file fails, and the error says why, when:
@@ -172,9 +203,11 @@ Reading the file fails, and the error says why, when:
 | There are no services | `no services` |
 | A name breaks the [name rules](#names) | `product name "Shop": must match ^[a-z0-9][a-z0-9-]*$ and be at most 40 characters` |
 | A secret name breaks the rules | `service "web": secret name "Db_Pass": must match ^[a-z][a-z0-9_]*$` |
-| `.inf` or `.nan` appears anywhere in params | `service "web": params.timeout: .inf and .nan are not allowed` |
+| `.inf` or `.nan` appears anywhere in params | `line 14: params.timeout: .inf and .nan are not allowed` |
+| A scalar in params would be changed by YAML (`0x10`, `True`, ...) | `line 14: params.env.PORT: write "0x10" in quotes (only plain decimal numbers are delivered as written)`, see [how values in params are read](#how-values-in-params-are-read) |
+| The file holds more than one YAML document | `.onedeploy.yaml holds more than one YAML document` |
 
-Every error starts with `.onedeploy.yaml:` (the empty-file error is `.onedeploy.yaml is empty`) and a service error names the
+Every error starts with `.onedeploy.yaml:` (the empty-file error is `.onedeploy.yaml is empty`) and an error of the service (other than in params) names the
 service (and the environment when it is the environment's own). The same
 checks run when the file is embedded in a [release](/release-document).
 
@@ -190,13 +223,6 @@ artifact: { ref: redis, version: "7.4" }   # right
 ```
 
 The same holds for the version of an artifact in a release and in a state.
-
-### `.inf` and `.nan`
-
-YAML can write infinity and not-a-number (`.inf`, `-.inf`, `.nan`); JSON,
-which is how params travel to a module, cannot. They are refused in every
-`params` (of `defaults`, of a service, of an environment) and the error
-gives the path.
 
 ### Names
 

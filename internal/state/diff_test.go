@@ -1,12 +1,13 @@
 package state
 
 import (
+	"encoding/json"
 	"reflect"
 	"testing"
 )
 
 func svc(version string) Service {
-	return Service{Module: "docker", Artifact: Artifact{Ref: "r", Version: version, Revision: "9f8e7d6c5b4a"}, Params: map[string]any{"replicas": 1, "env": "a"}}
+	return Service{Module: "docker", Artifact: Artifact{Ref: "r", Version: version, Revision: "9f8e7d6c5b4a"}, Params: map[string]any{"replicas": json.Number("1"), "env": "a"}}
 }
 
 func TestDiff(t *testing.T) {
@@ -16,7 +17,7 @@ func TestDiff(t *testing.T) {
 	r.Artifact.Revision = "other"
 	to["rev"] = r
 	p := to["par"]
-	p.Params = map[string]any{"replicas": 2.0, "env": "b"}
+	p.Params = map[string]any{"replicas": json.Number("2"), "env": "b"}
 	to["par"] = p
 	s := from["sec"]
 	s.Secrets = Secrets{"db": 3}
@@ -58,7 +59,7 @@ func TestDiff(t *testing.T) {
 func TestDiffParamsAddedRemovedAndModule(t *testing.T) {
 	a, b := svc("1"), svc("1")
 	b.Module = "command"
-	b.Params = map[string]any{"replicas": 1, "extra": true}
+	b.Params = map[string]any{"replicas": json.Number("1"), "extra": true}
 	c := Diff(map[string]Service{"x": a}, map[string]Service{"x": b})[0]
 	if !reflect.DeepEqual(c.Fields, []string{"module", "params.env", "params.extra"}) {
 		t.Fatalf("%v", c.Fields)
@@ -90,7 +91,7 @@ func TestSummary(t *testing.T) {
 	a, b := svc("1"), svc("1")
 	a.Secrets = Secrets{"db_password": 3, "gone": 1, "keep": 1}
 	b.Secrets = Secrets{"db_password": 4, "new": 0, "keep": 1}
-	b.Params = map[string]any{"replicas": 2, "env": "a"}
+	b.Params = map[string]any{"replicas": json.Number("2"), "env": "a"}
 	c := Diff(map[string]Service{"dev": a}, map[string]Service{"dev": b})[0]
 	if got, want := c.Summary(), "~ dev  params.replicas, secrets: db_password 3 -> 4, secrets: -gone, secrets: +new"; got != want {
 		t.Errorf("got %q want %q", got, want)
@@ -104,8 +105,18 @@ func TestSummary(t *testing.T) {
 
 func TestDiffNilParams(t *testing.T) {
 	a, b := svc("1"), svc("1")
-	a.Params, b.Params = nil, map[string]any{"x": 1}
+	a.Params, b.Params = nil, map[string]any{"x": json.Number("1")}
 	if c := Diff(map[string]Service{"s": a}, map[string]Service{"s": b})[0]; !reflect.DeepEqual(c.Fields, []string{"params.x"}) {
 		t.Fatalf("%v", c.Fields)
+	}
+}
+
+func TestDiffParamsByText(t *testing.T) {
+	a, b := svc("1"), svc("1")
+	a.Params = map[string]any{"v": json.Number("3"), "nested": map[string]any{"x": json.Number("1")}}
+	b.Params = map[string]any{"v": json.Number("3.0"), "nested": map[string]any{"x": json.Number("1")}}
+	got := changedFields(a, b)
+	if !reflect.DeepEqual(got, []string{"params.v"}) {
+		t.Fatalf("got %v", got)
 	}
 }

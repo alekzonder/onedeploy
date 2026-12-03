@@ -1,6 +1,7 @@
 package state
 
 import (
+	"encoding/json"
 	"os"
 	"reflect"
 	"strings"
@@ -42,7 +43,7 @@ func TestDeriveFromExample(t *testing.T) {
 	if !reflect.DeepEqual(dev.Secrets, Secrets{"db_password": 0}) || dev.Where["role"] != "web" {
 		t.Fatalf("dev: %+v", dev)
 	}
-	if dev.Params["port"] != 3000 || dev.Params["replicas"] != 1 {
+	if dev.Params["port"] != json.Number("3000") || dev.Params["replicas"] != json.Number("1") {
 		t.Fatalf("dev params: %v", dev.Params)
 	}
 	if redis := s.Services["redis"]; redis.Artifact != (Artifact{Ref: "redis", Version: "7.4"}) {
@@ -52,7 +53,7 @@ func TestDeriveFromExample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(prod.Services) != 1 || prod.Services["dev"].Params["replicas"] != 2 {
+	if len(prod.Services) != 1 || prod.Services["dev"].Params["replicas"] != json.Number("2") {
 		t.Fatalf("production: %+v", prod.Services)
 	}
 }
@@ -70,6 +71,16 @@ func TestDerivePin(t *testing.T) {
 	}
 	if s.Services["probe"].Artifact.Version != "5" {
 		t.Fatal("probe changed")
+	}
+}
+
+func TestDerivePinAppliesToFixedArtifact(t *testing.T) {
+	s, err := Derive(exampleRelease(t), 118, "testing", map[string]string{"redis": "7.2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := s.Services["redis"].Artifact; a != (Artifact{Ref: "redis", Version: "7.2"}) {
+		t.Fatalf("redis: %+v", a)
 	}
 }
 

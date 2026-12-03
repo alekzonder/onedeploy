@@ -100,6 +100,36 @@ A state never contains a secret **value**, only names and versions. When
 onedeploy writes a state (`State.YAML`) it prints secrets as a mapping and
 sorts the keys.
 
+## How values in params are read
+
+`params` (in `defaults`, a service or an environment, and in a state) are
+free-form and go to the module as JSON. A scalar is delivered **exactly as
+written, or refused** with an error that asks for quotes; it is never
+silently changed. The rules, by what YAML takes the text for:
+
+| You write | What the module gets |
+|---|---|
+| A plain decimal number: `3`, `-0`, `0.50`, `1.10`, `1e3`, `1147161170000000001` | The same text: `VERSION: 1.10` arrives as `1.10`, `0.50` as `0.50`, `1e3` as `1e3`. A number is never rounded or reformatted, and `3` and `3.0` are different values. |
+| Any other number spelling: `0x10`, `0o17`, `010`, `1_000`, `+5`, `.5`, `5.` | An error: `line 14: params.env.PORT: write "0x10" in quotes (only plain decimal numbers are delivered as written)`. Write `"0x10"` to get the text `0x10`. |
+| `.inf`, `-.inf`, `.nan` | An error: `.inf and .nan are not allowed` (JSON cannot carry them). |
+| `true` or `false` | A boolean. |
+| `True`, `TRUE`, `False`, `FALSE` | An error: `write "True" in quotes (only true and false are booleans)`. |
+| `yes`, `no`, `on`, `off` | The strings `yes`, `no`, `on`, `off`. |
+| `~`, `null` or nothing after the colon | `null`. |
+| A date such as `2026-01-01` | The string `2026-01-01`. |
+| A quoted string, `"0.50"` | The string `0.50` (in the docker `env` it is written as `0.50`, the same as the number). |
+| `!!binary`, or any other tag (`!foo`) | An error naming the tag. |
+| A key that is not a string (`1: x`), a key repeated in one mapping, or a merge key (`<<: *base`) | An error; the message names the path. |
+
+Anchors and aliases (`&name`, `*name`) are allowed in params and are
+followed. Errors name the line and the path in `params`
+(`params.env.PORT`, `params.volumes[2]`).
+
+The same rules apply when onedeploy writes a state back to YAML: a number is
+written as it came (`0.50`), and a string that would read as a number, a
+boolean or `null` is quoted (`"0.50"`), so a state that is exported and read
+again is the same state with the same content hash.
+
 ## Rules and errors
 
 | Rule | Error |
@@ -114,7 +144,10 @@ sorts the keys.
 | `artifact.version` is not a quoted string | `state: line 12: artifact version must be a quoted string, got "14"` |
 | A secret name breaks the rules | `state: service "dev": secret name "Db": must match ^[a-z][a-z0-9_]*$` |
 | A secret version is not a non-negative integer | `state: line 15: version of secret "db_password" must be a non-negative integer` |
-| `.inf` or `.nan` in params | `state: service "probe": params.port: .inf and .nan are not allowed` |
+| `.inf` or `.nan` in params | `state: line 14: params.port: .inf and .nan are not allowed` |
+| A scalar in params would be changed by YAML (`0x10`, `True`, ...) | `state: line 14: params.port: write "0x10" in quotes (only plain decimal numbers are delivered as written)` |
+| `revision` is negative | `state: revision must not be negative, got -1` |
+| The file holds more than one YAML document | `state holds more than one YAML document` |
 
 ## Deriving a state from a release
 
@@ -193,6 +226,7 @@ out (`secrets: db_password 3 -> 4`, `secrets: +api_key`).
 What counts as "the same": module, artifact `ref` and `version`, `where`,
 secrets with their versions and params. It does not count: the `revision` of
 the artifact, the `revision` and `source` of the state, the order of keys or
-of the services, and how a number is written (`3` and `3.0` are equal).
+of the services, and nothing else: numbers in params are compared by their text, so `3` and
+`3.0` are different.
 `State.ContentHash` is the sha256 of the services under the same rule, so two
 states with equal content have equal hashes.

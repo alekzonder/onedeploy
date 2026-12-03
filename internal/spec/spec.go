@@ -6,13 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"regexp"
 	"sort"
 
 	"gopkg.in/yaml.v3"
 
 	"github.com/alekzonder/onedeploy/internal/names"
+	"github.com/alekzonder/onedeploy/internal/params"
 )
 
 // File is the content of .onedeploy.yaml.
@@ -24,8 +24,8 @@ type File struct {
 
 // Defaults apply to every service that does not set its own.
 type Defaults struct {
-	Module string         `yaml:"module,omitempty" json:"module,omitempty"`
-	Params map[string]any `yaml:"params,omitempty" json:"params,omitempty"`
+	Module string     `yaml:"module,omitempty" json:"module,omitempty"`
+	Params params.Map `yaml:"params,omitempty" json:"params,omitempty"`
 }
 
 // Artifact is a third-party artifact whose version is set in the file.
@@ -64,7 +64,7 @@ type Service struct {
 	Module       string                 `yaml:"module,omitempty" json:"module,omitempty"`
 	Build        string                 `yaml:"build,omitempty" json:"build,omitempty"`
 	Artifact     *Artifact              `yaml:"artifact,omitempty" json:"artifact,omitempty"`
-	Params       map[string]any         `yaml:"params,omitempty" json:"params,omitempty"`
+	Params       params.Map             `yaml:"params,omitempty" json:"params,omitempty"`
 	Secrets      []string               `yaml:"secrets,omitempty" json:"secrets,omitempty"`
 	Where        map[string]string      `yaml:"where,omitempty" json:"where,omitempty"`
 	Environments map[string]Environment `yaml:"environments,omitempty" json:"environments,omitempty"`
@@ -73,7 +73,7 @@ type Service struct {
 // Environment is the part of a service specific to one environment.
 type Environment struct {
 	Enabled *bool              `yaml:"enabled,omitempty" json:"enabled,omitempty"`
-	Params  map[string]any     `yaml:"params,omitempty" json:"params,omitempty"`
+	Params  params.Map         `yaml:"params,omitempty" json:"params,omitempty"`
 	Secrets *[]string          `yaml:"secrets,omitempty" json:"secrets,omitempty"` // present replaces the service's list
 	Where   *map[string]string `yaml:"where,omitempty" json:"where,omitempty"`     // present replaces the service's map
 }
@@ -89,14 +89,8 @@ func Parse(data []byte) (*File, error) {
 		}
 		return nil, fmt.Errorf(".onedeploy.yaml: %w", YAMLError(err))
 	}
-	f.Defaults.Params = normalize(f.Defaults.Params)
-	for name, s := range f.Services {
-		s.Params = normalize(s.Params)
-		for en, e := range s.Environments {
-			e.Params = normalize(e.Params)
-			s.Environments[en] = e
-		}
-		f.Services[name] = s
+	if err := NoMoreDocuments(dec, ".onedeploy.yaml"); err != nil {
+		return nil, err
 	}
 	if err := f.Validate(); err != nil {
 		return nil, fmt.Errorf(".onedeploy.yaml: %w", err)
@@ -121,47 +115,24 @@ func YAMLError(err error) error {
 	return out
 }
 
-// normalize turns nested map[any]any into map[string]any so that the values
-// can be encoded as JSON.
-func normalize(m map[string]any) map[string]any {
-	if m == nil {
+// NoMoreDocuments fails when the decoder has another YAML document after
+// the one that was read.
+func NoMoreDocuments(dec *yaml.Decoder, what string) error {
+	var extra yaml.Node
+	err := dec.Decode(&extra)
+	if errors.Is(err, io.EOF) {
 		return nil
 	}
-	out := make(map[string]any, len(m))
-	for k, v := range m {
-		out[k] = normalizeValue(v)
+	if err != nil {
+		return fmt.Errorf("%s: %w", what, YAMLError(err))
 	}
-	return out
-}
-
-func normalizeValue(v any) any {
-	switch t := v.(type) {
-	case map[string]any:
-		return normalize(t)
-	case map[any]any:
-		m := make(map[string]any, len(t))
-		for k, e := range t {
-			m[fmt.Sprint(k)] = normalizeValue(e)
-		}
-		return m
-	case []any:
-		l := make([]any, len(t))
-		for i, e := range t {
-			l[i] = normalizeValue(e)
-		}
-		return l
-	default:
-		return v
-	}
+	return fmt.Errorf("%s holds more than one YAML document", what)
 }
 
 // Validate checks names and the consistency of services.
 func (f *File) Validate() error {
 	if err := names.Check("product", f.Product); err != nil {
 		return err
-	}
-	if err := CheckFinite(f.Defaults.Params); err != nil {
-		return fmt.Errorf("defaults: %w", err)
 	}
 	if len(f.Services) == 0 {
 		return errors.New("no services")
@@ -189,18 +160,12 @@ func (f *File) validateService(s Service) error {
 			return errors.New("artifact needs both ref and version")
 		}
 	}
-	if err := CheckFinite(s.Params); err != nil {
-		return err
-	}
 	if err := checkSecrets(s.Secrets); err != nil {
 		return err
 	}
 	for _, en := range sortedKeys(s.Environments) {
 		if err := names.Check("environment", en); err != nil {
 			return err
-		}
-		if err := CheckFinite(s.Environments[en].Params); err != nil {
-			return fmt.Errorf("environment %q: %w", en, err)
 		}
 		if sec := s.Environments[en].Secrets; sec != nil {
 			if err := checkSecrets(*sec); err != nil {
@@ -225,7 +190,7 @@ type Resolved struct {
 	Module   string
 	Build    string    // "" when Artifact is set
 	Artifact *Artifact // the service's own artifact, or nil
-	Params   map[string]any
+	Params   params.Map
 	Secrets  []string // sorted
 	Where    map[string]string
 }
@@ -250,7 +215,7 @@ func (f *File) resolveService(name string, s Service, env Environment) Resolved 
 	r := Resolved{
 		Module: s.Module,
 		Build:  s.Build,
-		Params: Merge(Merge(f.Defaults.Params, s.Params), env.Params),
+		Params: params.Merge(params.Merge(f.Defaults.Params, s.Params), env.Params),
 	}
 	if r.Module == "" {
 		r.Module = f.Defaults.Module
@@ -288,38 +253,4 @@ func sortedKeys[V any](m map[string]V) []string {
 	}
 	sort.Strings(keys)
 	return keys
-}
-
-// CheckFinite rejects .inf and .nan anywhere in params: JSON cannot carry
-// them. The error names the path, e.g. "params.x: .inf and .nan are not allowed".
-func CheckFinite(params map[string]any) error {
-	return checkFinite("params", params)
-}
-
-func checkFinite(path string, v any) error {
-	switch t := v.(type) {
-	case float64:
-		if math.IsInf(t, 0) || math.IsNaN(t) {
-			return fmt.Errorf("%s: .inf and .nan are not allowed", path)
-		}
-	case map[string]any:
-		for _, k := range sortedKeys(t) {
-			if err := checkFinite(path+"."+k, t[k]); err != nil {
-				return err
-			}
-		}
-	case map[any]any:
-		for k, e := range t {
-			if err := checkFinite(fmt.Sprintf("%s.%v", path, k), e); err != nil {
-				return err
-			}
-		}
-	case []any:
-		for i, e := range t {
-			if err := checkFinite(fmt.Sprintf("%s[%d]", path, i), e); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
 }

@@ -12,6 +12,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/alekzonder/onedeploy/internal/modules"
+	"github.com/alekzonder/onedeploy/internal/params"
 	"github.com/alekzonder/onedeploy/internal/release"
 	"github.com/alekzonder/onedeploy/internal/schema"
 	"github.com/alekzonder/onedeploy/internal/spec"
@@ -187,7 +188,7 @@ func (v *validator) spec(f *spec.File) error {
 		if module == "" {
 			module = f.Defaults.Module
 		}
-		if err := v.params(module, spec.Merge(f.Defaults.Params, s.Params)); err != nil {
+		if err := v.params(module, params.Merge(f.Defaults.Params, s.Params)); err != nil {
 			problems = append(problems, fmt.Sprintf("service %q (in no environment): %v", name, err))
 		}
 	}
@@ -217,7 +218,7 @@ func joinProblems(problems []string) error {
 }
 
 // params checks params against the schema of the module.
-func (v *validator) params(module string, params map[string]any) error {
+func (v *validator) params(module string, p params.Map) error {
 	m, ok := v.loaded[module]
 	if !ok {
 		m = &loadedModule{}
@@ -230,10 +231,10 @@ func (v *validator) params(module string, params map[string]any) error {
 	if m.err != nil {
 		return m.err
 	}
-	if params == nil {
-		params = map[string]any{}
+	if p == nil {
+		p = params.Map{}
 	}
-	if err := schema.Validate(m.info.ParamsSchema, params); err != nil {
+	if err := schema.Validate(m.info.ParamsSchema, p); err != nil {
 		return fmt.Errorf("module %q: %w", module, err)
 	}
 	return nil
