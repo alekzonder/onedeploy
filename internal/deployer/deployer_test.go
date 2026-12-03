@@ -235,11 +235,17 @@ func (f *flakyStore) call(method string) error {
 	return nil
 }
 
-func (f *flakyStore) StalePlans(product, environment string, except int64) error {
+func (f *flakyStore) StalePlans(product, environment string, except int64, revision int) error {
 	if err := f.call("StalePlans"); err != nil {
 		return err
 	}
-	return f.Store.StalePlans(product, environment, except)
+	return f.Store.StalePlans(product, environment, except, revision)
+}
+
+func (f *flakyStore) count(method string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls[method]
 }
 
 func (f *flakyStore) SetStep(id int64, st api.Step, taskID int64) error {
@@ -1245,5 +1251,154 @@ func TestTasksCarryTheSecretRefs(t *testing.T) {
 	}
 	if n != 2 {
 		t.Errorf("%d tasks of api", n)
+	}
+}
+
+// TestRetriedStalePlansKeepsAPlanOnTheRecordedRevision: the plans could
+// not be made stale after the revision was recorded; a plan built on that
+// revision meanwhile is still good when the next cycle makes the others
+// stale.
+func TestRetriedStalePlansKeepsAPlanOnTheRecordedRevision(t *testing.T) {
+	f := newFixture(t)
+	f.flaky.failOn("StalePlans", 1)
+	plan := f.plan(0, create("a", "api", "1"))
+	older := f.plan(0, create("a", "api", "2"))
+	onIt := f.plan(1, create("a", "api", "3"))
+	dep, err := f.d.Start(plan, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.finish(f.d, dep.ID); got.Status != "applied" || got.Revision != 1 {
+		t.Fatalf("%+v", got)
+	}
+	if s := f.planStatus(older); s != "stale" {
+		t.Errorf("the older plan is %s, want stale", s)
+	}
+	if s := f.planStatus(onIt); s != "ready" {
+		t.Errorf("the plan built on revision 1 is %s, want ready", s)
+	}
+}
+
+// TestEqualDesiredOfAnotherDeploymentStalesNothing: when the desired
+// revision has the target's content and another deployment recorded it,
+// no revision is added and no plan is made stale.
+func TestEqualDesiredOfAnotherDeploymentStalesNothing(t *testing.T) {
+	f := newFixture(t)
+	api1 := create("a", "api", "2")
+	if _, err := f.st.AddRevision(target([]api.Action{api1}), "release 7", "bob", 0); err != nil {
+		t.Fatal(err)
+	}
+	retry := update("a", "api", "2", "2")
+	retry.Fields = []string{"health"}
+	other := f.plan(1, update("a", "api", "2", "3"))
+	dep, err := f.d.Start(f.plan(1, retry), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.finish(f.d, dep.ID); got.Status != "applied" || got.Revision != 1 {
+		t.Fatalf("%+v", got)
+	}
+	if n := f.flaky.count("StalePlans"); n != 0 {
+		t.Errorf("StalePlans was called %d times", n)
+	}
+	if s := f.planStatus(other); s != "ready" {
+		t.Errorf("the other plan is %s, want ready", s)
+	}
+}
+
+// TestStartAutoRefusesHeld: automation's start is refused on a pair on
+// hold; on a pair without hold it starts and sets no hold, whatever the
+// plan.
+func TestStartAutoRefusesHeld(t *testing.T) {
+	f := newFixture(t)
+	if err := f.st.SetHold("crafter", "testing", true, "alice", "r"); err != nil {
+		t.Fatal(err)
+	}
+	plan := f.plan(0, create("a", "api", "1"))
+	if _, err := f.d.StartAuto(plan, "automation"); !errors.Is(err, store.ErrHeld) {
+		t.Fatalf("err=%v", err)
+	}
+	if s := f.planStatus(plan); s != "ready" {
+		t.Errorf("plan %s", s)
+	}
+	if err := f.st.SetHold("crafter", "testing", false, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	dep, err := f.d.StartAuto(plan, "automation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.finish(f.d, dep.ID); got.Status != "applied" || got.By != "automation" || dep.HoldSet != nil {
+		t.Errorf("%+v %+v", got, dep.HoldSet)
+	}
+	if es, _ := f.st.EnvState("crafter", "testing"); es.Hold {
+		t.Errorf("hold set: %+v", es)
+	}
+}
+
+// finished records the deployments the hook was called with.
+type finished struct {
+	mu   sync.Mutex
+	deps []api.Deployment
+	ch   chan struct{}
+}
+
+func newFinished() *finished { return &finished{ch: make(chan struct{}, 10)} }
+
+func (h *finished) hook(d *api.Deployment) {
+	h.mu.Lock()
+	h.deps = append(h.deps, *d)
+	h.mu.Unlock()
+	h.ch <- struct{}{}
+}
+
+func (h *finished) list() []api.Deployment {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.deps)
+}
+
+// TestOnFinishOncePerDeployment: the hook is told of the end of every
+// deployment once, with its status, also of a deployment resumed after a
+// restart; a deployment interrupted by the end of the lifetime is not
+// reported as finished.
+func TestOnFinishOncePerDeployment(t *testing.T) {
+	f := newFixture(t)
+	h := newFinished()
+	f.d.OnFinish(h.hook)
+	f.run.answer(key{"release", "a", "api"}, api.TaskResult{Error: "boom"})
+	dep, err := f.d.Start(f.plan(0, create("a", "api", "1")), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.finish(f.d, dep.ID)
+	if got := h.list(); len(got) != 1 || got[0].ID != dep.ID || got[0].Status != "failed" || got[0].Product != "crafter" ||
+		got[0].Environment != "testing" || got[0].PlanID != dep.PlanID {
+		t.Fatalf("%+v", got)
+	}
+
+	rel := key{"release", "a", "web"}
+	f.run.block(rel)
+	dep2, err := f.d.Start(f.plan(1, create("a", "web", "1")), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.run.awaitWaiting(t, rel)
+	first := f.d
+	f.cancel()
+	first.Wait()
+	if got := h.list(); len(got) != 1 {
+		t.Fatalf("an interrupted deployment was reported: %+v", got)
+	}
+	f.run.unblock(rel)
+	second := f.deployer()
+	second.OnFinish(h.hook)
+	if err := second.Resume(); err != nil {
+		t.Fatal(err)
+	}
+	f.finish(second, dep2.ID)
+	got := h.list()
+	if len(got) != 2 || got[1].ID != dep2.ID || got[1].Status != "applied" {
+		t.Fatalf("%+v", got)
 	}
 }

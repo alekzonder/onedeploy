@@ -114,14 +114,16 @@ A product name follows the same rule as in the [product file](/product-file):
 (at least one) and optionally `release`, kept as written and not checked yet.
 Each environment has:
 
-- `deploy`: `auto` or `approve` (default `approve`);
+- `deploy`: `auto` or `approve` (default `approve`): whether
+  [automation](/automation#auto-and-approve) applies the plans it builds
+  for the environment, or leaves them ready for `onedeploy apply`;
 - `after`: another environment of the same product, never itself, and the
-  chain of `after` must not form a cycle.
+  chain of `after` must not form a cycle. The environment then gets only
+  releases [verified](/automation#after-and-the-verified-release) on that
+  one.
 
-Today `deploy` is shown by `onedeploy status` and both keys are checked, but
-neither acts yet: every change is planned and applied by a person (see [what
-is not there yet](/plan-and-apply#not-there-yet)). Only the products and
-environments of this file can be planned, have agents and take releases.
+Only the products and environments of this file can be planned, have agents
+and take releases.
 
 ## onedeploy server validate
 
@@ -186,6 +188,8 @@ stderr that it is shown only once.
   may be repeated and must name an environment of the configuration.
 - The name of a token is unique per kind among the tokens that are not
   revoked.
+- A user token cannot be named `automation`: plans and deployments of
+  [automation](/automation) carry that name.
 
 ```
 onedeploy server token create --kind agent --name web-1 --serve crafter/testing

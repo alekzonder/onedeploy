@@ -22,6 +22,7 @@ import (
 	"github.com/alekzonder/onedeploy/internal/api"
 	"github.com/alekzonder/onedeploy/internal/deployer"
 	"github.com/alekzonder/onedeploy/internal/planner"
+	"github.com/alekzonder/onedeploy/internal/reconciler"
 	"github.com/alekzonder/onedeploy/internal/secrets"
 	"github.com/alekzonder/onedeploy/internal/server/config"
 	"github.com/alekzonder/onedeploy/internal/server/tasks"
@@ -73,6 +74,13 @@ type Server struct {
 
 	autoMu     sync.Mutex
 	automation Automation // under autoMu; nil: the master runs no automation
+
+	withAutomation bool                   // WithAutomation was given
+	rec            *reconciler.Reconciler // the automation Run starts; nil without WithAutomation
+	bg             sync.WaitGroup         // the goroutines startBackground started
+
+	presMu    sync.Mutex
+	presKnown map[string]bool // under presMu: by agent, online at the last look; nil before the first
 }
 
 // Option changes a server made by New.
@@ -158,18 +166,21 @@ func New(cfg *config.Config, st *store.Store, log *slog.Logger, opts ...Option) 
 	s.lifetime, s.endLifetime = context.WithCancel(context.Background())
 	s.deployer = deployer.New(s.lifetime, st, deployRunner{s}, stepTimeout, func() time.Time { return s.queue.Now() }, log).
 		WithSecretsPath(secretsPath(cfg))
+	s.setUpAutomation()
 	s.routes = s.routeTable()
 	return s
 }
 
 // Close ends the long polls and the deployer's lifetime and waits until
-// the deployer's goroutines returned. A deployment that runs stays
+// automation, the watch of the agents and the deployer's goroutines
+// returned. A deployment that runs stays
 // running: a restarted master continues it. Close may be called more than
 // once.
 func (s *Server) Close() {
 	s.closeOnce.Do(func() {
 		s.stop()
 		s.endLifetime()
+		s.bg.Wait()
 		s.deployer.Wait()
 	})
 }
@@ -479,7 +490,9 @@ func (s *Server) httpServer() *http.Server {
 
 // Run fails the orphan tasks left by a previous run, listens on the
 // configured address (with TLS unless tls is off), resumes the deployments
-// a previous run left running and serves until ctx ends; then it ends the
+// a previous run left running, starts the watch of the agents' presence
+// and automation (WithAutomation; it reconciles every pair first) and
+// serves until ctx ends; then it ends the
 // long polls, waits for the calls in flight and stops the deployer (Close).
 // Calls still running after the shutdown wait have their connections
 // closed; Run returns only when no handler and no deployment goroutine
@@ -507,6 +520,7 @@ func (s *Server) Run(ctx context.Context) error {
 		_ = ln.Close()
 		return err
 	}
+	s.startBackground()
 	served := make(chan error, 1)
 	go func() {
 		if srv.TLSConfig != nil {

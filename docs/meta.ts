@@ -5,6 +5,7 @@ export default defineMeta({
     "index",
     "getting-started",
     "plan-and-apply",
+    "automation",
     "history",
     "server",
     "agent",

@@ -139,6 +139,13 @@ products:
 	w.startMaster()
 	t.Setenv("ONEDEPLOY_SERVER", w.url)
 	t.Setenv("ONEDEPLOY_TOKEN", w.user)
+	// The master runs automation; these tests plan and apply by hand, so
+	// both environments are on hold from the start (automation is tested
+	// in internal/reconciler) and the plans name their source (--release
+	// latest), as a plan without a source is automation's.
+	for _, env := range []string{"testing", "production"} {
+		w.ok("hold", "shop", env, "--reason", "e2e plans by hand")
+	}
 	return w
 }
 
@@ -434,7 +441,7 @@ func TestE2E(t *testing.T) {
 func (w *world) release1() {
 	t := w.t
 	mustContain(t, "push 1", w.push(releaseDoc(commit(1), "1", "1", "")), "release 1 of shop accepted")
-	plan := w.ok("plan", "shop", "testing")
+	plan := w.ok("plan", "shop", "testing", "--release", "latest")
 	mustContain(t, "plan 1", plan, "plan 1  shop/testing  (release 1)  READY", "checks: state ok, placement ok, artifact ok, secrets ok")
 	if got := actionLines(plan); len(got) != 4 || !strings.HasPrefix(got[0], "+ web") || !strings.HasPrefix(got[1], "+ worker") {
 		t.Errorf("plan 1 actions: %q", got)
@@ -463,7 +470,7 @@ func (w *world) release1() {
 func (w *world) release2() {
 	t := w.t
 	mustContain(t, "push 2", w.push(releaseDoc(commit(2), "2", "1", "")), "release 2 of shop accepted")
-	plan := w.ok("plan", "shop", "testing")
+	plan := w.ok("plan", "shop", "testing", "--release", "latest")
 	for _, l := range actionLines(plan) {
 		if strings.HasPrefix(l, "~ web") || strings.HasPrefix(l, "= worker") {
 			continue
@@ -519,7 +526,7 @@ func (w *world) failedRelease() {
 	t := w.t
 	mustContain(t, "push 3", w.push(releaseDoc(commit(3), "3", "1", "fail: release")), "release 3 of shop accepted")
 	before := w.hostFiles("b")
-	plan := w.ok("plan", "shop", "testing")
+	plan := w.ok("plan", "shop", "testing", "--release", "latest")
 	mustContain(t, "plan 4", plan, "plan 4  shop/testing  (release 3, from revision 3)  READY")
 	code, out := w.apply(plan)
 	if code != 1 {
@@ -564,7 +571,7 @@ func (w *world) rollback() {
 // planned, has nothing.
 func (w *world) production() {
 	t := w.t
-	if all := w.ok("status"); !regexp.MustCompile(`shop\s+production\s+approve\s+-\s+-\s+empty\s+1/1`).MatchString(all) {
+	if all := w.ok("status"); !regexp.MustCompile(`shop\s+production\s+approve\s+-\s+-\s+empty, on hold\s+1/1`).MatchString(all) {
 		t.Errorf("status of every environment:\n%s", all)
 	}
 	if files := w.hostFiles("c"); len(files) != 0 {
@@ -580,13 +587,13 @@ func (w *world) offlineAgent() {
 		t.Errorf("agent b exited %d:\n%s", code, w.agents["b"].log.String())
 	}
 	w.waitFor("agent b offline", func() bool { return !w.listAgents()["b"].Online })
-	code, pout, _ := w.run("", "plan", "shop", "testing")
+	code, pout, _ := w.run("", "plan", "shop", "testing", "--release", "latest")
 	if code != 1 {
 		t.Errorf("plan with b offline: %d\n%s", code, pout)
 	}
 	mustContain(t, "plan with b offline", pout, "FAILED", "placement FAILED", "agent b is offline (last seen ")
 	w.ok("agents", "disable", "b")
-	plan := w.ok("plan", "shop", "testing")
+	plan := w.ok("plan", "shop", "testing", "--release", "latest")
 	mustContain(t, "plan with b disabled", plan, "plan 7  shop/testing  (release 3, from revision 5)  READY", "\n  a\n")
 	if strings.Contains(plan, "\n  b\n") {
 		t.Errorf("the disabled agent is in the plan:\n%s", plan)
@@ -650,7 +657,7 @@ func TestE2ERecordAndWhere(t *testing.T) {
 	w.startAgent("a", "shop/testing")
 	w.waitFor("agent a online", func() bool { return w.listAgents()["a"].Online })
 	w.push(releaseDoc(commit(1), "1", "1", ""))
-	if code, out := w.apply(w.ok("plan", "shop", "testing")); code != 0 {
+	if code, out := w.apply(w.ok("plan", "shop", "testing", "--release", "latest")); code != 0 {
 		t.Fatalf("apply release 1: %d\n%s", code, out)
 	}
 	w.waitStatus("revision 1 (release 1)  SYNCED")

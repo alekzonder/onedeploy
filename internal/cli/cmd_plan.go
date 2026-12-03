@@ -18,12 +18,12 @@ import (
 
 func (a *app) planCmd() *cobra.Command {
 	var (
-		file, output      string
-		release, revision int
-		latestSecrets     bool
+		file, output, release string
+		revision              int
+		latestSecrets         bool
 	)
 	cmd := &cobra.Command{
-		Use:   "plan <product> <environment> [-f file | --release N | --revision N]",
+		Use:   "plan <product> <environment> [-f file | --release N|latest | --revision N]",
 		Short: "Make a plan: what an apply would change, checked",
 		Long: `Asks the master for a plan of an environment: the target state, what every
 agent would do to every service (+ create, ~ update, - remove, = nothing;
@@ -35,18 +35,25 @@ task at a time: a plan waits behind a long release the agent runs for
 another environment, and when an agent does not answer in time the error
 names it and what it runs.
 
-The target comes from the latest accepted release of the product (no flag),
-from a release (--release), from a past revision (--revision) or from a
-state file (-f, for example one written by "onedeploy state get"; - reads
-stdin).
+Without a flag the target is the one automation would bring: the eligible
+release (the latest accepted release of the product, or, for an
+environment with after, the last release verified on that environment)
+with the pins of the environment and the latest versions of the secrets.
+Applying such a plan does not put the environment on hold. The target may
+also come from a release (--release N, or --release latest for the latest
+accepted release, pins applied), from a past revision (--revision) or from
+a state file (-f, for example one written by "onedeploy state get"; -
+reads stdin); applying one of those puts the environment on hold.
 
 A plan that passed its checks is ready and is applied with "onedeploy apply
 <id>"; one that failed is kept, with what failed. When the target is what
-the environment has, no plan is made: "nothing to change".
+the environment has, no plan is made: "nothing to change". For an
+environment with after, a service whose version is not the one the after
+environment has is warned about ("version 14 has not run on testing").
 
 Flags:
   -f, --file F        the target is the state file F; - reads stdin
-  --release N         the target is release N
+  --release N|latest  the target is release N, or the latest accepted one
   --revision N        the target is revision N of the environment
   --latest-secrets    take the latest versions of the secrets instead of
                       those of the file or the revision
@@ -58,6 +65,7 @@ Exit codes: 0 the plan is ready or there is nothing to change, 1 the plan
 failed its checks or the call failed, 2 a usage or configuration error.`,
 		Example: `  onedeploy plan crafter testing
   onedeploy plan crafter production --release 118
+  onedeploy plan crafter testing --release latest
   onedeploy plan crafter testing --revision 40
   onedeploy plan crafter testing -f state.yaml`,
 		Args: cobra.ExactArgs(2),
@@ -84,29 +92,41 @@ failed its checks or the call failed, 2 a usage or configuration error.`,
 		},
 	}
 	cmd.Flags().StringVarP(&file, "file", "f", "", "the target is this state file; - reads stdin")
-	cmd.Flags().IntVar(&release, "release", 0, "the target is this release")
+	cmd.Flags().StringVar(&release, "release", "", "the target is this release (a number, or latest)")
 	cmd.Flags().IntVar(&revision, "revision", 0, "the target is this revision of the environment")
 	cmd.Flags().BoolVar(&latestSecrets, "latest-secrets", false, "take the latest versions of the secrets")
 	addOutputFlag(cmd, &output)
 	return cmd
 }
 
-// planRequest builds the request of the flags; at most one source.
-func (a *app) planRequest(file string, release, revision int, latestSecrets bool) (api.PlanRequest, error) {
-	req := api.PlanRequest{Source: "latest", LatestSecrets: latestSecrets}
+// planRequest builds the request of the flags; at most one source. No
+// source is automation's target (source auto); --release takes a number
+// or latest.
+func (a *app) planRequest(file, release string, revision int, latestSecrets bool) (api.PlanRequest, error) {
+	req := api.PlanRequest{Source: "auto", LatestSecrets: latestSecrets}
 	given := 0
-	for _, set := range []bool{file != "", release != 0, revision != 0} {
+	for _, set := range []bool{file != "", release != "", revision != 0} {
 		if set {
 			given++
 		}
 	}
+	number := 0
+	if release != "" && release != "latest" {
+		n, err := strconv.Atoi(release)
+		if err != nil || n < 1 || strconv.Itoa(n) != release {
+			return req, usageErrorf("--release %q: want a number from 1 or latest", release)
+		}
+		number = n
+	}
 	switch {
 	case given > 1:
 		return req, usageErrorf("give only one of -f, --release and --revision")
-	case release < 0 || revision < 0:
-		return req, usageErrorf("--release and --revision must be numbers from 1")
-	case release > 0:
-		req.Source, req.Release = "release", release
+	case revision < 0:
+		return req, usageErrorf("--revision must be a number from 1")
+	case release == "latest":
+		req.Source = "latest"
+	case number > 0:
+		req.Source, req.Release = "release", number
 	case revision > 0:
 		req.Source, req.Revision = "revision", revision
 	case file != "":
@@ -321,7 +341,8 @@ func (a *app) plansCmd() *cobra.Command {
 		Long: `Lists the plans the master keeps, newest first, of every environment, of
 one product or of one environment: the id, when it was made, the product
 and environment, its source, its status (ready, failed, applying, applied,
-stale or cancelled) and who asked for it.
+stale, superseded or cancelled) and who asked for it ("automation" for a
+plan automation built).
 
 Flags:
   --limit N      show at most N plans (default 50)

@@ -172,10 +172,12 @@ func movePlan(tx *sql.Tx, id int64, from, to string, deploymentID int64) error {
 	return nil
 }
 
-// StalePlans makes every ready plan of the pair, except one, stale.
-func (s *Store) StalePlans(product, environment string, except int64) error {
-	if _, err := s.db.Exec(`UPDATE plans SET status = 'stale' WHERE product = ? AND environment = ? AND status = 'ready' AND id <> ?`,
-		product, environment, except); err != nil {
+// StalePlans makes stale every ready plan of the pair, except one, that
+// was built on a revision before revision (the one just recorded): a plan
+// built on that revision, or a later one, is still good.
+func (s *Store) StalePlans(product, environment string, except int64, revision int) error {
+	if _, err := s.db.Exec(`UPDATE plans SET status = 'stale' WHERE product = ? AND environment = ? AND status = 'ready' AND id <> ?
+		AND base_revision < ?`, product, environment, except, revision); err != nil {
 		return fmt.Errorf("make the plans of %s/%s stale: %w", product, environment, err)
 	}
 	return nil

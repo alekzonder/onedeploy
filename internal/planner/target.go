@@ -14,6 +14,9 @@ import (
 
 // The kinds of a Source.
 const (
+	// SourceAuto is automation's target: the eligible release (see
+	// Eligible) with the pins of the pair.
+	SourceAuto     = "auto"
 	SourceLatest   = "latest"
 	SourceRelease  = "release"
 	SourceRevision = "revision"
@@ -23,7 +26,7 @@ const (
 
 // Source says where the target of a plan comes from.
 type Source struct {
-	// Kind is latest, release, revision, file or retry.
+	// Kind is auto, latest, release, revision, file or retry.
 	Kind string
 	// Release is the number of the release, for Kind release.
 	Release int
@@ -53,6 +56,8 @@ func (p *Planner) target(product, environment string, src Source, desired *store
 		err error
 	)
 	switch src.Kind {
+	case SourceAuto:
+		t, err = p.fromAuto(product, environment)
 	case SourceLatest:
 		t, err = p.fromLatest(product, environment)
 	case SourceRelease:
@@ -70,7 +75,109 @@ func (p *Planner) target(product, environment string, src Source, desired *store
 		return nil, err
 	}
 	t.state.Revision, t.state.Source = 0, t.source
+	switch src.Kind {
+	case SourceAuto, SourceLatest, SourceRelease, SourceFile:
+		w, err := p.unverified(product, environment, t.state)
+		if err != nil {
+			return nil, err
+		}
+		t.warnings = append(t.warnings, w...)
+	}
 	return t, nil
+}
+
+// Eligible returns the release automation brings to the pair, 0 when
+// none: for an environment without after the latest accepted release of
+// the product, for one with after the last release verified on that
+// environment.
+func (p *Planner) Eligible(product, environment string) (int, error) {
+	if after := p.cfg.Products[product].Environments[environment].After; after != "" {
+		es, err := p.st.EnvState(product, after)
+		if err != nil {
+			return 0, err
+		}
+		return es.VerifiedRelease, nil
+	}
+	row, err := p.st.LatestRelease(product)
+	if err != nil || row == nil {
+		return 0, err
+	}
+	return row.Number, nil
+}
+
+func (p *Planner) fromAuto(product, environment string) (*target, error) {
+	n, err := p.Eligible(product, environment)
+	if err != nil {
+		return nil, err
+	}
+	if n == 0 {
+		if after := p.cfg.Products[product].Environments[environment].After; after != "" {
+			return nil, cannotPlan("no release has been verified on %s yet", after)
+		}
+		return nil, cannotPlan("no eligible release")
+	}
+	return p.fromRelease(product, environment, n)
+}
+
+// unverified warns, for an environment with after, about every service
+// whose target version differs from the version in the desired revision
+// of the after environment: that version has not run there.
+func (p *Planner) unverified(product, environment string, target *state.State) ([]string, error) {
+	after := p.cfg.Products[product].Environments[environment].After
+	if after == "" {
+		return nil, nil
+	}
+	desired, err := p.st.Desired(product, after)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, name := range slices.Sorted(maps.Keys(target.Services)) {
+		version := target.Services[name].Artifact.Version
+		var there *state.Service
+		if desired != nil {
+			if svc, ok := desired.State.Services[name]; ok {
+				there = &svc
+			}
+		}
+		switch {
+		case there == nil:
+			out = append(out, fmt.Sprintf("service %s: version %s has not run on %s (%s does not have it)", name, version, after, after))
+		case there.Artifact.Version != version:
+			out = append(out, fmt.Sprintf("service %s: version %s has not run on %s (%s has %s)", name, version, after, after,
+				there.Artifact.Version))
+		}
+	}
+	return out, nil
+}
+
+// releasePrefix starts the source of a target derived from a release.
+const releasePrefix = "release "
+
+// ReleaseSource is the source of a target derived from release number:
+// "release <number>".
+func ReleaseSource(number int) string {
+	return releasePrefix + strconv.Itoa(number)
+}
+
+// ReleaseOf is the release a source written by ReleaseSource names; ok is
+// false for any other source.
+func ReleaseOf(source string) (number int, ok bool) {
+	return numberAfter(source, releasePrefix)
+}
+
+// numberAfter reads "<prefix><n>", n a number from 1 written as
+// strconv.Itoa writes it.
+func numberAfter(source, prefix string) (int, bool) {
+	rest, found := strings.CutPrefix(source, prefix)
+	if !found {
+		return 0, false
+	}
+	n, err := strconv.Atoi(rest)
+	if err != nil || n < 1 || strconv.Itoa(n) != rest {
+		return 0, false
+	}
+	return n, true
 }
 
 func (p *Planner) fromLatest(product, environment string) (*target, error) {
@@ -115,7 +222,7 @@ func (p *Planner) derive(row *store.ReleaseRow, environment string) (*target, er
 	}
 	return &target{
 		state:    st,
-		source:   fmt.Sprintf("release %d", row.Number),
+		source:   ReleaseSource(row.Number),
 		warnings: append(p.unconfiguredEnvironments(rel), pinWarnings(pins, st, row.Number, environment)...),
 	}, nil
 }
@@ -176,15 +283,7 @@ func RollbackSource(number int) string {
 // RollbackOf is the revision a source written by RollbackSource names; ok
 // is false for any other source.
 func RollbackOf(source string) (number int, ok bool) {
-	rest, found := strings.CutPrefix(source, rollbackPrefix)
-	if !found {
-		return 0, false
-	}
-	n, err := strconv.Atoi(rest)
-	if err != nil || n < 1 || strconv.Itoa(n) != rest {
-		return 0, false
-	}
-	return n, true
+	return numberAfter(source, rollbackPrefix)
 }
 
 func (p *Planner) fromFile(product, environment string, doc []byte, desired *store.RevisionRow) (*target, error) {

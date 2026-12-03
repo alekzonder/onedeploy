@@ -32,7 +32,10 @@ of sync" otherwise.
 
 With a product and an environment, shows the detail: the head line with
 the last verified release, when there is one, and "HOLD (by <name>:
-<reason>)" when the environment is on hold; per agent, its services with
+<reason>)" when the environment is on hold; the line "automation: <outcome>:
+..." with what automation did last (applied, waiting for an apply,
+plan-failed, deploy-failed), so that you can see why it does nothing; per
+agent, its services with
 the desired and the actual version, how many instances serve of how many
 wanted, "pinned <version>" for a pinned service and, when the service is
 not in sync, why (not released; released 14, desired 12; not converged: 1
@@ -133,6 +136,9 @@ func printEnvironmentStatus(w io.Writer, st api.EnvironmentStatus) error {
 	}
 	tw := newTable(w)
 	tw.line("%s/%s  %s  %s  %s", st.Product, st.Environment, st.Deploy, head, sync)
+	if st.Automation != nil {
+		tw.line("  automation: %s: %s", st.Automation.Outcome, automationText(st.Automation))
+	}
 	for _, ag := range st.Agents {
 		seen := "online"
 		if !ag.Online {
@@ -160,6 +166,25 @@ func printEnvironmentStatus(w io.Writer, st api.EnvironmentStatus) error {
 		}
 	}
 	return tw.flush()
+}
+
+// automationText says what the last attempt of automation means.
+func automationText(a *api.AutomationStatus) string {
+	target := "the target"
+	if a.TargetRelease > 0 {
+		target = fmt.Sprintf("release %d", a.TargetRelease)
+	}
+	switch a.Outcome {
+	case "applied":
+		return target + " is applied"
+	case "waiting":
+		return "the plan of " + target + ` waits for "onedeploy apply"`
+	case "plan-failed":
+		return "the plan of " + target + " failed its checks; automation builds it again when the target or the online agents change"
+	case "deploy-failed":
+		return target + " failed on this environment; automation waits for a new release, a rollback or a retry"
+	}
+	return "the last attempt of automation"
 }
 
 // serviceNote is why a service is not in sync, after "pinned <version>"

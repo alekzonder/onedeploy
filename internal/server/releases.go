@@ -55,6 +55,7 @@ func (s *Server) pushRelease(c *call) (any, error) {
 	if added {
 		c.status = http.StatusCreated
 		c.detail = fmt.Sprintf("release %d added, revision %s", row.Number, row.Revision)
+		s.triggerProduct(product)
 	} else {
 		c.detail = fmt.Sprintf("release %d already stored with the same content", row.Number)
 	}

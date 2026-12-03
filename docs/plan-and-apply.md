@@ -3,8 +3,9 @@ title: Plan and apply
 description: How a change reaches the hosts - release, plan, apply; where a target comes from; the checks; how actions are decided; deployments, stages and steps; failures, rollback and retry; the manual mode; pins and hold.
 ---
 
-Nothing changes on a host until a person applies a plan. The path of every
-change is the same:
+Nothing changes on a host until a plan is applied: by a person, or by
+[automation](/automation) on an environment with `deploy: auto`. The path
+of every change is the same:
 
 ```text
 release ──► plan ──► apply ──► deployment ──► new revision, hosts released
@@ -20,7 +21,7 @@ release ──► plan ──► apply ──► deployment ──► new revisi
    [state](/state) the environment should have, asks the agents of the
    environment about their hosts, decides what every agent would do to every
    service, runs the checks, and stores the plan. Nothing is touched.
-3. A person **applies** the plan (`onedeploy apply <id>`). The master starts
+3. A person (or automation) **applies** the plan (`onedeploy apply <id>`). The master starts
    a **deployment** that carries out exactly the stored plan, and records the
    target as the next **revision** of the environment, its desired state.
 
@@ -32,7 +33,8 @@ the agents report. `onedeploy status` compares the two (see
 
 | How you ask | Source of the plan | Target |
 |---|---|---|
-| `onedeploy plan p e` | `release N` | the state the latest accepted release gives the environment |
+| `onedeploy plan p e` | `release N` | automation's target: the state the eligible release gives the environment (the latest accepted release, or for an environment with `after` the last release [verified](/automation#after-and-the-verified-release) there); applying it sets no hold |
+| `onedeploy plan p e --release latest` | `release N` | the state the latest accepted release gives the environment |
 | `onedeploy plan p e --release N` | `release N` | the state release `N` gives the environment |
 | `onedeploy plan p e --revision N` | `rollback to N` | the state of revision `N` of the environment |
 | `onedeploy plan p e -f state.yaml` | `manual` | the [state document](/state) in the file (`-` reads stdin) |
@@ -143,6 +145,10 @@ Warnings do not fail a plan; they are shown with it:
   12`, and one that matches no service of the release: `pin of service api
   (version 3) matches no service of release 118 in production` (also when
   the release has the service in another environment);
+- for an environment with `after`, a service whose version the `after`
+  environment does not have (on a target from a release or a file):
+  `service web: version 14 has not run on testing (testing has 12)`, or
+  `(testing does not have it)`;
 - what a module warns about in its `check`, for the docker module for
   example a missing healthcheck.
 
@@ -194,6 +200,7 @@ stored plans and `onedeploy plans show <id>` shows one again.
 | `applying` | its deployment runs |
 | `applied` | its deployment applied |
 | `stale` | another plan of the environment was applied and recorded a revision after this one was made; build a new plan |
+| `superseded` | a ready plan of automation that a newer plan of automation replaced |
 | `cancelled` | cancelled with `onedeploy plans cancel <id>` |
 
 Only a `ready` plan can be applied (`plan 2 is cancelled: only a ready plan
@@ -416,7 +423,8 @@ silently undo a newer deployment. `source` is ignored. `onedeploy state get
 way.
 
 The next plan from a release goes back to what the release says: a manual
-change lasts until the next release is applied.
+change lasts until the next release is applied. Applying the file puts the
+environment on [hold](#pins-and-hold), so automation leaves it there.
 
 ## Pins and hold
 
@@ -460,11 +468,13 @@ onedeploy hold crafter production --reason "db migration"
 onedeploy resume crafter production
 ```
 
-Applying a plan by hand (`apply`, `rollback`, `retry`, a plan from a
-release, a revision or a file) puts the environment on hold by itself,
-with the reason `manual apply of plan <id>`, in the same step that starts
-the deployment: otherwise automation would take the environment back to its
-release at once. The command says so:
+Applying by hand a plan that is not automation's (`rollback`, `retry`, a
+plan from `--release`, a revision or a file) puts the environment on hold
+by itself, with the reason `manual apply of plan <id>`, in the same step
+that starts the deployment: otherwise automation would take the environment
+back to its release at once. A plan built by automation, or by `onedeploy
+plan` without a source, has automation's target and sets no hold. The
+command says so:
 
 ```text
 the environment is now on hold (manual apply of plan 57): run "onedeploy resume crafter production" to give it back to automation
@@ -477,10 +487,7 @@ it clears hold and automation reconciles the environment. `onedeploy
 status` shows `HOLD (by alice: db migration)` and marks pinned services
 with `pinned <version>`.
 
-Automation itself is [not there yet](#not-there-yet): in this version a pin
-already changes every plan from a release, and hold is kept and shown, but
-nothing plans on its own, so `resume` shows `automation would change
-nothing` and only clears hold.
+See [automation](/automation) for what reconciles an environment and when.
 
 ## In scripts
 
@@ -492,12 +499,12 @@ failed. See [the command line](/cli#scripts-and-ci).
 
 ## Not there yet
 
-These parts of the design do not exist in this version; every change is
-planned and applied by a person:
+These parts of the design do not exist in this version:
 
-- automatic deployment: `deploy: auto`, `after`, taking releases from the
-  registry or a ping, the failure policy (the keys `deploy` and `after` are
-  checked and shown, nothing more);
-- notifications through onenotify, and events when an agent goes offline or
-  comes back;
+- taking releases from the registry or a ping (CI pushes them);
+- notifications through onenotify: the events of [automation](/automation#events)
+  are written to the master's log;
+- automation does not yet look at the versions of the secrets every
+  `secrets.interval`: a new version of a secret is taken by the next pass
+  of the environment;
 - retention of old logs, plans and deployments.

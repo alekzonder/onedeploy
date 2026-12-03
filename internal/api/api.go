@@ -234,7 +234,8 @@ type Plan struct {
 	By string `json:"by"`
 	// DeploymentID is the deployment that applied the plan; 0 until then.
 	DeploymentID int64 `json:"deployment_id,omitempty"`
-	// Auto is true for a plan built by automation or from the source "auto".
+	// Auto is true for a plan built by automation or from the source
+	// auto; applying it sets no hold.
 	Auto bool `json:"auto,omitempty"`
 }
 
@@ -434,8 +435,9 @@ type StatusReport struct {
 
 // PlanRequest asks the master for a plan of one product and environment.
 type PlanRequest struct {
-	// Source is where the target comes from: latest (the latest accepted
-	// release; also when empty), release, revision, file, retry or
+	// Source is where the target comes from: auto (also when empty: the
+	// target of automation, the eligible release with the pins), latest
+	// (the latest accepted release), release, revision, file, retry or
 	// rollback.
 	Source string `json:"source"`
 	// Release is the number of the release, for source release.
@@ -532,6 +534,21 @@ type EnvironmentStatus struct {
 	// VerifiedRelease is the last release verified on the environment; 0
 	// when none.
 	VerifiedRelease int `json:"verified_release"`
+	// Automation is what automation did last on the environment; absent
+	// when it has not acted on it.
+	Automation *AutomationStatus `json:"automation,omitempty"`
+}
+
+// AutomationStatus is the last attempt of automation on an environment.
+type AutomationStatus struct {
+	// Outcome is applied (the environment is at the target), waiting (a
+	// plan waits for "onedeploy apply"), plan-failed (the plan failed its
+	// checks; it is built again when the target or the online agents
+	// change) or deploy-failed (the deployment failed; automation waits
+	// for a new target, a rollback or a retry).
+	Outcome string `json:"outcome"`
+	// TargetRelease is the release of that target; absent when unknown.
+	TargetRelease int `json:"target_release,omitempty"`
 }
 
 // AgentSync is one agent of an environment with its services.

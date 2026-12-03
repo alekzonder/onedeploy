@@ -28,9 +28,12 @@ as always. The holder is the name of your token. An environment on hold
 already stays as it is, with its first holder and reason: the command says
 so and exits 0.
 
-Applying a plan by hand (plan, apply, rollback, retry) puts the environment
-on hold by itself, with the reason "manual apply of plan <id>": otherwise
-automation would take the environment back to its release at once.
+Applying by hand a plan that is not automation's (plan -f, --release or
+--revision, rollback, retry) puts the environment on hold by itself, with
+the reason "manual apply of plan <id>": otherwise automation would take the
+environment back to its release at once. A plan made without a source
+("onedeploy plan <product> <environment>") has automation's target and
+sets no hold when applied.
 "onedeploy resume" gives the environment back to automation; "onedeploy
 status" shows the hold.
 

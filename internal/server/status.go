@@ -254,7 +254,8 @@ func (s *Server) statusOf(src *syncSources, pair api.Pair) (api.EnvironmentStatu
 }
 
 // addAutomationState adds to a status what the master remembers for
-// automation: hold, the pins and the last verified release.
+// automation: hold, the pins, the last verified release and the last
+// attempt of automation.
 func (s *Server) addAutomationState(out *api.EnvironmentStatus, pair api.Pair) error {
 	es, err := s.st.EnvState(pair.Product, pair.Environment)
 	if err != nil {
@@ -264,6 +265,9 @@ func (s *Server) addAutomationState(out *api.EnvironmentStatus, pair api.Pair) e
 		out.Hold = &api.Hold{By: es.HoldBy, Reason: es.HoldReason}
 	}
 	out.VerifiedRelease = es.VerifiedRelease
+	if es.AutoOutcome != "" {
+		out.Automation = &api.AutomationStatus{Outcome: es.AutoOutcome, TargetRelease: es.AutoTargetRelease}
+	}
 	pins, err := s.st.Pins(pair.Product, pair.Environment)
 	if err != nil {
 		return err

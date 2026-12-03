@@ -66,7 +66,7 @@ func planSource(req api.PlanRequest) (planner.Source, error) {
 	src := planner.Source{Kind: req.Source, Release: req.Release, Revision: req.Revision,
 		State: []byte(req.State), LatestSecrets: req.LatestSecrets}
 	if src.Kind == "" {
-		src.Kind = planner.SourceLatest
+		src.Kind = planner.SourceAuto
 	}
 	switch {
 	case req.Release < 0 || req.Revision < 0:

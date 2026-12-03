@@ -138,6 +138,15 @@ func TestHoldChecksItsCalls(t *testing.T) {
 	if entries, _ := e.st.AuditEntries("crafter", "nope", 0); len(entries) != 1 || entries[0].Action != "hold.set" {
 		t.Errorf("audit of crafter/nope: %+v", entries)
 	}
+	// A confirmed resume of an unknown pair changes something if it can:
+	// refused, it is audited.
+	if code, _ := e.do("POST", "/api/v1/products/crafter/environments/nope/resume", e.user, api.ResumeRequest{Confirm: true}); code != 404 {
+		t.Errorf("confirmed resume of an unknown environment: %d", code)
+	}
+	entries, _ := e.st.AuditEntries("crafter", "nope", 0)
+	if len(entries) != 2 || entries[0].Action != "hold.resume" || entries[0].OK || entries[0].Token != "alice" {
+		t.Errorf("audit of crafter/nope after the confirmed resume: %+v", entries)
+	}
 	want := []string{
 		"alice hold.set true hold",
 		"alice hold.set false reason must not hold control characters",

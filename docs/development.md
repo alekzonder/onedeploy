@@ -63,6 +63,7 @@ Every directory `cmd/onedeploy-<name>` is built as a module.
 | `internal/secrets` | the secrets provider, OpenBao KV v2: versions for the master, values for the agent |
 | `internal/planner` | making plans: placement, checks, actions |
 | `internal/deployer` | applying plans: deployments, their steps, resuming after a restart |
+| `internal/reconciler` | automation: the eligible release, the plans and deployments of automation, the failure policy, the events |
 | `internal/client` | the client of the HTTP API, used by the commands |
 | `internal/agent` | the agent: hello, long polls, tasks, its state and journal |
 | `internal/e2e` | the end-to-end test of the master, agents and the commands |

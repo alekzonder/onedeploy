@@ -1,0 +1,63 @@
+package cli
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+
+	"github.com/alekzonder/onedeploy/internal/api"
+)
+
+func TestPlanRequestSources(t *testing.T) {
+	a := &app{}
+	for _, c := range []struct {
+		release string
+		want    api.PlanRequest
+	}{
+		{"", api.PlanRequest{Source: "auto"}},
+		{"latest", api.PlanRequest{Source: "latest"}},
+		{"118", api.PlanRequest{Source: "release", Release: 118}},
+	} {
+		got, err := a.planRequest("", c.release, 0, false)
+		if err != nil || got != c.want {
+			t.Errorf("--release %q: %+v %v", c.release, got, err)
+		}
+	}
+	for _, bad := range []string{"0", "-1", "x", "1.5", "Latest"} {
+		if _, err := a.planRequest("", bad, 0, false); err == nil || !strings.Contains(err.Error(), "want a number from 1 or latest") {
+			t.Errorf("--release %q: %v", bad, err)
+		}
+	}
+	if _, err := a.planRequest("", "latest", 3, false); err == nil || !strings.Contains(err.Error(), "only one of") {
+		t.Errorf("two sources: %v", err)
+	}
+}
+
+func TestStatusShowsAutomation(t *testing.T) {
+	for outcome, want := range map[string]string{
+		"applied":       "  automation: applied: release 14 is applied\n",
+		"waiting":       "  automation: waiting: the plan of release 14 waits for \"onedeploy apply\"\n",
+		"plan-failed":   "  automation: plan-failed: the plan of release 14 failed its checks; automation builds it again when the target or the online agents change\n",
+		"deploy-failed": "  automation: deploy-failed: release 14 failed on this environment; automation waits for a new release, a rollback or a retry\n",
+	} {
+		var out bytes.Buffer
+		st := api.EnvironmentStatus{Product: "crafter", Environment: "testing", Deploy: "auto", Sync: "empty",
+			Automation: &api.AutomationStatus{Outcome: outcome, TargetRelease: 14}}
+		if err := printEnvironmentStatus(&out, st); err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.SplitAfter(out.String(), "\n")
+		if len(lines) < 2 || lines[1] != want {
+			t.Errorf("%s:\n%s", outcome, out.String())
+		}
+	}
+	var out bytes.Buffer
+	st := api.EnvironmentStatus{Product: "crafter", Environment: "testing", Deploy: "auto", Sync: "empty",
+		Automation: &api.AutomationStatus{Outcome: "deploy-failed"}}
+	if err := printEnvironmentStatus(&out, st); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "  automation: deploy-failed: the target failed on this environment;") {
+		t.Errorf("without a release:\n%s", out.String())
+	}
+}

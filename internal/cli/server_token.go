@@ -13,6 +13,7 @@ import (
 
 	"github.com/alekzonder/onedeploy/internal/api"
 	"github.com/alekzonder/onedeploy/internal/names"
+	"github.com/alekzonder/onedeploy/internal/reconciler"
 	"github.com/alekzonder/onedeploy/internal/server/config"
 	"github.com/alekzonder/onedeploy/internal/store"
 )
@@ -76,7 +77,8 @@ stored.
 Flags:
   --kind    user, agent or publisher (required)
   --name    a user name, an agent name, or, for a publisher, a product of the
-            configuration (required)
+            configuration (required); a user cannot be named automation,
+            the name plans and deployments of automation carry
   --serve   <product>/<environment> an agent may serve; required for and only
             allowed with --kind agent; may be repeated. It must name an
             environment of the configuration.
@@ -131,6 +133,9 @@ func (a *app) checkTokenFlags(c *config.Config, kind store.TokenKind, name strin
 		}
 	} else if err := names.Check(string(kind), name); err != nil {
 		return nil, &exitError{code: exitUsage, msg: err.Error()}
+	}
+	if kind == store.KindUser && name == reconciler.By {
+		return nil, usageErrorf("--name %q is reserved: plans and deployments of automation carry it", name)
 	}
 	if kind != store.KindAgent {
 		if len(serve) > 0 {

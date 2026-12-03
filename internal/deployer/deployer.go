@@ -84,6 +84,7 @@ type Runner interface {
 type Store interface {
 	Plan(id int64) (*api.Plan, error)
 	StartDeploymentWithHold(d *api.Deployment, hold *store.Hold) (id int64, held bool, err error)
+	StartAutomatic(d *api.Deployment) (int64, error)
 	RunningDeployments() ([]api.Deployment, error)
 	Deployment(id int64) (*api.Deployment, error)
 	UpdateDeployment(d *api.Deployment) error
@@ -95,7 +96,7 @@ type Store interface {
 	TaskResult(id int64) (*api.TaskResult, string, error)
 	Desired(product, environment string) (*store.RevisionRow, error)
 	AddRevision(st *state.State, source, by string, deploymentID int64) (store.RevisionRow, error)
-	StalePlans(product, environment string, except int64) error
+	StalePlans(product, environment string, except int64, revision int) error
 	AppendLog(deploymentID int64, agent, service string, lines []api.LogLine) error
 }
 
@@ -125,6 +126,8 @@ type Deployer struct {
 	active    map[int64]bool          // deployments this deployer runs (claimed)
 	forgotten int                     // how many times forget ran
 	waited    bool                    // Wait was called
+
+	onFinish func(*api.Deployment) // told of every deployment that finished; nil: nobody
 }
 
 // New returns a deployer. ctx is its lifetime: the master's, not a
@@ -146,6 +149,17 @@ func New(ctx context.Context, st Store, run Runner, stepTimeout time.Duration, n
 // until it is called. Call it before the deployer starts anything.
 func (d *Deployer) WithSecretsPath(template string) *Deployer {
 	d.secretsPath = template
+	return d
+}
+
+// OnFinish sets the function told, once, of every deployment this
+// deployer finishes (applied or failed), also of one it resumed; a
+// deployment interrupted by the end of the lifetime is not reported. It
+// is called from the deployment's goroutine, holding no lock of the
+// deployer, before Done of the deployment is closed. Call it before the
+// deployer starts or resumes anything.
+func (d *Deployer) OnFinish(f func(*api.Deployment)) *Deployer {
+	d.onFinish = f
 	return d
 }
 
@@ -171,6 +185,18 @@ func (d *Deployer) Wait() {
 // release at once. The deployment returned then carries the hold in
 // HoldSet; it does not when the environment was on hold already.
 func (d *Deployer) Start(planID int64, by string) (*api.Deployment, error) {
+	return d.start(planID, by, false)
+}
+
+// StartAuto is Start for automation: it sets no hold, whatever the plan,
+// and a pair on hold is refused with store.ErrHeld in the transaction
+// that would start the deployment (hold may be set while automation built
+// its plan).
+func (d *Deployer) StartAuto(planID int64, by string) (*api.Deployment, error) {
+	return d.start(planID, by, true)
+}
+
+func (d *Deployer) start(planID int64, by string, auto bool) (*api.Deployment, error) {
 	if d.stopped() {
 		return nil, errStopping
 	}
@@ -180,11 +206,18 @@ func (d *Deployer) Start(planID int64, by string) (*api.Deployment, error) {
 	}
 	dep := &api.Deployment{PlanID: planID, Status: statusRunning, Stage: stagePrepare, Started: d.now().UTC(), By: by,
 		Steps: buildSteps(p)}
-	var hold *store.Hold
-	if !p.Auto {
-		hold = &store.Hold{By: by, Reason: ManualApplyReason(planID)}
+	var (
+		hold *store.Hold
+		held bool
+	)
+	if auto {
+		_, err = d.st.StartAutomatic(dep)
+	} else {
+		if !p.Auto {
+			hold = &store.Hold{By: by, Reason: ManualApplyReason(planID)}
+		}
+		_, held, err = d.st.StartDeploymentWithHold(dep, hold)
 	}
-	_, held, err := d.st.StartDeploymentWithHold(dep, hold)
 	if err != nil {
 		return nil, d.startError(p, err)
 	}
@@ -240,6 +273,8 @@ func (d *Deployer) startError(p *api.Plan, err error) error {
 	switch {
 	case errors.As(err, &pse):
 		return &startError{msg: fmt.Sprintf("plan %d is %s: only a ready plan can be applied", p.ID, pse.Status), kind: ErrNotReady}
+	case errors.Is(err, store.ErrHeld):
+		return &startError{msg: fmt.Sprintf("%s/%s is on hold", p.Product, p.Environment), kind: store.ErrHeld}
 	case errors.Is(err, store.ErrBaseChanged):
 		return &startError{msg: "the environment changed since this plan was built; build a new plan", kind: ErrStale}
 	case errors.Is(err, store.ErrBusy):
@@ -260,12 +295,16 @@ func (d *Deployer) startError(p *api.Plan, err error) error {
 func (d *Deployer) launch(dep *api.Deployment, p *api.Plan) {
 	go func() {
 		defer d.wg.Done()
-		d.forget(dep.ID, d.drive(dep, p))
+		end, finished := d.drive(dep, p)
+		if finished && d.onFinish != nil {
+			d.onFinish(end)
+		}
+		d.forget(dep.ID, finished)
 	}()
 }
 
-// drive carries the deployment out until it finished (true) or the
-// lifetime ended (false). After a failure of the store it does not give
+// drive carries the deployment out until it finished (true, with the
+// deployment as it ended) or the lifetime ended (false). After a failure of the store it does not give
 // up: it waits, reads the deployment and its plan again and continues from
 // what is stored, until the store answers or the lifetime ends. A
 // deployment is never left running with nobody driving it while the
@@ -277,7 +316,7 @@ func (d *Deployer) launch(dep *api.Deployment, p *api.Plan) {
 // changed status, the revision was recorded, the deployment ended). The
 // outage is logged once when it begins (ERROR) and once when it is over
 // (INFO).
-func (d *Deployer) drive(dep *api.Deployment, p *api.Plan) bool {
+func (d *Deployer) drive(dep *api.Deployment, p *api.Plan) (*api.Deployment, bool) {
 	tries := 0 // the waits of the current outage; 0: no outage
 	for {
 		r := newRun(d, dep, p)
@@ -287,10 +326,10 @@ func (d *Deployer) drive(dep *api.Deployment, p *api.Plan) bool {
 			tries = 0
 		}
 		if finished {
-			return true
+			return dep, true
 		}
 		if d.ctx.Err() != nil {
-			return false
+			return dep, false
 		}
 		if tries == 0 {
 			d.log.Error("the store failed; the deployment is continued when the store answers again",
@@ -299,12 +338,13 @@ func (d *Deployer) drive(dep *api.Deployment, p *api.Plan) bool {
 			d.log.Debug("the store still fails", "deployment", dep.ID, "error", r.failure())
 		}
 		var ok bool
-		if dep, p, ok = d.reload(dep.ID, &tries); !ok {
-			return false
+		id := dep.ID
+		if dep, p, ok = d.reload(id, &tries); !ok {
+			return &api.Deployment{ID: id}, false
 		}
 		if dep.Status != statusRunning {
 			d.log.Info("the store answers again; the deployment continues", "deployment", dep.ID)
-			return true
+			return dep, true
 		}
 	}
 }

@@ -61,6 +61,7 @@ type EnvState struct {
 	HoldBy, HoldReason string
 	VerifiedRelease    int
 	AutoTargetHash     string // the target automation tried last
+	AutoTargetRelease  int    // the release that target came from
 	AutoOutcome        string // "" | plan-failed | deploy-failed | applied | waiting
 	AutoAgents         string // fingerprint of the online agents at that attempt
 	AutoNotified       bool
@@ -70,9 +71,10 @@ type EnvState struct {
 // stored for it.
 func (s *Store) EnvState(product, environment string) (EnvState, error) {
 	var e EnvState
-	err := s.db.QueryRow(`SELECT hold, hold_by, hold_reason, verified_release, auto_target_hash, auto_outcome, auto_agents, auto_notified
-		FROM environments WHERE product = ? AND environment = ?`, product, environment).
-		Scan(&e.Hold, &e.HoldBy, &e.HoldReason, &e.VerifiedRelease, &e.AutoTargetHash, &e.AutoOutcome, &e.AutoAgents, &e.AutoNotified)
+	err := s.db.QueryRow(`SELECT hold, hold_by, hold_reason, verified_release, auto_target_hash, auto_target_release, auto_outcome,
+		auto_agents, auto_notified FROM environments WHERE product = ? AND environment = ?`, product, environment).
+		Scan(&e.Hold, &e.HoldBy, &e.HoldReason, &e.VerifiedRelease, &e.AutoTargetHash, &e.AutoTargetRelease, &e.AutoOutcome,
+			&e.AutoAgents, &e.AutoNotified)
 	if errors.Is(err, sql.ErrNoRows) {
 		return EnvState{}, nil
 	}
@@ -190,13 +192,24 @@ func (s *Store) SetVerifiedRelease(product, environment string, number int) erro
 	return nil
 }
 
-// SetAutoAttempt stores what automation did last on the pair; the four
-// values are overwritten together.
-func (s *Store) SetAutoAttempt(product, environment, targetHash, outcome, agents string, notified bool) error {
-	_, err := s.db.Exec(`INSERT INTO environments(product, environment, auto_target_hash, auto_outcome, auto_agents, auto_notified) VALUES (?, ?, ?, ?, ?, ?)
-		ON CONFLICT(product, environment) DO UPDATE SET auto_target_hash = excluded.auto_target_hash, auto_outcome = excluded.auto_outcome,
+// AutoAttempt is what automation did last on a pair.
+type AutoAttempt struct {
+	TargetHash    string // the content hash of the target
+	TargetRelease int    // the release the target came from
+	Outcome       string // plan-failed | deploy-failed | applied | waiting
+	Agents        string // fingerprint of the online agents
+	Notified      bool   // a notification about this target was sent
+}
+
+// SetAutoAttempt stores what automation did last on the pair; every value
+// of the attempt is overwritten.
+func (s *Store) SetAutoAttempt(product, environment string, a AutoAttempt) error {
+	_, err := s.db.Exec(`INSERT INTO environments(product, environment, auto_target_hash, auto_target_release, auto_outcome, auto_agents, auto_notified)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(product, environment) DO UPDATE SET auto_target_hash = excluded.auto_target_hash,
+		auto_target_release = excluded.auto_target_release, auto_outcome = excluded.auto_outcome,
 		auto_agents = excluded.auto_agents, auto_notified = excluded.auto_notified`,
-		product, environment, targetHash, outcome, agents, notified)
+		product, environment, a.TargetHash, a.TargetRelease, a.Outcome, a.Agents, a.Notified)
 	if err != nil {
 		return fmt.Errorf("store the attempt of automation on %s/%s: %w", product, environment, err)
 	}

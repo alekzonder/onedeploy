@@ -558,8 +558,13 @@ release 1 of onedeploy-tour accepted
 
 ### Plan and apply
 
+The environment deploys on approval (`deploy: approve`): as soon as the
+release is accepted, the master's [automation](/automation) builds a plan
+for it and keeps it ready for you (`onedeploy plan onedeploy-tour testing`
+would build the same plan anew). A moment after the push it is there:
+
 ```console
-$ onedeploy plan onedeploy-tour testing
+$ onedeploy plans show 1
 plan 1  onedeploy-tour/testing  (release 1)  READY
   web-1
     + web  1.37
@@ -568,7 +573,8 @@ apply with: onedeploy apply 1
 ```
 
 The master asked the agent, and the agent asked the docker module, whether
-the image exists and what runs now. Nothing has changed yet. Apply the plan;
+the image exists and what runs now. Nothing has changed yet. With `deploy:
+auto` the master would have applied the plan by itself. Apply the plan;
 the command shows it again, asks (or not, with `--yes`) and follows the
 deployment:
 
@@ -607,7 +613,7 @@ sed -e 's/GREETING: "hello"/GREETING: "hello again"/' \
     -e 's/1111111111111111111111111111111111111111/2222222222222222222222222222222222222222/' \
     -e 's/say hello/say hello again/' release-1.yaml > release-2.yaml
 onedeploy release push -f release-2.yaml
-onedeploy plan onedeploy-tour testing
+onedeploy plans show 2     # the plan automation built for release 2
 ```
 
 ```text
@@ -685,8 +691,9 @@ make demo
 It builds onedeploy and the docker module, starts a `registry:2` container on
 a free loopback port, builds two versions of a small busybox web service and
 pushes them there, writes `server.yaml` (`tls: off`), makes the tokens,
-starts `onedeploy server` and one `onedeploy agent`, then pushes release 1,
-plans and applies it (two replicas, rolling), pushes release 2 and applies
+starts `onedeploy server` and one `onedeploy agent`, puts the environment on
+hold (the demo plans by hand, not [automation](/automation)), then pushes
+release 1, plans and applies it (two replicas, rolling), pushes release 2 and applies
 it, rolls back, and prints `status`, `docker ps`, `history`, `deployments`,
 `audit` and `agent history`. After each deployment it asks every container
 over HTTP which version it serves. It fails with a message when a step does

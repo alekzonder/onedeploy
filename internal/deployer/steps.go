@@ -214,7 +214,7 @@ func (r *run) record() bool {
 		// An earlier cycle recorded it; making the plans stale may be what
 		// failed then.
 		r.dep.Revision = desired.Number
-		if err := r.d.st.StalePlans(p.Product, p.Environment, p.ID); err != nil {
+		if err := r.d.st.StalePlans(p.Product, p.Environment, p.ID, desired.Number); err != nil {
 			return r.storeFailed(err)
 		}
 	default:
@@ -224,7 +224,7 @@ func (r *run) record() bool {
 		}
 		r.advanced.Store(true)
 		r.dep.Revision = row.Number
-		if err := r.d.st.StalePlans(p.Product, p.Environment, p.ID); err != nil {
+		if err := r.d.st.StalePlans(p.Product, p.Environment, p.ID, row.Number); err != nil {
 			return r.storeFailed(err)
 		}
 	}

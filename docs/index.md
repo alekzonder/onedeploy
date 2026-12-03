@@ -66,7 +66,7 @@ git ─► onebuilder ─► registry (images) + release document
 | Agent | `onedeploy agent`: registration, long polls, tasks, its own state and journal, status reports, [secret files](/secrets) read from OpenBao. | |
 | Commands | The client commands: `release`, `plan`, `apply`, `rollback`, `retry`, `status`, `history`, `state`, `releases`, `plans`, `deployments`, `logs`, `agents`, `audit`, `pin`, `unpin`, `pins`, `hold`, `resume`; and `validate`, `module list`, `version`. See [the command line](/cli). | |
 | Modules | The protocol and the SDK `pkg/module`; the `docker` module with the rolling update. | |
-| Automation | [Pins and hold](/plan-and-apply#pins-and-hold): a pin changes every plan from a release; hold is kept and shown, and a manual apply sets it. | `deploy: auto` and `after` (nothing plans on its own yet), the failure policy, notifications through onenotify. See [not there yet](/plan-and-apply#not-there-yet). |
+| Automation | [Automation](/automation): `deploy: auto` and `approve`, `after` and the verified release, the failure policy; [pins and hold](/plan-and-apply#pins-and-hold). | The periodic look at the versions of secrets, notifications through onenotify. See [not there yet](/plan-and-apply#not-there-yet). |
 
 ## Where to go next
 

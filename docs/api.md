@@ -129,7 +129,7 @@ number; see [releases](/history#releases)).
 ### Plan
 
 ```sh
-curl -s -X POST -H "Authorization: Bearer $TOKEN" -d '{"source":"latest"}' \
+curl -s -X POST -H "Authorization: Bearer $TOKEN" -d '{}' \
   http://127.0.0.1:8443/api/v1/products/crafter/environments/testing/plans
 ```
 
@@ -137,7 +137,8 @@ The body names where the target comes from (see [the sources](/plan-and-apply#wh
 
 | `source` | Other fields |
 |---|---|
-| `latest` (also an empty body `{}` or no `source`) | none |
+| `auto` (also an empty body `{}` or no `source`): automation's target, the [eligible release](/automation#after-and-the-verified-release) with the pins; the plan has `auto: true` and applying it sets no hold; 422 `no eligible release` (or `no release has been verified on testing yet`) when there is none | none |
+| `latest`: the latest accepted release, with the pins | none |
 | `release` | `release`: the number |
 | `revision` | `revision`: the number |
 | `file` | `state`: the state document as a YAML string |
@@ -191,7 +192,8 @@ The deployment's `status` ends as `applied` or `failed`; a failed one names
 its `stage` and `error`, and its failed step the `serves` the module
 reported.
 
-Applying a plan not made by automation puts the environment on
+Applying a plan that is not automation's (`auto` false: not built by
+automation nor from the source `auto`) puts the environment on
 [hold](/plan-and-apply#pins-and-hold), in the same transaction that starts
 the deployment. When this apply set the hold, the answer carries it in
 `hold_set`; it is absent when the environment was on hold already:
@@ -237,8 +239,9 @@ first holder and reason with `already: true`:
 
 `resume` with `confirm: false` changes nothing and is not audited, also when
 it is refused (an unknown environment is 404, unaudited, as for any read): `plan` is
-the plan automation would build now, `null` when it would change nothing or
-the environment is not on hold; `hold` says whether the environment is on
+the plan automation would build now (not stored), `null` when it would
+change nothing, there is no eligible release, or the environment is not on
+hold; `hold` says whether the environment is on
 hold. With `confirm: true` hold is cleared and automation reconciles the
 environment; `resumed` is `false` when there was no hold to clear:
 
@@ -248,8 +251,15 @@ environment; `resumed` is `false` when there was no hold to clear:
 
 The status of an environment (`GET /api/v1/status` and the status of one
 environment) carries `hold` (`by`, `reason`; absent when not on hold),
-`pins` (version by service; absent when none) and `verified_release` (0
-when none).
+`pins` (version by service; absent when none), `verified_release` (0
+when none) and `automation`, what [automation](/automation#what-status-shows)
+did last (absent when it has not acted on the environment): `outcome` is
+`applied`, `waiting`, `plan-failed` or `deploy-failed`, `target_release` the
+release of that target:
+
+```json
+{"automation":{"outcome":"deploy-failed","target_release":14}}
+```
 
 ### Look
 
@@ -272,8 +282,9 @@ absent when the draft took no pin:
 ```text
 X-Onedeploy-Pinned: web=12
 X-Onedeploy-Release-Versions: web=14
-``` Listings answer `[]` when they
-are empty, never `null`.
+```
+
+Listings answer `[]` when they are empty, never `null`.
 
 ### The agents' side
 
@@ -358,7 +369,7 @@ action written to the audit log, `-` when the call is not audited.
 
 | Route | Tokens | Audit | What it does |
 |---|---|---|---|
-| `POST /api/v1/products/{product}/releases` | user, publisher | `release.push` | Push a release document (YAML body); 201 new, 200 known, 422 rejected |
+| `POST /api/v1/products/{product}/releases` | user, publisher | `release.push` | Push a release document (YAML body); 201 new (triggers automation), 200 known, 422 rejected |
 | `GET /api/v1/products/{product}/releases` | user | - | List the releases of a product, newest first; `limit` |
 | `GET /api/v1/products/{product}/releases/{number}` | user | - | One release with its document; `number` may be `latest` |
 | `POST /api/v1/agent/hello` | agent | `agent.hello` | Register an agent; answers the heartbeat, the protocol and a session |

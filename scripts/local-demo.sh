@@ -238,7 +238,7 @@ EOF
 deploy() {
 	local what=$1 want_revision=$2 out id
 	step "plan ${PRODUCT} ${ENVIRONMENT} ($what)"
-	out=$(od plan "$PRODUCT" "$ENVIRONMENT") || die "plan failed:
+	out=$(od plan "$PRODUCT" "$ENVIRONMENT" --release latest) || die "plan failed:
 $out"
 	printf '%s\n' "$out"
 	id=$(printf '%s\n' "$out" | plan_id)
@@ -374,6 +374,11 @@ AGENT_PID=$!
 agent_online() { od agents | grep -Eq '^demo-host +online'; }
 wait_for 30 "the agent to be online" agent_online
 od agents
+
+# The demo plans and applies by hand: hold keeps the master's automation
+# from building plans of its own for the releases pushed below.
+step "onedeploy hold ${PRODUCT} ${ENVIRONMENT}"
+od hold "$PRODUCT" "$ENVIRONMENT" --reason "the demo plans by hand" || die "hold failed"
 
 step "push release 1 (version 1)"
 release_doc 1 "$COMMIT1" >"$WORK/release-1.yaml"

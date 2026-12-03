@@ -48,6 +48,10 @@ func isUnique(err error) bool {
 // made stale.
 var ErrBaseChanged = errors.New("the desired revision changed since the plan was made")
 
+// ErrHeld is returned by StartAutomatic when the pair is on hold; nothing
+// was changed.
+var ErrHeld = errors.New("the environment is on hold")
+
 // StartDeployment starts applying the plan d.PlanID, in one transaction:
 // the plan must be ready (else a *PlanStatusError), the pair's desired
 // revision must be the plan's base revision, 0 when there is none (else
@@ -66,6 +70,19 @@ func (s *Store) StartDeployment(d *api.Deployment) (int64, error) {
 // A refused start sets no hold. held reports whether this call put the
 // pair on hold: false when hold is nil or the pair was on hold already.
 func (s *Store) StartDeploymentWithHold(d *api.Deployment, hold *Hold) (id int64, held bool, err error) {
+	return s.startDeployment(d, hold, false)
+}
+
+// StartAutomatic is StartDeployment for automation: a pair on hold is
+// refused with ErrHeld in the same transaction, before anything changes,
+// so that a hold set while automation built its plan wins. It sets no
+// hold.
+func (s *Store) StartAutomatic(d *api.Deployment) (int64, error) {
+	id, _, err := s.startDeployment(d, nil, true)
+	return id, err
+}
+
+func (s *Store) startDeployment(d *api.Deployment, hold *Hold, refuseHeld bool) (id int64, held bool, err error) {
 	what := fmt.Sprintf("start a deployment of plan %d", d.PlanID)
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -87,10 +104,17 @@ func (s *Store) StartDeploymentWithHold(d *api.Deployment, hold *Hold) (id int64
 	if status != "ready" {
 		return 0, false, &PlanStatusError{ID: d.PlanID, Status: status}
 	}
-	var desired int
-	err = tx.QueryRow(`SELECT desired_revision FROM environments WHERE product = ? AND environment = ?`, d.Product, d.Environment).Scan(&desired)
+	var (
+		desired int
+		onHold  bool
+	)
+	err = tx.QueryRow(`SELECT desired_revision, hold FROM environments WHERE product = ? AND environment = ?`, d.Product, d.Environment).
+		Scan(&desired, &onHold)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return 0, false, fmt.Errorf("%s: %w", what, err)
+	}
+	if refuseHeld && onHold {
+		return 0, false, fmt.Errorf("%s/%s: %w", d.Product, d.Environment, ErrHeld)
 	}
 	if desired != base {
 		if err := movePlan(tx, d.PlanID, "ready", "stale", 0); err != nil {

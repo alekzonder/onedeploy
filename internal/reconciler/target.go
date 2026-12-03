@@ -1,0 +1,355 @@
+package reconciler
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+
+	"github.com/alekzonder/onedeploy/internal/api"
+	"github.com/alekzonder/onedeploy/internal/deployer"
+	"github.com/alekzonder/onedeploy/internal/planner"
+	"github.com/alekzonder/onedeploy/internal/server/config"
+	"github.com/alekzonder/onedeploy/internal/state"
+	"github.com/alekzonder/onedeploy/internal/store"
+)
+
+// recentPlans is how many of the newest plans of a pair are looked at for
+// a ready plan of automation.
+const recentPlans = 50
+
+// pass reconciles the pair once; true asks for another pass after a wait
+// (the agents did not answer, or the store failed).
+func (r *Reconciler) pass(ctx context.Context, pair api.Pair) bool {
+	log := r.log.With("product", pair.Product, "environment", pair.Environment)
+	es, err := r.st.EnvState(pair.Product, pair.Environment)
+	if err != nil {
+		log.Error("automation: read the state of the environment", "error", err)
+		return true
+	}
+	if es.Hold {
+		log.Debug("automation: the environment is on hold")
+		return false
+	}
+	busy, err := r.deploying(pair)
+	if err != nil {
+		log.Error("automation: list the running deployments", "error", err)
+		return true
+	}
+	if busy {
+		log.Debug("automation: a deployment runs")
+		return false
+	}
+	eligible, err := r.pl.Eligible(pair.Product, pair.Environment)
+	if err != nil {
+		log.Error("automation: find the eligible release", "error", err)
+		return true
+	}
+	if eligible == 0 {
+		log.Debug("automation: no eligible release")
+		return false
+	}
+	pctx, cancel := context.WithTimeout(ctx, r.planBound)
+	plan, err := r.pl.Prepare(pctx, pair.Product, pair.Environment, planner.Source{Kind: planner.SourceAuto}, By)
+	cancel()
+	if err != nil {
+		return r.prepareFailed(ctx, log, err)
+	}
+	agents := r.online(pair.Product, pair.Environment)
+	if plan == nil {
+		return r.nothingToChange(pair, es, eligible, agents) != nil
+	}
+	if err := r.decide(pair, es, plan, agents); err != nil {
+		if ctx.Err() != nil {
+			return false
+		}
+		log.Error("automation: the pass failed; it is tried again", "error", err)
+		return true
+	}
+	return false
+}
+
+func (r *Reconciler) deploying(pair api.Pair) (bool, error) {
+	running, err := r.st.RunningDeployments()
+	if err != nil {
+		return false, err
+	}
+	for _, d := range running {
+		if d.Product == pair.Product && d.Environment == pair.Environment {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// prepareFailed handles an error of building the plan: agents that did
+// not answer and failures of the store are tried again after a wait; a
+// target that cannot be planned waits for a trigger.
+func (r *Reconciler) prepareFailed(ctx context.Context, log *slog.Logger, err error) bool {
+	var na *planner.NoAnswerError
+	var pe *planner.Error
+	switch {
+	case ctx.Err() != nil:
+		return false
+	case errors.As(err, &na):
+		log.Info("automation: the agents did not answer; the plan is tried again", "agents", strings.Join(na.Agents, ","))
+		return true
+	case errors.As(err, &pe):
+		log.Warn("automation: the target cannot be planned", "error", err)
+		return false
+	}
+	log.Error("automation: build the plan", "error", err)
+	return true
+}
+
+// nothingToChange notes that the pair is at its target; when its desired
+// revision is the eligible release, that release is verified there.
+func (r *Reconciler) nothingToChange(pair api.Pair, es store.EnvState, eligible int, agents string) error {
+	desired, err := r.st.Desired(pair.Product, pair.Environment)
+	if err != nil || desired == nil {
+		return err
+	}
+	if desired.Source == planner.ReleaseSource(eligible) && es.VerifiedRelease < eligible {
+		if err := r.st.SetVerifiedRelease(pair.Product, pair.Environment, eligible); err != nil {
+			return err
+		}
+		r.triggerFollowers(pair.Product, pair.Environment)
+	}
+	if es.AutoOutcome == OutcomeApplied && es.AutoTargetHash == desired.ContentHash {
+		return nil
+	}
+	return r.st.SetAutoAttempt(pair.Product, pair.Environment, store.AutoAttempt{
+		TargetHash: desired.ContentHash, TargetRelease: eligible, Outcome: OutcomeApplied, Agents: agents})
+}
+
+// decide acts on a plan automation built, by the remembered attempt and
+// the deploy mode of the environment.
+func (r *Reconciler) decide(pair api.Pair, es store.EnvState, plan *api.Plan, agents string) error {
+	hash := plan.Target.ContentHash()
+	sameTarget := hash == es.AutoTargetHash
+	failed, err := r.failedBefore(pair, hash)
+	if err != nil {
+		return err
+	}
+	switch {
+	case sameTarget && es.AutoOutcome == OutcomeDeployFailed, failed:
+		r.log.Debug("automation: the target failed to deploy; it is not tried again", "product", pair.Product, "environment", pair.Environment)
+		return nil
+	case plan.Status == planner.StatusFailed:
+		return r.planFailed(pair, es, plan, hash, agents)
+	}
+	approve := r.cfg.Products[pair.Product].Environments[pair.Environment].Deploy == config.DeployApprove
+	if approve && sameTarget && es.AutoOutcome == OutcomeWaiting {
+		waiting, err := r.readyPlanOf(pair, hash)
+		if err != nil || waiting {
+			return err
+		}
+	}
+	if err := r.pl.Save(plan); err != nil {
+		return err
+	}
+	if err := r.st.SupersedePlans(pair.Product, pair.Environment, plan.ID); err != nil {
+		return err
+	}
+	release, _ := planner.ReleaseOf(plan.Source)
+	if approve {
+		if err := r.st.SetAutoAttempt(pair.Product, pair.Environment, store.AutoAttempt{
+			TargetHash: hash, TargetRelease: release, Outcome: OutcomeWaiting, Agents: agents, Notified: true}); err != nil {
+			return err
+		}
+		r.emit(Event{Kind: EventPlanReady, Product: pair.Product, Environment: pair.Environment, Plan: plan,
+			Text: readyText(plan, fmt.Sprintf("apply with: onedeploy apply %d", plan.ID))})
+		return nil
+	}
+	return r.start(pair, plan)
+}
+
+// start applies a ready plan. A start refused because the world changed
+// (hold, a running deployment, a stale plan) is no failure: whatever
+// changed it triggers a pass of its own.
+func (r *Reconciler) start(pair api.Pair, plan *api.Plan) error {
+	// The plan is announced only once it really starts; the end of its
+	// deployment is announced after it (see Finished).
+	mu := r.announcing(pair)
+	mu.Lock()
+	defer mu.Unlock()
+	_, err := r.dp.StartAuto(plan.ID, By)
+	switch {
+	case errors.Is(err, store.ErrHeld), errors.Is(err, store.ErrBusy), errors.Is(err, deployer.ErrStale), errors.Is(err, deployer.ErrNotReady):
+		r.log.Info("automation: the plan was not applied: the environment changed", "product", pair.Product,
+			"environment", pair.Environment, "plan", plan.ID, "reason", err.Error())
+		return nil
+	case err != nil:
+		return err
+	}
+	r.emit(Event{Kind: EventPlanReady, Product: pair.Product, Environment: pair.Environment, Plan: plan,
+		Text: readyText(plan, "applying it")})
+	return nil
+}
+
+// planFailed keeps a plan that failed its checks, unless it is the target
+// and the agents of the last failed attempt; a target is notified once.
+func (r *Reconciler) planFailed(pair api.Pair, es store.EnvState, plan *api.Plan, hash, agents string) error {
+	sameFailure := hash == es.AutoTargetHash && es.AutoOutcome == OutcomePlanFailed
+	if sameFailure && es.AutoAgents == agents {
+		return nil
+	}
+	if err := r.pl.Save(plan); err != nil {
+		return err
+	}
+	release, _ := planner.ReleaseOf(plan.Source)
+	if err := r.st.SetAutoAttempt(pair.Product, pair.Environment, store.AutoAttempt{
+		TargetHash: hash, TargetRelease: release, Outcome: OutcomePlanFailed, Agents: agents, Notified: true}); err != nil {
+		return err
+	}
+	if !sameFailure || !es.AutoNotified {
+		r.emit(Event{Kind: EventPlanFailed, Product: pair.Product, Environment: pair.Environment, Plan: plan,
+			Text: fmt.Sprintf("%s/%s: plan %d for %s failed its checks (%s); retry with: onedeploy retry %s %s",
+				plan.Product, plan.Environment, plan.ID, plan.Source, failedChecks(plan), plan.Product, plan.Environment)})
+	}
+	return nil
+}
+
+// failedBefore reports whether the last deployment of the pair applied a
+// plan of automation with this target and failed: its end may not be
+// noted yet (Finished runs after the deployment stopped running).
+func (r *Reconciler) failedBefore(pair api.Pair, hash string) (bool, error) {
+	last, err := r.st.Deployments(pair.Product, pair.Environment, 1)
+	if err != nil || len(last) == 0 || last[0].Status != "failed" {
+		return false, err
+	}
+	p, err := r.st.Plan(last[0].PlanID)
+	if err != nil {
+		return false, err
+	}
+	return p.Auto && p.Target != nil && p.Target.ContentHash() == hash, nil
+}
+
+// readyPlanOf reports whether a ready plan of automation with the target
+// waits for the pair.
+func (r *Reconciler) readyPlanOf(pair api.Pair, hash string) (bool, error) {
+	plans, err := r.st.Plans(pair.Product, pair.Environment, recentPlans)
+	if err != nil {
+		return false, err
+	}
+	for _, p := range plans {
+		if p.Auto && p.Status == planner.StatusReady && p.Target != nil && p.Target.ContentHash() == hash {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// Finished is told of the end of every deployment (the deployer's
+// OnFinish): it sends apply-succeeded or apply-failed, and for a plan of
+// automation notes the outcome and, when it applied, verifies its
+// release; then it reconciles the pair and, after a success, the
+// environments that come after it.
+func (r *Reconciler) Finished(d *api.Deployment) {
+	log := r.log.With("product", d.Product, "environment", d.Environment, "deployment", d.ID)
+	defer func() {
+		r.Trigger(d.Product, d.Environment)
+		if d.Status == "applied" {
+			r.triggerFollowers(d.Product, d.Environment)
+		}
+	}()
+	plan, err := r.st.Plan(d.PlanID)
+	if err != nil {
+		log.Error("automation: read the plan of a deployment that ended", "error", err)
+		return
+	}
+	ev := Event{Kind: EventApplySucceeded, Product: d.Product, Environment: d.Environment, Plan: plan, Deployment: d,
+		Text: fmt.Sprintf("%s/%s: deployment %d of plan %d (%s) applied: revision %d", d.Product, d.Environment, d.ID, plan.ID,
+			plan.Source, d.Revision)}
+	if d.Status != "applied" {
+		ev.Kind = EventApplyFailed
+		ev.Text = fmt.Sprintf("%s/%s: deployment %d of plan %d (%s) failed in %s: %s; retry with: onedeploy retry %s %s",
+			d.Product, d.Environment, d.ID, plan.ID, plan.Source, d.Stage, d.Error, d.Product, d.Environment)
+	}
+	if plan.Auto && plan.Target != nil {
+		if err := r.noteEnd(d, plan); err != nil {
+			log.Error("automation: note the end of a deployment", "error", err)
+		}
+	}
+	mu := r.announcing(api.Pair{Product: d.Product, Environment: d.Environment})
+	mu.Lock()
+	defer mu.Unlock()
+	r.emit(ev)
+}
+
+// announcing is the lock that orders the events of a pair: the start of
+// a plan of automation is announced before the end of its deployment. It
+// is held only while a deployment is started and an event sent.
+func (r *Reconciler) announcing(pair api.Pair) *sync.Mutex {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	mu := r.order[pair]
+	if mu == nil {
+		mu = &sync.Mutex{}
+		r.order[pair] = mu
+	}
+	return mu
+}
+
+// noteEnd stores the outcome of a deployment of a plan of automation and
+// verifies its release when it applied.
+func (r *Reconciler) noteEnd(d *api.Deployment, plan *api.Plan) error {
+	release, _ := planner.ReleaseOf(plan.Source)
+	attempt := store.AutoAttempt{TargetHash: plan.Target.ContentHash(), TargetRelease: release, Outcome: OutcomeApplied,
+		Agents: r.online(d.Product, d.Environment)}
+	if d.Status != "applied" {
+		attempt.Outcome, attempt.Notified = OutcomeDeployFailed, true
+	} else if release > 0 {
+		if err := r.st.SetVerifiedRelease(d.Product, d.Environment, release); err != nil {
+			return err
+		}
+	}
+	return r.st.SetAutoAttempt(d.Product, d.Environment, attempt)
+}
+
+func (r *Reconciler) emit(e Event) {
+	if r.notify != nil {
+		r.notify(e)
+	}
+}
+
+// readyText is "<pair>: plan 12 for release 14 is ready: 2 to update;
+// <next>".
+func readyText(p *api.Plan, next string) string {
+	return fmt.Sprintf("%s/%s: plan %d for %s is ready: %s; %s", p.Product, p.Environment, p.ID, p.Source, changes(p), next)
+}
+
+// changes counts the actions of a plan: "1 to create, 2 to update, 1 to
+// remove"; "no change on the hosts" when every action is none.
+func changes(p *api.Plan) string {
+	counts := map[state.Action]int{}
+	for _, a := range p.Actions {
+		counts[a.Action]++
+	}
+	var parts []string
+	for _, k := range []struct {
+		action state.Action
+		word   string
+	}{{state.Create, "create"}, {state.Update, "update"}, {state.Remove, "remove"}} {
+		if n := counts[k.action]; n > 0 {
+			parts = append(parts, fmt.Sprintf("%d to %s", n, k.word))
+		}
+	}
+	if len(parts) == 0 {
+		return "no change on the hosts"
+	}
+	return strings.Join(parts, ", ")
+}
+
+// failedChecks names the checks a plan failed, in order.
+func failedChecks(p *api.Plan) string {
+	var out []string
+	for _, c := range p.Checks {
+		if !c.OK {
+			out = append(out, c.Name)
+		}
+	}
+	return strings.Join(out, ", ")
+}

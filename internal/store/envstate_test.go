@@ -55,7 +55,7 @@ func TestMigrationFrom1(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v := version(t, s); v != 2 {
+	if v := version(t, s); v != len(migrations) {
 		t.Fatalf("version %d", v)
 	}
 	checkMigrated(t, s)
@@ -67,7 +67,7 @@ func TestMigrationFrom1(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = s2.Close() }()
-	if v := version(t, s2); v != 2 {
+	if v := version(t, s2); v != len(migrations) {
 		t.Errorf("version %d after the second open", v)
 	}
 	checkMigrated(t, s2)
@@ -107,16 +107,16 @@ func checkMigrated(t *testing.T, s *Store) {
 	}
 }
 
-func TestOpenRejectsVersion3(t *testing.T) {
+func TestOpenRejectsVersion4(t *testing.T) {
 	s, path := openTemp(t)
-	if _, err := s.db.Exec(`UPDATE schema_version SET version = 3`); err != nil {
+	if _, err := s.db.Exec(`UPDATE schema_version SET version = 4`); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
 	_, err := Open(path)
-	if err == nil || !strings.Contains(err.Error(), "the schema version is 3, this program knows up to 2: use a newer onedeploy") {
+	if err == nil || !strings.Contains(err.Error(), "the schema version is 4, this program knows up to 3: use a newer onedeploy") {
 		t.Fatalf("err=%v", err)
 	}
 }
@@ -239,7 +239,7 @@ func TestHoldAndDesiredRevisionDoNotDisturbEachOther(t *testing.T) {
 	if err := s.SetVerifiedRelease("shop", "prod", 4); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetAutoAttempt("shop", "prod", "h", "applied", "a1", true); err != nil {
+	if err := s.SetAutoAttempt("shop", "prod", AutoAttempt{TargetHash: "h", Outcome: "applied", Agents: "a1", Notified: true}); err != nil {
 		t.Fatal(err)
 	}
 	if d, err := s.Desired("shop", "prod"); err != nil || d.Number != 2 {
@@ -264,14 +264,14 @@ func TestVerifiedReleaseOnlyGrows(t *testing.T) {
 
 func TestAutoAttempt(t *testing.T) {
 	s, _ := openTemp(t)
-	if err := s.SetAutoAttempt("shop", "prod", "h1", "plan-failed", "a1,a2", true); err != nil {
+	if err := s.SetAutoAttempt("shop", "prod", AutoAttempt{TargetHash: "h1", Outcome: "plan-failed", Agents: "a1,a2", TargetRelease: 7, Notified: true}); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := s.EnvState("shop", "prod")
-	if got.AutoTargetHash != "h1" || got.AutoOutcome != "plan-failed" || got.AutoAgents != "a1,a2" || !got.AutoNotified {
+	if got.AutoTargetHash != "h1" || got.AutoOutcome != "plan-failed" || got.AutoAgents != "a1,a2" || !got.AutoNotified || got.AutoTargetRelease != 7 {
 		t.Fatalf("%+v", got)
 	}
-	if err := s.SetAutoAttempt("shop", "prod", "h2", "waiting", "a1", false); err != nil {
+	if err := s.SetAutoAttempt("shop", "prod", AutoAttempt{TargetHash: "h2", Outcome: "waiting", Agents: "a1"}); err != nil {
 		t.Fatal(err)
 	}
 	got, _ = s.EnvState("shop", "prod")
@@ -399,5 +399,36 @@ func TestStartDeploymentRefusedSetsNoHold(t *testing.T) {
 	}
 	if got, _ := s.EnvState("shop", "stage"); got.Hold {
 		t.Errorf("a refused start set hold: %+v", got)
+	}
+}
+
+// TestStartAutomaticRefusesHeld: a start by automation is refused, in the
+// transaction that would start it, when the pair is on hold; nothing
+// changes. Without hold it starts like StartDeployment and sets no hold.
+func TestStartAutomaticRefusesHeld(t *testing.T) {
+	s, _ := openTemp(t)
+	if err := s.SetHold("shop", "prod", true, "alice", "r"); err != nil {
+		t.Fatal(err)
+	}
+	id := addPlan(t, s, "shop", "prod", "ready", 0)
+	if _, err := s.StartAutomatic(startDepl(id)); !errors.Is(err, ErrHeld) {
+		t.Fatalf("err=%v", err)
+	}
+	if p, _ := s.Plan(id); p.Status != "ready" {
+		t.Errorf("a refused start moved the plan: %s", p.Status)
+	}
+	if running, _ := s.RunningDeployments(); len(running) != 0 {
+		t.Errorf("a refused start stored a deployment: %+v", running)
+	}
+	id2 := addPlan(t, s, "shop", "stage", "ready", 0)
+	did, err := s.StartAutomatic(startDepl(id2))
+	if err != nil || did == 0 {
+		t.Fatalf("%d %v", did, err)
+	}
+	if p, _ := s.Plan(id2); p.Status != "applying" || p.DeploymentID != did {
+		t.Errorf("%+v", p)
+	}
+	if got, _ := s.EnvState("shop", "stage"); got.Hold {
+		t.Errorf("an automatic start set hold: %+v", got)
 	}
 }

@@ -49,6 +49,7 @@ func TestTokenCommands(t *testing.T) {
 		{"create", "--kind", "publisher", "--name", "nope"},
 		{"create", "--kind", "robot", "--name", "x"},
 		{"create", "--kind", "user"},
+		{"create", "--kind", "user", "--name", "automation"},
 		{"revoke"},
 		{"revoke", "abc"},
 		{"list", "--output", "xml"},

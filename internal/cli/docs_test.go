@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -91,6 +92,32 @@ func TestNoHiddenCharactersInTheDocs(t *testing.T) {
 		for n, line := range strings.Split(string(data), "\n") {
 			if got := escape(line, true); got != line {
 				t.Errorf("%s:%d holds a hidden character: %s", path, n+1, got)
+			}
+		}
+	}
+}
+
+// fence matches a line that may open or close a code block: three
+// backticks, then nothing or a language word.
+var fence = regexp.MustCompile("^```[A-Za-z0-9_+-]*$")
+
+// Every line of a page that starts with three backticks is a fence: an
+// opening one (with an optional language word) or a closing one. A
+// closing fence followed by text does not close the block, and the rest
+// of the page renders as code.
+func TestCodeFencesInTheDocs(t *testing.T) {
+	pages, err := filepath.Glob(filepath.Join("..", "..", "docs", "*.md"))
+	if err != nil || len(pages) == 0 {
+		t.Fatalf("%d pages: %v", len(pages), err)
+	}
+	for _, page := range pages {
+		data, err := os.ReadFile(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, line := range strings.Split(string(data), "\n") {
+			if strings.HasPrefix(line, "```") && !fence.MatchString(line) {
+				t.Errorf("%s:%d: a fence with text after it: %q", page, i+1, line)
 			}
 		}
 	}

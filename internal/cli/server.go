@@ -109,6 +109,7 @@ func (a *app) runServer(ctx context.Context, path string) error {
 	if meta != nil {
 		opts = append(opts, server.WithSecrets(meta))
 	}
+	opts = append(opts, server.WithAutomation())
 	if err := server.New(cfg, st, log, opts...).Run(ctx); err != nil {
 		log.Error("the master failed", "error", err)
 		return fail(err)

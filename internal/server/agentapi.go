@@ -63,6 +63,7 @@ func (s *Server) hello(c *call) (any, error) {
 	if err := s.st.RegisterAgent(h, session, now); err != nil {
 		return nil, err
 	}
+	s.sweepPresence()
 	c.detail = fmt.Sprintf("version %s, serves %s", h.Version, strings.Join(serves, ", "))
 	if changed {
 		c.detail += ", instance changed"

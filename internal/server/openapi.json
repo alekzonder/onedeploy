@@ -547,7 +547,7 @@
     "/api/v1/products/{product}/environments/{environment}/plans": {
       "post": {
         "summary": "Make a plan of an environment",
-        "description": "The agents check the target, so the call may take up to check_timeout plus 30 seconds. 409 nothing to roll back to: a rollback without revision found no revision to go to. 503 when the agents did not answer in time: the error names each agent that did not answer and what it runs (an agent runs one task at a time), and its reason is agents_busy when one of them runs a task, else agents_silent.",
+        "description": "Without a source (or with source auto) the target is automation's: the eligible release with the pins; 422 when there is none (no release, or nothing verified on the environment named by after). The agents check the target, so the call may take up to check_timeout plus 30 seconds. 409 nothing to roll back to: a rollback without revision found no revision to go to. 503 when the agents did not answer in time: the error names each agent that did not answer and what it runs (an agent runs one task at a time), and its reason is agents_busy when one of them runs a task, else agents_silent.",
         "parameters": [
           {
             "name": "product",
@@ -827,7 +827,7 @@
     "/api/v1/plans/{id}/apply": {
       "post": {
         "summary": "Apply a ready plan",
-        "description": "409 when the plan is not ready, the environment changed since the plan was built, or a deployment of the environment runs.",
+        "description": "A plan that is not automation's (auto false) puts the environment on hold in the same transaction; one of source auto does not. 409 when the plan is not ready, the environment changed since the plan was built, or a deployment of the environment runs.",
         "parameters": [
           {
             "name": "id",
@@ -2461,7 +2461,7 @@
           },
           "hold_set": {
             "$ref": "#/components/schemas/Hold",
-            "description": "Only in the answer to apply: the hold this apply put on the environment (a plan not made by automation does); absent when the environment was on hold already or the plan is automation's."
+            "description": "Only in the answer to apply: the hold this apply put on the environment (a plan that is not automation's, auto false, does); absent when the environment was on hold already or the plan is automation's (built by automation or from the source auto)."
           }
         },
         "additionalProperties": false,
@@ -2608,6 +2608,10 @@
           "verified_release": {
             "type": "integer",
             "description": "The last release verified on the environment; 0 when none."
+          },
+          "automation": {
+            "$ref": "#/components/schemas/AutomationStatus",
+            "description": "What automation did last on the environment; absent when it has not acted on it."
           }
         },
         "additionalProperties": false,
@@ -2620,6 +2624,30 @@
           "agents_online",
           "agents_total",
           "verified_release"
+        ]
+      },
+      "AutomationStatus": {
+        "type": "object",
+        "description": "The last attempt of automation on an environment.",
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "applied",
+              "waiting",
+              "plan-failed",
+              "deploy-failed"
+            ],
+            "description": "applied: the environment is at the target; waiting: a plan waits for apply; plan-failed: the plan failed its checks and is built again when the target or the online agents change; deploy-failed: the deployment failed and automation waits for a new target, a rollback or a retry."
+          },
+          "target_release": {
+            "type": "integer",
+            "description": "The release of that target; absent when unknown."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "outcome"
         ]
       },
       "Error": {
@@ -3024,6 +3052,7 @@
             "type": "string",
             "enum": [
               "",
+              "auto",
               "latest",
               "release",
               "revision",
@@ -3031,7 +3060,7 @@
               "retry",
               "rollback"
             ],
-            "description": "Where the target comes from; empty is latest. rollback without revision: the newest revision that a deployment applied and whose content differs from the desired one, older than the desired revision or, when the desired revision is itself a rollback to M, older than M; so repeated rollbacks walk back one applied state per call (none: 409 nothing to roll back to)."
+            "description": "Where the target comes from; empty is auto: the target of automation (the eligible release: the latest accepted one, or for an environment with after the last release verified there; with the pins), and applying such a plan sets no hold. latest is the latest accepted release. rollback without revision: the newest revision that a deployment applied and whose content differs from the desired one, older than the desired revision or, when the desired revision is itself a rollback to M, older than M; so repeated rollbacks walk back one applied state per call (none: 409 nothing to roll back to)."
           },
           "release": {
             "type": "integer",

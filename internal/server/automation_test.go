@@ -1,0 +1,179 @@
+package server
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/alekzonder/onedeploy/internal/api"
+	"github.com/alekzonder/onedeploy/internal/store"
+)
+
+// devRelease is a release of crafter with dev at the version, in testing
+// and production.
+func devRelease(version string) []byte {
+	return []byte(fmt.Sprintf(`format: 1
+product: crafter
+revision: 9f8e7d6c5b4a39281706f5e4d3c2b1a098765432
+created: 2026-12-03T10:00:00Z
+spec:
+  product: crafter
+  services:
+    dev:
+      module: docker
+      build: dev
+      where: { role: web }
+      environments:
+        testing: {}
+        production: {}
+artifacts:
+  dev: { module: docker, ref: registry.example/crafter/dev, version: "%s", revision: 9f8e7d6c5b4a39281706f5e4d3c2b1a098765432 }
+`, version))
+}
+
+func (e *env) pushDev(version string) {
+	e.t.Helper()
+	if code, body := e.do("POST", "/api/v1/products/crafter/releases", e.publisher, devRelease(version)); code != 201 && code != 200 {
+		e.t.Fatalf("push: %d %s", code, body)
+	}
+}
+
+func TestPlanWithoutSourceIsAuto(t *testing.T) {
+	e := newEnv(t)
+	e.withRunner()
+	e.withDeployRunner()
+	e.register("web1", crafterTesting)
+	e.pushDev("14")
+	for _, body := range []any{struct{}{}, api.PlanRequest{Source: "auto"}} {
+		code, raw := e.do("POST", plansPath, e.user, body)
+		var p api.Plan
+		decode(t, raw, &p)
+		if code != 201 || !p.Auto || p.Source != "release 1" || p.Status != "ready" || p.By != "alice" {
+			t.Fatalf("%d %s", code, raw)
+		}
+	}
+	code, raw := e.do("POST", plansPath, e.user, api.PlanRequest{Source: "latest"})
+	var latest api.Plan
+	decode(t, raw, &latest)
+	if code != 201 || latest.Auto || latest.Source != "release 1" {
+		t.Fatalf("latest: %d %s", code, raw)
+	}
+	// Applying the plan of source auto by hand sets no hold.
+	code, raw = e.apply(2)
+	var d api.Deployment
+	decode(t, raw, &d)
+	if code != 202 || d.HoldSet != nil {
+		t.Fatalf("apply: %d %s", code, raw)
+	}
+	e.finished(d.ID)
+	if es := e.envState(); es.Hold {
+		t.Errorf("hold: %+v", es)
+	}
+	// Production comes after testing: nothing was verified there.
+	code, raw = e.do("POST", "/api/v1/products/crafter/environments/production/plans", e.user, struct{}{})
+	if code != 422 || errorOf(t, raw).Error != "no release has been verified on testing yet" {
+		t.Errorf("production: %d %s", code, raw)
+	}
+	if code, raw = e.do("POST", plansPath, e.user, api.PlanRequest{Source: "auto", Release: 1}); code != 400 {
+		t.Errorf("auto with a release: %d %s", code, raw)
+	}
+}
+
+func TestAcceptedReleaseTriggersTheProduct(t *testing.T) {
+	e := newEnv(t)
+	auto := e.withAutomation()
+	e.pushDev("14")
+	e.pushDev("14") // the same content again: nothing new
+	if _, triggers := auto.calls(); !slices.Equal(triggers, []string{"crafter/production", "crafter/testing"}) {
+		t.Errorf("triggers %q", triggers)
+	}
+}
+
+// TestPresenceTransitions: the first look only notes who is online; then
+// an agent that went silent for agent_timeout, and one that says hello
+// again, are reported with the pairs they serve, and those are triggered.
+func TestPresenceTransitions(t *testing.T) {
+	e := newEnv(t)
+	auto := e.withAutomation()
+	e.hello()
+	if got := e.s.presence(); got != nil {
+		t.Fatalf("the first look: %+v", got)
+	}
+	if got := e.s.presence(); got != nil {
+		t.Fatalf("nothing changed: %+v", got)
+	}
+	e.clock.Advance(e.cfg.AgentTimeout + time.Second)
+	got := e.s.presence()
+	if len(got) != 1 || got[0].Agent != "web1" || got[0].Online || !slices.Equal(got[0].Pairs, []api.Pair{crafterTesting}) {
+		t.Fatalf("offline: %+v", got)
+	}
+	e.s.sweepPresence()
+	if _, triggers := auto.calls(); len(triggers) != 0 {
+		t.Fatalf("a transition reported twice: %q", triggers)
+	}
+	e.hello() // reports web1 online again, and triggers its pair
+	if _, triggers := auto.calls(); !slices.Equal(triggers, []string{"crafter/testing"}) {
+		t.Errorf("triggers %q", triggers)
+	}
+	if got := e.s.presence(); got != nil {
+		t.Errorf("after the hello: %+v", got)
+	}
+	if !strings.Contains(e.logText(), `msg="agent came online" agent=web1`) {
+		t.Errorf("log:\n%s", e.logText())
+	}
+}
+
+func TestStatusShowsAutomation(t *testing.T) {
+	e := newEnv(t)
+	path := "/api/v1/products/crafter/environments/testing"
+	code, raw := e.do("GET", path, e.user, nil)
+	if code != 200 || strings.Contains(string(raw), `"automation"`) {
+		t.Fatalf("%d %s", code, raw)
+	}
+	if err := e.st.SetAutoAttempt("crafter", "testing", store.AutoAttempt{TargetHash: "h", TargetRelease: 14, Outcome: "deploy-failed"}); err != nil {
+		t.Fatal(err)
+	}
+	code, raw = e.do("GET", path, e.user, nil)
+	var st api.EnvironmentStatus
+	decode(t, raw, &st)
+	if code != 200 || st.Automation == nil || st.Automation.Outcome != "deploy-failed" || st.Automation.TargetRelease != 14 {
+		t.Fatalf("%d %s", code, raw)
+	}
+	code, raw = e.do("GET", "/api/v1/status", e.user, nil)
+	if code != 200 || !strings.Contains(string(raw), `"automation":{"outcome":"deploy-failed","target_release":14}`) {
+		t.Errorf("%d %s", code, raw)
+	}
+}
+
+// TestAutomationRunsWithTheServer: a server with automation applies a
+// release on its own, logs the events, and stops cleanly.
+func TestAutomationRunsWithTheServer(t *testing.T) {
+	e := newEnvWithOptions(t, testConfig(), WithAutomation())
+	e.withRunner()
+	e.withDeployRunner()
+	e.hello()
+	_, stopped, cancel := e.start()
+	e.pushDev("14")
+	waitFor(t, "the release applied", func() bool {
+		d, err := e.st.Desired("crafter", "testing")
+		return err == nil && d != nil && d.By == "automation" && strings.Contains(e.logText(), "apply-succeeded")
+	})
+	es := e.envState()
+	if es.Hold || es.VerifiedRelease != 1 || es.AutoOutcome != "applied" {
+		t.Errorf("%+v", es)
+	}
+	for _, want := range []string{
+		`msg=event kind=plan-ready product=crafter environment=testing plan=1 deployment=0 text="crafter/testing: plan 1 for release 1 is ready: 1 to create; applying it"`,
+		`msg=event kind=apply-succeeded product=crafter environment=testing plan=1 deployment=1 text="crafter/testing: deployment 1 of plan 1 (release 1) applied: revision 1"`,
+	} {
+		if !strings.Contains(e.logText(), want) {
+			t.Errorf("the log lacks %s:\n%s", want, e.logText())
+		}
+	}
+	cancel()
+	if err := <-stopped; err != nil {
+		t.Fatal(err)
+	}
+}

@@ -104,11 +104,30 @@ func (p *Planner) WithSecrets(meta secrets.Meta, template string) *Planner {
 	return p
 }
 
-// Build builds and stores a plan. plan == nil with no error means "nothing
-// to change". An error of the source is an *Error (ErrNotFound or
-// ErrCannotPlan); when ctx ends before the agents answered, Build returns
-// a *NoAnswerError wrapping ctx.Err() and stores nothing.
+// Build builds and stores a plan: Prepare, then Save.
 func (p *Planner) Build(ctx context.Context, product, environment string, src Source, by string) (*api.Plan, error) {
+	plan, err := p.Prepare(ctx, product, environment, src, by)
+	if err != nil || plan == nil {
+		return nil, err
+	}
+	if err := p.Save(plan); err != nil {
+		return nil, err
+	}
+	return plan, nil
+}
+
+// Save stores a plan Prepare built and sets its ID.
+func (p *Planner) Save(plan *api.Plan) error {
+	_, err := p.st.AddPlan(plan)
+	return err
+}
+
+// Prepare builds a plan without storing it (its ID is 0). plan == nil with
+// no error means "nothing to change". An error of the source is an *Error
+// (ErrNotFound or ErrCannotPlan); when ctx ends before the agents
+// answered, Prepare returns a *NoAnswerError wrapping ctx.Err(). A plan
+// of source auto is automation's (Plan.Auto).
+func (p *Planner) Prepare(ctx context.Context, product, environment string, src Source, by string) (*api.Plan, error) {
 	if _, ok := p.cfg.Products[product].Environments[environment]; !ok {
 		return nil, notFound("%s/%s is not configured on this master", product, environment)
 	}
@@ -138,7 +157,7 @@ func (p *Planner) Build(ctx context.Context, product, environment string, src So
 	}
 	plan := &api.Plan{
 		Product: product, Environment: environment, Source: t.source, Target: t.state,
-		Actions: b.actions(reports), Checks: b.checks(), Created: p.now(), By: by,
+		Actions: b.actions(reports), Checks: b.checks(), Created: p.now(), By: by, Auto: src.Kind == SourceAuto,
 	}
 	slices.Sort(b.warnings)
 	plan.Warnings = append(t.warnings, emptyTargetWarning(t.state, plan.Actions)...)
@@ -153,9 +172,6 @@ func (p *Planner) Build(ctx context.Context, product, environment string, src So
 	plan.Status = StatusFailed
 	if ok {
 		plan.Status = StatusReady
-	}
-	if _, err := p.st.AddPlan(plan); err != nil {
-		return nil, err
 	}
 	return plan, nil
 }

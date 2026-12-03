@@ -111,6 +111,11 @@ func newEnv(t *testing.T) *env {
 
 func newEnvWith(t *testing.T, cfg *config.Config) *env {
 	t.Helper()
+	return newEnvWithOptions(t, cfg)
+}
+
+func newEnvWithOptions(t *testing.T, cfg *config.Config, opts ...Option) *env {
+	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "onedeploy.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -120,7 +125,7 @@ func newEnvWith(t *testing.T, cfg *config.Config) *env {
 	e.clock = &fakeClock{t: time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)}
 	e.logw = &lockedWriter{w: e.logs}
 	log := slog.New(slog.NewTextHandler(e.logw, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	e.s = New(cfg, st, log)
+	e.s = New(cfg, st, log, opts...)
 	e.s.queue = tasks.New(st, cfg.AgentTimeout, e.clock.Now)
 	e.s.queue.SetTick(5 * time.Millisecond)
 	e.ts = httptest.NewServer(e.s.Handler())

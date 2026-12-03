@@ -84,7 +84,7 @@ func TestPlansListing(t *testing.T) {
 func TestStalePlans(t *testing.T) {
 	s, _ := openTemp(t)
 	mk := func(product, env, status string) int64 {
-		id, err := s.AddPlan(&api.Plan{Product: product, Environment: env, Status: status, By: "x"})
+		id, err := s.AddPlan(&api.Plan{Product: product, Environment: env, Status: status, By: "x", BaseRevision: 2})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -92,10 +92,15 @@ func TestStalePlans(t *testing.T) {
 	}
 	a, b := mk("shop", "prod", "ready"), mk("shop", "prod", "ready")
 	failed, other := mk("shop", "prod", "failed"), mk("shop", "dev", "ready")
-	if err := s.StalePlans("shop", "prod", b); err != nil {
+	// A plan built on the revision being recorded, or a later one, stays.
+	onIt, err := s.AddPlan(&api.Plan{Product: "shop", Environment: "prod", Status: "ready", By: "x", BaseRevision: 3})
+	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[int64]string{a: "stale", b: "ready", failed: "failed", other: "ready"}
+	if err := s.StalePlans("shop", "prod", b, 3); err != nil {
+		t.Fatal(err)
+	}
+	want := map[int64]string{a: "stale", b: "ready", failed: "failed", other: "ready", onIt: "ready"}
 	for id, st := range want {
 		if p, _ := s.Plan(id); p.Status != st {
 			t.Errorf("plan %d: %q want %q", id, p.Status, st)

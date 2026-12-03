@@ -452,7 +452,7 @@ onedeploy releases crafter --limit 5 --output json
 ### onedeploy plan
 
 ```
-onedeploy plan <product> <environment> [-f file | --release N | --revision N]
+onedeploy plan <product> <environment> [-f file | --release N|latest | --revision N]
 ```
 
 Asks the master for a plan of an environment: the target state, what every
@@ -465,14 +465,26 @@ task at a time: a plan waits behind a long release the agent runs for
 another environment, and when an agent does not answer in time the error
 names it and what it runs.
 
-The target comes from the latest accepted release of the product (no flag),
-from a release (--release), from a past revision (--revision) or from a
-state file (-f, for example one written by "onedeploy state get"; - reads
-stdin).
+Without a flag the target is the one [automation](/automation) would bring:
+the eligible release (the latest accepted release of the product, or, for
+an environment with `after`, the last release verified on that
+environment) with the pins of the environment and the latest versions of
+the secrets. Applying such a plan does not put the environment on hold.
+The target may also come from a release (`--release N`, or `--release
+latest` for the latest accepted release, pins applied), from a past
+revision (`--revision`) or from a state file (`-f`, for example one written
+by "onedeploy state get"; - reads stdin); applying one of those puts the
+environment on [hold](#onedeploy-hold).
 
 A plan that passed its checks is ready and is applied with `onedeploy apply
 <id>`; one that failed is kept, with what failed. When the target is what
-the environment has, no plan is made: "nothing to change".
+the environment has, no plan is made: "nothing to change". For an
+environment with `after`, a service whose version is not the one the
+`after` environment has is warned about:
+
+```
+  warning: service web: version 14 has not run on testing (testing has 12)
+```
 
 A client command: the master and the token come from [the usual places](#connecting-to-the-master).
 
@@ -481,7 +493,7 @@ A client command: the master and the token come from [the usual places](#connect
 | `-f, --file string` | the target is this state file; - reads stdin |
 | `--latest-secrets` | take the latest versions of the secrets |
 | `-o, --output string` | output format: text or json (the API's JSON, indented) (default "text") |
-| `--release int` | the target is this release |
+| `--release string` | the target is this release (a number, or latest) |
 | `--revision int` | the target is this revision of the environment |
 
 Exit codes: 0 the plan is ready or there is nothing to change, 1 the plan failed its checks or the call failed, 2 a usage or configuration error.
@@ -489,6 +501,7 @@ Exit codes: 0 the plan is ready or there is nothing to change, 1 the plan failed
 ```sh
 onedeploy plan crafter testing
 onedeploy plan crafter production --release 118
+onedeploy plan crafter testing --release latest
 onedeploy plan crafter testing --revision 40
 onedeploy plan crafter testing -f state.yaml
 ```
@@ -502,7 +515,8 @@ onedeploy plans [product [environment]]
 Lists the plans the master keeps, newest first, of every environment, of
 one product or of one environment: the id, when it was made, the product
 and environment, its source, its status (ready, failed, applying, applied,
-stale or cancelled) and who asked for it.
+stale, superseded or cancelled) and who asked for it ("automation" for a
+plan automation built).
 
 A client command: the master and the token come from [the usual places](#connecting-to-the-master).
 
@@ -583,15 +597,18 @@ failed release, what the module says serves. Stopping the command (Ctrl-C)
 stops only the following: the deployment goes on, and `onedeploy logs <id>
 -f` follows it again. With --detach the command does not follow.
 
-Applying a plan by hand puts the environment on [hold](/plan-and-apply#pins-and-hold),
-so that automation does not take it back to its release; when this apply
-did (the environment was not on hold), the command says:
+Applying by hand a plan that is not automation's (made from a file,
+`--release`, `--revision`) puts the environment on
+[hold](/plan-and-apply#pins-and-hold), so that automation does not take it
+back to its release; when this apply did (the environment was not on
+hold), the command says:
 
 ```
 the environment is now on hold (manual apply of plan 57): run "onedeploy resume crafter testing" to give it back to automation
 ```
 
-The same holds for `rollback` and `retry`, which apply too.
+The same holds for `rollback` and `retry`, which apply too. A plan of
+automation, or one made by `onedeploy plan` without a source, sets no hold.
 
 A client command: the master and the token come from [the usual places](#connecting-to-the-master).
 
@@ -799,9 +816,12 @@ as always. The holder is the name of your token. An environment on hold
 already stays as it is, with its first holder and reason: the command says
 so and exits 0.
 
-Applying a plan by hand (plan, apply, rollback, retry) puts the environment
-on hold by itself, with the reason `manual apply of plan <id>`: otherwise
-automation would take the environment back to its release at once.
+Applying by hand a plan that is not automation's (`plan -f`, `--release`
+or `--revision`, `rollback`, `retry`) puts the environment on hold by
+itself, with the reason `manual apply of plan <id>`: otherwise automation
+would take the environment back to its release at once. A plan made
+without a source (`onedeploy plan <product> <environment>`) has
+automation's target and sets no hold when applied.
 `onedeploy resume` gives the environment back to automation; `onedeploy
 status` shows the hold.
 
@@ -882,7 +902,10 @@ of sync" otherwise.
 
 With a product and an environment, shows the detail: the head line with
 the last verified release, when there is one, and `HOLD (by <name>:
-<reason>)` when the environment is on hold; per agent, its services with
+<reason>)` when the environment is on hold; the line `automation:
+<outcome>: ...` with what [automation](/automation#what-status-shows) did
+last (applied, waiting for an apply, plan-failed, deploy-failed), so that
+you can see why it does nothing; per agent, its services with
 the desired and the actual version, how many instances serve of how many
 wanted, `pinned <version>` for a pinned service and, when the service is
 not in sync, why (not released; released 14, desired 12; not converged: 1
@@ -892,6 +915,7 @@ that no longer serve the environment or are disabled (left).
 
 ```
 crafter/testing  auto  revision 7 (release 12)  SYNCED  HOLD (by alice: db migration)
+  automation: applied: release 12 is applied
   web-1  online
     web  12 (4c1a0b2)  12 (4c1a0b2)  2/2  pinned 12
 ```
