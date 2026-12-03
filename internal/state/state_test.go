@@ -136,7 +136,7 @@ func TestYAMLRoundTripKeepsParamsAndHash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`VERSION: "1.10"`, "ratio: 0.50\n", "n: 3.0\n", `s: "true"`, `A: "0.50"`} {
+	for _, want := range []string{`VERSION: "1.10"`, "ratio: 0.50\n", `"n": 3.0`, `s: "true"`, `A: "0.50"`} {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}

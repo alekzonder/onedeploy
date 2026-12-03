@@ -2,6 +2,7 @@ package params
 
 import (
 	"encoding/json"
+	"math/rand"
 	"reflect"
 	"strings"
 	"testing"
@@ -142,7 +143,7 @@ func TestRoundTripYAML(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(out)
-	for _, want := range []string{"a: 0.50\n", `s: "0.50"`, `b: "true"`, `n: "null"`, "e: 1e3\n"} {
+	for _, want := range []string{"a: 0.50\n", `s: "0.50"`, `b: "true"`, `"n": "null"`, "e: 1e3\n"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("output lacks %q:\n%s", want, text)
 		}
@@ -242,5 +243,91 @@ func TestMergeAndClone(t *testing.T) {
 	cl["m"].(map[string]any)["x"] = "changed"
 	if base["m"].(map[string]any)["x"] != "1" || !Equal(base.Clone(), base) || Map(nil).Clone() != nil {
 		t.Fatal("clone")
+	}
+}
+
+func roundTrip(t *testing.T, m Map) Map {
+	t.Helper()
+	out, err := yaml.Marshal(struct {
+		Params Map `yaml:"params"`
+	}{m})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back struct {
+		Params Map `yaml:"params"`
+	}
+	if err := yaml.Unmarshal(out, &back); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if !Equal(m, back.Params) || string(Canonical(m)) != string(Canonical(back.Params)) {
+		t.Fatalf("round trip changed %#v\nyaml:\n%s\nback: %#v", m, out, back.Params)
+	}
+	return back.Params
+}
+
+func TestOutOfRangeNumbersKeepTheirText(t *testing.T) {
+	for _, text := range []string{"1e400", "1e999999999", strings.Repeat("9", 310)} {
+		m := mustParse(t, "x: "+text+"\ns: \""+text+"\"\n")
+		if m["x"] != json.Number(text) || m["s"] != text {
+			t.Fatalf("%s: got %#v", text, m)
+		}
+		b, _ := json.Marshal(m)
+		if !strings.Contains(string(b), `"x":`+text+`}`) {
+			t.Fatalf("json: %s", b)
+		}
+		back := roundTrip(t, m)
+		if back["x"] != json.Number(text) || back["s"] != text {
+			t.Fatalf("back: %#v", back)
+		}
+		var fromJSON Map
+		if err := json.Unmarshal([]byte(`{"x":`+text+`}`), &fromJSON); err != nil {
+			t.Fatal(err)
+		}
+		if got := roundTrip(t, fromJSON); got["x"] != json.Number(text) {
+			t.Fatalf("json origin: %#v", got)
+		}
+	}
+}
+
+func TestKeysRoundTrip(t *testing.T) {
+	m := Map{}
+	for _, k := range []string{"<<", "1", "true", "null", "~", "a b", "1.5", "", "crafter.route.path", "yes", "k-1"} {
+		m[k] = "v"
+	}
+	roundTrip(t, m)
+	got := mustParse(t, "\"<<\": x\n")
+	if got["<<"] != "x" {
+		t.Fatalf("quoted << is an ordinary key: %#v", got)
+	}
+}
+
+func TestAwkwardStringsRoundTrip(t *testing.T) {
+	list := []string{"", " ", "\n", "a\n", "a\nb", "\ta", " a ", "#x", "a: b", "- a", "'", "\"", "\\", "é",
+		"\u0000", "yes", "null", "~", "true", "1.10", "0x10", "2026-01-01", "<<", "1e400", "a\r\nb", "\n\n x\n", "@a", "%a", "*a", "&a", "! a", "[a]", "{a}", "a #b", "---", "..."}
+	for _, s := range list {
+		roundTrip(t, Map{"k": s, "l": []any{s}, "n": map[string]any{"k": s}})
+	}
+	rnd := rand.New(rand.NewSource(1))
+	alphabet := []rune(" \n\t\r#:-'\"\\é01.e+-~<>&*!%@[]{},?|a")
+	for i := 0; i < 500; i++ {
+		var b strings.Builder
+		for j := rnd.Intn(8); j > 0; j-- {
+			b.WriteRune(alphabet[rnd.Intn(len(alphabet))])
+		}
+		roundTrip(t, Map{"k": b.String()})
+	}
+}
+
+func TestExplicitTagsAreWrittenOrRefused(t *testing.T) {
+	for _, src := range []string{"x: !!null foo", "x: !!int abc", "x: !!bool maybe", "x: !!float 0x1"} {
+		if _, err := parse(t, src); err == nil {
+			t.Errorf("%s: want an error", src)
+		}
+	}
+	m := mustParse(t, "a: !!str 1.10\nb: !!null ~\nc: !!int 5\nd: !!float 1.50")
+	want := Map{"a": "1.10", "b": nil, "c": json.Number("5"), "d": json.Number("1.50")}
+	if !reflect.DeepEqual(m, want) {
+		t.Fatalf("got %#v", m)
 	}
 }

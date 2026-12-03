@@ -114,12 +114,28 @@ func (d *decoder) mapping(n *yaml.Node, path string, aliases map[*yaml.Node]bool
 	return out, nil
 }
 
+// plainUntagged reports whether a scalar was written without quotes, block
+// style or an explicit tag.
+func plainUntagged(n *yaml.Node) bool {
+	return n.Style&(yaml.TaggedStyle|yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle|yaml.LiteralStyle|yaml.FoldedStyle) == 0
+}
+
 func scalar(n *yaml.Node, path string) (any, error) {
+	// The rule is by text, not by what yaml.v3 can parse: a plain number
+	// literal is a number even when it is out of the float64 range (1e400,
+	// which yaml.v3 resolves as a string).
+	if plainUntagged(n) && jsonNumberRe.MatchString(n.Value) {
+		return json.Number(n.Value), nil
+	}
 	switch tag := n.ShortTag(); tag {
 	case "!!str", "!!timestamp":
 		return n.Value, nil
 	case "!!null":
-		return nil, nil
+		switch n.Value {
+		case "", "~", "null", "Null", "NULL":
+			return nil, nil
+		}
+		return nil, fmt.Errorf("line %d: %s: write %q in quotes (only null, Null, NULL, ~ and nothing are null)", n.Line, path, n.Value)
 	case "!!bool":
 		switch n.Value {
 		case "true":
@@ -165,9 +181,39 @@ func mappingNode(m map[string]any) (*yaml.Node, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", k, err)
 		}
-		n.Content = append(n.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: k}, v)
+		n.Content = append(n.Content, keyNode(k), v)
 	}
 	return n, nil
+}
+
+var plainKeyRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]*$`)
+
+// keyNode writes a key plain only when it is a simple word that yaml reads
+// back as the same string; every other key (<<, 1, true, ~, "a b", "") is
+// double-quoted.
+func keyNode(k string) *yaml.Node {
+	n := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: k}
+	switch strings.ToLower(k) {
+	case "true", "false", "null", "yes", "no", "on", "off", "y", "n":
+		n.Style = yaml.DoubleQuotedStyle
+	default:
+		if !plainKeyRe.MatchString(k) {
+			n.Style = yaml.DoubleQuotedStyle
+		}
+	}
+	return n
+}
+
+// stringNode double-quotes what must not be left to the encoder's choice:
+// an empty string, text that reads as a number, and anything with a control
+// character, a newline, a tab or a space at either end.
+func stringNode(s string) *yaml.Node {
+	n := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: s}
+	if s == "" || s == "<<" || jsonNumberRe.MatchString(s) || strings.TrimSpace(s) != s ||
+		strings.IndexFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f || r == 0x85 || r == 0x2028 || r == 0x2029 }) >= 0 {
+		n.Style = yaml.DoubleQuotedStyle
+	}
+	return n
 }
 
 func valueNode(v any) (*yaml.Node, error) {
@@ -178,11 +224,11 @@ func valueNode(v any) (*yaml.Node, error) {
 	case nil:
 		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null", Value: "null"}, nil
 	case string:
-		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: t}, nil
+		return stringNode(t), nil
 	case bool:
 		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: fmt.Sprint(t)}, nil
 	case json.Number:
-		// No tag: the plain text reads back as the same number.
+		// No tag and plain: a plain number literal reads back as the same number (see scalar).
 		return &yaml.Node{Kind: yaml.ScalarNode, Value: string(t)}, nil
 	case []any:
 		n := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
