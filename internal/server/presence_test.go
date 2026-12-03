@@ -138,3 +138,37 @@ func TestPresenceIsLogged(t *testing.T) {
 		t.Errorf("log:\n%s", e.logText())
 	}
 }
+
+// TestDisabledAgentIsNotNotified: disabling an agent and enabling it again
+// are an operator's acts: they are logged and trigger its pairs, but are
+// not notified; afterwards the agent is told about by the ordinary rule.
+func TestDisabledAgentIsNotNotified(t *testing.T) {
+	e := newEnv(t)
+	rec := e.recordNotifications()
+	auto := e.withAutomation()
+	e.hello()
+	e.s.sweepPresence()
+	if code, body := e.do("POST", "/api/v1/agents/web1/disable", e.user, nil); code != 200 {
+		t.Fatalf("disable: %d %s", code, body)
+	}
+	e.s.sweepPresence()
+	if code, body := e.do("POST", "/api/v1/agents/web1/enable", e.user, nil); code != 200 {
+		t.Fatalf("enable: %d %s", code, body)
+	}
+	e.s.sweepPresence()
+	e.s.sweepPresence()
+	if got := rec.titles(); len(got) != 0 {
+		t.Fatalf("disable and enable told %q", got)
+	}
+	if !strings.Contains(e.logText(), `msg="agent went offline" agent=web1`) || !strings.Contains(e.logText(), `msg="agent came online" agent=web1`) {
+		t.Errorf("not logged:\n%s", e.logText())
+	}
+	if _, triggers := auto.calls(); len(triggers) < 2 {
+		t.Errorf("triggers %q", triggers)
+	}
+	e.clock.Advance(e.cfg.AgentTimeout + time.Second)
+	e.s.sweepPresence()
+	if got := rec.titles(); !slices.Equal(got, []string{"AGENT OFFLINE web1"}) {
+		t.Errorf("after the enable: %q", got)
+	}
+}

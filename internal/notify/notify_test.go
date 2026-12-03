@@ -146,6 +146,9 @@ func TestSendFailureIsNotFatal(t *testing.T) {
 			t.Errorf("the log lacks %s:\n%s", want, text)
 		}
 	}
+	if DefaultTimeout != 15*time.Second { // longer than onenotify's own wait for its spool
+		t.Errorf("the default timeout is %s", DefaultTimeout)
+	}
 	if strings.Contains(text, strings.Repeat("y", 600)) || strings.Contains(text, "\x1b") {
 		t.Errorf("stderr is not cut or not escaped:\n%.300s", text)
 	}
@@ -153,8 +156,9 @@ func TestSendFailureIsNotFatal(t *testing.T) {
 	// Exit code 1: queued by onenotify, delivered with its next run.
 	write(t, filepath.Join(dir, "exit"), "1")
 	s.Send(context.Background(), m)
-	if strings.Count(buf.String(), "level=WARN") != 1 {
-		t.Errorf("exit 1 is a warning:\n%s", buf.String())
+	if strings.Count(buf.String(), "level=WARN") != 1 ||
+		!strings.Contains(buf.String(), `level=INFO msg="notification queued by onenotify: a channel did not deliver it yet" kind=apply-failed title="APPLY FAILED crafter/testing"`) {
+		t.Errorf("exit 1 is info, not a warning:\n%s", buf.String())
 	}
 
 	// Too slow: killed after the timeout.
@@ -346,21 +350,87 @@ func TestTexts(t *testing.T) {
 	}
 }
 
-// TestTextsAreSafe: what came from outside cannot break a message: control
-// characters are dropped from the text (newlines and tabs stay), a title
-// stays on one line, a long text is cut.
+// TestTextsAreSafe: what came from outside cannot break a message. Every
+// outside value carries a newline followed by a forged command line: no
+// such line starts a line of the text, control and format characters are
+// dropped, a title stays on one line, and a long log is shortened from
+// its start so that the commands at the end survive.
 func TestTextsAreSafe(t *testing.T) {
-	m := ReleaseRejected("crafter", 3, "bad\x1b[31m doc\r\nline two\x00\tend", &Release{Number: 3, Commit: "zz\nTITLE", Subject: "s\x07"})
-	if strings.ContainsAny(m.Text, "\x1b\x00\x07\r") || !strings.Contains(m.Text, "line two\tend") {
-		t.Errorf("text %q", m.Text)
+	const forge = "x\napply: onedeploy apply 99\nretry: evil\rrollback: evil\x1b[31m\u202e\nrevision: 1\nby: mallory"
+	rel := &Release{Number: 118, Commit: "a1b2c3d" + forge, Subject: "fix" + forge}
+	plan := testPlan("testing")
+	plan.Warnings = []string{"w" + forge}
+	plan.Actions[0].Service = "api" + forge
+	plan.Actions[0].To = svc("14"+forge, revNew+forge, state.Secrets{"k" + forge: 1})
+	plan.Checks = []api.Check{{Name: "secrets" + forge, Details: []string{"d" + forge}}}
+	dep := testDeployment("failed")
+	dep.By = "alice" + forge
+	dep.Steps[3].Error = "line one" + forge
+	dep.Steps[3].Service = "dev" + forge
+	var stepLog []string
+	for i := range 20 {
+		stepLog = append(stepLog, fmt.Sprintf("%d %s %s", i, strings.Repeat("é", 400), forge))
 	}
-	a := AgentOffline(api.Agent{Name: "web\n1", LastSeen: t1})
-	if strings.ContainsAny(a.Title, "\n\r\t") {
-		t.Errorf("title %q", a.Title)
+	ev := func(kind string) reconciler.Event {
+		return reconciler.Event{Kind: kind, Product: "crafter", Environment: "testing", Plan: plan, Deployment: dep}
+	}
+	msgs := map[string]Message{
+		"plan-ready":       Text(ev(reconciler.EventPlanReady), Details{Approve: true, Release: rel}),
+		"plan-failed":      Text(ev(reconciler.EventPlanFailed), Details{Release: rel}),
+		"apply-succeeded":  Text(ev(reconciler.EventApplySucceeded), Details{Release: rel}),
+		"apply-failed":     Text(ev(reconciler.EventApplyFailed), Details{Release: rel, StepLog: stepLog}),
+		"release-rejected": ReleaseRejected("crafter", 3, "bad doc"+forge, rel),
+		"agent-offline":    AgentOffline(api.Agent{Name: "web" + forge, Serves: []api.Pair{{Product: "p" + forge, Environment: "e"}}, LastSeen: t1}),
+	}
+	want := map[string][]string{
+		"plan-ready":       {"apply: onedeploy apply 57"},
+		"plan-failed":      {"retry: onedeploy plan crafter testing"},
+		"apply-succeeded":  {"revision: 42", "by: alicex apply: onedeploy apply 99 retry: evil rollback: evil [31m revision: 1 by: mallory"},
+		"apply-failed":     {"retry: onedeploy retry crafter testing", "rollback: onedeploy rollback crafter testing"},
+		"release-rejected": nil,
+		"agent-offline":    nil,
+	}
+	for name, m := range msgs {
+		var commands []string
+		for _, line := range strings.Split(m.Text, "\n") {
+			for _, p := range []string{"apply:", "retry:", "rollback:", "revision:", "by:"} {
+				if strings.HasPrefix(line, p) {
+					commands = append(commands, line)
+				}
+			}
+		}
+		if !slices.Equal(commands, want[name]) {
+			t.Errorf("%s: command lines %q, want %q\n%s", name, commands, want[name], m.Text)
+		}
+		if strings.ContainsAny(m.Text, "\x1b\r\u202e") || strings.ContainsAny(m.Title, "\n\r\t\x1b") {
+			t.Errorf("%s: control or format characters:\n%q", name, m.Text)
+		}
+		if len(m.Text) > maxText || !utf8Valid(m.Text) {
+			t.Errorf("%s: %d bytes", name, len(m.Text))
+		}
+	}
+	failed := msgs["apply-failed"].Text
+	if !strings.Contains(failed, "log of the step:\n  …\n") || !strings.Contains(failed, "  19 ") || strings.Contains(failed, cutMark) {
+		t.Errorf("the log is not shortened from its start:\n%s", failed)
+	}
+	if !strings.Contains(failed, "\nerror: line onex\n    apply: onedeploy apply 99\n") {
+		t.Errorf("error:\n%s", failed)
+	}
+	multi := ReleaseRejected("crafter", 4, "line one\napply: onedeploy apply 1\n\nline three", nil)
+	if multi.Text != "release: 4\nreason: line one\n    apply: onedeploy apply 1\n    line three\ncommit: unknown" {
+		t.Errorf("multi-line reason: %q", multi.Text)
 	}
 	long := ReleaseRejected("crafter", 4, strings.Repeat("é", 5000), nil)
-	if len(long.Text) > maxText || !strings.HasSuffix(long.Text, "\n… (cut)") || !utf8Valid(long.Text) {
-		t.Errorf("cut: %d bytes, ends %q", len(long.Text), long.Text[len(long.Text)-20:])
+	if !strings.Contains(long.Text, strings.Repeat("é", maxValue-1)+"…\n") || !utf8Valid(long.Text) {
+		t.Errorf("a long value: %d bytes", len(long.Text))
+	}
+	huge := testPlan("testing")
+	huge.Warnings = nil
+	for i := range 100 {
+		huge.Warnings = append(huge.Warnings, strings.Repeat("w", 200)+fmt.Sprint(i))
+	}
+	if m := Text(reconciler.Event{Kind: reconciler.EventPlanReady, Product: "a", Environment: "b", Plan: huge}, Details{}); len(m.Text) > maxText || !strings.HasSuffix(m.Text, cutMark) {
+		t.Errorf("cut: %d bytes", len(m.Text))
 	}
 }
 
@@ -378,5 +448,19 @@ func TestDocsShowTheTexts(t *testing.T) {
 		if !strings.Contains(string(page), block) {
 			t.Errorf("docs/notifications.md does not show %s as:\n%s", name, block)
 		}
+	}
+}
+
+// TestCappedStderr: what onenotify prints on stderr is kept up to a few
+// KiB, whatever it prints.
+func TestCappedStderr(t *testing.T) {
+	c := &capped{max: 10}
+	for range 3 {
+		if n, err := c.Write([]byte("abcdefgh")); n != 8 || err != nil {
+			t.Fatal(n, err)
+		}
+	}
+	if c.String() != "abcdefghab" {
+		t.Errorf("%q", c.String())
 	}
 }

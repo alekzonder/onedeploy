@@ -83,14 +83,16 @@ type Server struct {
 
 	watcher *intake.Watcher // takes the releases from the registry; Run starts it
 
-	presMu    sync.Mutex
-	presKnown map[string]bool // under presMu: by agent, online at the last look; nil before the first
+	presMu       sync.Mutex
+	presKnown    map[string]bool // under presMu: by agent, online at the last look; nil before the first
+	presDisabled map[string]bool // under presMu: the agents disabled at the last look
 
 	notes     notifier      // takes the notifications; nil: notify is off
 	noteQueue *notify.Queue // the queue behind notes; Close drains it
 
 	secretsMu   sync.Mutex
-	secretsFail string // under secretsMu: the last failure of the provider in the secrets check; "" when it answered
+	secretsFail string          // under secretsMu: the last failure of the provider in the secrets check; "" when it answered
+	secretsGone map[string]bool // under secretsMu: "<product>/<environment>/<service>/<secret>" found missing by the secrets check
 }
 
 // Option changes a server made by New.

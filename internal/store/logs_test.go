@@ -215,3 +215,54 @@ func TestLogTail(t *testing.T) {
 		t.Errorf("%q %v", got, err)
 	}
 }
+
+// TestLogRetentionBoundary: a deployment or a task that ended exactly at
+// the cutoff is kept; one a second earlier is deleted.
+func TestLogRetentionBoundary(t *testing.T) {
+	s, _ := openTemp(t)
+	cutoff := t0.Add(24 * time.Hour)
+	add := func(at time.Time) (int64, int64) {
+		t.Helper()
+		id, err := s.AddDeployment(newDepl("shop", "prod"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.AppendLog(id, "a1", "web", []api.LogLine{{Time: t0, Text: "x"}}); err != nil {
+			t.Fatal(err)
+		}
+		d, _ := s.Deployment(id)
+		d.Status, d.Finished = "applied", &at
+		if err := s.FinishDeployment(d, "applied"); err != nil {
+			t.Fatal(err)
+		}
+		s.now = func() time.Time { return at }
+		task, err := s.AddTask("a1", api.Task{Kind: "check", Service: "web"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.FinishTask(task, api.TaskResult{OK: true}); err != nil {
+			t.Fatal(err)
+		}
+		return id, task
+	}
+	atDep, atTask := add(cutoff)
+	beforeDep, beforeTask := add(cutoff.Add(-time.Second))
+	if n, err := s.DeleteLogsBefore(cutoff); n != 1 || err != nil {
+		t.Fatalf("logs %d %v", n, err)
+	}
+	if n, err := s.DeleteTasksBefore(cutoff); n != 1 || err != nil {
+		t.Fatalf("tasks %d %v", n, err)
+	}
+	if rows, _ := s.Log(atDep, 0, 0); len(rows) != 1 {
+		t.Errorf("at the cutoff: the log went")
+	}
+	if rows, _ := s.Log(beforeDep, 0, 0); len(rows) != 0 {
+		t.Errorf("before the cutoff: the log stayed")
+	}
+	if _, err := s.Task(atTask); err != nil {
+		t.Errorf("at the cutoff: %v", err)
+	}
+	if _, err := s.Task(beforeTask); !errors.Is(err, ErrNotFound) {
+		t.Errorf("before the cutoff: %v", err)
+	}
+}

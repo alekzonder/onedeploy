@@ -15,8 +15,12 @@ import (
 	"unicode"
 )
 
-// DefaultTimeout bounds one call of onenotify.
-const DefaultTimeout = 10 * time.Second
+// DefaultTimeout bounds one call of onenotify: longer than the 10
+// seconds onenotify itself waits for the lock of its spool.
+const DefaultTimeout = 15 * time.Second
+
+// stderrKeep is how much of what onenotify prints on stderr is kept.
+const stderrKeep = 4096
 
 // maxStderr is how much of what onenotify printed on stderr is logged.
 const maxStderr = 400
@@ -58,8 +62,9 @@ func (s *Sender) Args(m Message) []string {
 
 // Send runs onenotify with the message and waits for it, at most
 // Timeout. A message that cannot be handed over is a warning in the log
-// and nothing more; exit code 1 (queued by onenotify, delivered with its
-// next run) is not a failure.
+// and nothing more; exit code 1 (queued by onenotify, but a channel did
+// not deliver it yet: it goes out with onenotify's next run or lies in its
+// failed store) is logged at info.
 func (s *Sender) Send(ctx context.Context, m Message) {
 	if !s.Wants(m.Kind) {
 		return
@@ -72,8 +77,8 @@ func (s *Sender) Send(ctx context.Context, m Message) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, s.Command, s.Args(m)...)
 	cmd.Stdin = strings.NewReader(m.Text)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
+	stderr := &capped{max: stderrKeep}
+	cmd.Stderr = stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = time.Second
@@ -89,7 +94,7 @@ func (s *Sender) Send(ctx context.Context, m Message) {
 		log.Warn("notification not sent: onenotify did not finish in time", "timeout", timeout.String(),
 			"stderr", escape(stderr.String()))
 	case errors.As(err, &exit) && exit.ExitCode() == 1:
-		log.Debug("notification queued by onenotify", "stderr", escape(stderr.String()))
+		log.Info("notification queued by onenotify: a channel did not deliver it yet", "stderr", escape(stderr.String()))
 	case errors.As(err, &exit):
 		log.Warn("notification not sent: onenotify failed", "error", fmt.Sprintf("exit code %d", exit.ExitCode()),
 			"stderr", escape(stderr.String()))
@@ -97,6 +102,21 @@ func (s *Sender) Send(ctx context.Context, m Message) {
 		log.Warn("notification not sent: cannot start "+s.Command, "error", err.Error())
 	}
 }
+
+// capped keeps the first max bytes written to it and drops the rest.
+type capped struct {
+	max int
+	buf bytes.Buffer
+}
+
+func (c *capped) Write(p []byte) (int, error) {
+	if room := c.max - c.buf.Len(); room > 0 {
+		c.buf.Write(p[:min(room, len(p))])
+	}
+	return len(p), nil
+}
+
+func (c *capped) String() string { return c.buf.String() }
 
 // escape cuts what a command printed to maxStderr bytes and writes its
 // control characters as Go escapes, so that it stays one log value.

@@ -203,3 +203,39 @@ func TestLogRetentionOfTheMaster(t *testing.T) {
 		t.Errorf("max_age 0: %d %s", code, raw)
 	}
 }
+
+// TestSecretsTickGoesOnPastAMissingSecret: a secret that no longer exists
+// for one pair is logged once for that pair and triggers nothing; the
+// check goes on, so a rotated secret of a pair sorted after it is still
+// found. When the secret is back, that is logged once.
+func TestSecretsTickGoesOnPastAMissingSecret(t *testing.T) {
+	cfg := testConfig()
+	cfg.Secrets.Provider, cfg.Secrets.Interval, cfg.Secrets.Path = "openbao", time.Minute, secrets.DefaultPath
+	meta := &fakeMeta{latest: map[string]int{}}
+	e := newEnvWithOptions(t, cfg, WithSecrets(meta))
+	auto := e.withAutomation()
+	const rotated = "onedeploy/crafter/testing/dev/db_password"
+	e.desire("production", state.Secrets{"api_key": 2}) // production sorts before testing; api_key is not there
+	e.desire("testing", state.Secrets{"db_password": 3})
+	meta.set(rotated, 4, nil)
+	ctx := context.Background()
+	e.s.secretsTick(ctx)
+	e.s.secretsTick(ctx)
+	if _, triggers := auto.calls(); !slices.Equal(triggers, []string{"crafter/testing", "crafter/testing"}) {
+		t.Fatalf("triggers %q", triggers)
+	}
+	log := e.logText()
+	gone := `msg="secrets check: crafter/production: secret api_key of service dev no longer exists in the secrets provider"`
+	if strings.Count(log, gone) != 1 || strings.Contains(log, "did not answer") {
+		t.Errorf("log:\n%s", log)
+	}
+	meta.set("onedeploy/crafter/production/dev/api_key", 2, nil)
+	e.s.secretsTick(ctx)
+	e.s.secretsTick(ctx)
+	if n := strings.Count(e.logText(), `msg="secrets check: crafter/production: secret api_key of service dev exists again"`); n != 1 {
+		t.Errorf("%d recoveries:\n%s", n, e.logText())
+	}
+	if _, triggers := auto.calls(); slices.Contains(triggers, "crafter/production") {
+		t.Errorf("the missing secret triggered: %q", triggers)
+	}
+}

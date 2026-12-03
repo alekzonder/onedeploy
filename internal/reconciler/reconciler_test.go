@@ -1067,3 +1067,25 @@ func TestAtTargetNotesTheTarget(t *testing.T) {
 		t.Errorf("events %q, plans %q, starts %d", w.eventKinds(), w.plansText("testing"), w.cd.count())
 	}
 }
+
+// A deployment of automation that failed in release after its revision
+// was recorded leaves the pair at that target: the outcome stays
+// deploy-failed (the at-target note does not turn it into applied), and
+// nothing is tried again.
+func TestFailedAtTargetKeepsDeployFailed(t *testing.T) {
+	w := newWorld(t, map[string]config.Environment{"testing": {Deploy: config.DeployAuto}})
+	w.hosts.setFail("1")
+	w.release("1")
+	w.settle()
+	p := w.plans("testing")
+	if len(p) != 1 || w.desired("testing") == nil || w.desired("testing").ContentHash != p[0].Target.ContentHash() {
+		t.Fatalf("the failed deployment recorded no revision of its target: %q", w.plansText("testing"))
+	}
+	for range 3 {
+		w.trigger("testing")
+	}
+	es := w.envState("testing")
+	if es.AutoOutcome != OutcomeDeployFailed || es.AutoTargetHash != p[0].Target.ContentHash() || w.cd.count() != 1 {
+		t.Errorf("%+v, starts %d", es, w.cd.count())
+	}
+}

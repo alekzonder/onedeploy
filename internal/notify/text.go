@@ -50,6 +50,14 @@ const maxText = 4000
 // cutMark ends a text that was cut.
 const cutMark = "\n… (cut)"
 
+// maxValue is the longest value from outside (a name, a commit subject, a
+// reason, a log line), in characters: a longer one is cut and ends with
+// "…".
+const maxValue = 300
+
+// maxErrorLines is how many lines of an error a text shows.
+const maxErrorLines = 10
+
 // maxServices is how many changed services a text lists.
 const maxServices = 30
 
@@ -126,7 +134,7 @@ func Text(e reconciler.Event, d Details) Message {
 func ReleaseRejected(product string, number int, reason string, rel *Release) Message {
 	var b text
 	b.line("release: %d", number)
-	b.line("reason: %s", reason)
+	b.multi("reason: ", reason)
 	commit := "unknown"
 	if rel != nil && (rel.Commit != "" || rel.Subject != "") {
 		commit = strings.TrimSpace(short(rel.Commit) + " " + rel.Subject)
@@ -150,29 +158,84 @@ func agentText(a api.Agent) *text {
 	var b text
 	var pairs []string
 	for _, p := range a.Serves {
-		pairs = append(pairs, p.Product+"/"+p.Environment)
+		pairs = append(pairs, value(p.Product+"/"+p.Environment))
 	}
 	slices.Sort(pairs)
-	serves := strings.Join(pairs, ", ")
-	if serves == "" {
-		serves = "nothing"
-	}
-	b.line("serves: %s", serves)
+	b.raw("serves: " + orNothing(pairs))
 	if !a.LastSeen.IsZero() {
 		b.line("last seen: %s", a.LastSeen.UTC().Format("2006-01-02 15:04:05 UTC"))
 	}
 	return &b
 }
 
-// text builds the lines of a message.
-type text struct{ lines []string }
+// text builds the lines of a message. Every line starts with text of
+// this package: a value from outside is kept on one line (see value), and
+// the continuation lines of a multi-line one are indented, so that it can
+// never pass for a line of its own (such as "apply: ...").
+type text struct {
+	lines []string
+	// tail are the indented lines of a log, put at tailAt: the oldest
+	// are left out when the text would be too long.
+	tail   []string
+	tailAt int
+}
 
+// line appends a line; every string argument is a value from outside
+// and is kept on one line.
 func (b *text) line(format string, args ...any) {
+	for i, a := range args {
+		if s, ok := a.(string); ok {
+			args[i] = value(s)
+		}
+	}
 	b.lines = append(b.lines, fmt.Sprintf(format, args...))
 }
 
+// raw appends lines built of values that went through value already.
+func (b *text) raw(s string) { b.lines = append(b.lines, s) }
+
+// multi appends a value that may hold several lines: the first after
+// the prefix, the others indented, at most maxErrorLines.
+func (b *text) multi(prefix, s string) {
+	var lines []string
+	for _, l := range strings.Split(strings.TrimSpace(clean(s)), "\n") {
+		if l = value(l); l != "" {
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) > maxErrorLines {
+		lines = append(lines[:maxErrorLines], "…")
+	}
+	b.raw(prefix + strings.Join(lines, "\n    "))
+}
+
 func (b *text) message(kind, level, title string) Message {
-	return Message{Kind: kind, Level: level, Title: oneLine(title), Text: cut(clean(strings.Join(b.lines, "\n")))}
+	head, rest := b.lines[:b.tailAt], b.lines[b.tailAt:]
+	if b.tail == nil {
+		head, rest = b.lines, nil
+	}
+	size := len(strings.Join(b.lines, "\n")) + 1
+	tail := b.tail
+	dropped := false
+	for len(tail) > 0 && size+len(strings.Join(tail, "\n"))+len("\n  …") > maxText {
+		tail, dropped = tail[1:], true
+	}
+	if dropped {
+		tail = append([]string{"  …"}, tail...)
+	}
+	all := append(append(slices.Clone(head), tail...), rest...)
+	return Message{Kind: kind, Level: level, Title: oneLine(title), Text: cut(clean(strings.Join(all, "\n")))}
+}
+
+// value keeps a value from outside on one line (control and format
+// characters become spaces) and cuts it to maxValue characters.
+func value(s string) string {
+	s = strings.TrimSpace(oneLine(s))
+	if utf8.RuneCountInString(s) > maxValue {
+		r := []rune(s)
+		s = string(r[:maxValue-1]) + "…"
+	}
+	return s
 }
 
 // source is "source: release 118 (a1b2c3d fix login redirect)", or the
@@ -214,7 +277,7 @@ func (b *text) changes(p *api.Plan) {
 			b.line("… and %d more", len(blocks)-maxServices)
 			break
 		}
-		b.line("%s", block)
+		b.raw(block)
 	}
 }
 
@@ -222,24 +285,25 @@ func (b *text) changes(p *api.Plan) {
 // change.
 func change(a api.Action) string {
 	var line string
+	svc := value(a.Service)
 	switch {
 	case a.Action == state.Create:
-		line = fmt.Sprintf("%s: - -> %s", a.Service, artifact(a.To))
+		line = fmt.Sprintf("%s: - -> %s", svc, artifact(a.To))
 	case a.Action == state.Remove:
-		line = fmt.Sprintf("%s: %s -> -", a.Service, artifact(a.From))
+		line = fmt.Sprintf("%s: %s -> -", svc, artifact(a.From))
 	case slices.Equal(a.Fields, []string{"record"}):
-		return fmt.Sprintf("%s: record of %s is refreshed", a.Service, version(a.To))
+		return fmt.Sprintf("%s: record of %s is refreshed", svc, version(a.To))
 	case a.From == nil:
-		line = fmt.Sprintf("%s: unknown -> %s", a.Service, artifact(a.To))
+		line = fmt.Sprintf("%s: unknown -> %s", svc, artifact(a.To))
 	case a.From.Artifact.Version != a.To.Artifact.Version || a.From.Artifact.Ref != a.To.Artifact.Ref:
-		line = fmt.Sprintf("%s: %s -> %s", a.Service, artifact(a.From), artifact(a.To))
+		line = fmt.Sprintf("%s: %s -> %s", svc, artifact(a.From), artifact(a.To))
 	default:
-		line = fmt.Sprintf("%s: %s", a.Service, artifact(a.To))
+		line = fmt.Sprintf("%s: %s", svc, artifact(a.To))
 	}
 	var other []string
 	for _, f := range a.Fields {
 		if f != "version" && f != "secrets" {
-			other = append(other, f)
+			other = append(other, value(f))
 		}
 	}
 	if len(other) > 0 {
@@ -256,17 +320,17 @@ func artifact(s *state.Service) string {
 	if s == nil {
 		return "-"
 	}
-	if c := short(s.Artifact.Revision); c != "" {
-		return s.Artifact.Version + " (" + c + ")"
+	if c := value(short(s.Artifact.Revision)); c != "" {
+		return value(s.Artifact.Version) + " (" + c + ")"
 	}
-	return s.Artifact.Version
+	return value(s.Artifact.Version)
 }
 
 func version(s *state.Service) string {
 	if s == nil {
 		return "-"
 	}
-	return s.Artifact.Version
+	return value(s.Artifact.Version)
 }
 
 // secretChanges is "api_key - -> 1, db_password 3 -> 4": the versions of
@@ -295,7 +359,7 @@ func secretChanges(from, to *state.Service) string {
 	var out []string
 	for _, n := range slices.Sorted(maps.Keys(names)) {
 		if a, b := ver(f, n), ver(t, n); a != b {
-			out = append(out, fmt.Sprintf("%s %s -> %s", n, a, b))
+			out = append(out, fmt.Sprintf("%s %s -> %s", value(n), a, b))
 		}
 	}
 	return strings.Join(out, ", ")
@@ -363,11 +427,13 @@ func (b *text) failure(d *api.Deployment, stepLog []string) {
 	} else {
 		b.line("failed at: %s", d.Stage)
 	}
-	b.line("error: %s", errText)
+	b.multi("error: ", errText)
 	if len(stepLog) > 0 {
 		b.line("log of the step:")
+		b.tailAt = len(b.lines)
+		b.tail = []string{}
 		for _, l := range stepLog {
-			b.line("  %s", l)
+			b.tail = append(b.tail, "  "+value(l))
 		}
 	}
 	var applied, not []string
@@ -375,7 +441,7 @@ func (b *text) failure(d *api.Deployment, stepLog []string) {
 		if st.Stage != "release" {
 			continue
 		}
-		what := st.Service + " on " + st.Agent
+		what := value(st.Service) + " on " + value(st.Agent)
 		if st.Kind == "remove" {
 			what = "remove " + what
 		}
@@ -385,8 +451,8 @@ func (b *text) failure(d *api.Deployment, stepLog []string) {
 			not = append(not, what)
 		}
 	}
-	b.line("applied: %s", orNothing(applied))
-	b.line("not applied: %s", orNothing(not))
+	b.raw("applied: " + orNothing(applied))
+	b.raw("not applied: " + orNothing(not))
 }
 
 func orNothing(items []string) string {
@@ -426,26 +492,31 @@ func Took(d time.Duration) string {
 }
 
 // clean drops the control characters of a text but the newline and the
-// tab; a carriage return is dropped too, and so is invalid UTF-8.
+// tab (a carriage return is dropped too), the format characters (such as
+// U+202E, which reorders what follows) and invalid UTF-8.
 func clean(s string) string {
 	s = strings.ToValidUTF8(s, "")
 	return strings.Map(func(r rune) rune {
 		if r == '\n' || r == '\t' {
 			return r
 		}
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			return -1
 		}
 		return r
 	}, s)
 }
 
-// oneLine keeps a title on one line: control characters become spaces.
+// oneLine keeps a value on one line: control characters become spaces,
+// format characters are dropped.
 func oneLine(s string) string {
 	s = strings.ToValidUTF8(s, "")
 	return strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return ' '
+		}
+		if unicode.Is(unicode.Cf, r) {
+			return -1
 		}
 		return r
 	}, s)

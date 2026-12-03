@@ -58,7 +58,7 @@ installed`); the master starts anyway.
 | `apply-succeeded` | `ok` | `APPLIED crafter/testing` | a deployment applied, of automation or of a person |
 | `apply-failed` | `error` | `APPLY FAILED crafter/testing` | a deployment failed, of automation or of a person |
 | `release-rejected` | `error` | `RELEASE REJECTED crafter` | a release document that cannot be used was stored as rejected (pushed or taken from the registry); once per document |
-| `agent-offline` | `warning` | `AGENT OFFLINE host-b` | an agent was silent for `agent_timeout`, or was disabled |
+| `agent-offline` | `warning` | `AGENT OFFLINE host-b` | an agent was silent for `agent_timeout` |
 | `agent-online` | `ok` | `AGENT ONLINE host-b` | an agent that was offline calls again |
 
 A changed service is one line: `dev: 12 (4c1a0b2) -> 14 (9f8e7d6)` (the
@@ -205,6 +205,10 @@ The master does not tell about agents when it starts: every agent it knows
 counts as online until `agent_timeout` after the start, so one that stays
 silent is reported offline once, then. An agent that goes away and comes
 back gives one `agent-offline` and one `agent-online` for each time.
+Disabling an agent (`onedeploy agents disable`) and enabling it again are
+not notified: they are an operator's acts, written to the master's log and
+the audit log; after an enable the agent is told about again when it goes
+offline or comes back.
 
 ## What is never sent
 
@@ -216,9 +220,22 @@ back gives one `agent-offline` and one `agent-online` for each time.
   them).
 
 Texts are built partly from what comes from outside (names, versions,
-commit messages, module errors, log lines): control characters are
-dropped from a text (line breaks and tabs stay), a title stays on one line,
-and a text longer than 4000 bytes is cut and ends with `… (cut)`.
+commit messages, the reason of a rejected release, module errors, log
+lines), and none of it can pass for a line of the master's own, such as
+`apply:` or `retry:`:
+
+- a value that belongs on one line (a commit subject, a check's detail, a
+  log line, a name) is kept on one line: its line breaks and other control
+  characters become spaces, and it is cut to 300 characters, ending with
+  `…`;
+- the further lines of an error or of a reason are indented by four
+  spaces (at most 10 lines);
+- control characters (but line breaks and tabs) and format characters
+  such as U+202E are dropped, and a title stays on one line;
+- when the log lines of a failed step would make the text longer than 4000
+  bytes, its oldest lines are left out (a line `  …` says so), so that the
+  commands at the end stay; any other text longer than 4000 bytes is cut
+  and ends with `… (cut)`.
 
 ## When onenotify fails
 
@@ -226,10 +243,14 @@ A notification that cannot be handed over stops nothing: it is a warning
 in the master's log with the kind, the title and what onenotify printed on
 stderr (cut, its control characters escaped), and the master goes on.
 
-- onenotify gets 10 seconds per message; one that does not finish is
+- onenotify gets 15 seconds per message (longer than the 10 seconds it
+  waits itself for another run of onenotify); one that does not finish is
   stopped.
-- Exit code `1` of onenotify means the message is queued and goes out with
-  its next run: that is no failure.
+- Exit code `1` of onenotify means the message is queued but a channel did
+  not deliver it yet: it goes out with onenotify's next run, or lies in its
+  failed store when the channel keeps failing. That is no failure of the
+  master: it is an INFO line (`notification queued by onenotify: a channel
+  did not deliver it yet`) with the kind and the title.
 - The master never waits for onenotify: notifications wait in a queue of
   256 and are sent one after another. When the queue is full, a
   notification is dropped with a warning that counts the drops

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -56,8 +57,9 @@ func (e *providerError) Error() string { return e.err.Error() }
 // the pair when one differs from the desired revision's. It notifies
 // nothing: the pass it triggers does. A provider that fails stops the
 // check until the next tick, triggers nothing and is logged once per
-// distinct failure, and once when it answers again. The whole check is
-// bounded by secrets.interval.
+// distinct failure, and once when it answers again. A secret that no
+// longer exists is logged once for its pair and the check goes on; it
+// triggers nothing. The whole check is bounded by secrets.interval.
 func (s *Server) secretsTick(ctx context.Context) {
 	if s.secrets == nil {
 		return
@@ -115,16 +117,48 @@ func (s *Server) secretsChanged(ctx context.Context, pair api.Pair) (changed, as
 				continue // no version to compare with
 			}
 			latest, err := s.secrets.Latest(ctx, secrets.Path(tmpl, pair.Product, pair.Environment, svc, name))
+			if errors.Is(err, secrets.ErrNotFound) {
+				// The running revision keeps its files; a plan finds the
+				// missing secret when it is built. No trigger.
+				asked = true
+				s.secretMissing(pair, svc, name, true)
+				continue
+			}
 			if err != nil {
 				return false, asked, &providerError{fmt.Errorf("service %s, secret %s: %w", svc, name, err)}
 			}
 			asked = true
+			s.secretMissing(pair, svc, name, false)
 			if latest != sec[name] {
 				return true, true, nil
 			}
 		}
 	}
 	return false, asked, nil
+}
+
+// secretMissing notes whether a secret the desired revision of the pair
+// names no longer exists in the provider: a warning once when it goes,
+// an info line once when it is back.
+func (s *Server) secretMissing(pair api.Pair, service, name string, missing bool) {
+	key := pair.Product + "/" + pair.Environment + "/" + service + "/" + name
+	s.secretsMu.Lock()
+	defer s.secretsMu.Unlock()
+	if s.secretsGone[key] == missing {
+		return
+	}
+	log := s.log.With("product", pair.Product, "environment", pair.Environment, "service", service, "secret", name)
+	if missing {
+		if s.secretsGone == nil {
+			s.secretsGone = map[string]bool{}
+		}
+		s.secretsGone[key] = true
+		log.Warn(fmt.Sprintf("secrets check: %s/%s: secret %s of service %s no longer exists in the secrets provider",
+			pair.Product, pair.Environment, name, service))
+		return
+	}
+	delete(s.secretsGone, key)
+	log.Info(fmt.Sprintf("secrets check: %s/%s: secret %s of service %s exists again", pair.Product, pair.Environment, name, service))
 }
 
 func (s *Server) providerFailed(err error) {

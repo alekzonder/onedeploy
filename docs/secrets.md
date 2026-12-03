@@ -106,12 +106,22 @@ field `secrets` (`changed: secrets` in `onedeploy plan`).
 Automation picks up a rotation by itself: every `secrets.interval` (`60s`
 by default) the master asks OpenBao for the latest version of every secret
 the desired revision of each environment names (environments on hold are
-left out), and reconciles an environment when one of them has a newer
-version. The pass that follows builds the plan with the latest versions,
-by the [usual rules](/automation#what-starts-a-pass): applied on `deploy:
-auto`, waiting for `onedeploy apply` on `approve`. The check itself sends
-no notification; when OpenBao does not answer, it triggers nothing and is
-a warning in the master's log, once per distinct error.
+left out), and reconciles an environment when the latest version of one
+of them differs from the version the revision names: usually a newer one,
+but a version destroyed or deleted in OpenBao moves the latest back, and
+that is a change too. The pass that follows builds the plan with the
+latest versions, by the [usual rules](/automation#what-starts-a-pass):
+applied on `deploy: auto`, waiting for `onedeploy apply` on `approve`.
+
+The check itself sends no notification. When OpenBao does not answer, the
+check stops until the next interval, triggers nothing and is a warning in
+the master's log, once per distinct error. A secret that no longer exists
+is a warning once for its environment (`secrets check: crafter/testing:
+secret db_password of service dev no longer exists in the secrets
+provider`) and an info line when it is back; it triggers nothing (the
+services keep the files of the version they run, and the next plan of the
+environment fails its `secrets` check), and the check goes on with the
+other secrets and environments.
 
 The `secrets` check of a plan fails when a version is not there:
 
