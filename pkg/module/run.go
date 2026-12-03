@@ -1,0 +1,145 @@
+package module
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+)
+
+// Module is a complete module: its description and its commands. A command
+// left nil is not supported and exits with code 2.
+type Module struct {
+	Description Description
+	Check       func(ctx context.Context, req Request, log io.Writer) CheckResponse
+	Prepare     func(ctx context.Context, req Request, log io.Writer) Response
+	Release     func(ctx context.Context, req Request, log io.Writer) Response
+	Remove      func(ctx context.Context, req Request, log io.Writer) Response
+	Status      func(ctx context.Context, req Request, log io.Writer) StatusResponse
+}
+
+// Main runs the module with the process arguments and standard streams and
+// exits. Call it from func main.
+func Main(m Module) {
+	os.Exit(Run(m, os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+}
+
+// Run executes one module invocation and returns the process exit code. It
+// writes nothing to stdout except the JSON answer.
+func Run(m Module, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	cmd := ""
+	if len(args) > 0 {
+		cmd = args[0]
+	}
+	switch cmd {
+	case "describe":
+		d := m.Description
+		d.Protocol = ProtocolVersion
+		return writeJSON(stdout, stderr, d)
+	case "check":
+		if m.Check == nil {
+			return unsupported(m, cmd, stderr)
+		}
+		return serve(stdin, stdout, stderr, m.Check)
+	case "prepare":
+		if m.Prepare == nil {
+			return unsupported(m, cmd, stderr)
+		}
+		return serve(stdin, stdout, stderr, m.Prepare)
+	case "release":
+		if m.Release == nil {
+			return unsupported(m, cmd, stderr)
+		}
+		return serve(stdin, stdout, stderr, m.Release)
+	case "remove":
+		if m.Remove == nil {
+			return unsupported(m, cmd, stderr)
+		}
+		return serve(stdin, stdout, stderr, m.Remove)
+	case "status":
+		if m.Status == nil {
+			return unsupported(m, cmd, stderr)
+		}
+		return serve(stdin, stdout, stderr, m.Status)
+	default:
+		name := m.Description.Name
+		fmt.Fprintf(stderr, "onedeploy-%s is a onedeploy module and is normally started by onedeploy.\n\n"+
+			"usage:\n  onedeploy-%s describe   print the module description as JSON\n"+
+			"  onedeploy-%s <command>  read a request from stdin, print the answer as JSON\n"+
+			"commands: check, prepare, release, remove, status\n",
+			name, name, name)
+		return 2
+	}
+}
+
+func unsupported(m Module, cmd string, stderr io.Writer) int {
+	fmt.Fprintf(stderr, "%s: command %q is not supported\n", m.Description.Name, cmd)
+	return 2
+}
+
+// serve reads one request, runs the command and writes its answer.
+func serve[R any](stdin io.Reader, stdout, stderr io.Writer, fn func(context.Context, Request, io.Writer) R) int {
+	var req Request
+	if !decode(stdin, stderr, &req) {
+		return 2
+	}
+	ctx, cancel := requestContext(req.TimeoutMS)
+	defer cancel()
+	return writeJSON(stdout, stderr, fn(ctx, req, stderr))
+}
+
+// decode reads one request and checks its protocol version. Unknown fields
+// are ignored, so a newer core can talk to an older module.
+func decode(stdin io.Reader, stderr io.Writer, req *Request) bool {
+	if err := json.NewDecoder(stdin).Decode(req); err != nil {
+		if errors.Is(err, io.EOF) {
+			fmt.Fprintln(stderr, "invalid request: empty input")
+		} else {
+			fmt.Fprintf(stderr, "invalid request: %v\n", err)
+		}
+		return false
+	}
+	if req.Protocol != ProtocolVersion {
+		fmt.Fprintf(stderr, "unsupported protocol %d (module speaks protocol %d)\n", req.Protocol, ProtocolVersion)
+		return false
+	}
+	return true
+}
+
+// requestContext is cancelled after the request's timeout and when the
+// process is told to stop.
+func requestContext(timeoutMS int64) (context.Context, context.CancelFunc) {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	if timeoutMS <= 0 {
+		return ctx, stop
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(timeoutMS)*time.Millisecond)
+	return ctx, func() { cancel(); stop() }
+}
+
+// DecodeParams decodes a request's params into v. Unknown keys are errors.
+func DecodeParams(raw json.RawMessage, v any) error {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return fmt.Errorf("invalid params: %w", err)
+	}
+	return nil
+}
+
+func writeJSON(stdout, stderr io.Writer, v any) int {
+	if err := json.NewEncoder(stdout).Encode(v); err != nil {
+		fmt.Fprintf(stderr, "cannot write response: %v\n", err)
+		return 1
+	}
+	return 0
+}
