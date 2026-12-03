@@ -1,0 +1,135 @@
+package store
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+)
+
+// Pins returns the pinned version of each service of the pair, by service;
+// empty (not nil) when there are none.
+func (s *Store) Pins(product, environment string) (map[string]string, error) {
+	rows, err := s.db.Query(`SELECT service, version FROM pins WHERE product = ? AND environment = ?`, product, environment)
+	if err != nil {
+		return nil, fmt.Errorf("read the pins of %s/%s: %w", product, environment, err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]string{}
+	for rows.Next() {
+		var service, version string
+		if err := rows.Scan(&service, &version); err != nil {
+			return nil, err
+		}
+		out[service] = version
+	}
+	return out, rows.Err()
+}
+
+// SetPin pins a service of the pair to a version, replacing a pin the
+// service has. Names are not validated here.
+func (s *Store) SetPin(product, environment, service, version, by string) error {
+	_, err := s.db.Exec(`INSERT INTO pins(product, environment, service, version, by_name, created) VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT(product, environment, service) DO UPDATE SET version = excluded.version, by_name = excluded.by_name, created = excluded.created`,
+		product, environment, service, version, by, formatTime(s.now()))
+	if err != nil {
+		return fmt.Errorf("pin %s/%s/%s: %w", product, environment, service, err)
+	}
+	return nil
+}
+
+// DeletePin removes the pin of a service and reports whether there was one.
+func (s *Store) DeletePin(product, environment, service string) (existed bool, err error) {
+	res, err := s.db.Exec(`DELETE FROM pins WHERE product = ? AND environment = ? AND service = ?`, product, environment, service)
+	if err != nil {
+		return false, fmt.Errorf("unpin %s/%s/%s: %w", product, environment, service, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
+// EnvState is what the master remembers about a pair besides its desired
+// revision: hold, the last verified release and the last attempt of
+// automation.
+type EnvState struct {
+	Hold               bool
+	HoldBy, HoldReason string
+	VerifiedRelease    int
+	AutoTargetHash     string // the target automation tried last
+	AutoOutcome        string // "" | plan-failed | deploy-failed | applied | waiting
+	AutoAgents         string // fingerprint of the online agents at that attempt
+	AutoNotified       bool
+}
+
+// EnvState returns the state of a pair; the zero value when nothing was
+// stored for it.
+func (s *Store) EnvState(product, environment string) (EnvState, error) {
+	var e EnvState
+	err := s.db.QueryRow(`SELECT hold, hold_by, hold_reason, verified_release, auto_target_hash, auto_outcome, auto_agents, auto_notified
+		FROM environments WHERE product = ? AND environment = ?`, product, environment).
+		Scan(&e.Hold, &e.HoldBy, &e.HoldReason, &e.VerifiedRelease, &e.AutoTargetHash, &e.AutoOutcome, &e.AutoAgents, &e.AutoNotified)
+	if errors.Is(err, sql.ErrNoRows) {
+		return EnvState{}, nil
+	}
+	if err != nil {
+		return EnvState{}, fmt.Errorf("read the state of %s/%s: %w", product, environment, err)
+	}
+	return e, nil
+}
+
+// Hold says who put an environment on hold and why.
+type Hold struct{ By, Reason string }
+
+// setHold puts the pair on hold unless it is already (the first holder and
+// reason stay), or clears hold; the row is created when absent.
+func setHold(tx execer, product, environment string, hold bool, by, reason string) error {
+	if !hold {
+		_, err := tx.Exec(`UPDATE environments SET hold = 0, hold_by = '', hold_reason = '' WHERE product = ? AND environment = ?`, product, environment)
+		return err
+	}
+	_, err := tx.Exec(`INSERT INTO environments(product, environment, hold, hold_by, hold_reason) VALUES (?, ?, 1, ?, ?)
+		ON CONFLICT(product, environment) DO UPDATE SET hold = 1, hold_by = excluded.hold_by, hold_reason = excluded.hold_reason
+		WHERE hold = 0`, product, environment, by, reason)
+	return err
+}
+
+// execer is what *sql.DB and *sql.Tx share.
+type execer interface {
+	Exec(query string, args ...any) (sql.Result, error)
+}
+
+// SetHold puts a pair on hold or takes it off. Putting on hold a pair that
+// is on hold keeps the first holder and reason; taking it off clears both.
+func (s *Store) SetHold(product, environment string, hold bool, by, reason string) error {
+	if err := setHold(s.db, product, environment, hold, by, reason); err != nil {
+		return fmt.Errorf("set hold of %s/%s: %w", product, environment, err)
+	}
+	return nil
+}
+
+// SetVerifiedRelease records the last release number verified on the pair;
+// a number that is not greater than the stored one changes nothing.
+func (s *Store) SetVerifiedRelease(product, environment string, number int) error {
+	_, err := s.db.Exec(`INSERT INTO environments(product, environment, verified_release) VALUES (?, ?, ?)
+		ON CONFLICT(product, environment) DO UPDATE SET verified_release = excluded.verified_release
+		WHERE excluded.verified_release > verified_release`, product, environment, number)
+	if err != nil {
+		return fmt.Errorf("set the verified release of %s/%s: %w", product, environment, err)
+	}
+	return nil
+}
+
+// SetAutoAttempt stores what automation did last on the pair; the four
+// values are overwritten together.
+func (s *Store) SetAutoAttempt(product, environment, targetHash, outcome, agents string, notified bool) error {
+	_, err := s.db.Exec(`INSERT INTO environments(product, environment, auto_target_hash, auto_outcome, auto_agents, auto_notified) VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT(product, environment) DO UPDATE SET auto_target_hash = excluded.auto_target_hash, auto_outcome = excluded.auto_outcome,
+		auto_agents = excluded.auto_agents, auto_notified = excluded.auto_notified`,
+		product, environment, targetHash, outcome, agents, notified)
+	if err != nil {
+		return fmt.Errorf("store the attempt of automation on %s/%s: %w", product, environment, err)
+	}
+	return nil
+}

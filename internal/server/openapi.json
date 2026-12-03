@@ -2578,6 +2578,10 @@
             "type": "integer",
             "format": "int64",
             "description": "The deployment that applied the plan; absent until then."
+          },
+          "auto": {
+            "type": "boolean",
+            "description": "true for a plan built by automation or from the source \"auto\"."
           }
         },
         "additionalProperties": false,

@@ -19,8 +19,11 @@ import (
 //go:embed schema.sql
 var schema1 string
 
+//go:embed schema2.sql
+var schema2 string
+
 // migrations[i] brings the database to version i+1.
-var migrations = []string{schema1}
+var migrations = []string{schema1, schema2}
 
 // Store is an open database.
 type Store struct {

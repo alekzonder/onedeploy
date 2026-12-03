@@ -56,6 +56,14 @@ var ErrBaseChanged = errors.New("the desired revision changed since the plan was
 // steps and the plan becomes applying. It sets d.ID, d.Product and
 // d.Environment from the plan. An unknown plan is ErrNotFound.
 func (s *Store) StartDeployment(d *api.Deployment) (int64, error) {
+	return s.StartDeploymentWithHold(d, nil)
+}
+
+// StartDeploymentWithHold is StartDeployment that, when hold is not nil
+// and the deployment really starts, puts the pair on hold in the same
+// transaction (a pair already on hold keeps its first holder and reason).
+// A refused start sets no hold.
+func (s *Store) StartDeploymentWithHold(d *api.Deployment, hold *Hold) (int64, error) {
 	what := fmt.Sprintf("start a deployment of plan %d", d.PlanID)
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -97,6 +105,11 @@ func (s *Store) StartDeployment(d *api.Deployment) (int64, error) {
 	}
 	if err := movePlan(tx, d.PlanID, "ready", "applying", id); err != nil {
 		return 0, err
+	}
+	if hold != nil {
+		if err := setHold(tx, d.Product, d.Environment, true, hold.By, hold.Reason); err != nil {
+			return 0, fmt.Errorf("%s: %w", what, err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("%s: %w", what, err)

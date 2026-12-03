@@ -190,8 +190,8 @@ type Plan struct {
 	// Source says where the target came from: "release 118", "manual" or
 	// "rollback to 40".
 	Source string `json:"source"`
-	// Status is ready, failed, applying, applied, stale or cancelled
-	// (superseded is set by stage 3 only).
+	// Status is ready, failed, applying, applied, stale, cancelled or
+	// superseded (a ready plan of automation that a newer one replaced).
 	Status string `json:"status"`
 	// BaseRevision is the desired revision the plan was made against.
 	BaseRevision int `json:"base_revision"`
@@ -209,6 +209,8 @@ type Plan struct {
 	By string `json:"by"`
 	// DeploymentID is the deployment that applied the plan; 0 until then.
 	DeploymentID int64 `json:"deployment_id,omitempty"`
+	// Auto is true for a plan built by automation or from the source "auto".
+	Auto bool `json:"auto,omitempty"`
 }
 
 // Step is one task of a deployment.
