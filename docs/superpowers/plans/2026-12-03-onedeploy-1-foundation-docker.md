@@ -595,6 +595,17 @@ plan was written. The code and `docs/` are the record; in short:
   written or refused (`VERSION: 1.10` stays `1.10`).
 - The default modules directory on Linux is `/usr/lib/onedeploy/modules` for
   every user; `ONEDEPLOY_MODULES` overrides it.
+- The review of the whole branch settled protocol 1 before anything depends on
+  it (`docs/module-protocol.md`): `dir` is required and absolute; secret files
+  are immutable `<secrets_dir>/<name>/<version>`; `check` answers `downtime`
+  and `release_timeout_ms`; a failed `release` answers `serves`; `status`
+  answers the last completed release, `in_progress`, `wanted`, `serving` and
+  `converged`; module names follow the name rule; a release is accepted only
+  when a state can be derived from it.
+- The same review found that a new version dying during `rollout.settle` took
+  the service down with a success answer; the module now reads the containers
+  again after the settle. The same re-check after the drain wait, and `wanted`
+  of `status` for a request without params, are Task 1 of stage 2.
 
 ## What stage 1 leaves for later stages
 
