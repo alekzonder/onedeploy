@@ -66,7 +66,13 @@ func Run(m Module, args []string, stdin io.Reader, stdout, stderr io.Writer) int
 		if m.Status == nil {
 			return unsupported(m, cmd, stderr)
 		}
-		return serve(stdin, stdout, stderr, m.Status)
+		return serve(stdin, stdout, stderr, func(ctx context.Context, req Request, log io.Writer) StatusResponse {
+			resp := m.Status(ctx, req, log)
+			if resp.Instances == nil {
+				resp.Instances = []Instance{} // "no instances", never null
+			}
+			return resp
+		})
 	default:
 		name := m.Description.Name
 		fmt.Fprintf(stderr, "onedeploy-%s is a onedeploy module and is normally started by onedeploy.\n\n"+

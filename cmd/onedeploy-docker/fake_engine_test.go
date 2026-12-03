@@ -1,0 +1,284 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+// unhealthyAfter is how many ticks a container of a neverHealthy image
+// stays starting before it turns unhealthy.
+const unhealthyAfter = 3
+
+// fakeEngine is a small in-memory docker: containers belong to compose
+// projects, ComposeUp reads the compose file it is given, and tick advances
+// time and health. Every call that changes or asks the outside world is
+// recorded in calls, one line each.
+type fakeEngine struct {
+	// healthyAfter is how many ticks a starting container of the image needs
+	// to become healthy; 1 when unset.
+	healthyAfter map[string]int
+	// neverHealthy images stay starting, then turn unhealthy.
+	neverHealthy map[string]bool
+	// exits makes new containers of the image exit at once.
+	exits map[string]bool
+	// inspect is the registry; an image missing here is errNotFound.
+	inspect map[string]remoteImage
+	// local is the local images of a ref, newest first, as LocalImages returns them.
+	local map[string][]string
+
+	pullErr, inspectErr, composeUpErr, execErr error
+
+	calls []string
+
+	containers []*fakeContainer
+	next       map[string]int // the next container number of a project
+	ids        int
+	now        time.Time
+}
+
+type fakeContainer struct {
+	container
+	project string
+	age     int // ticks since creation
+	drained bool
+}
+
+func newFakeEngine() *fakeEngine {
+	return &fakeEngine{
+		healthyAfter: map[string]int{},
+		neverHealthy: map[string]bool{},
+		exits:        map[string]bool{},
+		inspect:      map[string]remoteImage{},
+		local:        map[string][]string{},
+		next:         map[string]int{},
+		now:          time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC),
+	}
+}
+
+func (f *fakeEngine) record(format string, a ...any) {
+	f.calls = append(f.calls, fmt.Sprintf(format, a...))
+}
+
+// tick advances time by a second and the health of starting containers.
+func (f *fakeEngine) tick() {
+	f.now = f.now.Add(time.Second)
+	for _, c := range f.containers {
+		if c.State != "running" || c.Health != "starting" {
+			continue
+		}
+		c.age++
+		switch {
+		case f.neverHealthy[c.Image]:
+			if c.age >= unhealthyAfter {
+				c.Health = "unhealthy"
+			}
+		case c.age >= max(f.healthyAfter[c.Image], 1):
+			c.Health = "healthy"
+		}
+	}
+}
+
+func (f *fakeEngine) find(id string) (*fakeContainer, error) {
+	for _, c := range f.containers {
+		if c.ID == id {
+			return c, nil
+		}
+	}
+	return nil, fmt.Errorf("no such container: %s", id)
+}
+
+func (f *fakeEngine) Containers(_ context.Context, project string) ([]container, error) {
+	var out []container
+	for _, c := range f.containers {
+		if c.project == project {
+			cc := c.container
+			cc.Labels = copyLabels(c.Labels)
+			out = append(out, cc)
+		}
+	}
+	return out, nil
+}
+
+// composeApp is what the fake reads from a compose file.
+type composeApp struct {
+	Services struct {
+		App struct {
+			Image       string            `yaml:"image"`
+			Labels      map[string]string `yaml:"labels"`
+			Healthcheck map[string]any    `yaml:"healthcheck"`
+		} `yaml:"app"`
+	} `yaml:"services"`
+}
+
+func (f *fakeEngine) ComposeUp(_ context.Context, dir, project, file string, scale int, _ io.Writer) error {
+	f.record("up %s %d", project, scale)
+	if f.composeUpErr != nil {
+		return f.composeUpErr
+	}
+	if !filepath.IsAbs(file) {
+		file = filepath.Join(dir, file)
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	var doc composeApp
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return fmt.Errorf("read %s: %w", file, err)
+	}
+	app := doc.Services.App
+	unescape := strings.NewReplacer("$$", "$")
+	have := 0
+	for _, c := range f.containers {
+		if c.project == project {
+			have++
+		}
+	}
+	for ; have < scale; have++ {
+		f.next[project]++
+		f.ids++
+		labels := map[string]string{"com.docker.compose.project": project, "com.docker.compose.service": "app"}
+		for k, v := range app.Labels {
+			labels[k] = unescape.Replace(v)
+		}
+		c := &fakeContainer{project: project, container: container{
+			ID:        fmt.Sprintf("id%04d", f.ids),
+			Name:      fmt.Sprintf("%s-app-%d", project, f.next[project]),
+			Image:     unescape.Replace(app.Image),
+			Labels:    labels,
+			State:     "running",
+			Health:    "none",
+			StartedAt: f.now,
+		}}
+		if app.Healthcheck != nil {
+			c.Health = "starting"
+		}
+		if f.exits[c.Image] {
+			c.State = "exited"
+		}
+		f.now = f.now.Add(time.Millisecond)
+		f.containers = append(f.containers, c)
+	}
+	return nil
+}
+
+func (f *fakeEngine) ComposeDown(_ context.Context, _, project, _ string, _ io.Writer) error {
+	f.record("down %s", project)
+	kept := f.containers[:0]
+	for _, c := range f.containers {
+		if c.project != project {
+			kept = append(kept, c)
+		}
+	}
+	f.containers = kept
+	return nil
+}
+
+func (f *fakeEngine) Exec(_ context.Context, id, command string) error {
+	c, err := f.find(id)
+	if err != nil {
+		return err
+	}
+	f.record("exec %s %s", c.Name, command)
+	if f.execErr != nil {
+		return f.execErr
+	}
+	if c.State != "running" {
+		return fmt.Errorf("container %s is not running", id)
+	}
+	if strings.Contains(command, "/tmp/drain") {
+		c.drained = true
+		c.Health = "unhealthy"
+	}
+	return nil
+}
+
+func (f *fakeEngine) Stop(_ context.Context, id string, _ time.Duration) error {
+	c, err := f.find(id)
+	if err != nil {
+		return err
+	}
+	f.record("stop %s", c.Name)
+	c.State = "exited"
+	return nil
+}
+
+func (f *fakeEngine) Remove(_ context.Context, id string) error {
+	c, err := f.find(id)
+	if err != nil {
+		return err
+	}
+	f.record("rm %s", c.Name)
+	for i, x := range f.containers {
+		if x == c {
+			f.containers = append(f.containers[:i], f.containers[i+1:]...)
+			break
+		}
+	}
+	return nil
+}
+
+func (f *fakeEngine) Pull(_ context.Context, image string, _ io.Writer) error {
+	f.record("pull %s", image)
+	return f.pullErr
+}
+
+func (f *fakeEngine) Inspect(_ context.Context, image string) (remoteImage, error) {
+	f.record("inspect %s", image)
+	if f.inspectErr != nil {
+		return remoteImage{}, f.inspectErr
+	}
+	img, ok := f.inspect[image]
+	if !ok {
+		return remoteImage{}, errNotFound
+	}
+	return img, nil
+}
+
+func (f *fakeEngine) LocalImages(_ context.Context, ref string) ([]string, error) {
+	f.record("images %s", ref)
+	return append([]string(nil), f.local[ref]...), nil
+}
+
+func (f *fakeEngine) RemoveImage(_ context.Context, image string) error {
+	f.record("rmi %s", image)
+	ref := image[:strings.LastIndex(image, ":")]
+	kept := f.local[ref][:0]
+	for _, im := range f.local[ref] {
+		if im != image {
+			kept = append(kept, im)
+		}
+	}
+	f.local[ref] = kept
+	return nil
+}
+
+// names is the names of the project's containers, sorted.
+func (f *fakeEngine) names(project string) []string {
+	var out []string
+	for _, c := range f.containers {
+		if c.project == project {
+			out = append(out, c.Name)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func copyLabels(m map[string]string) map[string]string {
+	out := make(map[string]string, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+var _ engine = (*fakeEngine)(nil)

@@ -148,3 +148,11 @@ func TestDecodeParamsUnknownField(t *testing.T) {
 		t.Fatalf("%v %+v", err, p)
 	}
 }
+
+func TestStatusWritesEmptyInstances(t *testing.T) {
+	m := Module{Status: func(context.Context, Request, io.Writer) StatusResponse { return StatusResponse{} }}
+	code, out, _ := run(m, `{"protocol":1}`, "status")
+	if code != 0 || !strings.Contains(out, `"instances":[]`) {
+		t.Fatalf("exit %d out %q", code, out)
+	}
+}

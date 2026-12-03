@@ -12,6 +12,7 @@ import (
 var errNotImplemented = module.Errorf("not implemented")
 
 func main() {
+	docker := dockerCLI{bin: "docker"}
 	module.Main(module.Module{
 		Description: module.Description{
 			Protocol:     module.ProtocolVersion,
@@ -20,20 +21,20 @@ func main() {
 			Description:  "Runs a service as a docker compose project with a rolling update",
 			ParamsSchema: paramsSchema,
 		},
-		Check: func(context.Context, module.Request, io.Writer) module.CheckResponse {
-			return module.CheckResponse{Error: errNotImplemented}
+		Check: func(ctx context.Context, req module.Request, log io.Writer) module.CheckResponse {
+			return check(ctx, docker, req, log)
 		},
-		Prepare: func(context.Context, module.Request, io.Writer) module.Response {
-			return module.Response{Error: errNotImplemented}
+		Prepare: func(ctx context.Context, req module.Request, log io.Writer) module.Response {
+			return prepare(ctx, docker, req, log)
 		},
 		Release: func(context.Context, module.Request, io.Writer) module.Response {
 			return module.Response{Error: errNotImplemented}
 		},
-		Remove: func(context.Context, module.Request, io.Writer) module.Response {
-			return module.Response{Error: errNotImplemented}
+		Remove: func(ctx context.Context, req module.Request, log io.Writer) module.Response {
+			return remove(ctx, docker, req, log)
 		},
-		Status: func(context.Context, module.Request, io.Writer) module.StatusResponse {
-			return module.StatusResponse{Error: errNotImplemented}
+		Status: func(ctx context.Context, req module.Request, log io.Writer) module.StatusResponse {
+			return status(ctx, docker, req, log)
 		},
 	})
 }
