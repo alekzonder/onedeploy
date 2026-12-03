@@ -151,10 +151,12 @@ and a plan would only fail its `secrets` check), and the check goes on
 with the other secrets and environments.
 
 While OpenBao does not answer, a plan keeps, for a secret whose latest
-version it cannot read, the version the desired revision has: an
-environment at its target is still recognised as at its target, and
-automation does nothing there (no failed plan, no notification) until
-OpenBao answers again.
+version it cannot read, the version the desired revision has. When the
+target then looks like the desired revision, automation does nothing at
+all there (no failed plan, no notification, no plan superseded, no
+outcome written: a plan of a rotation that waits for `apply` stays ready)
+until OpenBao answers again; see [what automation does not
+do](/automation#what-automation-does-not-do).
 
 The `secrets` check of a plan fails when a version is not there:
 

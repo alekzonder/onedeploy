@@ -914,6 +914,7 @@ automation: the environment is at automation's target (release 5); automation ac
 automation: release 5 failed to deploy here; automation will not apply it again: onedeploy retry crafter testing, or wait for a new release
 automation: the plan of release 5 fails its checks (artifact): automation applies nothing
 automation: automation waits: no release has been verified on testing yet
+automation: automation waits: the secrets provider cannot be read
 ```
 
 The plan is shown for the first three and for a plan that fails its
@@ -921,8 +922,8 @@ checks, never for a target automation will not apply. Then the command
 asks `resume automation of <product>/<environment>? [y/N]` (on stderr; the
 answer is read from stdin); it asks also when the environment deploys on
 its own (`deploy: auto`). Only after a yes is hold cleared, and automation
-then reconciles the environment at once; the last line repeats what it
-will do:
+then reconciles the environment at once; the last line says what it will
+do, as the master says once hold is cleared (also with `--yes`):
 
 ```text
 automation of crafter/testing resumed: release 5 failed to deploy here; automation will not apply it again: onedeploy retry crafter testing, or wait for a new release
@@ -934,7 +935,8 @@ Without --yes the input must be a terminal:
 onedeploy: resume asks for confirmation: run it in a terminal or pass --yes
 ```
 
-With --yes the command neither shows the plan nor asks. An environment
+With --yes the command neither shows the plan nor asks; its one line is
+the last line above. An environment
 that is not on hold has nothing to resume: the command says so and exits
 0. With `--output json` it prints the API's answers: the answer of the
 question, with its plan, then the answer of the confirmation.

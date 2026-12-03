@@ -282,7 +282,7 @@ there is none to show:
 | `at-target` | nothing: the target is the desired revision, also when the hosts differ | `null` |
 | `failed-before` | nothing: the target failed to deploy on the environment and is not applied again | `null` |
 | `plan-failed` | nothing: the plan fails its checks | the plan |
-| `waiting` | nothing: no plan can be built now (no eligible release, a deployment runs, the target cannot be planned); `text` says why | `null` |
+| `waiting` | nothing: no plan can be built now (no eligible release, a deployment runs, the target cannot be planned), or the secrets provider cannot be read while the target looks like the desired revision (`automation waits: the secrets provider cannot be read`); `text` says why | `null` |
 
 ```json
 {"plan":null,"automation":{"action":"failed-before","text":"release 15 failed to deploy here; automation will not apply it again: onedeploy retry crafter testing, or wait for a new release"},"resumed":false,"hold":true}
@@ -292,10 +292,13 @@ there is none to show:
 hold, and when the master runs no automation; `hold` says whether the
 environment is on hold. With `confirm: true` hold is cleared and automation
 reconciles the environment; `resumed` is `false` when there was no hold to
-clear:
+clear. When this call cleared hold, `automation` says what automation will
+do, by the same rules, worked out once hold is cleared and before
+automation's pass (absent when it could not be worked out: hold is cleared
+all the same); `plan` is `null`:
 
 ```json
-{"plan":null,"resumed":true,"hold":false}
+{"plan":null,"automation":{"action":"apply","text":"automation will apply this plan of release 16 (deploy: auto)"},"resumed":true,"hold":false}
 ```
 
 The status of an environment (`GET /api/v1/status` and the status of one

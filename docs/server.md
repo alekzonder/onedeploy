@@ -99,7 +99,7 @@ All keys of both configuration files are also on one page,
 | `notify.tags` | tags of every message | none |
 | `notify.on` | the kinds to send: `release-rejected`, `plan-ready`, `plan-failed`, `apply-succeeded`, `apply-failed`, `agent-offline`, `agent-online`; an unknown kind is an error | all seven |
 | `secrets.provider` | the secrets provider: `openbao`, the only one. Without a `secrets` section there is no provider, and a service with secrets cannot be planned | none |
-| `secrets.interval` | how often the master looks at the latest versions of the secrets the desired revisions name, and reconciles an environment one of whose secrets has a new version (see [secrets](/secrets#versions)) | `60s` |
+| `secrets.interval` | how often the master looks at the latest versions of the secrets of every environment without hold (those of its desired revision and of the plan automation works on); it reconciles an environment when what it sees changed since its last look, or when the secrets provider answers again after it did not and the environment's last plan failed its checks (see [secrets](/secrets#versions) and [what starts a pass](/automation#what-starts-a-pass)) | `60s` |
 | `secrets.params.addr` | the URL of OpenBao, `https://` (an `http://` address of another host is a warning: the token travels in clear) | required |
 | `secrets.params.token_file` | a file holding OpenBao's token on one line, relative to this file; the token may read metadata only (see [secrets](/secrets#the-masters-token)); keep it `0600` | required |
 | `secrets.params.mount` | the mount of the KV version 2 engine | `kv` |

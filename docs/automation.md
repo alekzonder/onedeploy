@@ -143,8 +143,12 @@ deployment runs is left alone until it ends.
   answers again after it did not); the same target with the same agents is
   otherwise not checked again, and no new plan is stored. A plan that
   fails again for the same target is not told again. The failed plan
-  supersedes a ready plan of automation of an older target, so that a
-  person cannot apply what automation no longer aims at.
+  supersedes every ready plan of automation of the environment whose
+  target is another one, so that a person cannot apply what automation no
+  longer aims at; a ready plan of the same target (a plan waiting on
+  `deploy: approve` whose rebuild failed during an outage) is kept, and
+  once the checks pass again it is that plan that waits: no second plan is
+  stored and nobody is told again.
 - **The agents do not answer** in time (they are busy with another task,
   for example a long release of another product on a shared host, or they
   are silent): this is not a failed plan. Automation tries again by itself
@@ -167,8 +171,11 @@ to change":
   failed plan;
 - OpenBao not answering is no failed plan either: while it does not
   answer, a plan keeps the versions of the desired revision for the
-  secrets it cannot read, so an environment at its target stays at it
-  (the plan's `secrets` check still fails, and nothing is verified).
+  secrets it cannot read, so the target looks like the desired revision
+  even when it is not (a rotated secret). Automation then changes nothing
+  at all: it stores no plan, supersedes none (a plan of a rotation waiting
+  for `apply` stays ready), writes no outcome, verifies nothing and tells
+  nobody, until OpenBao answers again.
 
 The next release (or pin) does all of it, as part of its new target; until
 then `onedeploy plan <product> <environment>` and `onedeploy apply <id>` do
@@ -193,7 +200,9 @@ its target), nothing because the target failed to deploy before (no plan
 is shown: `release 15 failed to deploy here; automation will not apply it
 again: onedeploy retry crafter testing, or wait for a new release`),
 nothing because the plan fails its checks (shown with its failures), or
-that it waits (and why).
+that it waits (and why: also `the secrets provider cannot be read`). The
+last line, after the yes or with `--yes`, says it again, as the master
+says once hold is cleared.
 
 A [pin](/cli#onedeploy-pin) keeps a service of an environment at a version:
 the target of automation takes the pinned version instead of the
