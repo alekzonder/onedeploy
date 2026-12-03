@@ -82,3 +82,36 @@ func TestPlainErrorAfterStartExitsOne(t *testing.T) {
 		t.Errorf("code=%d err=%q", code, errb.String())
 	}
 }
+
+func TestServerValidateCommand(t *testing.T) {
+	dir := t.TempDir()
+	good := filepath.Join(dir, "good.yaml")
+	bad := filepath.Join(dir, "bad.yaml")
+	if err := os.WriteFile(good, []byte("tls: off\nproducts:\n  p:\n    environments:\n      b: {}\n      a: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bad, []byte("tls: off\nlistn: x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) (int, string, string) {
+		var out, errb bytes.Buffer
+		code := Execute(args, strings.NewReader(""), &out, &errb)
+		return code, out.String(), errb.String()
+	}
+	code, out, errs := run("server", "validate", "-c", good)
+	if want := "OK " + good + "\n  product p: a, b\n"; code != 0 || out != want || errs != "" {
+		t.Errorf("good: code=%d out=%q err=%q", code, out, errs)
+	}
+	code, out, errs = run("server", "validate", "--config", bad)
+	if code != 2 || out != "" || !strings.Contains(errs, `unknown key "listn"`) {
+		t.Errorf("bad: code=%d out=%q err=%q", code, out, errs)
+	}
+	code, _, errs = run("server", "validate", "-c", filepath.Join(dir, "missing.yaml"))
+	if code != 2 || errs == "" {
+		t.Errorf("missing: code=%d err=%q", code, errs)
+	}
+	code, out, _ = run("server")
+	if code != 0 || !strings.Contains(out, "validate") {
+		t.Errorf("bare server: code=%d out=%q", code, out)
+	}
+}

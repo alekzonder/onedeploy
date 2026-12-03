@@ -1,0 +1,338 @@
+// Package config reads the configuration file of the master, server.yaml.
+package config
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"time"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/alekzonder/onedeploy/internal/names"
+	"github.com/alekzonder/onedeploy/internal/spec"
+)
+
+// Defaults of the keys that may be left out.
+const (
+	DefaultListen       = "127.0.0.1:8443"
+	DefaultAgentTimeout = 90 * time.Second
+	DefaultStepTimeout  = 15 * time.Minute
+	DefaultCheckTimeout = 2 * time.Minute
+)
+
+// Deploy modes of an environment.
+const (
+	DeployAuto    = "auto"
+	DeployApprove = "approve"
+)
+
+// Config is the content of server.yaml.
+type Config struct {
+	Listen       string
+	TLS          TLS
+	Paths        Paths
+	Log          Log
+	AgentTimeout time.Duration
+	StepTimeout  time.Duration
+	CheckTimeout time.Duration
+	Notify       map[string]any // kept raw; read in stage 3
+	Secrets      map[string]any // kept raw; read in stage 3
+	Products     map[string]Product
+}
+
+// Paths are the directories of the master.
+type Paths struct {
+	Data string
+}
+
+// Log says where and how the master logs.
+type Log struct {
+	Level  string // debug, info, warn or error
+	Dir    string // empty: stderr only
+	Format string // text or json
+}
+
+// TLS is the transport security of the listener: off, or a certificate and a key.
+type TLS struct {
+	Off       bool
+	Cert, Key string
+}
+
+// UnmarshalYAML reads `off` or a mapping with cert and key.
+func (t *TLS) UnmarshalYAML(n *yaml.Node) error {
+	const hint = "tls must be given as off or with cert and key"
+	switch n.Kind {
+	case yaml.ScalarNode:
+		if n.Value != "off" {
+			return fmt.Errorf("line %d: tls %q: %s", n.Line, n.Value, hint)
+		}
+		*t = TLS{Off: true}
+		return nil
+	case yaml.MappingNode:
+		var raw struct {
+			Cert string `yaml:"cert"`
+			Key  string `yaml:"key"`
+		}
+		if err := decodeStrict(n, &raw); err != nil {
+			return err
+		}
+		if raw.Cert == "" || raw.Key == "" {
+			return fmt.Errorf("line %d: %s", n.Line, hint)
+		}
+		*t = TLS{Cert: raw.Cert, Key: raw.Key}
+		return nil
+	}
+	return fmt.Errorf("line %d: %s", n.Line, hint)
+}
+
+// decodeStrict decodes a node rejecting unknown keys.
+func decodeStrict(n *yaml.Node, v any) error {
+	data, err := yaml.Marshal(n)
+	if err != nil {
+		return err
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(v); err != nil {
+		return spec.YAMLError(err)
+	}
+	return nil
+}
+
+// Product is one product the master deploys.
+type Product struct {
+	Release      map[string]any // kept raw; read in stage 3
+	Environments map[string]Environment
+}
+
+// Environment is one environment of a product.
+type Environment struct {
+	Deploy string // auto or approve
+	After  string // another environment of the same product
+}
+
+type rawConfig struct {
+	Listen       string         `yaml:"listen"`
+	TLS          *TLS           `yaml:"tls"`
+	Paths        rawPaths       `yaml:"paths"`
+	Log          Log            `yaml:"log"`
+	AgentTimeout string         `yaml:"agent_timeout"`
+	StepTimeout  string         `yaml:"step_timeout"`
+	CheckTimeout string         `yaml:"check_timeout"`
+	Notify       map[string]any `yaml:"notify"`
+	Secrets      map[string]any `yaml:"secrets"`
+	Products     map[string]struct {
+		Release      map[string]any `yaml:"release"`
+		Environments map[string]struct {
+			Deploy string `yaml:"deploy"`
+			After  string `yaml:"after"`
+		} `yaml:"environments"`
+	} `yaml:"products"`
+}
+
+type rawPaths struct {
+	Data string `yaml:"data"`
+}
+
+func isRoot() bool { return os.Geteuid() == 0 }
+
+func home() string {
+	h, err := os.UserHomeDir()
+	if err != nil {
+		return "."
+	}
+	return h
+}
+
+// DefaultPath is /etc/onedeploy/server.yaml for root, else
+// $HOME/.config/onedeploy/server.yaml.
+func DefaultPath() string {
+	if isRoot() {
+		return "/etc/onedeploy/server.yaml"
+	}
+	return filepath.Join(home(), ".config", "onedeploy", "server.yaml")
+}
+
+func defaultData() string {
+	if isRoot() {
+		return "/var/lib/onedeploy"
+	}
+	return filepath.Join(home(), ".local", "state", "onedeploy")
+}
+
+// Load reads and validates the file. Unknown keys are errors; relative paths
+// are resolved against the directory of the file.
+func Load(path string) (*Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	c, err := parse(data, filepath.Dir(path))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return c, nil
+}
+
+func parse(data []byte, dir string) (*Config, error) {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	var raw rawConfig
+	if err := dec.Decode(&raw); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, errors.New("the file is empty")
+		}
+		return nil, spec.YAMLError(err)
+	}
+	if err := spec.NoMoreDocuments(dec, "the file"); err != nil {
+		return nil, err
+	}
+	c := &Config{
+		Listen:  raw.Listen,
+		Paths:   Paths{Data: raw.Paths.Data},
+		Log:     raw.Log,
+		Notify:  raw.Notify,
+		Secrets: raw.Secrets,
+	}
+	if raw.TLS == nil {
+		return nil, errors.New("tls must be given as off or with cert and key")
+	}
+	c.TLS = *raw.TLS
+	if err := c.setDefaults(&raw); err != nil {
+		return nil, err
+	}
+	c.resolvePaths(dir)
+	if err := c.setProducts(&raw); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+func (c *Config) setDefaults(raw *rawConfig) error {
+	if c.Listen == "" {
+		c.Listen = DefaultListen
+	}
+	if c.Paths.Data == "" {
+		c.Paths.Data = defaultData()
+	}
+	if c.Log.Level == "" {
+		c.Log.Level = "info"
+	}
+	if !slices.Contains([]string{"debug", "info", "warn", "error"}, c.Log.Level) {
+		return fmt.Errorf("log.level %q: must be debug, info, warn or error", c.Log.Level)
+	}
+	if c.Log.Format == "" {
+		c.Log.Format = "text"
+	}
+	if !slices.Contains([]string{"text", "json"}, c.Log.Format) {
+		return fmt.Errorf("log.format %q: must be text or json", c.Log.Format)
+	}
+	for _, d := range []struct {
+		key  string
+		text string
+		def  time.Duration
+		to   *time.Duration
+	}{
+		{"agent_timeout", raw.AgentTimeout, DefaultAgentTimeout, &c.AgentTimeout},
+		{"step_timeout", raw.StepTimeout, DefaultStepTimeout, &c.StepTimeout},
+		{"check_timeout", raw.CheckTimeout, DefaultCheckTimeout, &c.CheckTimeout},
+	} {
+		if d.text == "" {
+			*d.to = d.def
+			continue
+		}
+		v, err := time.ParseDuration(d.text)
+		if err != nil {
+			return fmt.Errorf("%s %q: must be a duration such as 90s or 15m", d.key, d.text)
+		}
+		if v <= 0 {
+			return fmt.Errorf("%s %q: must be positive", d.key, d.text)
+		}
+		*d.to = v
+	}
+	return nil
+}
+
+func (c *Config) resolvePaths(dir string) {
+	abs := func(p string) string {
+		if p == "" || filepath.IsAbs(p) {
+			return p
+		}
+		return filepath.Join(dir, p)
+	}
+	c.TLS.Cert = abs(c.TLS.Cert)
+	c.TLS.Key = abs(c.TLS.Key)
+	c.Paths.Data = abs(c.Paths.Data)
+	c.Log.Dir = abs(c.Log.Dir)
+}
+
+func (c *Config) setProducts(raw *rawConfig) error {
+	c.Products = map[string]Product{}
+	for _, pn := range slices.Sorted(maps.Keys(raw.Products)) {
+		rp := raw.Products[pn]
+		if err := names.Check("product", pn); err != nil {
+			return err
+		}
+		if len(rp.Environments) == 0 {
+			return fmt.Errorf("product %q: at least one environment is required", pn)
+		}
+		p := Product{Release: rp.Release, Environments: map[string]Environment{}}
+		for _, en := range slices.Sorted(maps.Keys(rp.Environments)) {
+			re := rp.Environments[en]
+			if err := names.Check("environment", en); err != nil {
+				return fmt.Errorf("product %q: %w", pn, err)
+			}
+			e := Environment{Deploy: re.Deploy, After: re.After}
+			switch e.Deploy {
+			case "":
+				e.Deploy = DeployApprove
+			case DeployAuto, DeployApprove:
+			default:
+				return fmt.Errorf("product %q, environment %q: deploy %q: must be auto or approve", pn, en, e.Deploy)
+			}
+			p.Environments[en] = e
+		}
+		if err := checkAfter(p); err != nil {
+			return fmt.Errorf("product %q: %w", pn, err)
+		}
+		c.Products[pn] = p
+	}
+	return nil
+}
+
+func checkAfter(p Product) error {
+	for _, en := range slices.Sorted(maps.Keys(p.Environments)) {
+		after := p.Environments[en].After
+		if after == "" {
+			continue
+		}
+		if after == en {
+			return fmt.Errorf("environment %q: after must not name the environment itself", en)
+		}
+		if _, ok := p.Environments[after]; !ok {
+			return fmt.Errorf("environment %q: after %q: there is no such environment in the product", en, after)
+		}
+	}
+	for _, en := range slices.Sorted(maps.Keys(p.Environments)) {
+		seen := map[string]bool{en: true}
+		for cur := p.Environments[en].After; cur != ""; cur = p.Environments[cur].After {
+			if seen[cur] {
+				return fmt.Errorf("environment %q: after forms a cycle", en)
+			}
+			seen[cur] = true
+		}
+	}
+	return nil
+}
+
+// HasEnvironment reports whether the product has the environment.
+func (c *Config) HasEnvironment(product, environment string) bool {
+	_, ok := c.Products[product].Environments[environment]
+	return ok
+}

@@ -9,6 +9,7 @@ export default defineMeta({
     "state",
     "modules",
     "module-protocol",
+    "server",
     "development",
   ],
 });

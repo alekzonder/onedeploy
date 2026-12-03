@@ -106,5 +106,6 @@ func (a *app) rootCmd() *cobra.Command {
 	root.AddCommand(a.versionCmd())
 	root.AddCommand(a.validateCmd())
 	root.AddCommand(a.moduleCmd())
+	root.AddCommand(a.serverCmd())
 	return root
 }

@@ -1,0 +1,25 @@
+listen: 0.0.0.0:8443
+tls:
+  cert: /etc/onedeploy/tls/server.crt
+  key: /etc/onedeploy/tls/server.key
+
+paths:
+  data: /var/lib/onedeploy
+
+log:
+  level: info
+  dir: /var/log/onedeploy
+  format: text
+
+agent_timeout: 90s    # an agent that was silent this long is offline
+step_timeout: 15m     # one task of a deployment
+check_timeout: 2m     # the checks of one plan
+
+products:
+  crafter:
+    environments:
+      testing:
+        deploy: auto
+      production:
+        deploy: approve
+        after: testing
