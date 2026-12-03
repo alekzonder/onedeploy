@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/alekzonder/onedeploy/internal/api"
+	"github.com/alekzonder/onedeploy/internal/names"
 	"github.com/alekzonder/onedeploy/internal/store"
 )
 
@@ -193,19 +194,52 @@ func (s *Server) taskResult(c *call) (any, error) {
 	return nil, s.queue.Finish(id, r)
 }
 
-// agentStatus replaces what the master knows of the agent's services; a
-// service of a pair the token does not allow refuses the whole report.
+// agentStatus replaces what the master knows of the agent's services. The
+// report is checked whole before anything is stored: a service of a pair
+// the token does not allow is 403; a bad name, a service named twice, or a
+// pair the agent's hello did not declare is 400.
 func (s *Server) agentStatus(c *call) (any, error) {
 	var rep api.StatusReport
 	if err := c.decode(&rep); err != nil {
 		return nil, err
 	}
+	a, err := s.st.Agent(c.tok.Name)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
 	for _, x := range rep.Services {
 		p := api.Pair{Product: x.Product, Environment: x.Environment}
-		if !slices.Contains(c.tok.Pairs, p) {
-			return nil, errorf(http.StatusForbidden, "service %s/%s: the token of agent %s does not allow serving %s",
-				pairText(p), x.Service, c.tok.Name, pairText(p))
+		where := pairText(p) + "/" + x.Service
+		if err := checkReported(x); err != nil {
+			return nil, err
 		}
+		if !slices.Contains(c.tok.Pairs, p) {
+			return nil, errorf(http.StatusForbidden, "service %s: the token of agent %s does not allow serving %s",
+				where, c.tok.Name, pairText(p))
+		}
+		if a == nil || !slices.Contains(a.Serves, p) {
+			return nil, errorf(http.StatusBadRequest, "service %s: agent %s did not declare %s in its hello",
+				where, c.tok.Name, pairText(p))
+		}
+		if seen[where] {
+			return nil, errorf(http.StatusBadRequest, "service %s is in the report twice", where)
+		}
+		seen[where] = true
 	}
 	return nil, s.st.ReplaceAgentServices(c.tok.Name, rep.Services)
+}
+
+// checkReported checks the names of a reported service (400). The module
+// may be empty: the agent could not read the service's file.
+func checkReported(x api.ServiceStatus) error {
+	for _, n := range [][2]string{{"product", x.Product}, {"environment", x.Environment}, {"service", x.Service}} {
+		if err := names.Check(n[0], n[1]); err != nil {
+			return errorf(http.StatusBadRequest, "%s", err)
+		}
+	}
+	if err := names.Check("module", x.Module); x.Module != "" && err != nil {
+		return errorf(http.StatusBadRequest, "service %s/%s/%s: %s", x.Product, x.Environment, x.Service, err)
+	}
+	return nil
 }

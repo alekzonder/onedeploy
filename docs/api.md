@@ -208,8 +208,12 @@ modules); the answer holds the heartbeat, the master's protocol and a new
 /api/v1/agent/tasks`), runs it, streams its log lines (`POST
 .../tasks/{id}/log`: each batch carries `first`, the number of its first line
 within the task, so that a batch sent again is not stored twice; the lines of
-a task that has ended are 409 with the reason `task_ended`), sends the result (`POST .../tasks/{id}/result`) and
-reports its services (`POST /api/v1/agent/status`). Every one of these calls
+a task that has ended are 409 with the reason `task_ended`), sends the
+result (`POST .../tasks/{id}/result`) and reports its services (`POST
+/api/v1/agent/status`; the report is checked whole and refused with 400, and
+nothing of it stored, when a name breaks the
+[name rules](/product-file#names), a service is in it twice, or a service is of a
+pair the agent's hello did not declare). Every one of these calls
 carries the session in a header:
 
 ```

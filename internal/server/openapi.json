@@ -488,7 +488,7 @@
     "/api/v1/agent/status": {
       "post": {
         "summary": "Report the services of the agent",
-        "description": "403 when a service is of a pair the token does not allow; 409 when the agent has not said hello or its session was replaced.",
+        "description": "The report replaces what the master knows of the agent's services and is checked whole before anything is stored. 400 when a name breaks the name rules, a service is in the report twice, or a service is of a pair the agent's hello did not declare; 403 when a service is of a pair the token does not allow; 409 when the agent has not said hello or its session was replaced.",
         "requestBody": {
           "required": true,
           "content": {

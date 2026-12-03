@@ -439,3 +439,44 @@ func TestLogBatchesAreNumbered(t *testing.T) {
 		t.Errorf("stored after the end %+v", rows)
 	}
 }
+
+// TestStatusReportIsChecked: a report with a service twice, a bad name, or
+// a pair the agent's hello did not declare is refused whole.
+func TestStatusReportIsChecked(t *testing.T) {
+	e := newEnv(t)
+	crafterProduction := api.Pair{Product: "crafter", Environment: "production"}
+	tok := e.token(store.KindAgent, "web2", []api.Pair{crafterTesting, crafterProduction})
+	if code, body := e.do("POST", "/api/v1/agent/hello", tok, helloOf("web2", crafterTesting)); code != 200 {
+		t.Fatalf("hello: %d %s", code, body)
+	}
+	svc := func(p api.Pair, name, mod string) api.ServiceStatus {
+		return api.ServiceStatus{Product: p.Product, Environment: p.Environment, Service: name, Module: mod, At: e.clock.Now()}
+	}
+	for _, c := range []struct {
+		services []api.ServiceStatus
+		want     string
+	}{
+		{[]api.ServiceStatus{svc(crafterTesting, "dev", "docker"), svc(crafterTesting, "dev", "docker")},
+			"service crafter/testing/dev is in the report twice"},
+		{[]api.ServiceStatus{svc(crafterTesting, "Dev", "docker")},
+			`service name "Dev": must match`},
+		{[]api.ServiceStatus{svc(crafterTesting, "dev", "Docker_1")},
+			`service crafter/testing/dev: module name "Docker_1": must match`},
+		{[]api.ServiceStatus{svc(crafterTesting, "dev", "docker"), svc(crafterProduction, "dev", "docker")},
+			"service crafter/production/dev: agent web2 did not declare crafter/production in its hello"},
+	} {
+		code, body := e.do("POST", "/api/v1/agent/status", tok, api.StatusReport{Services: c.services})
+		if got := errorOf(t, body); code != 400 || !strings.HasPrefix(got.Error, c.want) {
+			t.Errorf("%d %q, want 400 %q", code, got.Error, c.want)
+		}
+	}
+	for _, p := range []api.Pair{crafterTesting, crafterProduction} {
+		if got, _ := e.st.AgentServices(p.Product, p.Environment); len(got) != 0 {
+			t.Errorf("stored %+v", got)
+		}
+	}
+	// No module: the agent could not read the service's file.
+	if code, body := e.do("POST", "/api/v1/agent/status", tok, api.StatusReport{Services: []api.ServiceStatus{svc(crafterTesting, "dev", "")}}); code != 200 {
+		t.Errorf("no module: %d %s", code, body)
+	}
+}
