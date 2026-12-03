@@ -164,6 +164,7 @@ func (s *Server) deploymentLog(c *call) (any, error) {
 		case <-ticker.C:
 			continue
 		case <-done:
+			done = nil // once: a closed channel would be ready for ever
 			continue
 		case <-timer.C:
 		case <-c.r.Context().Done():

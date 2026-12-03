@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/alekzonder/onedeploy/internal/api"
+	"github.com/alekzonder/onedeploy/internal/state"
 	"github.com/alekzonder/onedeploy/internal/store"
 )
 
@@ -71,8 +72,30 @@ type Runner interface {
 	Add(agent string, t api.Task) (int64, error)
 	// Wait waits for the result of a task. When ctx is cancelled it
 	// returns an error and leaves the task of a deployment as it is; when
-	// ctx's deadline passes the task fails.
+	// ctx's deadline passes the task fails. A task that fails for a
+	// reason of the agent (offline, disabled) is a result, not an error:
+	// any other error (an unknown task is store.ErrNotFound) is taken for
+	// a failure of the store, which does not fail the step.
 	Wait(ctx context.Context, taskID int64, onLog func([]api.LogLine)) (api.TaskResult, error)
+}
+
+// Store is what the deployer reads and writes; *store.Store implements it.
+type Store interface {
+	Plan(id int64) (*api.Plan, error)
+	StartDeployment(d *api.Deployment) (int64, error)
+	RunningDeployments() ([]api.Deployment, error)
+	Deployment(id int64) (*api.Deployment, error)
+	UpdateDeployment(d *api.Deployment) error
+	FinishDeployment(d *api.Deployment, planStatus string) error
+	SetStep(deploymentID int64, st api.Step, taskID int64) error
+	StepTask(deploymentID int64, seq int) (int64, error)
+	StepTasks(deploymentID int64) (map[int]int64, error)
+	DeploymentTasks(deploymentID int64) ([]store.TaskRow, error)
+	TaskResult(id int64) (*api.TaskResult, string, error)
+	Desired(product, environment string) (*store.RevisionRow, error)
+	AddRevision(st *state.State, source, by string, deploymentID int64) (store.RevisionRow, error)
+	StalePlans(product, environment string, except int64) error
+	AppendLog(deploymentID int64, agent, service string, lines []api.LogLine) error
 }
 
 // Deployer starts and runs deployments. Its work runs under the context it
@@ -80,39 +103,34 @@ type Runner interface {
 // nothing, so that a restarted master continues with Resume.
 type Deployer struct {
 	ctx         context.Context
-	st          *store.Store
+	st          Store
 	run         Runner
 	stepTimeout time.Duration
 	grace       time.Duration // a result is awaited TimeoutMS plus this
 	now         func() time.Time
 	log         *slog.Logger
+	// retryMin and retryMax bound the wait before a deployment is
+	// continued after a failure of the store; it doubles from one to the
+	// other.
+	retryMin, retryMax time.Duration
 
-	wg     sync.WaitGroup
-	mu     sync.Mutex
-	done   map[int64]chan struct{} // closed when the deployment finished
-	active map[int64]bool          // deployments this deployer runs
-	waited bool                    // Wait was called
+	wg        sync.WaitGroup
+	mu        sync.Mutex
+	done      map[int64]chan struct{} // closed when the deployment finished
+	active    map[int64]bool          // deployments this deployer runs (claimed)
+	forgotten int                     // how many times forget ran
+	waited    bool                    // Wait was called
 }
 
 // New returns a deployer. ctx is its lifetime: the master's, not a
 // request's. stepTimeout is the time a module is given for a step whose
 // module named none; now is the clock of deployments and steps.
-func New(ctx context.Context, st *store.Store, run Runner, stepTimeout time.Duration, now func() time.Time, log *slog.Logger) *Deployer {
+func New(ctx context.Context, st Store, run Runner, stepTimeout time.Duration, now func() time.Time, log *slog.Logger) *Deployer {
 	return &Deployer{
 		ctx: ctx, st: st, run: run, stepTimeout: stepTimeout, grace: defaultGrace, now: now, log: log,
+		retryMin: time.Second, retryMax: 30 * time.Second,
 		done: map[int64]chan struct{}{}, active: map[int64]bool{},
 	}
-}
-
-// enter admits a new goroutine unless the lifetime ended.
-func (d *Deployer) enter() bool {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.waited || d.ctx.Err() != nil {
-		return false
-	}
-	d.wg.Add(1)
-	return true
 }
 
 // Wait blocks until every goroutine of the deployer returned. Call it
@@ -131,15 +149,9 @@ func (d *Deployer) Wait() {
 // with a running deployment is store.ErrBusy; an unknown plan is
 // store.ErrNotFound.
 func (d *Deployer) Start(planID int64, by string) (*api.Deployment, error) {
-	if !d.enter() {
+	if d.stopped() {
 		return nil, errStopping
 	}
-	launched := false
-	defer func() {
-		if !launched {
-			d.wg.Done()
-		}
-	}()
 	p, err := d.st.Plan(planID)
 	if err != nil {
 		return nil, err
@@ -151,11 +163,36 @@ func (d *Deployer) Start(planID int64, by string) (*api.Deployment, error) {
 	}
 	d.log.Info("deployment started", "deployment", dep.ID, "plan", planID, "product", dep.Product,
 		"environment", dep.Environment, "by", by)
-	run := *dep
-	run.Steps = slices.Clone(dep.Steps)
-	d.launch(&run, p)
-	launched = true
+	// The deployment is stored as running: from here a Resume could see
+	// it too, and whichever claims it first runs it.
+	if d.claim(dep.ID) {
+		run := *dep
+		run.Steps = slices.Clone(dep.Steps)
+		d.launch(&run, p)
+	}
 	return dep, nil
+}
+
+// claim makes the deployment this deployer's own and admits the goroutine
+// that runs it, in one step under the lock; false when the deployer runs it
+// already or its lifetime ended (a restarted master continues it).
+func (d *Deployer) claim(id int64) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.active[id] || d.waited || d.ctx.Err() != nil {
+		return false
+	}
+	d.active[id] = true
+	d.wg.Add(1)
+	return true
+}
+
+// unclaim gives up a claim whose goroutine was not launched.
+func (d *Deployer) unclaim(id int64) {
+	d.mu.Lock()
+	delete(d.active, id)
+	d.mu.Unlock()
+	d.wg.Done()
 }
 
 func (d *Deployer) startError(p *api.Plan, err error) error {
@@ -179,16 +216,79 @@ func (d *Deployer) startError(p *api.Plan, err error) error {
 	return err
 }
 
-// launch runs a deployment in a goroutine the caller admitted with enter.
+// launch runs a deployment the caller claimed, in a goroutine.
 func (d *Deployer) launch(dep *api.Deployment, p *api.Plan) {
-	d.mu.Lock()
-	d.active[dep.ID] = true
-	d.mu.Unlock()
 	go func() {
 		defer d.wg.Done()
-		r := newRun(d, dep, p)
-		d.forget(dep.ID, r.execute())
+		d.forget(dep.ID, d.drive(dep, p))
 	}()
+}
+
+// drive carries the deployment out until it finished (true) or the
+// lifetime ended (false). After a failure of the store it does not give
+// up: it waits, with a backoff from retryMin to retryMax, reads the
+// deployment and its plan again and continues from what is stored, until
+// the store answers or the lifetime ends. A deployment is never left
+// running with nobody driving it while the master is up.
+func (d *Deployer) drive(dep *api.Deployment, p *api.Plan) bool {
+	for {
+		r := newRun(d, dep, p)
+		if r.execute() {
+			return true
+		}
+		if d.ctx.Err() != nil {
+			return false
+		}
+		d.log.Error("the store failed; the deployment is continued when the store answers again",
+			"deployment", dep.ID, "error", r.failure())
+		var ok bool
+		if dep, p, ok = d.reload(dep.ID); !ok {
+			return false
+		}
+		if dep.Status != statusRunning {
+			return true
+		}
+		d.log.Info("the store answers again; the deployment continues", "deployment", dep.ID)
+	}
+}
+
+// reload reads a deployment and its plan, trying again after a wait while
+// the store fails; false when the lifetime ended first.
+func (d *Deployer) reload(id int64) (*api.Deployment, *api.Plan, bool) {
+	for n := 0; ; n++ {
+		if !d.sleep(d.retryWait(n)) {
+			return nil, nil, false
+		}
+		dep, err := d.st.Deployment(id)
+		if err == nil {
+			var p *api.Plan
+			if p, err = d.st.Plan(dep.PlanID); err == nil {
+				return dep, p, true
+			}
+		}
+		d.log.Debug("the store still fails", "deployment", id, "error", err)
+	}
+}
+
+// retryWait is the wait before try number n+1 (n from 0).
+func (d *Deployer) retryWait(n int) time.Duration {
+	w := d.retryMin
+	for i := 0; i < n && w < d.retryMax; i++ {
+		w *= 2
+	}
+	return min(w, d.retryMax)
+}
+
+// sleep waits w; false when the lifetime ended first.
+func (d *Deployer) sleep(w time.Duration) bool {
+	t := time.NewTimer(w)
+	defer t.Stop()
+	select {
+	case <-d.ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
 }
 
 // forget drops a deployment the deployer no longer runs; when it
@@ -197,6 +297,7 @@ func (d *Deployer) forget(id int64, finished bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	delete(d.active, id)
+	d.forgotten++
 	if finished {
 		if ch := d.done[id]; ch != nil {
 			close(ch)
@@ -208,21 +309,19 @@ func (d *Deployer) forget(id int64, finished bool) {
 // Resume continues, in the background, every deployment the store holds
 // as running that this deployer does not run: steps that ended are kept,
 // a running step's task is waited for, then the pending steps run. Call
-// it once when the master starts, before it serves.
+// it once when the master starts, before it serves; it is safe at any
+// time, also beside Start and a deployment being retried.
 func (d *Deployer) Resume() error {
 	running, err := d.st.RunningDeployments()
 	if err != nil {
 		return err
 	}
 	for _, r := range running {
-		d.mu.Lock()
-		busy := d.active[r.ID]
-		d.mu.Unlock()
-		if busy {
+		if !d.claim(r.ID) {
+			if d.stopped() {
+				return errStopping
+			}
 			continue
-		}
-		if !d.enter() {
-			return errStopping
 		}
 		dep, err := d.st.Deployment(r.ID)
 		if err == nil {
@@ -233,30 +332,61 @@ func (d *Deployer) Resume() error {
 				continue
 			}
 		}
-		d.wg.Done()
+		d.unclaim(r.ID)
 		return fmt.Errorf("resume deployment %d: %w", r.ID, err)
 	}
 	return nil
 }
 
-// Done returns a channel closed when the deployment finished (applied or
-// failed). For a deployment that is not running it is closed already; for
-// one that runs but that no deployer runs, it is closed only if this
-// deployer finishes it (after Resume).
-func (d *Deployer) Done(id int64) <-chan struct{} {
+// stopped reports whether the lifetime ended or Wait was called.
+func (d *Deployer) stopped() bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if ch, ok := d.done[id]; ok {
-		return ch
-	}
-	ch := make(chan struct{})
-	if !d.active[id] {
-		dep, err := d.st.Deployment(id)
-		if err != nil || dep.Status != statusRunning {
-			close(ch)
+	return d.waited || d.ctx.Err() != nil
+}
+
+// Done returns a channel closed when the deployment finished (applied or
+// failed). For a deployment that is not running, or unknown, it is closed
+// already; for one that runs but that no deployer runs, it is closed only
+// if this deployer finishes it (after Resume). When the store cannot be
+// read, the channel is never closed: the caller's own wait ends. The store
+// is not read under the deployer's lock.
+func (d *Deployer) Done(id int64) <-chan struct{} {
+	for {
+		d.mu.Lock()
+		if ch, ok := d.done[id]; ok {
+			d.mu.Unlock()
 			return ch
 		}
+		if d.active[id] {
+			ch := make(chan struct{})
+			d.done[id] = ch
+			d.mu.Unlock()
+			return ch
+		}
+		gen := d.forgotten
+		d.mu.Unlock()
+		dep, err := d.st.Deployment(id)
+		switch {
+		case errors.Is(err, store.ErrNotFound) || err == nil && dep.Status != statusRunning:
+			ch := make(chan struct{})
+			close(ch)
+			return ch
+		case err != nil:
+			return make(chan struct{})
+		}
+		d.mu.Lock()
+		// Unless a deployment ended meanwhile, nobody closed a channel of
+		// this one: register it, its end closes it.
+		if d.forgotten == gen || d.active[id] {
+			ch := d.done[id]
+			if ch == nil {
+				ch = make(chan struct{})
+				d.done[id] = ch
+			}
+			d.mu.Unlock()
+			return ch
+		}
+		d.mu.Unlock()
 	}
-	d.done[id] = ch
-	return ch
 }

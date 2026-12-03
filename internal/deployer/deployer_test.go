@@ -44,13 +44,14 @@ type fakeRunner struct {
 	adds    []added
 	answers map[key]api.TaskResult
 	errs    map[key]error
+	errOnce map[key]bool // the error of errs is answered once
 	addErr  map[string]error
 	blocks  map[key]chan struct{}
 	waiting chan key // a Wait began
 }
 
 func newFakeRunner(st *store.Store) *fakeRunner {
-	return &fakeRunner{st: st, answers: map[key]api.TaskResult{}, errs: map[key]error{}, addErr: map[string]error{},
+	return &fakeRunner{st: st, answers: map[key]api.TaskResult{}, errs: map[key]error{}, errOnce: map[key]bool{}, addErr: map[string]error{},
 		blocks: map[key]chan struct{}{}, waiting: make(chan key, 100)}
 }
 
@@ -80,6 +81,9 @@ func (f *fakeRunner) Wait(ctx context.Context, id int64, _ func([]api.LogLine)) 
 	f.mu.Lock()
 	res, scripted := f.answers[k]
 	failure := f.errs[k]
+	if f.errOnce[k] {
+		delete(f.errs, k)
+	}
 	blk := f.blocks[k]
 	f.mu.Unlock()
 	select {
@@ -161,9 +165,103 @@ func (f *fakeRunner) awaitWaiting(t *testing.T, k key) {
 type fixture struct {
 	t      *testing.T
 	st     *store.Store
+	flaky  *flakyStore // the store as the deployer sees it
 	run    *fakeRunner
 	d      *Deployer
 	cancel context.CancelFunc
+}
+
+// errFlaky is the error of a call the flakyStore fails.
+var errFlaky = errors.New("database is locked (5) (SQLITE_BUSY)")
+
+// flakyStore is the store with calls that fail: failOn makes the given
+// calls (counted from 1) of a method fail with errFlaky.
+type flakyStore struct {
+	*store.Store
+	mu    sync.Mutex
+	calls map[string]int
+	fails map[string]map[int]bool
+	down  map[string]bool // every call of the method fails
+}
+
+func newFlakyStore(st *store.Store) *flakyStore {
+	return &flakyStore{Store: st, calls: map[string]int{}, fails: map[string]map[int]bool{}, down: map[string]bool{}}
+}
+
+func (f *flakyStore) failOn(method string, calls ...int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fails[method] == nil {
+		f.fails[method] = map[int]bool{}
+	}
+	for _, n := range calls {
+		f.fails[method][f.calls[method]+n] = true
+	}
+}
+
+func (f *flakyStore) setDown(method string, down bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.down[method] = down
+}
+
+func (f *flakyStore) call(method string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls[method]++
+	if f.down[method] || f.fails[method][f.calls[method]] {
+		return errFlaky
+	}
+	return nil
+}
+
+func (f *flakyStore) SetStep(id int64, st api.Step, taskID int64) error {
+	if err := f.call("SetStep"); err != nil {
+		return err
+	}
+	return f.Store.SetStep(id, st, taskID)
+}
+
+func (f *flakyStore) AppendLog(id int64, agent, service string, lines []api.LogLine) error {
+	if err := f.call("AppendLog"); err != nil {
+		return err
+	}
+	return f.Store.AppendLog(id, agent, service, lines)
+}
+
+func (f *flakyStore) AddRevision(s *state.State, source, by string, id int64) (store.RevisionRow, error) {
+	if err := f.call("AddRevision"); err != nil {
+		return store.RevisionRow{}, err
+	}
+	return f.Store.AddRevision(s, source, by, id)
+}
+
+func (f *flakyStore) UpdateDeployment(d *api.Deployment) error {
+	if err := f.call("UpdateDeployment"); err != nil {
+		return err
+	}
+	return f.Store.UpdateDeployment(d)
+}
+
+func (f *flakyStore) FinishDeployment(d *api.Deployment, planStatus string) error {
+	if err := f.call("FinishDeployment"); err != nil {
+		return err
+	}
+	return f.Store.FinishDeployment(d, planStatus)
+}
+
+func (f *flakyStore) Deployment(id int64) (*api.Deployment, error) {
+	if err := f.call("Deployment"); err != nil {
+		return nil, err
+	}
+	return f.Store.Deployment(id)
+}
+
+func (f *flakyStore) Plan(id int64) (*api.Plan, error) {
+	if err := f.call("Plan"); err != nil {
+		return nil, err
+	}
+	return f.Store.Plan(id)
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -173,7 +271,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	f := &fixture{t: t, st: st, run: newFakeRunner(st)}
+	f := &fixture{t: t, st: st, flaky: newFlakyStore(st), run: newFakeRunner(st)}
 	f.d = f.deployer()
 	return f
 }
@@ -182,7 +280,8 @@ func newFixture(t *testing.T) *fixture {
 // master does; f.cancel ends its lifetime.
 func (f *fixture) deployer() *Deployer {
 	ctx, cancel := context.WithCancel(context.Background())
-	d := New(ctx, f.st, f.run, stepTimeout, func() time.Time { return t0 }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	d := New(ctx, f.flaky, f.run, stepTimeout, func() time.Time { return t0 }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	d.retryMin, d.retryMax = time.Millisecond, 5*time.Millisecond
 	f.t.Cleanup(func() { cancel(); d.Wait() })
 	f.cancel = cancel
 	return d
@@ -471,7 +570,7 @@ func TestRunnerErrorsFailTheStep(t *testing.T) {
 		t.Errorf("%+v", s)
 	}
 	f2 := newFixture(t)
-	f2.run.errs[key{"release", "a", "api"}] = errors.New("agent a went offline")
+	f2.run.answer(key{"release", "a", "api"}, api.TaskResult{OK: false, Error: "agent a went offline"})
 	dep, err = f2.d.Start(f2.plan(0, create("a", "api", "1")), "alice")
 	if err != nil {
 		t.Fatal(err)
@@ -479,6 +578,137 @@ func TestRunnerErrorsFailTheStep(t *testing.T) {
 	got = f2.finish(f2.d, dep.ID)
 	if s := got.Steps[1]; s.Status != "failed" || s.Error != "agent a went offline" || got.Stage != "release" {
 		t.Errorf("%+v", got)
+	}
+}
+
+// TestAStoreErrorOfWaitDoesNotFailTheStep: Wait failing with an error of
+// the store is the store's failure, not the step's: the step's task is
+// waited for again and the deployment is applied.
+func TestAStoreErrorOfWaitDoesNotFailTheStep(t *testing.T) {
+	f := newFixture(t)
+	k := key{"release", "a", "api"}
+	f.run.errs[k], f.run.errOnce[k] = fmt.Errorf("finish task 2: %w", errFlaky), true
+	dep, err := f.d.Start(f.plan(0, create("a", "api", "1")), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := f.finish(f.d, dep.ID)
+	if got.Status != "applied" {
+		t.Errorf("%+v", got)
+	}
+	sameLines(t, "tasks", f.run.keys(), []string{"prepare a/api", "release a/api"})
+}
+
+// TestStoreFailuresAreRetried: writes and reads of the store fail here and
+// there; the deployment is continued from what is stored and ends applied,
+// every task queued once and the revision recorded once.
+func TestStoreFailuresAreRetried(t *testing.T) {
+	f := newFixture(t)
+	f.flaky.failOn("SetStep", 2, 5, 9)
+	f.flaky.failOn("AppendLog", 3)
+	f.flaky.failOn("AddRevision", 1)
+	f.flaky.failOn("UpdateDeployment", 1)
+	f.flaky.failOn("FinishDeployment", 1)
+	f.flaky.failOn("Deployment", 1) // the first reload
+	actions := []api.Action{create("a", "api", "1"), create("a", "web", "1"), create("b", "web", "1")}
+	plan := f.plan(0, actions...)
+	dep, err := f.d.Start(plan, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := f.finish(f.d, dep.ID)
+	if got.Status != "applied" || got.Revision != 1 {
+		t.Fatalf("%+v", got)
+	}
+	keys := f.run.keys()
+	slices.Sort(keys)
+	sameLines(t, "tasks", keys, []string{"prepare a/api", "prepare a/web", "prepare b/web", "release a/api", "release a/web", "release b/web"})
+	if revs, _ := f.st.Revisions("crafter", "testing", 0); len(revs) != 1 {
+		t.Errorf("%d revisions", len(revs))
+	}
+	desired, err := f.st.Desired("crafter", "testing")
+	if err != nil || desired == nil || desired.DeploymentID != dep.ID || desired.ContentHash != target(actions).ContentHash() {
+		t.Errorf("desired %+v %v", desired, err)
+	}
+	if s := f.planStatus(plan); s != "applied" {
+		t.Errorf("plan %s", s)
+	}
+	// A line whose write failed is not written again; the closing line may
+	// be written twice (a failed FinishDeployment after it).
+	if log := f.logText(dep.ID); log[len(log)-1] != "||deployment 1 applied" {
+		t.Errorf("log %q", log)
+	}
+}
+
+// TestADeploymentIsDrivenWhileTheStoreIsDown: while the store fails, the
+// deployment stays the deployer's own (Resume does not start it twice) and
+// it ends when the store answers again.
+func TestADeploymentIsDrivenWhileTheStoreIsDown(t *testing.T) {
+	f := newFixture(t)
+	f.flaky.setDown("FinishDeployment", true)
+	dep, err := f.d.Start(f.plan(0, create("a", "api", "1")), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, func() bool {
+		f.flaky.mu.Lock()
+		defer f.flaky.mu.Unlock()
+		return f.flaky.calls["FinishDeployment"] >= 3
+	})
+	if err := f.d.Resume(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-f.d.Done(dep.ID):
+		t.Fatal("Done is closed while the deployment cannot end")
+	default:
+	}
+	f.flaky.setDown("FinishDeployment", false)
+	if got := f.finish(f.d, dep.ID); got.Status != "applied" {
+		t.Errorf("%+v", got)
+	}
+	sameLines(t, "tasks", f.run.keys(), []string{"prepare a/api", "release a/api"})
+	if n := strings.Count(strings.Join(f.logText(dep.ID), "\n"), "release api on a: done"); n != 1 {
+		t.Errorf("the release ran %d times: %q", n, f.logText(dep.ID))
+	}
+}
+
+// TestAPlanWithoutATargetFails: such a deployment ends failed in prepare
+// and runs nothing.
+func TestAPlanWithoutATargetFails(t *testing.T) {
+	f := newFixture(t)
+	id, err := f.st.AddPlan(&api.Plan{Product: "crafter", Environment: "testing", Source: "release 7", Status: "ready",
+		Actions: []api.Action{create("a", "api", "1")}, By: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dep, err := f.d.Start(id, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := f.finish(f.d, dep.ID)
+	if got.Status != "failed" || got.Stage != "prepare" || got.Error != "the plan has no target" || len(f.run.added()) != 0 {
+		t.Errorf("%+v %q", got, f.run.keys())
+	}
+}
+
+// TestDoneWhenTheStoreFails: Done of a deployment this deployer does not
+// run, when the store cannot be read, is not closed: a long poll of the
+// log then waits its time instead of spinning.
+func TestDoneWhenTheStoreFails(t *testing.T) {
+	f := newFixture(t)
+	d := f.startStored(f.plan(0, create("a", "api", "1")))
+	f.flaky.setDown("Deployment", true)
+	select {
+	case <-f.d.Done(d.ID):
+		t.Fatal("Done is closed although the deployment may run")
+	default:
+	}
+	f.flaky.setDown("Deployment", false)
+	select {
+	case <-f.d.Done(d.ID + 100):
+	default:
+		t.Error("Done of an unknown deployment is not closed")
 	}
 }
 

@@ -214,8 +214,11 @@ func TestDeploymentTaskIsFailedWhenTheAgentIsUnusable(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := q.Wait(context.Background(), id, nil); err == nil {
-			t.Fatalf("Wait for agent %s: no error", agent)
+		// Wait answers the failure as the task's result: an error of Wait
+		// is the end of its context, an unknown task or the store.
+		res, err := q.Wait(context.Background(), id, nil)
+		if err != nil || res.OK || res.Error != map[string]string{"ghost": "agent ghost is unknown", "off": "agent off is disabled"}[agent] {
+			t.Fatalf("Wait for agent %s: %+v %v", agent, res, err)
 		}
 		if _, status, _ := st.TaskResult(id); status != store.TaskFailed {
 			t.Fatalf("agent %s: status %q", agent, status)
@@ -394,6 +397,27 @@ func TestWaitReturnsAStoredResult(t *testing.T) {
 	}
 	if _, err := q.Wait(context.Background(), id+100, nil); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("unknown task: %v", err)
+	}
+}
+
+// TestWaitAnswersAnAgentGoneOfflineAsAResult: the task fails, and Wait
+// returns that failure as the result, not as an error.
+func TestWaitAnswersAnAgentGoneOfflineAsAResult(t *testing.T) {
+	q, st, clock := setup(t)
+	id, err := st.AddTask("web1", task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		res, err := q.Wait(context.Background(), id, nil)
+		done <- outcome{res, err}
+	}()
+	take(t, q, "web1")
+	clock.Advance(timeout + time.Second)
+	// Before or after Wait looked at the agent: either way a result.
+	if o := await(t, done); o.err != nil || o.res.OK || (o.res.Error != "agent web1 went offline" && o.res.Error != "agent web1 is offline") {
+		t.Fatalf("%+v %v", o.res, o.err)
 	}
 }
 

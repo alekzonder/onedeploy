@@ -168,12 +168,21 @@ func (q *Queue) add(agent string, t api.Task, w *waiter) (int64, error) {
 }
 
 // Wait waits for the result of a task queued earlier, for example before
-// the master restarted. A result already stored is returned at once.
-// Otherwise it ends like Run: when the agent is unknown, disabled or offline
-// now, the task is marked failed and Wait returns an error; then the same
-// rules as Run for going offline, the end of ctx and the other paths. An
-// unknown task is store.ErrNotFound.
+// the master restarted. A result already stored is returned at once. When
+// the agent is unknown, disabled or offline now, or goes offline or is
+// disabled while the task waits, the task is marked failed and Wait returns
+// that failure as the task's result. An error of Wait is the end of ctx (as
+// for Run), an unknown task (store.ErrNotFound) or an error of the store.
 func (q *Queue) Wait(ctx context.Context, taskID int64, onLog func([]api.LogLine)) (api.TaskResult, error) {
+	res, err := q.wait(ctx, taskID, onLog)
+	var tf *taskFailed
+	if errors.As(err, &tf) {
+		return api.TaskResult{OK: false, Error: tf.reason}, nil
+	}
+	return res, err
+}
+
+func (q *Queue) wait(ctx context.Context, taskID int64, onLog func([]api.LogLine)) (api.TaskResult, error) {
 	w := &waiter{onLog: onLog, result: make(chan api.TaskResult, 1)}
 	q.attach(taskID, w)
 	defer q.detach(taskID, w)
@@ -189,7 +198,7 @@ func (q *Queue) Wait(ctx context.Context, taskID int64, onLog func([]api.LogLine
 		return api.TaskResult{}, err
 	}
 	if why != "" {
-		return q.fail(taskID, why, errors.New(why))
+		return q.fail(taskID, why, nil)
 	}
 	return q.await(ctx, taskID, row.Agent, row.Task.DeploymentID, w)
 }
@@ -257,9 +266,16 @@ func (q *Queue) check(id int64, agent string) (api.TaskResult, bool, error) {
 	return api.TaskResult{}, false, nil
 }
 
-// fail ends the task as failed with the reason and returns failure (the
-// reason itself when failure is nil). When the task had already ended, its
-// stored result is returned instead, without an error.
+// taskFailed is the error of a task the queue failed for a reason of the
+// agent (unknown, disabled, offline): Run returns it as an error, Wait as
+// the task's result.
+type taskFailed struct{ reason string }
+
+func (e *taskFailed) Error() string { return e.reason }
+
+// fail ends the task as failed with the reason and returns failure (a
+// *taskFailed of the reason when failure is nil). When the task had already
+// ended, its stored result is returned instead, without an error.
 func (q *Queue) fail(id int64, reason string, failure error) (api.TaskResult, error) {
 	first, err := q.complete(id, api.TaskResult{OK: false, Error: reason})
 	if err != nil {
@@ -270,7 +286,7 @@ func (q *Queue) fail(id int64, reason string, failure error) (api.TaskResult, er
 		return deref(res), err
 	}
 	if failure == nil {
-		failure = errors.New(reason)
+		failure = &taskFailed{reason: reason}
 	}
 	return api.TaskResult{}, failure
 }

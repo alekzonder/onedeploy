@@ -263,10 +263,16 @@ After a start no agent counts as offline until `agent_timeout` has passed,
 so a restart does not make every agent offline; the agents keep polling and
 reconnect on their own.
 
-If the database fails in the middle of a deployment (a full disk, for
-example), the deployment cannot record its end: it stays `running`, and the
-environment is busy (`deployment N is running for p/e`), until the master is
-restarted and continues it.
+If the database fails in the middle of a deployment (a full disk, a lock
+held too long), the deployment is not failed and not abandoned: the master
+logs one `ERROR` (`the store failed; the deployment is continued when the
+store answers again`), waits (1 s, doubling up to 30 s) and continues it from
+what is stored, again and again until the database answers; then it logs
+`the store answers again; the deployment continues`. Meanwhile the deployment
+stays `running` and the environment is busy (`deployment N is running for
+p/e`). A task is not queued twice and a step whose result could not be read
+is not failed for it: its task is waited for again. A line of the
+deployment's log whose write failed is not written again.
 
 ### The audit log
 

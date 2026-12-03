@@ -72,6 +72,9 @@ type run struct {
 	dep     *api.Deployment
 	plan    *api.Plan
 	actions map[[2]string]api.Action // by agent, service
+
+	mu       sync.Mutex
+	storeErr error // the failure of the store that interrupted the run
 }
 
 func newRun(d *Deployer, dep *api.Deployment, p *api.Plan) *run {
@@ -83,8 +86,14 @@ func newRun(d *Deployer, dep *api.Deployment, p *api.Plan) *run {
 }
 
 // execute carries the deployment out from where it stands; it reports
-// whether the deployment finished (false: interrupted, it stays running).
+// whether the deployment finished (false: interrupted, it stays running;
+// storeErr says why when the store failed). A plan without a target ends
+// the deployment failed in prepare.
 func (r *run) execute() bool {
+	if r.plan.Target == nil {
+		r.d.log.Error("the plan has no target", "deployment", r.dep.ID, "plan", r.plan.ID)
+		return r.end(stagePrepare, &api.Step{Error: "the plan has no target"})
+	}
 	if r.dep.Stage != stageRelease {
 		failed, ok := r.prepare()
 		if !ok {
@@ -188,10 +197,6 @@ func (r *run) firstFailed(stage string) *api.Step {
 // deployment to the release stage.
 func (r *run) record() bool {
 	p := r.plan
-	if p.Target == nil {
-		r.d.log.Error("the plan has no target", "deployment", r.dep.ID, "plan", p.ID)
-		return false
-	}
 	desired, err := r.d.st.Desired(p.Product, p.Environment)
 	if err != nil {
 		return r.storeFailed(err)
@@ -247,11 +252,20 @@ func (r *run) end(stage string, failed *api.Step) bool {
 	return true
 }
 
-// storeFailed logs an error of the store; the deployment is left as it is
-// (a restarted master resumes it).
+// storeFailed keeps an error of the store; the run stops and leaves the
+// deployment as it is stored, for the deployer to continue (see drive).
 func (r *run) storeFailed(err error) bool {
-	r.d.log.Error("the deployment stopped: the store failed", "deployment", r.dep.ID, "error", err)
+	r.mu.Lock()
+	r.storeErr = err
+	r.mu.Unlock()
 	return false
+}
+
+// failure is the error of the store that interrupted the run; nil when none.
+func (r *run) failure() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.storeErr
 }
 
 // save stores step i as st, with its task when taskID is not 0.
@@ -345,7 +359,10 @@ func (r *run) await(i int, st api.Step, t api.Task, taskID int64) outcome {
 	case errors.Is(err, store.ErrNotFound):
 		return r.fail(i, lostTask, "")
 	case err != nil:
-		return r.fail(i, err.Error(), "")
+		// Not the step's failure: the task may well have succeeded. The
+		// deployment is continued, and the task waited for again.
+		r.storeFailed(err)
+		return interrupted
 	case !res.OK:
 		msg := res.Error
 		if msg == "" {
