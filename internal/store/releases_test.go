@@ -133,13 +133,14 @@ func TestRejectedReleaseIsNotLatest(t *testing.T) {
 	if _, _, err := s.AddRelease(rel, doc); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 2; i++ { // an empty digest is not unique
-		rej, err := s.AddRejectedRelease("crafter", "release: bad", []byte("junk"))
+	for i, junk := range []string{"junk", "junk", "other junk"} { // one row per document
+		rej, added, err := s.AddRejectedRelease("crafter", "release: bad", []byte(junk))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if rej.Number != i+2 || rej.Status != "rejected" || rej.Reason != "release: bad" || rej.Digest != "" {
-			t.Errorf("rejected: %+v", rej)
+		want := map[int]int{0: 2, 1: 2, 2: 3}[i]
+		if rej.Number != want || added != (i != 1) || rej.Status != "rejected" || rej.Reason != "release: bad" || len(rej.Digest) != 64 {
+			t.Errorf("rejected %d: %+v %v", i, rej, added)
 		}
 	}
 	latest, err := s.LatestRelease("crafter")
@@ -159,7 +160,7 @@ func TestRejectedReleaseIsNotLatest(t *testing.T) {
 func TestRejectedDocumentIsKeptByteForByte(t *testing.T) {
 	s, _ := openTemp(t)
 	doc := []byte("format: 1\r\nproduct: \xff\xfe bad\x00tail\r\n\x80")
-	row, err := s.AddRejectedRelease("crafter", "release: bad", doc)
+	row, _, err := s.AddRejectedRelease("crafter", "release: bad", doc)
 	if err != nil {
 		t.Fatal(err)
 	}

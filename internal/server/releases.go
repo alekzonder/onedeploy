@@ -22,7 +22,8 @@ func (s *Server) product(c *call) (string, error) {
 
 // pushRelease takes a release document. A usable one is stored (201, or
 // 200 when the same content is already stored); an unusable one is stored
-// as rejected with the reason and answered 422 with its number.
+// as rejected with the reason, once per document, and answered 422 with
+// its number.
 func (s *Server) pushRelease(c *call) (any, error) {
 	product, err := s.product(c)
 	if err != nil {
@@ -37,12 +38,15 @@ func (s *Server) pushRelease(c *call) (any, error) {
 		unusable = fmt.Errorf("the release is of product %s, not of %s", rel.Product, product)
 	}
 	if unusable != nil {
-		row, err := s.st.AddRejectedRelease(product, unusable.Error(), doc)
+		row, added, err := s.st.AddRejectedRelease(product, unusable.Error(), doc)
 		if err != nil {
 			return nil, err
 		}
-		c.detail = fmt.Sprintf("release %d rejected: %s", row.Number, unusable)
-		return nil, &httpError{status: http.StatusUnprocessableEntity, message: unusable.Error(), number: row.Number}
+		c.detail = fmt.Sprintf("release %d rejected: %s", row.Number, row.Reason)
+		if !added {
+			c.detail = fmt.Sprintf("release %d already stored as rejected: %s", row.Number, row.Reason)
+		}
+		return nil, &httpError{status: http.StatusUnprocessableEntity, message: row.Reason, number: row.Number}
 	}
 	row, added, err := s.st.AddRelease(rel, doc)
 	if err != nil {

@@ -129,3 +129,19 @@ func TestUnknownKeyErrorHasNoGoTypes(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+// TestParseErrorsNameNoGoType: what a release document got wrong is said
+// in plain words, without Go types.
+func TestParseErrorsNameNoGoType(t *testing.T) {
+	for _, c := range []struct{ doc, want string }{
+		{"garbage\n", "release: line 1: wrong kind of value: a mapping is expected"},
+		{"format: x\n", "release: line 1: wrong kind of value: an integer is expected"},
+		{"format: 1\ncreated: [a]\n", "release: line 2: wrong kind of value: a time such as 2026-12-03T10:00:00Z is expected"},
+		{"format: 1\ncolour: red\n", `release: line 2: unknown key "colour"`},
+	} {
+		_, err := Parse([]byte(c.doc))
+		if err == nil || err.Error() != c.want {
+			t.Errorf("%q: %v, want %q", c.doc, err, c.want)
+		}
+	}
+}

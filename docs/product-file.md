@@ -193,7 +193,7 @@ Reading the file fails, and the error says why, when:
 | Rule | Error (the beginning) |
 |---|---|
 | The file is empty | `.onedeploy.yaml is empty` |
-| A key is unknown, at any level | `yaml: unmarshal errors: line 5: unknown key "colour"` |
+| A key is unknown, at any level | `.onedeploy.yaml: line 5: unknown key "colour"` |
 | A key appears twice in a mapping | `mapping key "params" already defined at line 5` |
 | `artifact` has a key other than `ref` and `version` | `line 5: artifact: unknown key "digest"` |
 | `artifact.version` is not a quoted string | `line 5: artifact version must be a quoted string, got "7.4"` |

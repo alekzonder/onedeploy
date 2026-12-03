@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -35,37 +34,14 @@ func Decode(data []byte, out any) error {
 	return spec.NoMoreDocuments(dec, "the file")
 }
 
-var wrongKindRe = regexp.MustCompile("^(line \\d+: )cannot unmarshal !!\\w+( `[^`]*`)? into (.*)$")
-
 // readError turns a decoding error into lines that name the line of the
 // file and say what is wrong.
 func readError(err error) error {
-	err = spec.YAMLError(err)
-	var te *yaml.TypeError
-	if !errors.As(err, &te) {
+	lines, ok := spec.YAMLLines(err)
+	if !ok {
 		return err
 	}
-	lines := make([]string, len(te.Errors))
-	for i, m := range te.Errors {
-		if g := wrongKindRe.FindStringSubmatch(m); g != nil {
-			m = g[1] + "wrong kind of value: " + expected(g[3]) + " is expected"
-		}
-		lines[i] = m
-	}
 	return errors.New(strings.Join(lines, "\n"))
-}
-
-// expected names what a Go type of a raw config reads: a slice is a list,
-// a map, an anonymous struct or a struct of a package (pkg.rawThing) a
-// mapping, the rest a scalar.
-func expected(goType string) string {
-	switch {
-	case strings.HasPrefix(goType, "[]"):
-		return "a list"
-	case strings.HasPrefix(goType, "map["), strings.HasPrefix(goType, "struct"), strings.Contains(goType, "."):
-		return "a mapping"
-	}
-	return "a scalar"
 }
 
 // IsRoot reports whether the program runs as root.

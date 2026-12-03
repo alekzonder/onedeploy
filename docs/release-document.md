@@ -102,7 +102,8 @@ to (the name of the service when `build` is not set).
 | Rule | Error |
 |---|---|
 | The file is empty | `release is empty` |
-| A key is unknown, at the top level or in an artifact | `release: yaml: unmarshal errors: line 3: unknown key "colour"`, `release: line 46: artifact: unknown key "digest"` |
+| A key is unknown, at the top level or in an artifact | `release: line 3: unknown key "colour"`, `release: line 46: artifact: unknown key "digest"` |
+| A value of the wrong kind (a list where a mapping goes, a word where a number goes) | `release: line 1: wrong kind of value: a mapping is expected` |
 | `format` is not 1 | `unsupported release format 2` |
 | `product` breaks the name rules | `release: product name "Shop": must match ...` |
 | `revision` is missing | `release: revision is required` |

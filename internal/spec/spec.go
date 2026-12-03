@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 
@@ -100,21 +101,59 @@ func Parse(data []byte) (*File, error) {
 	return &f, nil
 }
 
-var unknownFieldRe = regexp.MustCompile(`^(line \d+: )?field (\S+) not found in type .*$`)
+var (
+	unknownFieldRe = regexp.MustCompile(`^(line \d+: )?field (\S+) not found in type .*$`)
+	wrongKindRe    = regexp.MustCompile("^(line \\d+: )?cannot unmarshal !!\\w+( `[^`]*`)? into (.*)$")
+)
 
-// YAMLError rewrites the messages of a yaml.v3 decoding error that name Go
-// types ("field colour not found in type spec.Service") into
-// "line 7: unknown key "colour"". Other errors are returned as they are.
-func YAMLError(err error) error {
+// YAMLLines returns the messages of a yaml.v3 decoding error in plain
+// words, without Go types: "field colour not found in type spec.Service"
+// becomes "unknown key "colour"", "cannot unmarshal !!str `x` into int"
+// becomes "wrong kind of value: an integer is expected"; each keeps its
+// "line N: ". ok is false for an error that is not such a decoding error.
+func YAMLLines(err error) (lines []string, ok bool) {
 	var te *yaml.TypeError
 	if !errors.As(err, &te) {
+		return nil, false
+	}
+	lines = make([]string, len(te.Errors))
+	for i, m := range te.Errors {
+		m = unknownFieldRe.ReplaceAllString(m, `${1}unknown key "${2}"`)
+		if g := wrongKindRe.FindStringSubmatch(m); g != nil {
+			m = g[1] + "wrong kind of value: " + expected(g[3]) + " is expected"
+		}
+		lines[i] = m
+	}
+	return lines, true
+}
+
+// YAMLError is the error of YAMLLines, its lines joined by "; ", without
+// the yaml library's preamble. Other errors are returned as they are.
+func YAMLError(err error) error {
+	lines, ok := YAMLLines(err)
+	if !ok {
 		return err
 	}
-	out := &yaml.TypeError{Errors: make([]string, len(te.Errors))}
-	for i, m := range te.Errors {
-		out.Errors[i] = unknownFieldRe.ReplaceAllString(m, `${1}unknown key "${2}"`)
+	return errors.New(strings.Join(lines, "; "))
+}
+
+// expected names what a Go type of a decoded document reads.
+func expected(goType string) string {
+	switch {
+	case strings.HasPrefix(goType, "[]"):
+		return "a list"
+	case goType == "time.Time":
+		return "a time such as 2026-12-03T10:00:00Z"
+	case strings.HasPrefix(goType, "int"), strings.HasPrefix(goType, "uint"):
+		return "an integer"
+	case strings.HasPrefix(goType, "float"):
+		return "a number"
+	case goType == "bool":
+		return "true or false"
+	case strings.HasPrefix(goType, "map["), strings.HasPrefix(goType, "struct"), strings.Contains(goType, "."):
+		return "a mapping"
 	}
-	return out
+	return "a scalar"
 }
 
 // NoMoreDocuments fails when the decoder has another YAML document after

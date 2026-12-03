@@ -152,7 +152,9 @@ demo](/getting-started#the-local-demo) waits for `SYNCED`).
 
 The master keeps every release it was given, numbered per product, also the
 ones it rejected (with the reason). Pushing the same content again does not
-add a release (`already known as release <n>`).
+add a release (`already known as release <n>`). A rejected document is kept
+once too: pushing the same bytes again answers with the number it got the
+first time; its digest is the SHA-256 of the document as received.
 
 ```console
 $ onedeploy releases shop

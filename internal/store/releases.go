@@ -1,7 +1,9 @@
 package store
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
@@ -82,22 +84,35 @@ func (s *Store) AddRelease(rel *release.Release, doc []byte) (row ReleaseRow, ad
 }
 
 // AddRejectedRelease records a release document that was refused, with the
-// reason, under the next number of the product.
-func (s *Store) AddRejectedRelease(product, reason string, doc []byte) (ReleaseRow, error) {
+// reason, under the next number of the product. Its digest is the SHA-256
+// of the document's bytes: the same document again returns the existing
+// row and added=false, as AddRelease does for an accepted one.
+func (s *Store) AddRejectedRelease(product, reason string, doc []byte) (row ReleaseRow, added bool, err error) {
+	what := "record the rejected release of " + product
+	sum := sha256.Sum256(doc)
+	digest := hex.EncodeToString(sum[:])
 	tx, err := s.db.Begin()
 	if err != nil {
-		return ReleaseRow{}, fmt.Errorf("record the rejected release of %s: %w", product, err)
+		return ReleaseRow{}, false, fmt.Errorf("%s: %w", what, err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	existing, err := scanRelease(tx.QueryRow(`SELECT `+releaseColumns+` FROM releases WHERE product = ? AND digest = ? AND status = ?`,
+		product, digest, ReleaseRejected))
+	if err == nil {
+		return existing, false, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return ReleaseRow{}, false, fmt.Errorf("%s: %w", what, err)
+	}
 	now := s.now().UTC().Truncate(time.Second)
-	row := ReleaseRow{Product: product, Created: now, Received: now, Status: ReleaseRejected, Reason: reason, Doc: doc}
+	row = ReleaseRow{Product: product, Digest: digest, Created: now, Received: now, Status: ReleaseRejected, Reason: reason, Doc: doc}
 	if row.Number, err = insertRelease(tx, row); err != nil {
-		return ReleaseRow{}, fmt.Errorf("record the rejected release of %s: %w", product, err)
+		return ReleaseRow{}, false, fmt.Errorf("%s: %w", what, err)
 	}
 	if err := tx.Commit(); err != nil {
-		return ReleaseRow{}, fmt.Errorf("record the rejected release of %s: %w", product, err)
+		return ReleaseRow{}, false, fmt.Errorf("%s: %w", what, err)
 	}
-	return row, nil
+	return row, true, nil
 }
 
 // insertRelease numbers and inserts a row inside a transaction that holds

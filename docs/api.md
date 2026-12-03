@@ -119,7 +119,8 @@ curl -s -X POST -H "Authorization: Bearer $PUBLISHER_TOKEN" \
 201 with `added: true` for a new release; 200 with `added: false` and the
 number it already has when the master has the same content already; 422 with
 `error` and `number` when the master rejects it (the rejected release is
-kept, see [releases](/history#releases)).
+kept, once per document: the same document again answers with the same
+number; see [releases](/history#releases)).
 
 ### Plan
 

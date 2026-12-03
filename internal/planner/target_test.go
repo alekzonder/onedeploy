@@ -116,7 +116,7 @@ func TestUnknownPair(t *testing.T) {
 
 func TestRejectedReleaseCannotBePlanned(t *testing.T) {
 	f := newFixture(t)
-	row, err := f.st.AddRejectedRelease("shop", "spec: no services", []byte("x"))
+	row, _, err := f.st.AddRejectedRelease("shop", "spec: no services", []byte("x"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -138,9 +138,9 @@ again is the same state with the same content hash.
 | Rule | Error |
 |---|---|
 | The file is empty | `state is empty` |
-| A key is unknown | `state: yaml: unmarshal errors: line 5: unknown key "colour"` |
+| A key is unknown | `state: line 5: unknown key "colour"` |
 | `format` is not 1 | `unsupported state format 2` |
-| `revision` is not an integer | `state: yaml: unmarshal errors: line 5: cannot unmarshal !!str `x` into int` |
+| `revision` is not an integer | `state: line 5: wrong kind of value: an integer is expected` |
 | A name breaks the [name rules](/product-file#names) | `state: environment name "Testing": must match ...` |
 | A service lacks module, artifact ref or version | `state: service "probe" needs module, artifact.ref and artifact.version` |
 | `artifact` has a key other than `ref`, `version`, `revision` | `state: line 9: artifact: unknown key "digest"` |

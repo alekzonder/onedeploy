@@ -87,6 +87,21 @@ func TestPushReleaseRejected(t *testing.T) {
 	if code != 422 || errorOf(t, body).Number != 2 {
 		t.Fatalf("garbage: %d %s", code, body)
 	}
+	// The same rejected document again is the same release, as for an
+	// accepted one; another one is a new number.
+	for range 2 {
+		code, body = e.do("POST", "/api/v1/products/crafter/releases", e.user, doc)
+		if code != 422 || errorOf(t, body).Number != 1 {
+			t.Fatalf("again: %d %s", code, body)
+		}
+	}
+	code, body = e.do("POST", "/api/v1/products/crafter/releases", e.user, []byte("garbage\n"))
+	if got := errorOf(t, body); code != 422 || got.Number != 3 || got.Error != "release: line 1: wrong kind of value: a mapping is expected" {
+		t.Fatalf("garbage: %d %+v", code, got)
+	}
+	if list, _ := e.st.Releases("crafter", 0); len(list) != 3 {
+		t.Errorf("stored %d releases", len(list))
+	}
 }
 
 func TestPushReleaseTooLarge(t *testing.T) {
