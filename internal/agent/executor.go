@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/alekzonder/onedeploy/pkg/module"
 
@@ -35,6 +36,27 @@ const (
 	batchLines = 50      // a batch is sent when this many lines wait
 )
 
+// maxErrorText bounds the error of a result, so that a module's huge error
+// cannot make the result too large to deliver.
+const maxErrorText = 16 << 10
+
+// logTimeout bounds one post of a log batch: ending a task does not wait
+// long for a master that hangs.
+const logTimeout = 5 * time.Second
+
+// cutError keeps the first maxErrorText bytes of an error (whole runes) and
+// says how much was cut.
+func cutError(s string) string {
+	if len(s) <= maxErrorText {
+		return s
+	}
+	n := maxErrorText
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return fmt.Sprintf("%s [cut: %d more bytes]", s[:n], len(s)-n)
+}
+
 // execute carries out one task and returns its result; the module's stderr
 // goes to logw. A release or a remove is written to the journal.
 func (a *Agent) execute(ctx context.Context, t api.Task, logw io.Writer) api.TaskResult {
@@ -46,7 +68,7 @@ func (a *Agent) execute(ctx context.Context, t api.Task, logw io.Writer) api.Tas
 	case errors.Is(err, modules.ErrInterrupted) || (ctx.Err() != nil && errors.Is(err, ctx.Err())):
 		res = api.TaskResult{Error: errStopped}
 	default:
-		res.OK, res.Error = false, err.Error()
+		res.OK, res.Error = false, cutError(err.Error())
 	}
 	if t.Kind == "release" || t.Kind == "remove" {
 		a.journal(t, from, res)
@@ -428,7 +450,7 @@ func (a *Agent) postLog(ctx context.Context, id int64, lines []api.LogLine) erro
 	if lines == nil {
 		lines = []api.LogLine{}
 	}
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	ctx, cancel := context.WithTimeout(ctx, logTimeout)
 	defer cancel()
 	return a.c.Do(ctx, "POST", fmt.Sprintf("/api/v1/agent/tasks/%d/log", id), api.LogBatch{Lines: lines}, nil)
 }

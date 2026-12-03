@@ -26,9 +26,9 @@ import (
 // connection is noticed.
 const callTimeout = 30 * time.Second
 
-// statusTimeout is the time a module has to answer a status request of the
-// periodic report.
-const statusTimeout = time.Minute
+// errNotAsked is the status error of a service the periodic report had no
+// time left for.
+const errNotAsked = "not asked: the status report ran out of time"
 
 // Agent is one agent. Run it once.
 type Agent struct {
@@ -189,10 +189,14 @@ func (a *Agent) session(ctx context.Context) {
 }
 
 // step delivers the stored results, reports the services when that is due,
-// and polls for a task and runs it.
+// and polls for a task and runs it. A result that cannot be delivered now
+// is kept and tried again before the next poll; it does not stop the poll.
 func (a *Agent) step(ctx context.Context) error {
 	if err := a.deliverResults(ctx); err != nil {
-		return err
+		if ctx.Err() != nil || needsHello(err) {
+			return err
+		}
+		a.log.Warn("a result could not be delivered; it is kept and sent again before the next poll", "error", err)
 	}
 	if !time.Now().Before(a.nextStatus) {
 		a.nextStatus = time.Now().Add(a.cfg.StatusInterval)
@@ -233,10 +237,19 @@ func (a *Agent) poll(ctx context.Context) (*api.Task, error) {
 // next start.
 func (a *Agent) runTask(ctx context.Context, t api.Task) {
 	log := a.log.With("task", t.ID, "kind", t.Kind, "service", t.Product+"/"+t.Environment+"/"+t.Service)
-	log.Info("task started")
-	if err := a.local.markRunning(t.ID); err != nil {
-		log.Error("cannot mark the task as running", "error", err)
+	if a.local.hasResult(t.ID) {
+		log.Warn("the task was carried out already; its stored result is delivered instead")
+		return
 	}
+	if err := a.local.markRunning(t.ID); err != nil {
+		log.Error("cannot record the task; it is refused", "error", err)
+		res := api.TaskResult{Error: cutError("cannot record the task on this host: " + err.Error())}
+		if err := a.deliver(ctx, t.ID, res); err != nil {
+			log.Error("the result of the refused task could not be delivered", "error", err)
+		}
+		return
+	}
+	log.Info("task started")
 	buf := newLogBuffer()
 	stop := a.streamLog(ctx, t.ID, buf)
 	res := a.execute(ctx, t, buf)
@@ -267,7 +280,9 @@ func (a *Agent) runTask(ctx context.Context, t api.Task) {
 }
 
 // deliverResults sends every stored result, oldest task first; a result
-// is deleted once the master took it, or said it does not know the task.
+// is deleted once the master took it, or said it does not know the task. A
+// result the master refuses for good is moved aside to tasks/<id>.refused.
+// It stops at the first result that cannot be delivered now.
 func (a *Agent) deliverResults(ctx context.Context) error {
 	ids, err := a.local.taskFiles(".json")
 	if err != nil {
@@ -280,7 +295,15 @@ func (a *Agent) deliverResults(ctx context.Context) error {
 			_ = removeIfThere(a.local.resultPath(id))
 			continue
 		}
-		if err := a.deliver(ctx, id, res); err != nil {
+		err = a.deliver(ctx, id, res)
+		if refusedForGood(err) {
+			a.log.Error("the master refused the result for good; it is kept as tasks/<id>.refused", "task", id, "error", err)
+			if err := a.local.refuse(id); err != nil {
+				return err
+			}
+			continue
+		}
+		if err != nil {
 			return err
 		}
 		if err := removeIfThere(a.local.resultPath(id)); err != nil {
@@ -304,14 +327,29 @@ func (a *Agent) deliver(ctx context.Context, id int64, res api.TaskResult) error
 	return err
 }
 
+// refusedForGood reports whether the master answered a result with a
+// refusal that sending it again will not change: a 4xx other than 401 and
+// 409 (hello again), 408 and 429 (try later).
+func refusedForGood(err error) bool {
+	var ce *client.Error
+	if !errors.As(err, &ce) || ce.Status < 400 || ce.Status > 499 {
+		return false
+	}
+	return !slices.Contains([]int{401, 408, 409, 429}, ce.Status)
+}
+
 // reportStatus asks the modules about every service of the served pairs
-// that has a <service>.json, in name order, and sends the report.
+// that has a <service>.json, in name order, and sends the report. The whole
+// report takes at most two heartbeats, so that the agent is not silent for
+// too long: a service not asked in time is reported with errNotAsked.
 func (a *Agent) reportStatus(ctx context.Context) error {
 	pairs := slices.Clone(a.cfg.Serves)
 	slices.SortFunc(pairs, func(x, y api.Pair) int {
 		return cmp.Or(cmp.Compare(x.Product, y.Product), cmp.Compare(x.Environment, y.Environment))
 	})
 	rep := api.StatusReport{Services: []api.ServiceStatus{}}
+	bctx, cancel := context.WithTimeout(ctx, 2*a.heartbeat)
+	defer cancel()
 	for _, p := range pairs {
 		svcs, err := a.local.services(p)
 		if err != nil {
@@ -319,19 +357,19 @@ func (a *Agent) reportStatus(ctx context.Context) error {
 			continue
 		}
 		for _, s := range svcs {
-			rep.Services = append(rep.Services, a.serviceStatus(ctx, p, s))
+			rep.Services = append(rep.Services, a.serviceStatus(bctx, p, s))
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
-	defer cancel()
-	return a.c.Do(ctx, "POST", "/api/v1/agent/status", rep, nil)
+	pctx, pcancel := context.WithTimeout(ctx, callTimeout)
+	defer pcancel()
+	return a.c.Do(pctx, "POST", "/api/v1/agent/status", rep, nil)
 }
 
 // serviceStatus asks the module of a service about it, with what was
-// released last as the request.
+// released last as the request, within the time left of ctx.
 func (a *Agent) serviceStatus(ctx context.Context, p api.Pair, service string) api.ServiceStatus {
 	x := api.ServiceStatus{
 		Product: p.Product, Environment: p.Environment, Service: service, At: time.Now().UTC(),
@@ -346,24 +384,35 @@ func (a *Agent) serviceStatus(ctx context.Context, p api.Pair, service string) a
 		return x
 	}
 	x.Module, x.Released = f.Module, f.Released
+	if ctx.Err() != nil {
+		x.StatusError = errNotAsked
+		return x
+	}
+	resp, err := a.askStatus(ctx, p, service, f)
+	switch {
+	case err != nil && ctx.Err() != nil:
+		x.StatusError = "no answer: the status report ran out of time"
+	case err != nil:
+		x.StatusError = err.Error()
+	default:
+		x.Status = *resp
+		if resp.Error != nil {
+			x.StatusError = resp.Error.Message
+		}
+	}
+	return x
+}
+
+// askStatus asks the module of the service, with the time left of ctx.
+func (a *Agent) askStatus(ctx context.Context, p api.Pair, service string, f *serviceFile) (*module.StatusResponse, error) {
 	info, err := a.loadModule(ctx, f.Module)
 	if err != nil {
-		x.StatusError = err.Error()
-		return x
+		return nil, err
 	}
 	req, err := a.request(p, service, f.Released)
 	if err != nil {
-		x.StatusError = err.Error()
-		return x
+		return nil, err
 	}
-	resp, err := modules.Status(ctx, info, req, modules.Call{Timeout: statusTimeout})
-	if err != nil {
-		x.StatusError = err.Error()
-		return x
-	}
-	x.Status = *resp
-	if resp.Error != nil {
-		x.StatusError = resp.Error.Message
-	}
-	return x
+	deadline, _ := ctx.Deadline()
+	return modules.Status(ctx, info, req, modules.Call{Timeout: time.Until(deadline)})
 }

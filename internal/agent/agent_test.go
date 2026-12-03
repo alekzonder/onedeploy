@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -36,10 +37,9 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// agentTimeout of the test master: its heartbeat is a third of it. The
-// master keeps last_seen in whole seconds, so an agent seen every heartbeat
-// can look a heartbeat plus a second old: the timeout must exceed that.
-const agentTimeout = 1800 * time.Millisecond
+// agentTimeout of the test master: its heartbeat is a third of it, so an
+// agent seen every heartbeat has a margin of two heartbeats.
+const agentTimeout = 360 * time.Millisecond
 
 // master is a real master over a store in a temporary directory, behind a
 // handler that counts hellos and can refuse result posts.
@@ -52,13 +52,27 @@ type master struct {
 	url   string
 	token string // the token of agent web1 for crafter/testing
 
-	hellos      atomic.Int32
-	failResults atomic.Int32 // result posts still to refuse with 500
-	results     atomic.Int32 // result posts seen
+	hellos       atomic.Int32
+	failResults  atomic.Int32 // result posts still to refuse with 500
+	results      atomic.Int32 // result posts seen
+	resultStatus atomic.Int32 // while not 0, every result post is answered with it
+
+	mu    sync.Mutex
+	calls []string // "METHOD path" of every call, in order
 }
 
+// callLog is a copy of the calls seen so far.
+func (m *master) callLog() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.calls)
+}
+
+// newMaster also makes the test parallel: every test has its own master
+// and directories, and opening a store takes a while under -race.
 func newMaster(t *testing.T) *master {
 	t.Helper()
+	t.Parallel()
 	st, err := store.Open(filepath.Join(t.TempDir(), "onedeploy.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -91,11 +105,18 @@ func (m *master) handler() http.Handler {
 	m.s.Tasks().SetTick(5 * time.Millisecond)
 	inner := m.s.Handler()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		m.mu.Lock()
+		m.calls = append(m.calls, r.Method+" "+r.URL.Path)
+		m.mu.Unlock()
 		switch {
 		case r.URL.Path == "/api/v1/agent/hello":
 			m.hellos.Add(1)
 		case strings.HasSuffix(r.URL.Path, "/result"):
 			m.results.Add(1)
+			if code := m.resultStatus.Load(); code != 0 {
+				http.Error(w, `{"error":"refused by the test"}`, int(code))
+				return
+			}
 			if m.failResults.Add(-1) >= 0 {
 				http.Error(w, `{"error":"refused by the test"}`, http.StatusInternalServerError)
 				return
@@ -175,7 +196,7 @@ func testConfig(t *testing.T, stateDir string) *Config {
 		Name: "web1", Serves: []api.Pair{{Product: "crafter", Environment: "testing"}},
 		Labels:         map[string]string{"role": "web"},
 		Paths:          Paths{Modules: fakeDir(t), State: stateDir},
-		StatusInterval: time.Hour, PollWait: time.Second,
+		StatusInterval: 250 * time.Millisecond, PollWait: time.Second,
 	}
 }
 
@@ -332,7 +353,7 @@ func TestAgentReportsStatus(t *testing.T) {
 			return false
 		}
 		got = svcs["web1"][0]
-		return got.Released != nil
+		return got.Released != nil && got.StatusError == ""
 	})
 	if got.Service != "web" || got.Module != "fake" || got.Released.Artifact.Version != "1" ||
 		got.Status.Version != "1" || !got.Status.Converged || got.StatusError != "" || got.At.IsZero() {
@@ -494,4 +515,231 @@ func TestAgentHelloAgainOnConflict(t *testing.T) {
 	}
 	waitFor(t, "a new hello", func() bool { return m.hellos.Load() > before })
 	m.online()
+}
+
+// writeResult stores a result for a task as an earlier run of the agent left it.
+func writeResult(t *testing.T, stateDir string, id int64, r api.TaskResult) {
+	t.Helper()
+	dir := filepath.Join(stateDir, "tasks")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(r)
+	if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%d.json", id)), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// sentTask adds a task for web1 and marks it sent, as if an agent had polled it.
+func (m *master) sentTask(task api.Task) int64 {
+	m.t.Helper()
+	id, err := m.st.AddTask("web1", task)
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	if _, err := m.st.NextTask("web1"); err != nil {
+		m.t.Fatal(err)
+	}
+	return id
+}
+
+func (m *master) result(id int64) *api.TaskResult {
+	r, _, err := m.st.TaskResult(id)
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	return r
+}
+
+func TestAgentMovesARefusedResultAside(t *testing.T) {
+	m := newMaster(t)
+	ta := startAgent(t, m, testConfig(t, t.TempDir()))
+	m.online()
+	m.resultStatus.Store(http.StatusBadRequest)
+	id, err := m.st.AddTask("web1", releaseTask("1", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := filepath.Join(ta.cfg.Paths.State, "tasks", fmt.Sprintf("%d.refused", id))
+	waitFor(t, "the refused result is moved aside", func() bool {
+		_, err := os.Stat(refused)
+		return err == nil
+	})
+	m.resultStatus.Store(0)
+	if r := m.run(releaseTask("2", nil), nil); !r.OK {
+		t.Fatalf("the next task: %+v", r)
+	}
+	if _, err := os.Stat(strings.TrimSuffix(refused, ".refused") + ".json"); !os.IsNotExist(err) {
+		t.Errorf("the refused result is still to be delivered: %v", err)
+	}
+}
+
+func TestAgentPollsWhileAResultCannotBeDelivered(t *testing.T) {
+	m := newMaster(t)
+	startAgent(t, m, testConfig(t, t.TempDir()))
+	m.online()
+	m.resultStatus.Store(http.StatusInternalServerError)
+	first, err := m.st.AddTask("web1", releaseTask("1", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "two refused deliveries", func() bool { return m.results.Load() >= 2 })
+	second, err := m.st.AddTask("web1", releaseTask("2", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the second task is polled", func() bool {
+		row, err := m.st.Task(second)
+		return err == nil && row.Status != store.TaskQueued
+	})
+	m.resultStatus.Store(0)
+	waitFor(t, "both results", func() bool { return m.result(first) != nil && m.result(second) != nil })
+	if r := m.result(first); !r.OK {
+		t.Errorf("first: %+v", r)
+	}
+}
+
+func TestAgentDeliversStoredResultsBeforeThePoll(t *testing.T) {
+	m := newMaster(t)
+	stateDir := t.TempDir()
+	first := startAgent(t, m, testConfig(t, stateDir))
+	m.online()
+	first.stop(t)
+	a := m.sentTask(releaseTask("1", nil))
+	b := m.sentTask(releaseTask("2", nil))
+	writeResult(t, stateDir, a, api.TaskResult{OK: true})
+	writeResult(t, stateDir, b, api.TaskResult{Error: "stored before"})
+	before := len(m.callLog())
+	startAgent(t, m, testConfig(t, stateDir))
+	waitFor(t, "a poll", func() bool { return slices.Contains(m.callLog()[before:], "GET /api/v1/agent/tasks") })
+	calls := m.callLog()[before:]
+	poll := slices.Index(calls, "GET /api/v1/agent/tasks")
+	for _, id := range []int64{a, b} {
+		post := slices.Index(calls, fmt.Sprintf("POST /api/v1/agent/tasks/%d/result", id))
+		if post < 0 || post > poll {
+			t.Errorf("result of task %d posted at %d, the first poll at %d: %v", id, post, poll, calls)
+		}
+	}
+	if r := m.result(b); r == nil || r.Error != "stored before" {
+		t.Errorf("result: %+v", r)
+	}
+}
+
+func TestAgentDoesNotRunATaskTwice(t *testing.T) {
+	m := newMaster(t)
+	stateDir := t.TempDir()
+	first := startAgent(t, m, testConfig(t, stateDir))
+	m.online()
+	first.stop(t)
+	// The result of the task is stored but the master did not take it yet,
+	// and the master sends the task again.
+	id, err := m.st.AddTask("web1", releaseTask("1", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeResult(t, stateDir, id, api.TaskResult{Error: "stored before"})
+	m.resultStatus.Store(http.StatusServiceUnavailable)
+	ta := startAgent(t, m, testConfig(t, stateDir))
+	waitFor(t, "the task is polled", func() bool {
+		row, err := m.st.Task(id)
+		return err == nil && row.Status != store.TaskQueued
+	})
+	m.resultStatus.Store(0)
+	waitFor(t, "the result", func() bool { return m.result(id) != nil })
+	if r := m.result(id); r.Error != "stored before" {
+		t.Errorf("result: %+v", r)
+	}
+	if _, err := os.Stat(filepath.Join(ta.serviceDir(), "calls")); !os.IsNotExist(err) {
+		t.Errorf("the task ran again: %v", err)
+	}
+}
+
+func TestAgentRefusesATaskItCannotRecord(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes into a read-only directory")
+	}
+	m := newMaster(t)
+	ta := startAgent(t, m, testConfig(t, t.TempDir()))
+	m.online()
+	tasks := filepath.Join(ta.cfg.Paths.State, "tasks")
+	if err := os.Chmod(tasks, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(tasks, 0o700) })
+	r := m.run(releaseTask("1", nil), nil)
+	if r.OK || !strings.HasPrefix(r.Error, "cannot record the task on this host: ") {
+		t.Errorf("result: %+v", r)
+	}
+	if _, err := os.Stat(filepath.Join(ta.serviceDir(), "calls")); !os.IsNotExist(err) {
+		t.Errorf("the task ran: %v", err)
+	}
+}
+
+func TestStatusReportIsBounded(t *testing.T) {
+	m := newMaster(t)
+	stateDir := t.TempDir()
+	// Two services whose module hangs on status.
+	for _, svc := range []string{"a-slow", "b-slow"} {
+		f := serviceFile{Module: "fake", Released: spec("1", params.Map{"sleep_ms": json.Number("5000")})}
+		data, _ := json.Marshal(f)
+		dir := filepath.Join(stateDir, "services", "crafter", "testing")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, svc+".json"), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := testConfig(t, stateDir)
+	cfg.StatusInterval = time.Hour
+	start := time.Now()
+	startAgent(t, m, cfg)
+	var got []api.ServiceStatus
+	waitFor(t, "a report", func() bool {
+		svcs, err := m.st.AgentServices("crafter", "testing")
+		got = svcs["web1"]
+		return err == nil && len(got) == 2
+	})
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("the report took %s", took)
+	}
+	if got[0].StatusError == "" || got[1].StatusError != "not asked: the status report ran out of time" {
+		t.Errorf("status errors: %q, %q", got[0].StatusError, got[1].StatusError)
+	}
+	// The agent stays usable.
+	if r := m.run(releaseTask("1", nil), nil); !r.OK {
+		t.Errorf("task: %+v", r)
+	}
+}
+
+func TestAgentLeavesAPairItNoLongerServes(t *testing.T) {
+	m := newMaster(t)
+	stateDir := t.TempDir()
+	old := filepath.Join(stateDir, "services", "flat683", "production")
+	if err := os.MkdirAll(filepath.Join(old, "web"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(serviceFile{Module: "fake", Released: spec("1", nil)})
+	if err := os.WriteFile(filepath.Join(old, "web.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	startAgent(t, m, testConfig(t, stateDir))
+	m.online()
+	if r := m.run(releaseTask("1", nil), nil); !r.OK {
+		t.Fatalf("task: %+v", r)
+	}
+	waitFor(t, "a report of web", func() bool {
+		svcs, err := m.st.AgentServices("crafter", "testing")
+		return err == nil && len(svcs["web1"]) == 1
+	})
+	if svcs, _ := m.st.AgentServices("flat683", "production"); len(svcs) != 0 {
+		t.Errorf("reported: %+v", svcs)
+	}
+	entries, err := os.ReadDir(filepath.Join(old, "web"))
+	if err != nil || len(entries) != 0 {
+		t.Errorf("the old service was touched: %v %v", entries, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(old, "web.json")); err != nil || string(got) != string(data) {
+		t.Errorf("the old service file changed: %s %v", got, err)
+	}
 }

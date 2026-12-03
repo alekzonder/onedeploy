@@ -127,8 +127,9 @@ the current user) as a strict document and the token file it names, then
 prints OK, the file, the name of the agent, the products and environments
 it serves, and every module found in the modules directory with its
 version. A file in the modules directory that is not a usable module is
-listed as a warning. The master is not contacted and the token is never
-printed.
+listed as a warning, and so is the number of task results the master
+refused for good (kept as <paths.state>/tasks/<id>.refused for a person to
+look at). The master is not contacted and the token is never printed.
 
 Exit codes: 0 the configuration is valid, 2 it is not or cannot be read.`,
 		Example: "  onedeploy agent validate\n  onedeploy agent validate -c ./agent.yaml",
@@ -154,6 +155,12 @@ Exit codes: 0 the configuration is valid, 2 it is not or cannot be read.`,
 			}
 			for _, err := range errs {
 				fmt.Fprintf(a.stdout, "  warning: %v\n", err)
+			}
+			if n, err := agent.RefusedResults(cfg.Paths.State); err != nil {
+				fmt.Fprintf(a.stdout, "  warning: the tasks of the state directory: %v\n", err)
+			} else if n > 0 {
+				fmt.Fprintf(a.stdout, "  warning: %d results the master refused are kept in %s (*.refused)\n",
+					n, filepath.Join(cfg.Paths.State, "tasks"))
 			}
 			return nil
 		},

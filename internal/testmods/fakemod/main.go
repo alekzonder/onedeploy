@@ -16,7 +16,8 @@
 // "release" stores the request's artifact and params (params as canonical
 // JSON, null as {}) in <dir>/released, as {"artifact": ..., "params": ...},
 // and answers config_hash "fake-<version>"; a scripted failure of release
-// answers serves: "previous". "remove" deletes <dir>/released. "status"
+// answers changed: true and serves: "previous" (it changed nothing, but a
+// module omits serves when nothing changed). "remove" deletes <dir>/released. "status"
 // answers present when a release is stored, the version and revision of the
 // stored release, wanted 1 and serving 1, and converged exactly when the
 // request's artifact and params equal the stored ones. A file <dir>/broken
@@ -155,7 +156,7 @@ func prepare(_ context.Context, req module.Request, log io.Writer) module.Respon
 
 func release(_ context.Context, req module.Request, log io.Writer) module.Response {
 	if _, fail := begin("release", req, log); fail != nil {
-		return module.Response{Error: fail, Serves: module.ServesPrevious}
+		return module.Response{Changed: true, Error: fail, Serves: module.ServesPrevious}
 	}
 	want, err := asStored(req)
 	if err != nil {

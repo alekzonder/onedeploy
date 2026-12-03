@@ -22,6 +22,7 @@ import (
 //	services/<product>/<environment>/<service>.json   serviceFile
 //	tasks/<id>.running                                 a task runs
 //	tasks/<id>.json                                    a result not yet accepted
+//	tasks/<id>.refused                                 a result the master refused for good
 //	journal.log, journal.log.1                         the journal
 
 // serviceFile is <service>.json: which module the service was set up with
@@ -115,6 +116,31 @@ func (l local) markerPath(id int64) string {
 
 func (l local) resultPath(id int64) string {
 	return filepath.Join(l.tasksDir(), strconv.FormatInt(id, 10)+".json")
+}
+
+func (l local) refusedPath(id int64) string {
+	return filepath.Join(l.tasksDir(), strconv.FormatInt(id, 10)+".refused")
+}
+
+// refuse moves a result the master will never take aside, for a person.
+func (l local) refuse(id int64) error {
+	return os.Rename(l.resultPath(id), l.refusedPath(id))
+}
+
+// hasResult reports whether a result of the task is stored.
+func (l local) hasResult(id int64) bool {
+	_, err := os.Stat(l.resultPath(id))
+	return err == nil
+}
+
+// RefusedResults counts the results below the state directory that the
+// master refused for good (tasks/<id>.refused); they are kept for a person.
+func RefusedResults(stateDir string) (int, error) {
+	ids, err := local{root: stateDir}.taskFiles(".refused")
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	return len(ids), err
 }
 
 func (l local) markRunning(id int64) error {

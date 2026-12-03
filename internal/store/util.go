@@ -16,6 +16,11 @@ var ErrBusy = errors.New("a deployment of this pair is already running")
 
 func formatTime(t time.Time) string { return t.UTC().Truncate(time.Second).Format(timeFormat) }
 
+// formatTimeFine keeps the fraction of the second: when an agent was seen
+// must be known more finely than agent_timeout. time.Parse with timeFormat
+// reads both forms.
+func formatTimeFine(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
+
 func formatTimePtr(t *time.Time) any {
 	if t == nil {
 		return nil

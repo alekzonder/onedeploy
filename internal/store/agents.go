@@ -33,7 +33,7 @@ func (s *Store) UpsertAgent(h api.Hello, now time.Time) error {
 	if h.Modules == nil {
 		mods = "[]"
 	}
-	ts := formatTime(now)
+	ts := formatTimeFine(now)
 	_, err = s.db.Exec(`INSERT INTO agents(name, version, serves, labels, modules, registered, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(name) DO UPDATE SET version = excluded.version, serves = excluded.serves, labels = excluded.labels,
 		modules = excluded.modules, last_seen = excluded.last_seen`,
@@ -61,7 +61,7 @@ func nonNilLabels(m map[string]string) map[string]string {
 // TouchAgent records that the agent contacted the master at now. An unknown
 // agent is ErrNotFound.
 func (s *Store) TouchAgent(name string, now time.Time) error {
-	res, err := s.db.Exec(`UPDATE agents SET last_seen = ? WHERE name = ?`, formatTime(now), name)
+	res, err := s.db.Exec(`UPDATE agents SET last_seen = ? WHERE name = ?`, formatTimeFine(now), name)
 	if err != nil {
 		return fmt.Errorf("touch the agent %s: %w", name, err)
 	}

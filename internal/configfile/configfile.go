@@ -56,12 +56,13 @@ func readError(err error) error {
 }
 
 // expected names what a Go type of a raw config reads: a slice is a list,
-// a map or a struct of a package (pkg.rawThing) a mapping, the rest a scalar.
+// a map, an anonymous struct or a struct of a package (pkg.rawThing) a
+// mapping, the rest a scalar.
 func expected(goType string) string {
 	switch {
 	case strings.HasPrefix(goType, "[]"):
 		return "a list"
-	case strings.HasPrefix(goType, "map["), strings.Contains(goType, "."):
+	case strings.HasPrefix(goType, "map["), strings.HasPrefix(goType, "struct"), strings.Contains(goType, "."):
 		return "a mapping"
 	}
 	return "a scalar"

@@ -47,7 +47,7 @@ func TestFailedReleaseCarriesServes(t *testing.T) {
 		t.Fatalf("first release: %+v", r)
 	}
 	r := m.run(releaseTask("2", params.Map{"fail": "release"}), nil)
-	if r.OK || r.Serves != "previous" || r.Error != "release failed as scripted" || r.ConfigHash != "" {
+	if r.OK || !r.Changed || r.Serves != "previous" || r.Error != "release failed as scripted" || r.ConfigHash != "" {
 		t.Errorf("result: %+v", r)
 	}
 	f := ta.serviceFile(t)
@@ -249,5 +249,17 @@ func TestLogBufferKeepsTheNewestLines(t *testing.T) {
 	batch, _ = b.take(50)
 	if batch[0].Text != "line 60" {
 		t.Errorf("third batch starts with %q", batch[0].Text)
+	}
+}
+
+func TestLongErrorsAreCut(t *testing.T) {
+	long := strings.Repeat("é", maxErrorText) // two bytes each
+	got := cutError(long)
+	if len(got) > maxErrorText+100 || !strings.HasPrefix(got, long[:maxErrorText]) ||
+		!strings.HasSuffix(got, fmt.Sprintf("[cut: %d more bytes]", len(long)-maxErrorText)) {
+		t.Errorf("cut: %d bytes, ends %q", len(got), got[len(got)-30:])
+	}
+	if cutError("short") != "short" {
+		t.Error("a short error changed")
 	}
 }

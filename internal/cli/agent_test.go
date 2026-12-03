@@ -1,11 +1,23 @@
 package cli
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"github.com/alekzonder/onedeploy/internal/api"
+	"github.com/alekzonder/onedeploy/internal/server"
+	"github.com/alekzonder/onedeploy/internal/server/config"
+	"github.com/alekzonder/onedeploy/internal/store"
 )
 
 // agentConfig writes agent.yaml with a token file and a state directory
@@ -106,4 +118,90 @@ func TestAgentConfigErrorExits2(t *testing.T) {
 			t.Errorf("%v: code=%d err=%q", args, code, errs)
 		}
 	}
+}
+
+func TestAgentValidateCountsRefusedResults(t *testing.T) {
+	cfg := agentConfig(t, t.TempDir())
+	tasks := filepath.Join(filepath.Dir(cfg), "state", "tasks")
+	if err := os.MkdirAll(tasks, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"4.refused", "9.refused", "10.json"} {
+		if err := os.WriteFile(filepath.Join(tasks, f), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, out, _ := run("agent", "validate", "-c", cfg)
+	if code != 0 || !strings.Contains(out, "warning: 2 results the master refused are kept in "+tasks) {
+		t.Errorf("code=%d out=%q", code, out)
+	}
+}
+
+func TestAgentStopsCleanly(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "onedeploy.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	scfg := &config.Config{TLS: config.TLS{Off: true}, AgentTimeout: 3 * time.Second, Products: map[string]config.Product{
+		"crafter": {Environments: map[string]config.Environment{"testing": {Deploy: config.DeployAuto}}},
+	}}
+	ts := httptest.NewServer(server.New(scfg, st, slog.New(slog.NewTextHandler(io.Discard, nil))).Handler())
+	t.Cleanup(ts.Close)
+	tok, _, err := st.CreateToken(store.KindAgent, "web1", []api.Pair{{Product: "crafter", Environment: "testing"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "agent.token"), []byte(tok+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(dir, "agent.yaml")
+	body := "name: web1\nmaster: " + ts.URL + "\ntoken_file: agent.token\nserves:\n  - { product: crafter, environment: testing }\n" +
+		"paths: { state: state, modules: " + fakeModulesDir(t) + " }\nlog: { dir: logs }\n"
+	if err := os.WriteFile(cfg, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var out, errb bytes.Buffer
+	done := make(chan int, 1)
+	go func() {
+		done <- executeContext(ctx, []string{"agent", "-c", cfg}, strings.NewReader(""), &out, &lockedBuffer{b: &errb})
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := st.Agent("web1"); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the agent did not register")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Errorf("exit code %d: %s", code, errb.String())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the agent did not stop")
+	}
+	logged, err := os.ReadFile(filepath.Join(dir, "logs", "onedeploy-agent.log"))
+	if err != nil || !strings.Contains(string(logged), "the agent stopped") || strings.Contains(string(logged), tok) {
+		t.Errorf("log file: %s %v", logged, err)
+	}
+}
+
+// lockedBuffer is a buffer written by the agent's goroutines.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  *bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
 }

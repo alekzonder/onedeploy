@@ -136,3 +136,31 @@ func TestAgentByName(t *testing.T) {
 		t.Fatalf("unknown: %v", err)
 	}
 }
+
+func TestAgentTimesKeepSubSeconds(t *testing.T) {
+	s, _ := openTemp(t)
+	reg := t0.Add(123456789 * time.Nanosecond)
+	if err := s.UpsertAgent(hello("a1"), reg); err != nil {
+		t.Fatal(err)
+	}
+	seen := t0.Add(1500 * time.Millisecond)
+	if err := s.TouchAgent("a1", seen); err != nil {
+		t.Fatal(err)
+	}
+	a, err := s.Agent("a1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !a.Registered.Equal(reg) || !a.LastSeen.Equal(seen) {
+		t.Errorf("registered %v last seen %v", a.Registered, a.LastSeen)
+	}
+	// A row written with whole seconds (before this change) is still read.
+	if _, err := s.db.Exec(`UPDATE agents SET registered = ?, last_seen = ? WHERE name = ?`,
+		"2026-12-03T10:00:00Z", "2026-12-03T10:00:01Z", "a1"); err != nil {
+		t.Fatal(err)
+	}
+	a, err = s.Agent("a1")
+	if err != nil || !a.Registered.Equal(t0) || !a.LastSeen.Equal(t0.Add(time.Second)) {
+		t.Errorf("whole seconds: %+v %v", a, err)
+	}
+}
