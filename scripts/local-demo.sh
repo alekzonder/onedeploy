@@ -1,29 +1,38 @@
 #!/usr/bin/env bash
 # The local demo (make demo): a master, one agent and the docker module on
-# the docker of this machine. It builds onedeploy, starts a registry, builds
+# the docker of this machine. It builds onedeploy, starts the test registry
+# (internal/testmods/registry, a process of the demo on loopback), builds
 # and pushes two versions of a small service, then pushes releases, plans,
 # applies and rolls back through the client commands, checking each step.
 #
 # The machine may run other containers: every docker object the demo makes
 # is named onedeploy-demo* (the product is onedeploy-demo), and it removes
 # only those, by exact name or an anchored name filter, never with a prune.
-# The base images busybox:1.37 and registry:2 must be present; nothing is
-# pulled. Everything else lives in one temporary directory, removed on exit.
+# No image has to be present and nothing is pulled: the service is built on
+# busybox:1.37 when that image is present, else on onedeploy-demo-base:local,
+# built FROM scratch from the host's static busybox. Everything else lives
+# in one temporary directory, removed on exit.
 set -euo pipefail
 
 PREFIX=onedeploy-demo
 PRODUCT=onedeploy-demo
 ENVIRONMENT=testing
-REGISTRY=onedeploy-demo-registry
-REGISTRY_VOLUME=onedeploy-demo-registry
+# The registry:2 container and its volume of earlier versions of the demo:
+# removed when an earlier run left them.
+OLD_REGISTRY_VOLUME=onedeploy-demo-registry
 PROJECT=${PRODUCT}_${ENVIRONMENT}_web # the compose project of the docker module
-BASE_IMAGES=(busybox:1.37 registry:2)
+BUSYBOX_IMAGE=busybox:1.37             # the base when it is present; never removed
+BUILT_BASE=onedeploy-demo-base:local   # else this, built from the host's busybox
+NO_BASE="nothing is pulled: make the image $BUSYBOX_IMAGE present, or install a statically linked busybox (Debian and Ubuntu: busybox-static) in PATH to build $BUILT_BASE from"
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 
 WORK=""
 MASTER_PID=""
 AGENT_PID=""
+REGISTRY_PID=""
 IMAGE=""
+BASE=""         # the image the service is built on
+HOST_BUSYBOX="" # the busybox BUILT_BASE is built from
 
 step() { printf '\n==> %s\n' "$*"; }
 info() { printf '    %s\n' "$*"; }
@@ -51,14 +60,15 @@ remove_networks() {
 }
 
 remove_volume() {
-	if docker volume inspect "$REGISTRY_VOLUME" >/dev/null 2>&1; then
-		info "remove volume $REGISTRY_VOLUME"
-		docker volume rm "$REGISTRY_VOLUME" >/dev/null || true
+	if docker volume inspect "$OLD_REGISTRY_VOLUME" >/dev/null 2>&1; then
+		info "remove volume $OLD_REGISTRY_VOLUME"
+		docker volume rm "$OLD_REGISTRY_VOLUME" >/dev/null || true
 	fi
 }
 
 # remove_images removes the images of the demo by their exact tags: those
-# of this run, and those of an earlier run (another registry port).
+# of this run, and those of an earlier run (another registry port); then
+# the base the demo built.
 remove_images() {
 	local tag
 	for tag in $(docker image ls --format '{{.Repository}}:{{.Tag}}' |
@@ -66,6 +76,10 @@ remove_images() {
 		info "remove image $tag"
 		docker image rm "$tag" >/dev/null || true
 	done
+	if docker image inspect "$BUILT_BASE" >/dev/null 2>&1; then
+		info "remove image $BUILT_BASE"
+		docker image rm "$BUILT_BASE" >/dev/null || true
+	fi
 }
 
 remove_docker_objects() {
@@ -76,13 +90,13 @@ remove_docker_objects() {
 }
 
 # own_child reports whether pid is still a child of this script running
-# the demo's onedeploy, so that a signal never reaches a process that took
-# over a reused pid.
+# the demo's onedeploy or test registry, so that a signal never reaches a
+# process that took over a reused pid.
 own_child() {
 	local pid=$1 ppid args
 	ppid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ') || return 1
 	args=$(ps -o args= -p "$pid" 2>/dev/null) || return 1
-	[ "$ppid" = "$$" ] && case "$args" in "$WORK/bin/onedeploy "*) true ;; *) false ;; esac
+	[ "$ppid" = "$$" ] && case "$args" in "$WORK/bin/onedeploy "* | "$WORK/bin/onedeploy-test-registry "*) true ;; *) false ;; esac
 }
 
 # stop_process sends SIGTERM to a process the demo started and waits for it
@@ -113,10 +127,13 @@ stop_process() {
 left_behind() {
 	docker ps -a --filter "name=^${PREFIX}" --format 'container {{.Names}}' | grep -E "^container ${PREFIX}"
 	docker network ls --filter "name=^${PREFIX}" --format 'network {{.Name}}' | grep -E "^network ${PREFIX}"
-	if docker volume inspect "$REGISTRY_VOLUME" >/dev/null 2>&1; then
-		echo "volume $REGISTRY_VOLUME"
+	if docker volume inspect "$OLD_REGISTRY_VOLUME" >/dev/null 2>&1; then
+		echo "volume $OLD_REGISTRY_VOLUME"
 	fi
 	docker image ls --format 'image {{.Repository}}:{{.Tag}}' | grep -E "^image 127\.0\.0\.1:[0-9]+/${PREFIX}/app:[0-9]+$"
+	if docker image inspect "$BUILT_BASE" >/dev/null 2>&1; then
+		echo "image $BUILT_BASE"
+	fi
 	true
 }
 
@@ -129,6 +146,7 @@ cleanup() {
 	step "clean up"
 	stop_process "$AGENT_PID" agent || code=1
 	stop_process "$MASTER_PID" master || code=1
+	stop_process "$REGISTRY_PID" registry || code=1
 	remove_docker_objects
 	if [ -n "$WORK" ] && pgrep -f "$WORK/bin/onedeploy" >/dev/null 2>&1; then
 		printf 'local-demo: processes of the demo are still running:\n' >&2
@@ -273,17 +291,20 @@ show_containers() {
 
 # --- the demo ----------------------------------------------------------------
 
-step "check the tools, docker and the base images"
+step "check the tools, docker and the base image"
 for tool in go docker curl sha1sum pgrep ps; do
 	command -v "$tool" >/dev/null 2>&1 || die "$tool is not installed; the demo needs go, docker, curl, sha1sum, pgrep and ps"
 done
 docker compose version >/dev/null 2>&1 || die "the docker compose plugin is missing (docker compose version)"
 docker info >/dev/null 2>&1 || die "docker does not answer (docker info)"
-for img in "${BASE_IMAGES[@]}"; do
-	docker image inspect "$img" >/dev/null 2>&1 ||
-		die "the image $img is not present; the demo pulls nothing: run \"docker pull $img\" first"
-	info "ok: $img is present"
-done
+if docker image inspect "$BUSYBOX_IMAGE" >/dev/null 2>&1; then
+	BASE=$BUSYBOX_IMAGE
+	info "base image: $BASE"
+elif HOST_BUSYBOX=$(command -v busybox); then
+	info "$BUSYBOX_IMAGE is not present: the base image $BUILT_BASE is built from $HOST_BUSYBOX"
+else
+	die "no base image: $BUSYBOX_IMAGE is not present and there is no busybox in PATH; $NO_BASE"
+fi
 
 step "remove what an earlier run left (only ${PREFIX}*)"
 remove_docker_objects
@@ -292,18 +313,36 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/onedeploy-demo.XXXXXX")
 info "work directory: $WORK"
 export XDG_CONFIG_HOME="$WORK/xdg" # no client.yaml of the person running the demo
 
-step "build onedeploy and the docker module"
+step "build onedeploy, the docker module and the test registry"
 mkdir -p "$WORK/bin" "$WORK/modules"
 (cd "$ROOT" && CGO_ENABLED=0 go build -o "$WORK/bin/onedeploy" ./cmd/onedeploy)
 (cd "$ROOT" && CGO_ENABLED=0 go build -o "$WORK/modules/onedeploy-docker" ./cmd/onedeploy-docker)
+(cd "$ROOT" && CGO_ENABLED=0 go build -o "$WORK/bin/onedeploy-test-registry" ./internal/testmods/registry)
 od version
 
-step "start the registry ${REGISTRY} on a free loopback port"
-docker volume create "$REGISTRY_VOLUME" >/dev/null
-docker run -d --name "$REGISTRY" -p 127.0.0.1::5000 -v "$REGISTRY_VOLUME:/var/lib/registry" registry:2 >/dev/null
-REGISTRY_ADDR=$(docker port "$REGISTRY" 5000/tcp | head -n 1)
+if [ -z "$BASE" ]; then
+	step "build the base image $BUILT_BASE FROM scratch from $HOST_BUSYBOX"
+	mkdir -p "$WORK/base"
+	cp "$HOST_BUSYBOX" "$WORK/base/busybox"
+	docker build -q --pull=false -f "$ROOT/cmd/onedeploy-docker/testdata/base/Dockerfile" \
+		-t "$BUILT_BASE" "$WORK/base" >/dev/null
+	docker run --rm --pull=never "$BUILT_BASE" /bin/busybox true ||
+		die "$HOST_BUSYBOX does not run in an image FROM scratch: it must be statically linked; $NO_BASE"
+	BASE=$BUILT_BASE
+	busybox_version=$("$HOST_BUSYBOX" 2>/dev/null | head -n 1 || true)
+	info "base image: built from $HOST_BUSYBOX ($busybox_version)"
+fi
+
+step "start the test registry on a free loopback port"
+mkdir -p "$WORK/registry"
+# Started directly: $! must be the pid of the registry itself.
+"$WORK/bin/onedeploy-test-registry" --listen 127.0.0.1:0 --dir "$WORK/registry/data" \
+	--addr-file "$WORK/registry/addr" 2>"$WORK/registry/registry.log" &
+REGISTRY_PID=$!
+wait_for 30 "the registry to listen" test -s "$WORK/registry/addr"
+REGISTRY_ADDR=$(head -n 1 "$WORK/registry/addr")
 case "$REGISTRY_ADDR" in 127.0.0.1:*) ;; *) die "the registry listens on \"$REGISTRY_ADDR\", not on 127.0.0.1" ;; esac
-info "registry: $REGISTRY_ADDR"
+info "registry: $REGISTRY_ADDR (log: $WORK/registry/registry.log)"
 wait_for 30 "the registry" curl -sf "http://$REGISTRY_ADDR/v2/"
 IMAGE="$REGISTRY_ADDR/${PREFIX}/app"
 
@@ -314,7 +353,7 @@ for v in 1 2; do
 	commit=$COMMIT1
 	[ "$v" = 2 ] && commit=$COMMIT2
 	step "build and push $IMAGE:$v"
-	docker build -q --pull=false --target app --build-arg "VERSION=$v" --build-arg "REVISION=$commit" \
+	docker build -q --pull=false --target app --build-arg "BASE=$BASE" --build-arg "VERSION=$v" --build-arg "REVISION=$commit" \
 		-t "$IMAGE:$v" "$ROOT/cmd/onedeploy-docker/testdata/e2e" >/dev/null
 	docker push -q "$IMAGE:$v" >/dev/null
 	info "pushed $IMAGE:$v"

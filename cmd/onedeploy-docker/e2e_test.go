@@ -3,6 +3,8 @@
 // The rollout on a real docker: make e2e. The module runs as a process,
 // as the core runs it, against the local docker. Every object the test
 // creates is named onedeploy-e2e…; nothing else on the host is touched.
+// Nothing is pulled: the images are built on busybox:1.37 when it is
+// present, else on a base built FROM scratch from the host's busybox.
 package main
 
 import (
@@ -31,7 +33,8 @@ import (
 
 const (
 	e2eRef       = "onedeploy-e2e/app"
-	e2eBase      = "busybox:1.37"
+	e2eBusybox   = "busybox:1.37"             // the base when it is present
+	e2eBuiltBase = "onedeploy-e2e-base:local" // else this, built from the host's busybox
 	e2eSecret    = "api_token"
 	e2eSecretVal = "top $ecret #1 value"
 	e2eEnvVal    = "a $HOME b #not-a-comment"
@@ -49,6 +52,10 @@ const (
 var e2eVersions = map[string]string{"1": "app", "2": "app", "3": "unhealthy", "4": "app"}
 
 var (
+	e2eBaseOnce  sync.Once
+	e2eBase      string // the image the test images are built on
+	e2eBaseSkip  string // why there is none
+	e2eBaseBuilt bool   // the test built e2eBuiltBase
 	e2eBuildOnce sync.Once
 	e2eBuildErr  error
 	e2eBuilt     bool
@@ -66,6 +73,9 @@ func TestMain(m *testing.M) {
 		for v := range e2eVersions {
 			_ = exec.Command("docker", "image", "rm", "-f", e2eRef+":"+v).Run()
 		}
+	}
+	if e2eBaseBuilt {
+		_ = exec.Command("docker", "image", "rm", "-f", e2eBuiltBase).Run()
 	}
 	os.Exit(code)
 }
@@ -92,7 +102,67 @@ func mustDocker(t *testing.T, args ...string) string {
 	return out
 }
 
-// e2eSetup skips without docker or without the base image (the build must
+// e2eNoBase is the message of a machine with neither base.
+const e2eNoBase = "nothing is pulled: make the image " + e2eBusybox + " present, or install a statically linked busybox " +
+	"(Debian and Ubuntu: busybox-static) in PATH to build " + e2eBuiltBase + " from"
+
+// chooseBase sets e2eBase: busybox:1.37 when it is present, else
+// onedeploy-e2e-base:local built FROM scratch from the busybox in PATH,
+// which must be statically linked (the image runs it). Without either it
+// sets e2eBaseSkip.
+func chooseBase(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	if _, err := docker(ctx, "image", "inspect", e2eBusybox); err == nil {
+		e2eBase = e2eBusybox
+		t.Logf("base image: %s", e2eBase)
+		return
+	}
+	bin, err := exec.LookPath("busybox")
+	if err != nil {
+		e2eBaseSkip = fmt.Sprintf("no base image: %s is not present and there is no busybox in PATH; %s", e2eBusybox, e2eNoBase)
+		return
+	}
+	if bin, err = filepath.Abs(bin); err != nil {
+		e2eBaseSkip = err.Error()
+		return
+	}
+	version, _ := exec.CommandContext(ctx, bin).Output() // busybox prints its usage, the version first
+	describe := fmt.Sprintf("built from %s (%s)", bin, strings.TrimSpace(strings.SplitN(string(version), "\n", 2)[0]))
+	if err := buildBase(ctx, bin); err != nil {
+		e2eBaseSkip = fmt.Sprintf("no base image: %s is not present and %s cannot be the base: %v; %s", e2eBusybox, bin, err, e2eNoBase)
+		return
+	}
+	e2eBase = e2eBuiltBase
+	t.Logf("base image: %s", describe)
+}
+
+// buildBase builds onedeploy-e2e-base:local from testdata/base with a copy
+// of the busybox, and checks that it runs in the image.
+func buildBase(ctx context.Context, bin string) error {
+	data, err := os.ReadFile(bin)
+	if err != nil {
+		return err
+	}
+	dir, err := os.MkdirTemp("", "onedeploy-e2e-base")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	if err := os.WriteFile(filepath.Join(dir, "busybox"), data, 0o755); err != nil {
+		return err
+	}
+	e2eBaseBuilt = true
+	if _, err := docker(ctx, "build", "-q", "--pull=false", "-f", "testdata/base/Dockerfile", "-t", e2eBuiltBase, dir); err != nil {
+		return err
+	}
+	if _, err := docker(ctx, "run", "--rm", "--pull=never", e2eBuiltBase, "/bin/busybox", "true"); err != nil {
+		return fmt.Errorf("it does not run in an image FROM scratch (not statically linked?): %w", err)
+	}
+	return nil
+}
+
+// e2eSetup skips without docker or without a base image (the build must
 // not pull), and builds the images and the module once.
 func e2eSetup(t *testing.T) *modules.Info {
 	t.Helper()
@@ -101,14 +171,15 @@ func e2eSetup(t *testing.T) *modules.Info {
 	if _, err := docker(ctx, "info"); err != nil {
 		t.Skipf("no docker: %v", err)
 	}
-	if _, err := docker(ctx, "image", "inspect", e2eBase); err != nil {
-		t.Skipf("the base image %s is not local and the test does not pull: %v", e2eBase, err)
+	e2eBaseOnce.Do(func() { chooseBase(t) })
+	if e2eBase == "" {
+		t.Skip(e2eBaseSkip)
 	}
 	e2eBuildOnce.Do(func() {
 		e2eBuilt = true
 		for v, target := range e2eVersions {
 			if _, err := docker(context.Background(), "build", "-q", "--pull=false", "--target", target,
-				"--build-arg", "VERSION="+v, "-t", e2eRef+":"+v, "testdata/e2e"); err != nil {
+				"--build-arg", "BASE="+e2eBase, "--build-arg", "VERSION="+v, "-t", e2eRef+":"+v, "testdata/e2e"); err != nil {
 				e2eBuildErr = err
 				return
 			}
@@ -740,7 +811,7 @@ func TestE2ERollout(t *testing.T) {
 	s.wantStatus(t, "1", 2)
 	t.Run("secret and env arrive verbatim", func(t *testing.T) {
 		id := mustSnapshot(t, s)[0].ID
-		got := mustDocker(t, "exec", id, "sh", "-c", "cat /run/secrets/"+e2eSecret+"; printf '|'; printenv E2E_VALUE; printenv API_TOKEN_FILE")
+		got := mustDocker(t, "exec", id, "sh", "-c", "cat /run/secrets/"+e2eSecret+`; printf '|'; printf '%s\n' "$E2E_VALUE" "$API_TOKEN_FILE"`)
 		want := e2eSecretVal + "|" + e2eEnvVal + "\n/run/secrets/" + e2eSecret + "\n"
 		if got != want {
 			t.Fatalf("in the container:\n%q\nwant\n%q", got, want)

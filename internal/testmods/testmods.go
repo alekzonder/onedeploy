@@ -1,6 +1,6 @@
 // Package testmods builds module executables for tests: the bundled modules
-// and a fake one that misbehaves on request. It is only imported from _test
-// files.
+// and a fake one that misbehaves on request, and the test registry. It is
+// only imported from _test files.
 package testmods
 
 import (
@@ -89,6 +89,21 @@ func BuildFake() (string, error) {
 		fakeDir = dir
 	})
 	return fakeDir, fakeErr
+}
+
+// RegistryName is the executable of the test registry
+// (internal/testmods/registry).
+const RegistryName = "onedeploy-test-registry"
+
+// BuildRegistry compiles the test registry, a docker registry on loopback
+// for the tests and the demo that run on a real docker, into dir and
+// returns the path of the executable. The demo builds the same package
+// with go build.
+func BuildRegistry(dir string) (string, error) {
+	if err := build(dir, "test-registry", "./internal/testmods/registry"); err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, RegistryName), nil
 }
 
 // Cleanup removes everything Build and BuildFake wrote. Call it from

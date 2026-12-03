@@ -4,7 +4,13 @@
 # healthy leaves a gap the test sees. Until then the failing healthcheck
 # does not count (start period). The target "unhealthy" has a healthcheck
 # that always fails.
-FROM busybox:1.37 AS app
+#
+# BASE is busybox:1.37 when that image is present, else an image built
+# FROM scratch from the host's static busybox (see docs/development.md):
+# it has no default, so that a build without it fails instead of pulling.
+# Only applets BusyBox 1.36 and 1.37 both have are used.
+ARG BASE
+FROM ${BASE} AS app
 ARG VERSION
 ARG REVISION=e2e
 LABEL org.opencontainers.image.revision=$REVISION

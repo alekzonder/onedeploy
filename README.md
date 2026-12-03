@@ -47,9 +47,12 @@ clone:
     make demo
 
 It needs Go, Docker with the `docker compose` plugin, `curl`, `sha1sum`,
-`pgrep` and the images `busybox:1.37` and `registry:2` present locally (it
-pulls nothing). It creates and removes only docker objects named
-`onedeploy-demo*`, by their exact names.
+`pgrep`, and either a statically linked `busybox` in `PATH` (Debian and
+Ubuntu: `busybox-static`) or the image `busybox:1.37` already present. No
+image has to be present and nothing is pulled: the registry is a process of
+the demo, and the base image is built from the host's busybox. It creates
+and removes only docker objects named `onedeploy-demo*`, by their exact
+names.
 
 [Getting started](https://alekzonder.github.io/onedeploy/getting-started)
 does the same by hand, step by step: the master's `server.yaml`, the

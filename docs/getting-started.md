@@ -688,9 +688,9 @@ check after every step, against the docker of your machine:
 make demo
 ```
 
-It builds onedeploy and the docker module, starts a `registry:2` container on
-a free loopback port, builds two versions of a small busybox web service and
-pushes them there, writes `server.yaml` (`tls: off`), makes the tokens,
+It builds onedeploy, the docker module and the test registry, starts that
+registry as a process on a free loopback port, builds two versions of a
+small busybox web service and pushes them there, writes `server.yaml` (`tls: off`), makes the tokens,
 starts `onedeploy server` and one `onedeploy agent`, puts the environment on
 hold (the demo plans by hand, not [automation](/automation)), then pushes
 release 1, plans and applies it (two replicas, rolling), pushes release 2 and applies
@@ -701,15 +701,22 @@ not give what it should, and it cleans up after itself, also when it fails
 or is interrupted.
 
 What it needs: Docker with the `docker compose` plugin (as above), Go, and
-the images `busybox:1.37` and `registry:2` present locally; it pulls nothing
-and names the image that is missing.
+either a statically linked `busybox` in `PATH` (Debian and Ubuntu:
+`busybox-static`) or the image `busybox:1.37` already present. No image has
+to be present and nothing is pulled: the service is built on `busybox:1.37`
+when that image is there, else on a base image `onedeploy-demo-base:local`
+that the demo builds `FROM scratch` from the host's busybox. It says which
+base it uses, and stops before it creates anything when it has neither.
 
 What it touches: every docker object it makes is named `onedeploy-demo*`
 (the containers `onedeploy-demo_testing_web-app-N`, the network
-`onedeploy-demo_testing_web_default`, the registry container and its volume
-`onedeploy-demo-registry`, the images `127.0.0.1:<port>/onedeploy-demo/app:1`
-and `:2`), and it removes only objects named that way, by their exact names,
-never with `docker ... prune`. It removes what an earlier interrupted run
-left behind the same way. Everything else lives in a temporary directory
-that is deleted at the end, and the master and the agent it started are
-stopped.
+`onedeploy-demo_testing_web_default`, the images
+`127.0.0.1:<port>/onedeploy-demo/app:1` and `:2`, and the base image
+`onedeploy-demo-base:local` when it built one), and it removes only objects
+named that way, by their exact names, never with `docker ... prune`;
+`busybox:1.37` is never removed. It removes what an earlier interrupted run
+left behind the same way, including the container and the volume
+`onedeploy-demo-registry` of earlier versions of the demo. Everything else,
+the registry's content included, lives in a temporary directory that is
+deleted at the end, and the master, the agent and the registry it started
+are stopped.

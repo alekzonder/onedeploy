@@ -67,7 +67,7 @@ Every directory `cmd/onedeploy-<name>` is built as a module.
 | `internal/client` | the client of the HTTP API, used by the commands |
 | `internal/agent` | the agent: hello, long polls, tasks, its state and journal |
 | `internal/e2e` | the end-to-end test of the master, agents and the commands |
-| `internal/testmods` | module executables for tests, including a fake one |
+| `internal/testmods` | module executables for tests, including a fake one; `registry`: [the test registry](#the-test-registry) |
 | `internal/cli` | the commands |
 | `internal/installsh` | tests of `install.sh` |
 | `docs/` | user documentation, built into the site by Blume; `docs/superpowers/` holds the design and the plans and is not published |
@@ -133,7 +133,7 @@ make e2e
 
 It is **not run in CI**, and not by `make check`: it needs a machine with
 Docker. It builds the module, builds small images of its own from a busybox
-httpd and runs the module as a process, as the core does, while a probe reads
+httpd (on [the base image](#the-base-image)) and runs the module as a process, as the core does, while a probe reads
 the service every half second. It checks that a rolling release never leaves
 the service without a healthy container, that a release to an unhealthy
 version leaves the previous one serving, that a release killed in the middle
@@ -144,22 +144,87 @@ What it needs:
 
 - Linux and Docker Engine 25 or newer with the `docker compose` plugin
   2.30.0 or newer; the user may use docker.
-- The image `busybox:1.37` **present locally**: the test does not pull. When
-  docker or the image is missing, the tests skip.
+- A statically linked `busybox` in `PATH` (Debian and Ubuntu:
+  `busybox-static`), or the image `busybox:1.37` already present. No image
+  has to be present and nothing is pulled, see [the base
+  image](#the-base-image). When docker or both are missing, the tests skip
+  with a message that names both ways; they log which base they use.
 
 What it creates, all of it named `onedeploy-e2e…` (nothing else on the host is
 touched): a network `onedeploy-e2e-<hex>` per test, the compose projects
-`onedeploy-e2e-<hex>_test_<service>` with their containers, and the images
-`onedeploy-e2e/app:1` to `:4`. The test removes them when it ends. After a
-crashed run (a killed `go test`, a panic) clean up by hand:
+`onedeploy-e2e-<hex>_test_<service>` with their containers, the images
+`onedeploy-e2e/app:1` to `:4`, and the base image `onedeploy-e2e-base:local`
+when it built one. The test removes them when it ends. After a crashed run
+(a killed `go test`, a panic) clean up by hand:
 
 ```sh
 docker ps -aq --filter name=onedeploy-e2e | xargs -r docker rm -f
 docker network ls -q --filter name=onedeploy-e2e | xargs -r docker network rm
 docker image rm -f onedeploy-e2e/app:1 onedeploy-e2e/app:2 onedeploy-e2e/app:3 onedeploy-e2e/app:4
+docker image rm -f onedeploy-e2e-base:local
 ```
 
 The filters match only names that contain `onedeploy-e2e`.
+
+## The base image
+
+`make e2e` and `make demo` pull no image, and need none to be present. The
+images they build (`cmd/onedeploy-docker/testdata/e2e/Dockerfile`, a busybox
+httpd) are built with `--pull=false` on a base chosen by one rule:
+
+1. `busybox:1.37`, when `docker image inspect busybox:1.37` finds it;
+2. else an image built `FROM scratch` (`cmd/onedeploy-docker/testdata/base/Dockerfile`)
+   from the `busybox` found in `PATH`, copied to `/bin/busybox` with its
+   applets as links in `/bin`: `onedeploy-e2e-base:local` for the tests,
+   `onedeploy-demo-base:local` for the demo. That busybox must be statically
+   linked; after the build `docker run --rm --pull=never <image> /bin/busybox
+   true` checks it;
+3. else the demo fails before it creates anything and the tests skip, with
+   a message that names both ways.
+
+Both say which base they use (`base image: busybox:1.37`, or `base image:
+built from /usr/bin/busybox (BusyBox v1.36.1 …)`). A base they built is
+removed at the end by its exact name; `busybox:1.37` is never removed. What
+runs inside the containers (`sh`, `httpd`, `wget`, `sleep`, `test`, `touch`,
+`cat`, `printf`, `mkdir`, `echo`) is what the busybox of Debian and Ubuntu
+(1.36) and the image `busybox:1.37` both have: `printenv`, for one, is not
+in the former.
+
+## The test registry
+
+`internal/testmods/registry` is `onedeploy-test-registry`, a docker
+registry for `make demo` (and the tests that need one): the Registry HTTP
+API v2 on a loopback address, plain HTTP, without auth. It is a test helper:
+not a release asset, not installed by `install.sh`. The demo builds it with
+`go build`, tests with `testmods.BuildRegistry`.
+
+```sh
+onedeploy-test-registry --dir <dir> [--listen 127.0.0.1:0] [--addr-file <path>]
+```
+
+- `--listen` must be a loopback address (another one is refused, exit 2);
+  port `0` lets the system pick one.
+- `--dir` holds the content: blobs by digest, manifests and tags as files,
+  each written by a rename. A blob is at most 512 MiB, a manifest 4 MiB.
+- `--addr-file` receives the address listened on (`127.0.0.1:<port>`) once
+  it accepts connections, written atomically: a script waits for the file.
+- It logs one line per request to stderr (method, path, status, bytes) and
+  ends on SIGTERM or SIGINT.
+
+It serves what a docker client and the product's registry client
+(`internal/registry`) ask: `GET /v2/`; `HEAD`/`GET` of blobs (with ranges);
+uploads (`POST`, also monolithic with `?digest=`; a cross-repository
+`?mount=` starts a normal upload; `PATCH` chunks; `PUT ?digest=`, checked
+against the sha256 of what was received; `GET` status; `DELETE`); `PUT`,
+`GET` and `HEAD` of manifests by tag or digest, with the media type they
+were pushed with (an OCI index with the attestation manifest of `docker
+build` is stored like any manifest); `GET .../tags/list`. Repository names
+may have several path components. Errors are the registry's JSON errors
+(`BLOB_UNKNOWN`, `MANIFEST_UNKNOWN`, `NAME_UNKNOWN`, `DIGEST_INVALID`,
+`UNSUPPORTED`, …). The referrers API is not served: docker falls back to
+the tag schema, as it does with other registries. Its tests replay what
+Docker 29 sends for a push and a pull and read the result with
+`internal/registry`; they use no docker.
 
 ## The local demo
 
@@ -168,31 +233,36 @@ installed): a real master, a real agent and the docker module against the
 local docker, as a person would run them. What it does is described in
 [Getting started](/getting-started#the-local-demo). It is not run in CI and
 not by `make check`. It needs Go, Docker with the `docker compose` plugin
-as above, `curl`, `sha1sum`, `pgrep` and `ps`, and the images `busybox:1.37`
-and `registry:2` present locally; it checks for all of them before it
-starts.
+as above, `curl`, `sha1sum`, `pgrep` and `ps`, and [a base
+image](#the-base-image): a static `busybox` in `PATH` or `busybox:1.37`
+present; it checks for all of them before it starts. No image has to be
+present and nothing is pulled; the registry is [the test
+registry](#the-test-registry), a process of the demo.
 
 Rules the script keeps, and a change to it must keep:
 
-- Every docker object it creates is named `onedeploy-demo*`: the registry
-  container and its volume `onedeploy-demo-registry`, the project
-  `onedeploy-demo_testing_web` with its containers and network, and the
-  images `127.0.0.1:<port>/onedeploy-demo/app:<n>`.
+- Every docker object it creates is named `onedeploy-demo*`: the project
+  `onedeploy-demo_testing_web` with its containers and network, the images
+  `127.0.0.1:<port>/onedeploy-demo/app:<n>`, and the base image
+  `onedeploy-demo-base:local` when it builds one. (The container and the
+  volume `onedeploy-demo-registry` of earlier versions of the demo are still
+  removed when a run left them.)
 - It removes only those: containers and networks listed with an anchored
   filter (`name=^onedeploy-demo`) and checked again against the prefix, then
   removed one by one by exact name; the volume and the images by their exact
   names. Never by label alone, never `docker ... prune`, never `rm` with a
-  list that could be empty or wider. `busybox:1.37` and `registry:2` are
-  never removed and never pulled.
-- Ports are free loopback ports (`127.0.0.1::5000`, `127.0.0.1:0`).
+  list that could be empty or wider. `busybox:1.37` is never removed, and
+  nothing is pulled: `docker build --pull=false`, `docker run
+  --pull=never`.
+- Ports are free loopback ports (`127.0.0.1:0`).
 - Its files live in a `mktemp -d` directory. A trap on `EXIT`, `INT` and
   `TERM` cleans up, and ignores `INT` and `TERM` while it does, so a second
-  Ctrl-C does not stop it half way. It stops the master and the agent by
-  pid: SIGTERM, then after 20 seconds SIGKILL, sent only to a pid that is
-  still the script's own child running the demo's `onedeploy`. Then it
-  removes the docker objects and the directory. It fails when a process of
-  the demo still runs, or when a container, a network, the volume or an
-  image named as above is left. Leftovers of an earlier run are removed at
+  Ctrl-C does not stop it half way. It stops the master, the agent and the
+  registry by pid: SIGTERM, then after 20 seconds SIGKILL, sent only to a
+  pid that is still the script's own child running the demo's `onedeploy`
+  or `onedeploy-test-registry`. Then it removes the docker objects and the
+  directory. It fails when a process of the demo still runs, or when a
+  container, a network, the old volume or an image named as above is left. Leftovers of an earlier run are removed at
   the start.
 - `set -euo pipefail`, and every step checks what it expects.
 

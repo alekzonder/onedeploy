@@ -48,7 +48,7 @@ Rules for anyone (human or AI agent) changing this repository.
 | `internal/state` | the state document, deriving and diffing |
 | `internal/schema` | JSON Schema validation |
 | `internal/modules` | module discovery and process execution |
-| `internal/testmods` | module executables for tests, including a fake one |
+| `internal/testmods` | module executables for tests, including a fake one; `registry`: the test registry `onedeploy-test-registry` of `make demo` and `make e2e` (not a release asset) |
 | `internal/configfile` | what the config files of the master and the agent share: strict decoding, durations, paths |
 | `internal/api` | JSON types of the HTTP API, shared by the master, the agent and the client |
 | `internal/store` | the master's SQLite database: schema, migrations, queries |
