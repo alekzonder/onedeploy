@@ -121,6 +121,20 @@ func (s *Store) Plans(product, environment string, limit int) ([]api.Plan, error
 	return out, rows.Err()
 }
 
+// NewestAutoPlan is the newest plan of automation of the pair, whatever
+// its status; nil when automation has built none.
+func (s *Store) NewestAutoPlan(product, environment string) (*api.Plan, error) {
+	p, err := scanPlan(s.db.QueryRow(`SELECT `+planColumns+` FROM plans WHERE product = ? AND environment = ? AND auto = 1
+		ORDER BY id DESC LIMIT 1`, product, environment))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the newest plan of automation of %s/%s: %w", product, environment, err)
+	}
+	return &p, nil
+}
+
 // ErrPlanStatus is returned, wrapped in a *PlanStatusError, when a plan is
 // not in the status a change of status starts from.
 var ErrPlanStatus = errors.New("the plan is not in the expected status")

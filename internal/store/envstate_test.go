@@ -460,3 +460,95 @@ func TestVerifyReleaseOnlyWithoutHold(t *testing.T) {
 		t.Fatalf("after hold: %v %v", grew, err)
 	}
 }
+
+// TestMigrationFrom2WithData: a database of version 2 with the data of
+// automation (hold, the verified release, the last attempt, pins, a plan
+// of automation) is migrated to 3 and every row reads back as it was; the
+// release of the last attempt, which version 2 did not keep, is 0.
+func TestMigrationFrom2WithData(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v2.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stmts := []string{
+		`CREATE TABLE schema_version (version INTEGER NOT NULL)`,
+		migrations[0],
+		migrations[1],
+		`INSERT INTO schema_version(version) VALUES (2)`,
+		`INSERT INTO environments(product, environment, desired_revision, hold, hold_by, hold_reason, verified_release,
+			auto_target_hash, auto_outcome, auto_agents, auto_notified)
+			VALUES ('shop', 'prod', 3, 1, 'alice', 'db migration', 7, 'abc', 'plan-failed', 'a1,a2', 1)`,
+		`INSERT INTO pins(product, environment, service, version, by_name, created) VALUES ('shop', 'prod', 'web', '1.2', 'bob', '2026-01-01T00:00:00Z')`,
+		`INSERT INTO plans(product, environment, source, status, base_revision, target, actions, checks, warnings, created, by_name, auto)
+			VALUES ('shop', 'prod', 'release 7', 'failed', 3, '{"format":1,"product":"shop","environment":"prod","services":{}}',
+			'[]', '[{"name":"secrets","ok":false,"details":["service web: secret db does not exist"]}]', '[]', '2026-01-01T00:00:00Z', 'automation', 1)`,
+	}
+	for _, q := range stmts {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatalf("%.60s: %v", q, err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	if v := version(t, s); v != 3 {
+		t.Fatalf("version %d", v)
+	}
+	es, err := s.EnvState("shop", "prod")
+	want := EnvState{Hold: true, HoldBy: "alice", HoldReason: "db migration", VerifiedRelease: 7, AutoTargetHash: "abc",
+		AutoOutcome: "plan-failed", AutoAgents: "a1,a2", AutoNotified: true}
+	if err != nil || es != want {
+		t.Errorf("environment: %+v %v\nwant %+v", es, err, want)
+	}
+	if pins, err := s.Pins("shop", "prod"); err != nil || !reflect.DeepEqual(pins, map[string]string{"web": "1.2"}) {
+		t.Errorf("pins %v %v", pins, err)
+	}
+	checkMigratedPlan(t, s)
+	if err := s.SetAutoAttempt("shop", "prod", AutoAttempt{TargetHash: "def", TargetRelease: 8, Outcome: "applied"}); err != nil {
+		t.Fatal(err)
+	}
+	if es, err := s.EnvState("shop", "prod"); err != nil || es.AutoTargetRelease != 8 || es.AutoTargetHash != "def" || !es.Hold {
+		t.Errorf("after an attempt: %+v %v", es, err)
+	}
+}
+
+// checkMigratedPlan checks the plan of automation of TestMigrationFrom2WithData.
+func checkMigratedPlan(t *testing.T, s *Store) {
+	t.Helper()
+	p, err := s.NewestAutoPlan("shop", "prod")
+	if err != nil || p == nil {
+		t.Fatalf("plan %+v %v", p, err)
+	}
+	if p.ID != 1 || !p.Auto || p.Status != "failed" || p.Source != "release 7" || p.By != "automation" ||
+		p.Target == nil || p.Target.Product != "shop" || len(p.Checks) != 1 || p.Checks[0].OK {
+		t.Errorf("plan %+v", p)
+	}
+}
+
+// TestNewestAutoPlan: the newest plan of automation of the pair, whatever
+// its status; nil when there is none.
+func TestNewestAutoPlan(t *testing.T) {
+	s, _ := openTemp(t)
+	if p, err := s.NewestAutoPlan("shop", "prod"); err != nil || p != nil {
+		t.Fatalf("%+v %v", p, err)
+	}
+	for _, p := range []api.Plan{
+		{Product: "shop", Environment: "prod", Source: "release 1", Status: "applied", Auto: true, By: "automation"},
+		{Product: "shop", Environment: "prod", Source: "release 2", Status: "failed", Auto: true, By: "automation"},
+		{Product: "shop", Environment: "prod", Source: "manual", Status: "ready", By: "alice"},
+		{Product: "shop", Environment: "stage", Source: "release 3", Status: "ready", Auto: true, By: "automation"},
+	} {
+		if _, err := s.AddPlan(&p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if p, err := s.NewestAutoPlan("shop", "prod"); err != nil || p == nil || p.ID != 2 || p.Source != "release 2" {
+		t.Errorf("%+v %v", p, err)
+	}
+}
