@@ -104,8 +104,8 @@ func (s *Store) Plan(id int64) (*api.Plan, error) {
 // Plans lists plans, newest first. An empty product or environment means
 // all; a limit of 0 or less means no limit.
 func (s *Store) Plans(product, environment string, limit int) ([]api.Plan, error) {
-	rows, err := s.db.Query(`SELECT `+planColumns+` FROM plans WHERE (? = '' OR product = ?) AND (? = '' OR environment = ?)
-		ORDER BY id DESC LIMIT ?`, product, product, environment, environment, sqlLimit(limit))
+	q, args := pairListQuery(`SELECT `+planColumns+` FROM plans`, product, environment, limit)
+	rows, err := s.db.Query(q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list the plans: %w", err)
 	}

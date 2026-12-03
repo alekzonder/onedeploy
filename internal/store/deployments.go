@@ -316,8 +316,10 @@ func (s *Store) Deployment(id int64) (*api.Deployment, error) {
 	return &d, nil
 }
 
-func (s *Store) listDeployments(what, where string, args ...any) ([]api.Deployment, error) {
-	rows, err := s.db.Query(`SELECT `+deploymentColumns+` FROM deployments WHERE `+where, args...)
+// listDeployments runs a query that starts with
+// "SELECT deploymentColumns FROM deployments".
+func (s *Store) listDeployments(what, query string, args ...any) ([]api.Deployment, error) {
+	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list %s: %w", what, err)
 	}
@@ -336,13 +338,13 @@ func (s *Store) listDeployments(what, where string, args ...any) ([]api.Deployme
 // Deployments lists deployments without their steps, newest first. An empty
 // product or environment means all; a limit of 0 or less means no limit.
 func (s *Store) Deployments(product, environment string, limit int) ([]api.Deployment, error) {
-	return s.listDeployments("the deployments", `(? = '' OR product = ?) AND (? = '' OR environment = ?) ORDER BY id DESC LIMIT ?`,
-		product, product, environment, environment, sqlLimit(limit))
+	q, args := pairListQuery(`SELECT `+deploymentColumns+` FROM deployments`, product, environment, limit)
+	return s.listDeployments("the deployments", q, args...)
 }
 
 // RunningDeployments lists the deployments that are running, without steps.
 func (s *Store) RunningDeployments() ([]api.Deployment, error) {
-	return s.listDeployments("the running deployments", `status = 'running' ORDER BY id`)
+	return s.listDeployments("the running deployments", `SELECT `+deploymentColumns+` FROM deployments WHERE status = 'running' ORDER BY id`)
 }
 
 // UpdateDeployment stores status, stage, revision, finished and error of a

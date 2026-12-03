@@ -160,3 +160,5 @@ CREATE TABLE audit (
 	detail      TEXT NOT NULL DEFAULT '',
 	ok          INTEGER NOT NULL DEFAULT 1
 );
+CREATE INDEX audit_pair ON audit(product, environment, id);
+CREATE INDEX audit_token ON audit(token_kind, token_name, id);

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/alekzonder/onedeploy/internal/release"
@@ -170,6 +171,27 @@ func (s *Store) Releases(product string, limit int) ([]ReleaseRow, error) {
 		out = append(out, row)
 	}
 	return out, rows.Err()
+}
+
+// pairListQuery completes a listing query, head ("SELECT ... FROM t"), for
+// a product and environment, either of which may be empty (all): only the
+// conditions given are written, so that SQLite uses the index of the pair
+// (an "? = ” OR" in the query would make it read the whole table). The
+// rows are newest first, at most limit (0 or less: all).
+func pairListQuery(head, product, environment string, limit int) (string, []any) {
+	var conds []string
+	var args []any
+	if product != "" {
+		conds, args = append(conds, "product = ?"), append(args, product)
+	}
+	if environment != "" {
+		conds, args = append(conds, "environment = ?"), append(args, environment)
+	}
+	q := head
+	if len(conds) > 0 {
+		q += " WHERE " + strings.Join(conds, " AND ")
+	}
+	return q + " ORDER BY id DESC LIMIT ?", append(args, sqlLimit(limit))
 }
 
 // sqlLimit turns a limit of 0 or less into SQLite's "no limit", -1.
