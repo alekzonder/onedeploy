@@ -1,0 +1,40 @@
+product: crafter
+
+defaults:                 # for every service, unless it sets its own
+  module: docker
+  params:
+    port: 3000
+    networks: [crafter]
+
+services:
+  dev:
+    module: docker        # defaults to the one from defaults
+    build: dev            # the onebuilder build whose artifact is run; defaults to the service name
+    params:               # common to all environments
+      port: 3000
+    secrets: [db_password]
+    environments:
+      testing:
+        where: { role: web }          # optional: only agents with these labels
+        params:
+          replicas: 1
+          env: { BASE_URL: "https://test.crafter.example" }
+          volumes: ["/srv/crafter/data/dev:/data:ro"]
+          labels:
+            crafter.route.hosts: "test.crafter.example"
+            crafter.route.path: /dev
+      production:
+        params:
+          replicas: 2
+          env: { BASE_URL: "https://crafter.example" }
+
+  probe:
+    environments:
+      testing: {}                     # present in testing, absent in production
+
+  redis:
+    artifact: { ref: redis, version: "7.4" }   # a third-party image: the version is set here, there is no build
+    params:
+      rollout: { strategy: recreate }          # a single copy: roll out with a stop
+    environments:
+      testing: {}
