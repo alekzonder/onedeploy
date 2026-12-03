@@ -1,0 +1,449 @@
+package cli
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/alekzonder/onedeploy/internal/api"
+	"github.com/alekzonder/onedeploy/internal/state"
+)
+
+func (a *app) planCmd() *cobra.Command {
+	var (
+		file, output      string
+		release, revision int
+		latestSecrets     bool
+	)
+	cmd := &cobra.Command{
+		Use:   "plan <product> <environment> [-f file | --release N | --revision N]",
+		Short: "Make a plan: what an apply would change, checked",
+		Long: `Asks the master for a plan of an environment: the target state, what every
+agent would do to every service (+ create, ~ update, - remove, = nothing;
+"(stops the service)" when the module says the release stops it) and the
+checks the plan went through (state, placement, artifact, secrets). The
+master asks the agents to check the artifacts and the state of the hosts,
+so a plan may take up to check_timeout.
+
+The target comes from the latest accepted release of the product (no flag),
+from a release (--release), from a past revision (--revision) or from a
+state file (-f, for example one written by "onedeploy state get"; - reads
+stdin).
+
+A plan that passed its checks is ready and is applied with "onedeploy apply
+<id>"; one that failed is kept, with what failed. When the target is what
+the environment has, no plan is made: "nothing to change".
+
+Flags:
+  -f, --file F        the target is the state file F; - reads stdin
+  --release N         the target is release N
+  --revision N        the target is revision N of the environment
+  --latest-secrets    take the latest versions of the secrets instead of
+                      those of the file or the revision
+  -o, --output        text (default) or json (the API's JSON)
+
+` + clientFileHelp + `
+
+Exit codes: 0 the plan is ready or there is nothing to change, 1 the plan
+failed its checks or the call failed, 2 a usage or configuration error.`,
+		Example: `  onedeploy plan crafter testing
+  onedeploy plan crafter production --release 118
+  onedeploy plan crafter testing --revision 40
+  onedeploy plan crafter testing -f state.yaml`,
+		Args: cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := checkOutput(output); err != nil {
+				return err
+			}
+			if err := checkNames(args[0], args[1]); err != nil {
+				return err
+			}
+			req, err := a.planRequest(file, release, revision, latestSecrets)
+			if err != nil {
+				return err
+			}
+			s, err := a.session(cmd.Context())
+			if err != nil {
+				return err
+			}
+			var raw []byte
+			if err := s.do(http.MethodPost, pairPath(args[0], args[1])+"/plans", req, &raw); err != nil {
+				return err
+			}
+			return a.showNewPlan(raw, output, args[0]+"/"+args[1])
+		},
+	}
+	cmd.Flags().StringVarP(&file, "file", "f", "", "the target is this state file; - reads stdin")
+	cmd.Flags().IntVar(&release, "release", 0, "the target is this release")
+	cmd.Flags().IntVar(&revision, "revision", 0, "the target is this revision of the environment")
+	cmd.Flags().BoolVar(&latestSecrets, "latest-secrets", false, "take the latest versions of the secrets")
+	addOutputFlag(cmd, &output)
+	return cmd
+}
+
+// planRequest builds the request of the flags; at most one source.
+func (a *app) planRequest(file string, release, revision int, latestSecrets bool) (api.PlanRequest, error) {
+	req := api.PlanRequest{Source: "latest", LatestSecrets: latestSecrets}
+	given := 0
+	for _, set := range []bool{file != "", release != 0, revision != 0} {
+		if set {
+			given++
+		}
+	}
+	switch {
+	case given > 1:
+		return req, usageErrorf("give only one of -f, --release and --revision")
+	case release < 0 || revision < 0:
+		return req, usageErrorf("--release and --revision must be numbers from 1")
+	case release > 0:
+		req.Source, req.Release = "release", release
+	case revision > 0:
+		req.Source, req.Revision = "revision", revision
+	case file != "":
+		doc, err := a.readInput(file)
+		if err != nil {
+			return req, err
+		}
+		req.Source, req.State = "file", string(doc)
+	}
+	return req, nil
+}
+
+// showNewPlan prints the answer to a plan request; a failed plan is exit 1.
+func (a *app) showNewPlan(raw []byte, output, pair string) error {
+	var probe map[string]json.RawMessage
+	if err := decodeAnswer(raw, &probe); err != nil {
+		return err
+	}
+	if _, nothing := probe["plan"]; nothing {
+		var n api.NothingToChange
+		if err := decodeAnswer(raw, &n); err != nil {
+			return err
+		}
+		if output == outputJSON {
+			return a.printRawJSON(raw)
+		}
+		fmt.Fprintf(a.stdout, "nothing to change: %s is at revision %d\n", pair, n.Revision)
+		return nil
+	}
+	var p api.Plan
+	if err := decodeAnswer(raw, &p); err != nil {
+		return err
+	}
+	if output == outputJSON {
+		if err := a.printRawJSON(raw); err != nil {
+			return err
+		}
+	} else {
+		renderPlan(a.stdout, &p)
+	}
+	if p.Status == "failed" {
+		return &exitError{code: exitFailed}
+	}
+	return nil
+}
+
+// renderPlan writes a plan as text: the header, the actions by agent, the
+// checks, the warnings and, for a ready plan, how to apply it. plan, plans
+// show and apply print plans with it.
+func renderPlan(w io.Writer, p *api.Plan) {
+	src := p.Source
+	if p.BaseRevision > 0 {
+		src += fmt.Sprintf(", from revision %d", p.BaseRevision)
+	}
+	fmt.Fprintf(w, "plan %d  %s/%s  (%s)  %s\n", p.ID, p.Product, p.Environment, src, strings.ToUpper(p.Status))
+	actions := slices.Clone(p.Actions)
+	slices.SortStableFunc(actions, func(x, y api.Action) int {
+		if c := strings.Compare(x.Agent, y.Agent); c != 0 {
+			return c
+		}
+		return strings.Compare(x.Service, y.Service)
+	})
+	width := 0
+	for _, act := range actions {
+		width = max(width, len(act.Service))
+	}
+	agent := ""
+	for i, act := range actions {
+		if i == 0 || act.Agent != agent {
+			agent = act.Agent
+			fmt.Fprintf(w, "  %s\n", agent)
+		}
+		fmt.Fprintf(w, "    %s %-*s%s\n", actionSign(act.Action), width+2, act.Service, actionLine(act))
+		if changed := changedText(act); changed != "" {
+			fmt.Fprintf(w, "      changed: %s\n", changed)
+		}
+	}
+	renderChecks(w, p.Checks)
+	for _, warning := range p.Warnings {
+		fmt.Fprintf(w, "  warning: %s\n", warning)
+	}
+	if p.Status == "ready" {
+		fmt.Fprintf(w, "apply with: onedeploy apply %d\n", p.ID)
+	}
+}
+
+func actionSign(a state.Action) string {
+	switch a {
+	case state.Create:
+		return "+"
+	case state.Update:
+		return "~"
+	case state.Remove:
+		return "-"
+	}
+	return "="
+}
+
+// actionLine is the versions of an action: from -> to for an update, the
+// version it ends with or removes otherwise, and the mark of a release
+// that stops the service.
+func actionLine(act api.Action) string {
+	var line string
+	switch act.Action {
+	case state.Update:
+		line = artifactText(act.From) + " -> " + artifactText(act.To)
+	case state.Remove:
+		line = artifactText(act.From)
+	default:
+		line = artifactText(act.To)
+	}
+	if act.Downtime && (act.Action == state.Create || act.Action == state.Update) {
+		line += " (stops the service)"
+	}
+	return line
+}
+
+// artifactText is "<version> (<first 7 characters of the commit>)", the
+// version alone without a commit, "?" when unknown.
+func artifactText(svc *state.Service) string {
+	if svc == nil {
+		return "?"
+	}
+	if svc.Artifact.Revision == "" {
+		return svc.Artifact.Version
+	}
+	return svc.Artifact.Version + " (" + shortRevision(svc.Artifact.Revision) + ")"
+}
+
+// changedText names what an update changes besides the version: params,
+// replicas, secrets, where, module, health (only the state of the host
+// differs) or unknown (the agent remembers no release); "" when only the
+// version changes.
+func changedText(act api.Action) string {
+	if act.Action != state.Update {
+		return ""
+	}
+	var out []string
+	for _, f := range act.Fields {
+		switch {
+		case f == "version":
+			continue
+		case f == "params.replicas":
+			f = "replicas"
+		case strings.HasPrefix(f, "params."):
+			f = "params"
+		}
+		if !slices.Contains(out, f) {
+			out = append(out, f)
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+// renderChecks writes the checks: one line when every check passed, else
+// every check on its own line with the details of a failed one under it.
+func renderChecks(w io.Writer, checks []api.Check) {
+	ok := true
+	parts := make([]string, 0, len(checks))
+	for _, c := range checks {
+		ok = ok && c.OK
+		parts = append(parts, c.Name+" ok")
+	}
+	if ok {
+		fmt.Fprintf(w, "  checks: %s\n", strings.Join(parts, ", "))
+		return
+	}
+	fmt.Fprintln(w, "  checks:")
+	for _, c := range checks {
+		if c.OK {
+			fmt.Fprintf(w, "    %s ok\n", c.Name)
+			continue
+		}
+		fmt.Fprintf(w, "    %s FAILED\n", c.Name)
+		for _, d := range c.Details {
+			fmt.Fprintf(w, "      %s\n", d)
+		}
+	}
+}
+
+func (a *app) plansCmd() *cobra.Command {
+	var output string
+	var limit int
+	cmd := &cobra.Command{
+		Use:   "plans [product [environment]]",
+		Short: "List plans; show or cancel one",
+		Long: `Lists the plans the master keeps, newest first, of every environment, of
+one product or of one environment: the id, when it was made, the product
+and environment, its source, its status (ready, failed, applying, applied,
+stale or cancelled) and who asked for it.
+
+Flags:
+  --limit N      show at most N plans (default 50)
+  -o, --output   text (default) or json (the API's JSON)
+
+` + clientFileHelp + `
+
+Exit codes: 0 ok, 1 the call failed, 2 a usage or configuration error.`,
+		Example: "  onedeploy plans\n  onedeploy plans crafter testing\n  onedeploy plans show 57\n  onedeploy plans cancel 57",
+		Args:    cobra.MaximumNArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := checkOutput(output); err != nil {
+				return err
+			}
+			if len(args) > 0 {
+				if err := checkNames(args[0], args[1:]...); err != nil {
+					return err
+				}
+			}
+			if limit < 1 {
+				return usageErrorf("--limit %d: must be 1 or more", limit)
+			}
+			s, err := a.session(cmd.Context())
+			if err != nil {
+				return err
+			}
+			q := url.Values{"limit": {strconv.Itoa(limit)}}
+			if len(args) > 0 {
+				q.Set("product", args[0])
+			}
+			if len(args) > 1 {
+				q.Set("environment", args[1])
+			}
+			var raw []byte
+			if err := s.do(http.MethodGet, "/api/v1/plans?"+q.Encode(), nil, &raw); err != nil {
+				return err
+			}
+			if output == outputJSON {
+				return a.printRawJSON(raw)
+			}
+			var list []api.Plan
+			if err := decodeAnswer(raw, &list); err != nil {
+				return err
+			}
+			return a.printPlans(list)
+		},
+	}
+	addOutputFlag(cmd, &output)
+	cmd.Flags().IntVar(&limit, "limit", 50, "show at most this many plans")
+	cmd.AddCommand(a.plansShowCmd(), a.plansCancelCmd())
+	return cmd
+}
+
+func (a *app) printPlans(list []api.Plan) error {
+	if len(list) == 0 {
+		fmt.Fprintln(a.stdout, "no plans")
+		return nil
+	}
+	tw := newTable(a.stdout)
+	fmt.Fprintln(tw, "ID\tCREATED\tPRODUCT\tENVIRONMENT\tSOURCE\tSTATUS\tBY")
+	for _, p := range list {
+		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\t%s\n", p.ID, timeText(p.Created), p.Product, p.Environment, p.Source, p.Status, p.By)
+	}
+	return tw.Flush()
+}
+
+// planID reads the id of a plan argument.
+func planID(v string) (int64, error) {
+	id, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || id < 1 {
+		return 0, usageErrorf("plan %q: want a number from 1", v)
+	}
+	return id, nil
+}
+
+func (a *app) plansShowCmd() *cobra.Command {
+	var output string
+	cmd := &cobra.Command{
+		Use:   "show <id>",
+		Short: "Show a plan",
+		Long: `Shows a plan as "onedeploy plan" printed it, with its current status: the
+actions by agent, the checks and the warnings.
+
+Flags:
+  -o, --output   text (default) or json (the API's JSON, with the target)
+
+` + clientFileHelp + `
+
+Exit codes: 0 ok (whatever the status of the plan), 1 the call failed, 2 a
+usage or configuration error.`,
+		Example: "  onedeploy plans show 57\n  onedeploy plans show 57 --output json",
+		Args:    cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := checkOutput(output); err != nil {
+				return err
+			}
+			id, err := planID(args[0])
+			if err != nil {
+				return err
+			}
+			s, err := a.session(cmd.Context())
+			if err != nil {
+				return err
+			}
+			var raw []byte
+			if err := s.do(http.MethodGet, fmt.Sprintf("/api/v1/plans/%d", id), nil, &raw); err != nil {
+				return err
+			}
+			if output == outputJSON {
+				return a.printRawJSON(raw)
+			}
+			var p api.Plan
+			if err := decodeAnswer(raw, &p); err != nil {
+				return err
+			}
+			renderPlan(a.stdout, &p)
+			return nil
+		},
+	}
+	addOutputFlag(cmd, &output)
+	return cmd
+}
+
+func (a *app) plansCancelCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "cancel <id>",
+		Short: "Cancel a ready plan",
+		Long: `Cancels a plan that is ready, so that it can no longer be applied. A plan
+in any other status cannot be cancelled.
+
+` + clientFileHelp + `
+
+Exit codes: 0 cancelled, 1 the plan is not ready or the call failed, 2 a
+usage or configuration error.`,
+		Example: "  onedeploy plans cancel 57",
+		Args:    cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := planID(args[0])
+			if err != nil {
+				return err
+			}
+			s, err := a.session(cmd.Context())
+			if err != nil {
+				return err
+			}
+			if err := s.do(http.MethodPost, fmt.Sprintf("/api/v1/plans/%d/cancel", id), nil, nil); err != nil {
+				return err
+			}
+			fmt.Fprintf(a.stdout, "plan %d cancelled\n", id)
+			return nil
+		},
+	}
+}

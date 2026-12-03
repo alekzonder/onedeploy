@@ -328,3 +328,145 @@ type StatusReport struct {
 	// Services are the services on the agent's host.
 	Services []ServiceStatus `json:"services"`
 }
+
+// PlanRequest asks the master for a plan of one product and environment.
+type PlanRequest struct {
+	// Source is where the target comes from: latest (the latest accepted
+	// release; also when empty), release, revision, file or retry.
+	Source string `json:"source"`
+	// Release is the number of the release, for source release.
+	Release int `json:"release,omitempty"`
+	// Revision is the number of the revision, for source revision.
+	Revision int `json:"revision,omitempty"`
+	// State is the state document (YAML), for source file.
+	State string `json:"state,omitempty"`
+	// LatestSecrets asks for the latest versions of the secrets instead of
+	// those of the file or the revision.
+	LatestSecrets bool `json:"latest_secrets,omitempty"`
+}
+
+// NothingToChange answers a plan request whose target is what the
+// environment already has: no plan is made.
+type NothingToChange struct {
+	// Plan is always null.
+	Plan *Plan `json:"plan"`
+	// Message is "nothing to change".
+	Message string `json:"message"`
+	// Revision is the desired revision of the environment.
+	Revision int `json:"revision"`
+}
+
+// Revision is one revision of an environment as the history lists it.
+type Revision struct {
+	// Number is the number of the revision in its environment, from 1.
+	Number int `json:"number"`
+	// Created is when the revision was recorded.
+	Created time.Time `json:"created"`
+	// Source says where its state came from: "release 118", "manual" or
+	// "rollback to 40".
+	Source string `json:"source"`
+	// By is the name of the token that applied it.
+	By string `json:"by"`
+	// DeploymentID is the deployment that recorded it; 0 when none.
+	DeploymentID int64 `json:"deployment_id,omitempty"`
+	// DeploymentStatus is the status of that deployment; empty when none.
+	DeploymentStatus string `json:"deployment_status,omitempty"`
+	// Changes are the changes from the previous revision, one line per
+	// service (the first revision is compared with nothing).
+	Changes []string `json:"changes"`
+}
+
+// The values of EnvironmentStatus.Sync.
+const (
+	SyncSynced    = "synced"
+	SyncOutOfSync = "out of sync"
+	SyncEmpty     = "empty"
+	SyncApplying  = "applying"
+)
+
+// EnvironmentStatus is the state of one environment of one product.
+type EnvironmentStatus struct {
+	// Product is the product.
+	Product string `json:"product"`
+	// Environment is the environment.
+	Environment string `json:"environment"`
+	// Deploy is the deploy mode of the environment: auto or approve.
+	Deploy string `json:"deploy"`
+	// Revision is the desired revision; 0 before the first.
+	Revision int `json:"revision"`
+	// Source is the source of the desired revision.
+	Source string `json:"source,omitempty"`
+	// Sync is synced, out of sync, empty (no revision yet) or applying (a
+	// deployment runs).
+	Sync string `json:"sync"`
+	// DeploymentID is the deployment that runs; 0 when none.
+	DeploymentID int64 `json:"deployment_id,omitempty"`
+	// AgentsOnline is how many agents of the environment are online.
+	AgentsOnline int `json:"agents_online"`
+	// AgentsTotal is how many agents serve the environment (disabled ones
+	// do not count).
+	AgentsTotal int `json:"agents_total"`
+	// Agents are the agents of the environment with their services; only
+	// in the status of one environment.
+	Agents []AgentSync `json:"agents,omitempty"`
+	// Unplaced are the services of the desired revision no agent of the
+	// environment matches; only in the status of one environment.
+	Unplaced []string `json:"unplaced,omitempty"`
+	// Left are services that agents outside the environment (disabled, or
+	// no longer serving it) still report; only in the status of one
+	// environment.
+	Left []LeftService `json:"left,omitempty"`
+}
+
+// AgentSync is one agent of an environment with its services.
+type AgentSync struct {
+	// Name is the name of the agent.
+	Name string `json:"name"`
+	// Online is true when the agent contacted the master within agent_timeout.
+	Online bool `json:"online"`
+	// LastSeen is when the agent last contacted the master.
+	LastSeen time.Time `json:"last_seen"`
+	// Services are the services the desired revision places on the agent
+	// and those it reports beyond them, by name.
+	Services []ServiceSync `json:"services"`
+}
+
+// ServiceSync is one service on one agent: desired against actual.
+type ServiceSync struct {
+	// Service is the name of the service.
+	Service string `json:"service"`
+	// Desired is the artifact of the desired revision; nil when the
+	// desired revision does not place the service on this agent.
+	Desired *state.Artifact `json:"desired,omitempty"`
+	// Actual is the artifact the agent released last; nil when none.
+	Actual *state.Artifact `json:"actual,omitempty"`
+	// Serving is how many instances serve, as the module reports.
+	Serving int `json:"serving"`
+	// Wanted is how many instances should serve.
+	Wanted int `json:"wanted"`
+	// Converged is the module's word that the service is what was released.
+	Converged bool `json:"converged"`
+	// StatusError says why the agent could not learn the status.
+	StatusError string `json:"status_error,omitempty"`
+	// Reported is when the agent last reported the service; zero when it
+	// never did.
+	Reported time.Time `json:"reported,omitzero"`
+	// InSync is true when the service is as the desired revision says.
+	InSync bool `json:"in_sync"`
+	// Reason says why the service is not in sync; empty when it is.
+	Reason string `json:"reason,omitempty"`
+}
+
+// LeftService is a service reported by an agent that is no longer part of
+// the environment.
+type LeftService struct {
+	// Agent is the name of the agent.
+	Agent string `json:"agent"`
+	// Service is the name of the service.
+	Service string `json:"service"`
+	// Actual is the artifact the agent released last; nil when none.
+	Actual *state.Artifact `json:"actual,omitempty"`
+	// Reason is "the agent is disabled" or "the agent no longer serves
+	// <product>/<environment>".
+	Reason string `json:"reason"`
+}

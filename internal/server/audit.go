@@ -17,6 +17,9 @@ func (s *Server) audit(rt route, c *call, callErr error) {
 		Detail:      c.detail,
 		OK:          callErr == nil,
 	}
+	if c.pair != nil {
+		e.Product, e.Environment = c.pair.Product, c.pair.Environment
+	}
 	if callErr != nil && e.Detail == "" {
 		var he *httpError
 		if errors.As(callErr, &he) {

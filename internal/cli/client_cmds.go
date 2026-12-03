@@ -1,0 +1,281 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/alekzonder/onedeploy/internal/client"
+	"github.com/alekzonder/onedeploy/internal/configfile"
+	"github.com/alekzonder/onedeploy/internal/names"
+)
+
+// The environment variables of the client commands.
+const (
+	envServer = "ONEDEPLOY_SERVER"
+	envToken  = "ONEDEPLOY_TOKEN"
+	envCAFile = "ONEDEPLOY_CA_FILE"
+)
+
+// clientFlags are the flags of the root that the client commands read.
+type clientFlags struct {
+	server, token, caFile string
+}
+
+// addClientFlags puts the client flags on the root. The token has no
+// default, so that --help never shows one.
+func (a *app) addClientFlags(root *cobra.Command) {
+	f := root.PersistentFlags()
+	f.StringVar(&a.flags.server, "server", "", "URL of the master, such as https://deploy.example.org:8443 (client commands; else $"+envServer+", else the client file)")
+	f.StringVar(&a.flags.token, "token", "", "user token for the master (client commands; else $"+envToken+", else the client file, which are safer: a command line is visible to other users of the host)")
+	f.StringVar(&a.flags.caFile, "ca-file", "", "PEM file of a CA to trust for the master's certificate (client commands; else $"+envCAFile+", else the client file)")
+}
+
+// clientFileHelp is the part of the help of every client command that
+// says where the master and the token come from.
+const clientFileHelp = `The master and the token are taken from --server, --token and --ca-file,
+else from ONEDEPLOY_SERVER, ONEDEPLOY_TOKEN and ONEDEPLOY_CA_FILE, else from
+the client file ~/.config/onedeploy/client.yaml ($XDG_CONFIG_HOME/onedeploy/
+client.yaml when XDG_CONFIG_HOME is set), with the keys server, token or
+token_file, and ca_file. Each value is taken from the first place that has
+it. Prefer the environment or the file for the token: a command line is
+visible to other users of the host.`
+
+// clientFilePath is the client file: $XDG_CONFIG_HOME/onedeploy/client.yaml,
+// else ~/.config/onedeploy/client.yaml.
+func clientFilePath() string {
+	if x := os.Getenv("XDG_CONFIG_HOME"); x != "" {
+		return filepath.Join(x, "onedeploy", "client.yaml")
+	}
+	return filepath.Join(configfile.Home(), ".config", "onedeploy", "client.yaml")
+}
+
+// clientFile is the content of client.yaml.
+type clientFile struct {
+	Server    string `yaml:"server"`
+	Token     string `yaml:"token"`
+	TokenFile string `yaml:"token_file"`
+	CAFile    string `yaml:"ca_file"`
+}
+
+// readClientFile reads the client file; a missing file is empty. Relative
+// paths are resolved against its directory; the token of token_file is
+// read into Token.
+func readClientFile(path string) (*clientFile, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return &clientFile{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var f clientFile
+	if err := configfile.Decode(data, &f); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if f.Token != "" && f.TokenFile != "" {
+		return nil, fmt.Errorf("%s: give token or token_file, not both", path)
+	}
+	dir := filepath.Dir(path)
+	f.CAFile = configfile.Abs(dir, f.CAFile)
+	if f.TokenFile != "" {
+		if f.Token, err = readTokenFile(configfile.Abs(dir, f.TokenFile)); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	return &f, nil
+}
+
+// readTokenFile reads a token: a regular file holding one non-empty line.
+// Errors never carry the content.
+func readTokenFile(path string) (string, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return "", fmt.Errorf("token_file: %w", err)
+	}
+	if !fi.Mode().IsRegular() {
+		return "", fmt.Errorf("token_file %s: not a regular file", path)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("token_file: %w", err)
+	}
+	tok := strings.TrimSpace(string(data))
+	switch {
+	case tok == "":
+		return "", fmt.Errorf("token_file %s is empty", path)
+	case strings.ContainsAny(tok, "\r\n"):
+		return "", fmt.Errorf("token_file %s must hold the token on one line", path)
+	}
+	return tok, nil
+}
+
+// session is a client of the master for one command.
+type session struct {
+	ctx    context.Context
+	c      *client.Client
+	server string
+	file   string // the client file, for messages
+}
+
+// session builds the client: each of server, token and CA file comes from
+// the flag, else the environment, else the client file. No server or no
+// token is a configuration error.
+func (a *app) session(ctx context.Context) (*session, error) {
+	server, token, ca := a.flags.server, a.flags.token, a.flags.caFile
+	fill := func(dst *string, v string) {
+		if *dst == "" {
+			*dst = v
+		}
+	}
+	fill(&server, os.Getenv(envServer))
+	fill(&token, os.Getenv(envToken))
+	fill(&ca, os.Getenv(envCAFile))
+	path := clientFilePath()
+	if server == "" || token == "" || ca == "" {
+		f, err := readClientFile(path)
+		if err != nil {
+			return nil, &exitError{code: exitUsage, msg: err.Error()}
+		}
+		fill(&server, f.Server)
+		fill(&token, f.Token)
+		fill(&ca, f.CAFile)
+	}
+	switch {
+	case server == "":
+		return nil, usageErrorf("no master is configured: give --server and --token, set %s and %s, or write server and token (or token_file) in %s",
+			envServer, envToken, path)
+	case token == "":
+		return nil, usageErrorf("no token for the master %s: give --token, set %s, or write token (or token_file) in %s", server, envToken, path)
+	}
+	c, err := client.New(server, token, ca)
+	if err != nil {
+		return nil, &exitError{code: exitUsage, msg: err.Error()}
+	}
+	return &session{ctx: ctx, c: c, server: server, file: path}, nil
+}
+
+// do calls the master; out may be a *[]byte for the answer as it is. Any
+// error is ready to be returned by the command.
+func (s *session) do(method, path string, in, out any) error {
+	return s.fail(s.c.Do(s.ctx, method, path, in, out))
+}
+
+// fail turns an error of the client into the error of the command: the
+// master's message (with a hint about the token for 401 and 403), or a
+// master that cannot be reached.
+func (s *session) fail(err error) error {
+	if err == nil {
+		return nil
+	}
+	var ce *client.Error
+	if errors.As(err, &ce) {
+		msg := ce.Message
+		if ce.Status == http.StatusUnauthorized || ce.Status == http.StatusForbidden {
+			msg += fmt.Sprintf("\n  hint: the token is taken from --token, else %s, else token or token_file in %s; a user token is needed", envToken, s.file)
+		}
+		return &exitError{code: exitFailed, msg: msg}
+	}
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		if errors.Is(err, context.Canceled) {
+			return &exitError{code: exitFailed, msg: "interrupted"}
+		}
+		return &exitError{code: exitFailed, msg: fmt.Sprintf("cannot reach the master at %s: %v", s.server, ue.Err)}
+	}
+	return &exitError{code: exitFailed, msg: err.Error()}
+}
+
+// The values of --output.
+const (
+	outputText = "text"
+	outputJSON = "json"
+)
+
+// addOutputFlag adds --output to a listing or show command.
+func addOutputFlag(cmd *cobra.Command, v *string) {
+	cmd.Flags().StringVarP(v, "output", "o", outputText, "output format: text or json (the API's JSON, indented)")
+}
+
+func checkOutput(v string) error {
+	if v != outputText && v != outputJSON {
+		return usageErrorf("--output %q: want text or json", v)
+	}
+	return nil
+}
+
+// printRawJSON prints an answer of the API, indented.
+func (a *app) printRawJSON(raw []byte) error {
+	var buf bytes.Buffer
+	if err := json.Indent(&buf, bytes.TrimSpace(raw), "", "  "); err != nil {
+		return &exitError{code: exitFailed, msg: fmt.Sprintf("the answer of the master is not JSON: %v", err)}
+	}
+	buf.WriteByte('\n')
+	_, err := a.stdout.Write(buf.Bytes())
+	return err
+}
+
+// decodeAnswer decodes an answer of the API.
+func decodeAnswer(raw []byte, v any) error {
+	if err := json.Unmarshal(raw, v); err != nil {
+		return &exitError{code: exitFailed, msg: fmt.Sprintf("decode the answer of the master: %v", err)}
+	}
+	return nil
+}
+
+// newTable is the writer of a table: columns two spaces apart.
+func newTable(w io.Writer) *tabwriter.Writer { return tabwriter.NewWriter(w, 0, 0, 2, ' ', 0) }
+
+// timeText is a time in UTC as 2006-01-02 15:04:05; "-" for none.
+func timeText(t time.Time) string {
+	if t.IsZero() {
+		return "-"
+	}
+	return t.UTC().Format("2006-01-02 15:04:05")
+}
+
+// orDash is v, or "-" when it is empty.
+func orDash(v string) string {
+	if v == "" {
+		return "-"
+	}
+	return v
+}
+
+// shortRevision is the first 7 characters of a commit.
+func shortRevision(rev string) string {
+	if len(rev) > 7 {
+		return rev[:7]
+	}
+	return rev
+}
+
+// checkNames checks the names of a product and, when given, an environment.
+func checkNames(product string, environment ...string) error {
+	if err := names.Check("product", product); err != nil {
+		return usageErrorf("%v", err)
+	}
+	for _, e := range environment {
+		if err := names.Check("environment", e); err != nil {
+			return usageErrorf("%v", err)
+		}
+	}
+	return nil
+}
+
+// pairPath is the API path of an environment.
+func pairPath(product, environment string) string {
+	return "/api/v1/products/" + product + "/environments/" + environment
+}

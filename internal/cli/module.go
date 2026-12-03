@@ -18,6 +18,7 @@ func (a *app) moduleCmd() *cobra.Command {
 It knows one kind of target and does the actual deployment. onedeploy looks
 into the directory on every run: copy a module there and the next run can
 use it.`,
+		Example: "  onedeploy module list",
 	}
 	cmd.AddCommand(a.moduleListCmd())
 	return cmd
@@ -26,8 +27,17 @@ use it.`,
 func (a *app) moduleListCmd() *cobra.Command {
 	var dir string
 	cmd := &cobra.Command{
-		Use:     "list",
-		Short:   "List the installed modules",
+		Use:   "list",
+		Short: "List the installed modules",
+		Long: `Lists the modules of the modules directory: the name, the version, the
+module protocol version and the description each module gives. A module of
+another protocol version is listed as incompatible; a file that does not
+answer as a module is reported on stderr.
+
+The directory is --modules, else $` + modules.DirEnv + `, else the platform default.
+
+Exit codes: 0 ok, 1 a module could not be described or the directory cannot
+be read.`,
 		Example: "  onedeploy module list\n  onedeploy module list --modules ./modules",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {

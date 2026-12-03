@@ -149,3 +149,18 @@ func TestNewChecksItsArguments(t *testing.T) {
 		}
 	}
 }
+
+func TestClientRawAnswer(t *testing.T) {
+	url, tok := master(t)
+	c, err := New(url, tok, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw []byte
+	if err := c.Do(context.Background(), "GET", "/api/v1/products/crafter/releases", nil, &raw); err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != "[]\n" {
+		t.Errorf("raw %q", raw)
+	}
+}

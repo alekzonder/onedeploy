@@ -174,7 +174,8 @@ func (b *build) checkAnswer(agent, name string, svc state.Service, res api.TaskR
 		b.detail(CheckArtifact, "service %s on %s: %s", name, agent, failure(res, "check"))
 		return nil
 	case res.Check == nil:
-		return &module.CheckResponse{}
+		b.detail(CheckArtifact, "service %s on %s: the agent sent no answer", name, agent)
+		return nil
 	}
 	return res.Check
 }

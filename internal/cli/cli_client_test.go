@@ -1,0 +1,517 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/alekzonder/onedeploy/internal/api"
+	"github.com/alekzonder/onedeploy/internal/server"
+	"github.com/alekzonder/onedeploy/internal/server/config"
+	"github.com/alekzonder/onedeploy/internal/state"
+	"github.com/alekzonder/onedeploy/internal/store"
+	"github.com/alekzonder/onedeploy/pkg/module"
+)
+
+// cliRunner answers the tasks of plans: a check echoes the artifact (with
+// downtime or a missing artifact when told), a status answers from status
+// or says "not present".
+type cliRunner struct {
+	mu       sync.Mutex
+	status   map[string]module.StatusResponse
+	downtime map[string]bool
+	missing  map[string]bool
+}
+
+func (r *cliRunner) Run(_ context.Context, agent string, t api.Task, _ func([]api.LogLine)) (api.TaskResult, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	k := agent + "/" + t.Service
+	switch t.Kind {
+	case "check":
+		if r.missing[k] {
+			return api.TaskResult{OK: true, Check: &module.CheckResponse{Missing: true}}, nil
+		}
+		a := t.Spec.Artifact
+		return api.TaskResult{OK: true, Check: &module.CheckResponse{Downtime: r.downtime[k],
+			Artifact: &module.Artifact{Ref: a.Ref, Version: a.Version, Revision: a.Revision}}}, nil
+	case "status":
+		st := r.status[k]
+		return api.TaskResult{OK: true, Status: &st}, nil
+	}
+	return api.TaskResult{}, fmt.Errorf("unexpected task %q", t.Kind)
+}
+
+type cliEnv struct {
+	t     *testing.T
+	st    *store.Store
+	run   *cliRunner
+	url   string
+	token string
+}
+
+// newCLIEnv serves a master over a store in a temporary directory and
+// points the client at it through the environment.
+func newCLIEnv(t *testing.T) *cliEnv {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "onedeploy.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	cfg := &config.Config{
+		TLS: config.TLS{Off: true}, AgentTimeout: 90 * time.Second, CheckTimeout: time.Minute,
+		Products: map[string]config.Product{
+			"crafter": {Environments: map[string]config.Environment{
+				"testing":    {Deploy: config.DeployAuto},
+				"production": {Deploy: config.DeployApprove, After: "testing"},
+			}},
+		},
+	}
+	run := &cliRunner{status: map[string]module.StatusResponse{}, downtime: map[string]bool{}, missing: map[string]bool{}}
+	s := server.New(cfg, st, slog.New(slog.NewTextHandler(io.Discard, nil)), server.WithTaskRunner(run))
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
+	tok, _, err := st.CreateToken(store.KindUser, "alice", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ONEDEPLOY_SERVER", ts.URL)
+	t.Setenv("ONEDEPLOY_TOKEN", tok)
+	t.Setenv("ONEDEPLOY_CA_FILE", "")
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	return &cliEnv{t: t, st: st, run: run, url: ts.URL, token: tok}
+}
+
+func (e *cliEnv) exec(stdin string, args ...string) (int, string, string) {
+	e.t.Helper()
+	var out, errb bytes.Buffer
+	code := Execute(args, strings.NewReader(stdin), &out, &errb)
+	return code, out.String(), errb.String()
+}
+
+func (e *cliEnv) agent(name string, labels map[string]string) {
+	e.t.Helper()
+	h := api.Hello{Name: name, Version: "1.0.0", Labels: labels,
+		Serves:  []api.Pair{{Product: "crafter", Environment: "testing"}},
+		Modules: []module.Description{{Protocol: 1, Name: "docker", Version: "1"}}}
+	if err := e.st.UpsertAgent(h, time.Now().UTC()); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *cliEnv) revision(doc string) {
+	e.t.Helper()
+	s, err := state.Parse([]byte(doc))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if _, err := e.st.AddRevision(s, "manual", "alice", 0); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *cliEnv) report(agent string, released map[string]state.Service) {
+	e.t.Helper()
+	var out []api.ServiceStatus
+	for name, svc := range released {
+		out = append(out, api.ServiceStatus{Product: "crafter", Environment: "testing", Service: name,
+			Module: "docker", Released: &svc, At: time.Now().UTC()})
+	}
+	if err := e.st.ReplaceAgentServices(agent, out); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *cliEnv) writeFile(name, content string) string {
+	e.t.Helper()
+	p := filepath.Join(e.t.TempDir(), name)
+	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+		e.t.Fatal(err)
+	}
+	return p
+}
+
+const devAt14 = `format: 1
+product: crafter
+environment: testing
+services:
+  dev:
+    module: docker
+    artifact: { ref: registry.example/crafter/dev, version: "14", revision: 9f8e7d6c5b4a }
+    where: { role: web }
+`
+
+const planTarget = `format: 1
+product: crafter
+environment: testing
+revision: 1
+services:
+  dev:
+    module: docker
+    artifact: { ref: registry.example/crafter/dev, version: "12", revision: 4c1a0b2d3e4f }
+    where: { role: web }
+  probe:
+    module: docker
+    artifact: { ref: registry.example/crafter/probe, version: "3", revision: 77d0e1a5b6c7 }
+    where: { host: a }
+`
+
+func serviceOf(t *testing.T, doc, name string) state.Service {
+	t.Helper()
+	s, err := state.Parse([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s.Services[name]
+}
+
+func TestCLIPlanOutput(t *testing.T) {
+	e := newCLIEnv(t)
+	e.agent("host-a", map[string]string{"role": "web", "host": "a"})
+	e.agent("host-b", map[string]string{"role": "web", "host": "b"})
+	e.revision(devAt14)
+	e.report("host-a", map[string]state.Service{"dev": serviceOf(t, devAt14, "dev")})
+	e.report("host-b", map[string]state.Service{"dev": serviceOf(t, planTarget, "dev")})
+	e.run.status["host-a/dev"] = module.StatusResponse{Present: true}
+	e.run.status["host-b/dev"] = module.StatusResponse{Present: true, Converged: true}
+	e.run.downtime["host-a/dev"] = true
+	file := e.writeFile("state.yaml", planTarget)
+
+	code, out, errs := e.exec("", "plan", "crafter", "testing", "-f", file)
+	want := `plan 1  crafter/testing  (manual, from revision 1)  READY
+  host-a
+    ~ dev    14 (9f8e7d6) -> 12 (4c1a0b2) (stops the service)
+    + probe  3 (77d0e1a)
+  host-b
+    = dev    12 (4c1a0b2)
+  checks: state ok, placement ok, artifact ok, secrets ok
+apply with: onedeploy apply 1
+`
+	if code != 0 || out != want || errs != "" {
+		t.Errorf("ready: code=%d err=%q\n%s\nwant\n%s", code, errs, out, want)
+	}
+
+	e.run.missing["host-b/dev"] = true
+	code, out, _ = e.exec(planTarget, "plan", "crafter", "testing", "-f", "-")
+	want = `plan 2  crafter/testing  (manual, from revision 1)  FAILED
+  host-a
+    ~ dev    14 (9f8e7d6) -> 12 (4c1a0b2) (stops the service)
+    + probe  3 (77d0e1a)
+  host-b
+    = dev    12 (4c1a0b2)
+  checks:
+    state ok
+    placement ok
+    artifact FAILED
+      service dev on host-b: the artifact registry.example/crafter/dev:12 does not exist
+    secrets ok
+`
+	if code != 1 || out != want {
+		t.Errorf("failed: code=%d\n%s\nwant\n%s", code, out, want)
+	}
+
+	code, out, _ = e.exec("", "plans", "show", "1")
+	if code != 0 || !strings.HasPrefix(out, "plan 1  crafter/testing  (manual, from revision 1)  READY\n") {
+		t.Errorf("plans show: %d %s", code, out)
+	}
+	code, out, _ = e.exec("", "plans", "cancel", "1")
+	if code != 0 || out != "plan 1 cancelled\n" {
+		t.Errorf("plans cancel: %d %q", code, out)
+	}
+	code, _, errs = e.exec("", "plans", "cancel", "1")
+	if code != 1 || errs != "onedeploy: plan 1 is cancelled: only a ready plan can be cancelled\n" {
+		t.Errorf("cancel again: %d %q", code, errs)
+	}
+}
+
+func TestCLIPlanNothingToChange(t *testing.T) {
+	e := newCLIEnv(t)
+	e.agent("host-a", map[string]string{"role": "web"})
+	e.revision(devAt14)
+	e.report("host-a", map[string]state.Service{"dev": serviceOf(t, devAt14, "dev")})
+	e.run.status["host-a/dev"] = module.StatusResponse{Present: true, Converged: true}
+	code, out, errs := e.exec("", "plan", "crafter", "testing", "--revision", "1")
+	if code != 0 || out != "nothing to change: crafter/testing is at revision 1\n" || errs != "" {
+		t.Errorf("code=%d out=%q err=%q", code, out, errs)
+	}
+	code, _, errs = e.exec("", "plan", "crafter", "testing", "--revision", "1", "--release", "2")
+	if code != 2 || !strings.Contains(errs, "only one of") {
+		t.Errorf("two sources: code=%d err=%q", code, errs)
+	}
+}
+
+func TestCLIStateGetIsParseable(t *testing.T) {
+	e := newCLIEnv(t)
+	code, _, errs := e.exec("", "state", "get", "crafter", "testing")
+	if code != 1 || errs != "onedeploy: nothing has been applied yet\n" {
+		t.Errorf("before: code=%d err=%q", code, errs)
+	}
+	e.revision(devAt14)
+	code, out, _ := e.exec("", "state", "get", "crafter", "testing")
+	s, err := state.Parse([]byte(out))
+	if code != 0 || err != nil || s.Revision != 1 || s.Services["dev"].Artifact.Version != "14" {
+		t.Errorf("code=%d err=%v\n%s", code, err, out)
+	}
+	code, _, _ = e.exec("", "state", "get", "crafter", "testing", "--revision", "1", "--release", "1")
+	if code != 2 {
+		t.Errorf("both: code=%d", code)
+	}
+}
+
+func TestCLINoServerConfigured(t *testing.T) {
+	t.Setenv("ONEDEPLOY_SERVER", "")
+	t.Setenv("ONEDEPLOY_TOKEN", "")
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	var out, errb bytes.Buffer
+	code := Execute([]string{"plans"}, strings.NewReader(""), &out, &errb)
+	for _, w := range []string{"--server", "ONEDEPLOY_SERVER", "client.yaml"} {
+		if !strings.Contains(errb.String(), w) {
+			t.Errorf("message lacks %q: %q", w, errb.String())
+		}
+	}
+	if code != 2 || out.Len() != 0 {
+		t.Errorf("code=%d out=%q", code, out.String())
+	}
+}
+
+func TestCLIJSONOutput(t *testing.T) {
+	e := newCLIEnv(t)
+	if code, out, _ := e.exec("", "plans"); code != 0 || out != "no plans\n" {
+		t.Errorf("empty: %d %q", code, out)
+	}
+	e.agent("host-a", map[string]string{"role": "web", "host": "a"})
+	if code, _, errs := e.exec(planTarget, "plan", "crafter", "testing", "-f", "-"); code != 0 {
+		t.Fatalf("plan: %d %s", code, errs)
+	}
+	code, out, _ := e.exec("", "plans", "--output", "json")
+	var plans []api.Plan
+	dec := json.NewDecoder(strings.NewReader(out))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&plans); code != 0 || err != nil || len(plans) != 1 || plans[0].ID != 1 || !strings.HasPrefix(out, "[\n  {") {
+		t.Errorf("json: code=%d err=%v\n%s", code, err, out)
+	}
+	code, out, _ = e.exec("", "plans", "crafter")
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if code != 0 || len(lines) != 2 || strings.Join(strings.Fields(lines[0]), " ") != "ID CREATED PRODUCT ENVIRONMENT SOURCE STATUS BY" ||
+		!strings.Contains(lines[1], "crafter") || !strings.Contains(lines[1], "ready") {
+		t.Errorf("text: %d\n%s", code, out)
+	}
+	if code, _, errs := e.exec("", "plans", "--output", "yaml"); code != 2 || !strings.Contains(errs, `--output "yaml"`) {
+		t.Errorf("yaml: %d %q", code, errs)
+	}
+}
+
+func TestCLIServerFromFlags(t *testing.T) {
+	e := newCLIEnv(t)
+	t.Setenv("ONEDEPLOY_SERVER", "")
+	t.Setenv("ONEDEPLOY_TOKEN", "")
+	code, out, errs := e.exec("", "--server", e.url, "--token", e.token, "plans")
+	if code != 0 || out != "no plans\n" {
+		t.Errorf("code=%d out=%q err=%q", code, out, errs)
+	}
+}
+
+func TestCLIServerFromFile(t *testing.T) {
+	e := newCLIEnv(t)
+	t.Setenv("ONEDEPLOY_SERVER", "")
+	t.Setenv("ONEDEPLOY_TOKEN", "")
+	xdg := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	dir := filepath.Join(xdg, "onedeploy")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "token"), []byte(e.token+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(dir, "client.yaml")
+	if err := os.WriteFile(cfg, []byte("server: "+e.url+"\ntoken_file: token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errs := e.exec("", "plans")
+	if code != 0 || out != "no plans\n" {
+		t.Errorf("code=%d out=%q err=%q", code, out, errs)
+	}
+	if err := os.WriteFile(cfg, []byte("server: "+e.url+"\ntokn: x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errs = e.exec("", "plans")
+	if code != 2 || !strings.Contains(errs, `unknown key "tokn"`) || !strings.Contains(errs, cfg) {
+		t.Errorf("bad file: code=%d err=%q", code, errs)
+	}
+}
+
+func TestCLIServerErrors(t *testing.T) {
+	e := newCLIEnv(t)
+	code, _, errs := e.exec("", "--token", "od_wrong", "plans")
+	if code != 1 || !strings.Contains(errs, "onedeploy: the token is unknown or revoked") || !strings.Contains(errs, "ONEDEPLOY_TOKEN") ||
+		strings.Contains(errs, "od_wrong") {
+		t.Errorf("401: code=%d err=%q", code, errs)
+	}
+	code, _, errs = e.exec("", "--server", "http://127.0.0.1:1", "plans")
+	if code != 1 || !strings.Contains(errs, "http://127.0.0.1:1") || strings.Contains(errs, e.token) {
+		t.Errorf("unreachable: code=%d err=%q", code, errs)
+	}
+	code, out, _ := e.exec("", "plans", "--help")
+	if code != 0 || strings.Contains(out, e.token) || !strings.Contains(out, "--token") {
+		t.Errorf("help: %d %s", code, out)
+	}
+}
+
+func TestCLIReleasePushShowAndList(t *testing.T) {
+	e := newCLIEnv(t)
+	doc, err := os.ReadFile("../../examples/release.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := e.writeFile("release.yaml", string(doc))
+	if code, out, errs := e.exec("", "release", "push", "-f", file); code != 0 || out != "release 1 of crafter accepted\n" {
+		t.Errorf("push: %d %q %q", code, out, errs)
+	}
+	if code, out, _ := e.exec(string(doc), "release", "push", "-f", "-", "crafter"); code != 0 || out != "already known as release 1\n" {
+		t.Errorf("push again: %d %q", code, out)
+	}
+	bad := e.writeFile("bad.yaml", "format: 1\nproduct: crafter\n")
+	if code, _, errs := e.exec("", "release", "push", "-f", bad); code != 1 || !strings.Contains(errs, "release 2 of crafter rejected: ") {
+		t.Errorf("rejected: %d %q", code, errs)
+	}
+	code, out, _ := e.exec("", "releases", "crafter")
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if code != 0 || len(lines) != 3 || strings.Join(strings.Fields(lines[0]), " ") != "NUMBER STATUS COMMIT CREATED SUBJECT" ||
+		strings.Join(strings.Fields(lines[2]), " ") != "1 accepted a1b2c3d 2026-12-03 10:00:00 fix login redirect" {
+		t.Errorf("releases: %d\n%s", code, out)
+	}
+	code, out, _ = e.exec("", "release", "show", "crafter", "latest", "--document")
+	if code != 0 || !strings.HasPrefix(out, "release 1 of crafter  accepted\n") || !strings.HasSuffix(out, string(doc)) {
+		t.Errorf("show: %d\n%s", code, out)
+	}
+	if code, _, _ = e.exec("", "release", "show", "crafter", "x"); code != 2 {
+		t.Errorf("show x: %d", code)
+	}
+}
+
+func TestCLIStatusAndHistory(t *testing.T) {
+	e := newCLIEnv(t)
+	e.agent("host-a", map[string]string{"role": "web"})
+	e.revision(devAt14)
+	e.report("host-a", map[string]state.Service{"dev": serviceOf(t, planTarget, "dev")})
+	code, out, _ := e.exec("", "status")
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if code != 0 || len(lines) != 3 || strings.Join(strings.Fields(lines[0]), " ") != "PRODUCT ENVIRONMENT DEPLOY REVISION SOURCE SYNC AGENTS" ||
+		strings.Join(strings.Fields(lines[2]), " ") != "crafter testing auto 1 manual out of sync 1/1" {
+		t.Errorf("status: %d\n%s", code, out)
+	}
+	code, out, _ = e.exec("", "status", "crafter", "testing")
+	lines = strings.Split(out, "\n")
+	if code != 0 || lines[0] != "crafter/testing  auto  revision 1 (manual)  OUT OF SYNC" || lines[1] != "  host-a  online" ||
+		strings.Join(strings.Fields(lines[2]), " ") != "dev 14 (9f8e7d6) 12 (4c1a0b2) 0/0 released 12, desired 14" {
+		t.Errorf("detail: %d\n%s", code, out)
+	}
+	code, out, _ = e.exec("", "history", "crafter", "testing")
+	if code != 0 || !strings.HasPrefix(out, "revision 1  ") || !strings.HasSuffix(out, "  manual  by alice\n  + dev  14 (9f8e7d6)\n") {
+		t.Errorf("history: %d %q", code, out)
+	}
+	if code, out, _ = e.exec("", "agents", "disable", "host-a"); code != 0 || out != "agent host-a disabled\n" {
+		t.Errorf("disable: %d %q", code, out)
+	}
+	code, out, _ = e.exec("", "agents")
+	lines = strings.Split(strings.TrimSpace(out), "\n")
+	if code != 0 || len(lines) != 2 || !strings.HasPrefix(lines[1], "host-a") || !strings.Contains(lines[1], "disabled") {
+		t.Errorf("agents: %d\n%s", code, out)
+	}
+}
+
+func TestEveryCommandHasExample(t *testing.T) {
+	var walk func(c *cobra.Command)
+	walk = func(c *cobra.Command) {
+		if c.Runnable() && (c.Long == "" || c.Example == "") {
+			t.Errorf("%s: Long %t, Example %t", c.CommandPath(), c.Long != "", c.Example != "")
+		}
+		for _, sub := range c.Commands() {
+			walk(sub)
+		}
+	}
+	walk((&app{}).rootCmd())
+}
+
+func svcAt(version, revision string) *state.Service {
+	return &state.Service{Module: "docker", Artifact: state.Artifact{Ref: "registry.example/x", Version: version, Revision: revision}}
+}
+
+func TestRenderPlanText(t *testing.T) {
+	ok := []api.Check{{Name: "state", OK: true}, {Name: "placement", OK: true}, {Name: "artifact", OK: true}, {Name: "secrets", OK: true}}
+	p := &api.Plan{ID: 57, Product: "crafter", Environment: "testing", Source: "manual", Status: "ready", BaseRevision: 41,
+		Actions: []api.Action{
+			{Agent: "host-b", Service: "dev", Action: state.None, From: svcAt("12", "4c1a0b2d"), To: svcAt("12", "4c1a0b2d")},
+			{Agent: "host-a", Service: "probe", Action: state.Create, To: svcAt("3", "77d0e1a9")},
+			{Agent: "host-a", Service: "dev", Action: state.Update, Fields: []string{"version"}, From: svcAt("14", "9f8e7d6c"), To: svcAt("12", "4c1a0b2d")},
+		},
+		Checks:   ok,
+		Warnings: []string{"the file was exported from revision 40, the environment is at 41; changed since: ~ dev  13 -> 14"},
+	}
+	var buf bytes.Buffer
+	renderPlan(&buf, p)
+	want := `plan 57  crafter/testing  (manual, from revision 41)  READY
+  host-a
+    ~ dev    14 (9f8e7d6) -> 12 (4c1a0b2)
+    + probe  3 (77d0e1a)
+  host-b
+    = dev    12 (4c1a0b2)
+  checks: state ok, placement ok, artifact ok, secrets ok
+  warning: the file was exported from revision 40, the environment is at 41; changed since: ~ dev  13 -> 14
+apply with: onedeploy apply 57
+`
+	if buf.String() != want {
+		t.Errorf("got\n%s\nwant\n%s", buf.String(), want)
+	}
+
+	p = &api.Plan{ID: 58, Product: "crafter", Environment: "production", Source: "release 118", Status: "failed",
+		Actions: []api.Action{
+			{Agent: "web-1", Service: "dev", Action: state.Update, Fields: []string{"params.env", "params.replicas", "version"},
+				From: svcAt("14", ""), To: svcAt("15", ""), Downtime: true},
+			{Agent: "web-1", Service: "redis", Action: state.Update, Fields: []string{"health"}, From: svcAt("7.4", ""), To: svcAt("7.4", "")},
+			{Agent: "web-1", Service: "old", Action: state.Remove, From: nil},
+			{Agent: "web-1", Service: "worker", Action: state.Update, Fields: []string{"unknown"}, To: svcAt("2", "abc")},
+			{Agent: "web-1", Service: "cron", Action: state.None, To: svcAt("1", ""), Downtime: true},
+		},
+		Checks: []api.Check{{Name: "state", OK: true}, {Name: "placement", Details: []string{"agent web-2 is offline (never seen)"}},
+			{Name: "artifact", OK: true}, {Name: "secrets", Details: []string{"a", "b"}}},
+	}
+	buf.Reset()
+	renderPlan(&buf, p)
+	want = `plan 58  crafter/production  (release 118)  FAILED
+  web-1
+    = cron    1
+    ~ dev     14 -> 15 (stops the service)
+      changed: params, replicas
+    - old     ?
+    ~ redis   7.4 -> 7.4
+      changed: health
+    ~ worker  ? -> 2 (abc)
+      changed: unknown
+  checks:
+    state ok
+    placement FAILED
+      agent web-2 is offline (never seen)
+    artifact ok
+    secrets FAILED
+      a
+      b
+`
+	if buf.String() != want {
+		t.Errorf("got\n%s\nwant\n%s", buf.String(), want)
+	}
+}

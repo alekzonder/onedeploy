@@ -116,7 +116,8 @@ func (p *Planner) Build(ctx context.Context, product, environment string, src So
 		Actions: b.actions(reports), Checks: b.checks(), Created: p.now(), By: by,
 	}
 	slices.Sort(b.warnings)
-	plan.Warnings = append(t.warnings, b.warnings...)
+	plan.Warnings = append(t.warnings, emptyTargetWarning(t.state, plan.Actions)...)
+	plan.Warnings = append(plan.Warnings, b.warnings...)
 	if desired != nil {
 		plan.BaseRevision = desired.Number
 	}
@@ -149,6 +150,15 @@ func (p *Planner) newBuild(product, environment string, target *state.State) (*b
 		runnable: map[string][]string{}, timeoutMS: p.cfg.CheckTimeout.Milliseconds(),
 		details: map[string][]string{}, answers: map[key]*answers{},
 	}, nil
+}
+
+// emptyTargetWarning warns when a target without services removes
+// something: every service of the pair goes.
+func emptyTargetWarning(target *state.State, actions []api.Action) []string {
+	if len(target.Services) > 0 || !slices.ContainsFunc(actions, func(a api.Action) bool { return a.Action == state.Remove }) {
+		return nil
+	}
+	return []string{fmt.Sprintf("the target has no services: every service of %s/%s is removed", target.Product, target.Environment)}
 }
 
 func allOK(checks []api.Check) bool {

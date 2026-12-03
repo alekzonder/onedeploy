@@ -48,6 +48,9 @@ type app struct {
 	// started is set once a command's own code runs; an error before that
 	// comes from parsing the command line.
 	started bool
+
+	// flags are the root's flags of the client commands.
+	flags clientFlags
 }
 
 // Execute runs onedeploy with the given arguments and returns the exit code.
@@ -114,5 +117,8 @@ func (a *app) rootCmd() *cobra.Command {
 	root.AddCommand(a.moduleCmd())
 	root.AddCommand(a.serverCmd())
 	root.AddCommand(a.agentCmd())
+	a.addClientFlags(root)
+	root.AddCommand(a.releaseCmd(), a.releasesCmd(), a.stateCmd(), a.historyCmd(),
+		a.planCmd(), a.plansCmd(), a.statusCmd(), a.agentsCmd())
 	return root
 }

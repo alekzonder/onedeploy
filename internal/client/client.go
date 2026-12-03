@@ -82,7 +82,8 @@ func caPool(caFile string) (*x509.CertPool, error) {
 // Do calls the API: path is the whole path, such as /api/v1/agent/hello,
 // with its query. in, when not nil, is sent as JSON; out, when not nil,
 // receives the JSON answer. An answer without a body (204) leaves out as
-// it is. An answer that is not 2xx is an *Error.
+// it is; an out of type *[]byte receives the answer as it is, undecoded.
+// An answer that is not 2xx is an *Error.
 func (c *Client) Do(ctx context.Context, method, path string, in, out any) error {
 	var body io.Reader
 	contentType := ""
@@ -120,6 +121,10 @@ func (c *Client) Send(ctx context.Context, method, path, contentType string, bod
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return answerError(resp.StatusCode, data)
+	}
+	if raw, ok := out.(*[]byte); ok {
+		*raw = data
+		return nil
 	}
 	if out == nil || len(bytes.TrimSpace(data)) == 0 {
 		return nil

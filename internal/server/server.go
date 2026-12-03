@@ -19,6 +19,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/alekzonder/onedeploy/internal/api"
+	"github.com/alekzonder/onedeploy/internal/planner"
 	"github.com/alekzonder/onedeploy/internal/server/config"
 	"github.com/alekzonder/onedeploy/internal/server/tasks"
 	"github.com/alekzonder/onedeploy/internal/store"
@@ -30,6 +32,10 @@ const MaxBody = 4 << 20
 // defaultShutdownWait is how long Run waits for calls in flight when it
 // stops, before it closes their connections.
 const defaultShutdownWait = 30 * time.Second
+
+// defaultPlanGrace is how much longer than check_timeout a plan may take
+// as a whole.
+const defaultPlanGrace = 30 * time.Second
 
 // Server is the HTTP API of the master.
 type Server struct {
@@ -49,6 +55,18 @@ type Server struct {
 	active       atomic.Int32 // handlers running
 	shutdownWait time.Duration
 	onListen     func(net.Addr) // tests learn the address
+
+	runner    planner.TaskRunner // runs the tasks of plans; nil: the queue
+	planGrace time.Duration      // a plan may take check_timeout plus this
+}
+
+// Option changes a server made by New.
+type Option func(*Server)
+
+// WithTaskRunner makes the plans run their tasks with r instead of the
+// task queue of the agents; for tests.
+func WithTaskRunner(r planner.TaskRunner) Option {
+	return func(s *Server) { s.runner = r }
 }
 
 // route is one entry of the route table: the ServeMux pattern, the kinds of
@@ -74,18 +92,41 @@ type call struct {
 	// agentKnown is true when the token is an agent's and the agent is
 	// registered (it was marked seen).
 	agentKnown bool
+	// pair is the pair of the audit entry when the path does not name it.
+	pair *api.Pair
+}
+
+// rawAnswer is a success answered as it is, not as JSON.
+type rawAnswer struct {
+	contentType string
+	body        []byte
 }
 
 // New returns a server over the store; it does not listen until Run.
-func New(cfg *config.Config, st *store.Store, log *slog.Logger) *Server {
+func New(cfg *config.Config, st *store.Store, log *slog.Logger, opts ...Option) *Server {
 	s := &Server{
 		cfg: cfg, st: st, log: log,
 		queue:        tasks.New(st, cfg.AgentTimeout, func() time.Time { return time.Now().UTC() }),
 		stopping:     make(chan struct{}),
 		shutdownWait: defaultShutdownWait,
+		planGrace:    defaultPlanGrace,
+	}
+	for _, o := range opts {
+		o(s)
 	}
 	s.routes = s.routeTable()
 	return s
+}
+
+// planner builds the planner of a call from the server's parts: the task
+// runner (the queue unless a test gave another), the queue's notion of
+// online and its clock.
+func (s *Server) planner() *planner.Planner {
+	var run planner.TaskRunner = s.queue
+	if s.runner != nil {
+		run = s.runner
+	}
+	return planner.New(s.st, s.cfg, run, s.queue.Online, s.queue.Now)
 }
 
 // routeTable is every route of the API.
@@ -101,6 +142,17 @@ func (s *Server) routeTable() []route {
 		{"POST /api/v1/agent/tasks/{id}/log", agent, "", s.taskLog},
 		{"POST /api/v1/agent/tasks/{id}/result", agent, "", s.taskResult},
 		{"POST /api/v1/agent/status", agent, "", s.agentStatus},
+		{"POST /api/v1/products/{product}/environments/{environment}/plans", user, "plan.create", s.createPlan},
+		{"GET /api/v1/plans", user, "", s.listPlans},
+		{"GET /api/v1/plans/{id}", user, "", s.getPlan},
+		{"POST /api/v1/plans/{id}/cancel", user, "plan.cancel", s.cancelPlan},
+		{"GET /api/v1/products/{product}/environments/{environment}/state", user, "", s.getState},
+		{"GET /api/v1/products/{product}/environments/{environment}/revisions", user, "", s.listRevisions},
+		{"GET /api/v1/status", user, "", s.listStatus},
+		{"GET /api/v1/products/{product}/environments/{environment}", user, "", s.environmentStatus},
+		{"GET /api/v1/agents", user, "", s.listAgents},
+		{"POST /api/v1/agents/{name}/disable", user, "agent.disable", s.disableAgent},
+		{"POST /api/v1/agents/{name}/enable", user, "agent.enable", s.enableAgent},
 	}
 }
 
@@ -251,6 +303,12 @@ func (s *Server) respond(c *call, out any, err error) int {
 	}
 	if c.status == http.StatusNoContent {
 		c.w.WriteHeader(http.StatusNoContent)
+		return c.status
+	}
+	if raw, ok := out.(rawAnswer); ok {
+		c.w.Header().Set("Content-Type", raw.contentType)
+		c.w.WriteHeader(c.status)
+		_, _ = c.w.Write(raw.body)
 		return c.status
 	}
 	if out == nil {
