@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -66,7 +67,7 @@ func render(req module.Request, p Params) (rendered, error) {
 	return rendered{Compose: compose, Env: env, Hash: hash}, nil
 }
 
-func renderEnv(env map[string]any, secrets map[string]int) (string, error) {
+func renderEnv(env map[string]json.RawMessage, secrets map[string]int) (string, error) {
 	lines := map[string]string{}
 	for k, v := range env {
 		if !envKeyRe.MatchString(k) {
@@ -92,19 +93,20 @@ func renderEnv(env map[string]any, secrets map[string]int) (string, error) {
 	return b.String(), nil
 }
 
-func envValue(v any) (string, error) {
+// envValue returns the text of a JSON string, number or boolean exactly as
+// the person wrote it; numbers are never parsed.
+func envValue(raw json.RawMessage) (string, error) {
+	text := strings.TrimSpace(string(raw))
 	var s string
-	switch x := v.(type) {
-	case string:
-		s = x
-	case bool:
-		s = strconv.FormatBool(x)
-	case float64:
-		s = strconv.FormatFloat(x, 'f', -1, 64)
-	case int:
-		s = strconv.Itoa(x)
-	case int64:
-		s = strconv.FormatInt(x, 10)
+	switch {
+	case strings.HasPrefix(text, `"`):
+		if err := json.Unmarshal(raw, &s); err != nil {
+			return "", fmt.Errorf("invalid string")
+		}
+	case text == "true" || text == "false":
+		s = text
+	case text != "" && (text[0] == '-' || (text[0] >= '0' && text[0] <= '9')):
+		s = text
 	default:
 		return "", fmt.Errorf("must be a string, number or boolean")
 	}
@@ -201,7 +203,7 @@ func escape(v any) any {
 	case map[string]string:
 		out := make(map[string]any, len(x))
 		for k, s := range x {
-			out[k] = escape(s)
+			out[strings.ReplaceAll(k, "$", "$$")] = escape(s)
 		}
 		return out
 	case []any:
@@ -213,7 +215,7 @@ func escape(v any) any {
 	case map[string]any:
 		out := make(map[string]any, len(x))
 		for k, e := range x {
-			out[k] = escape(e)
+			out[strings.ReplaceAll(k, "$", "$$")] = escape(e)
 		}
 		return out
 	default:

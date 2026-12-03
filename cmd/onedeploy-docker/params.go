@@ -15,6 +15,9 @@ type duration time.Duration
 
 // UnmarshalJSON reads a non-negative duration string.
 func (d *duration) UnmarshalJSON(b []byte) error {
+	if string(b) == "null" {
+		return nil // unset: the default stays
+	}
 	var s string
 	if err := json.Unmarshal(b, &s); err != nil {
 		return fmt.Errorf("must be a duration string such as \"10s\"")
@@ -48,13 +51,13 @@ type Healthcheck struct {
 
 // Params are the params of the docker module.
 type Params struct {
-	Port        int               `json:"port"`
-	Replicas    int               `json:"replicas"`
-	Env         map[string]any    `json:"env"`
-	Volumes     []string          `json:"volumes"`
-	Networks    []string          `json:"networks"`
-	Labels      map[string]string `json:"labels"`
-	Healthcheck *Healthcheck      `json:"healthcheck"`
+	Port        int                        `json:"port"`
+	Replicas    int                        `json:"replicas"`
+	Env         map[string]json.RawMessage `json:"env"`
+	Volumes     []string                   `json:"volumes"`
+	Networks    []string                   `json:"networks"`
+	Labels      map[string]string          `json:"labels"`
+	Healthcheck *Healthcheck               `json:"healthcheck"`
 	Drain       struct {
 		Command string   `json:"command"`
 		Wait    duration `json:"wait"`

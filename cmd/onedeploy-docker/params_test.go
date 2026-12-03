@@ -29,6 +29,10 @@ func TestDecodeDefaults(t *testing.T) {
 	if p.Healthcheck != nil {
 		t.Errorf("healthcheck must be nil")
 	}
+	p, err = decodeParams(json.RawMessage(`{"stop_grace": null}`))
+	if err != nil || time.Duration(p.StopGrace) != 10*time.Second {
+		t.Fatalf("null duration: %v %v", p.StopGrace, err)
+	}
 	p, err = decodeParams(nil)
 	if err != nil || p.Replicas != 1 {
 		t.Fatalf("empty params: %+v %v", p, err)

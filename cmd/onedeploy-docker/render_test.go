@@ -83,11 +83,11 @@ func TestRenderGolden(t *testing.T) {
 func TestRenderEnvScalars(t *testing.T) {
 	req := testRequest()
 	req.Secrets = nil
-	r, err := render(req, mustParams(t, `{"env": {"A": 114716117, "B": true, "C": "x y"}}`))
+	r, err := render(req, mustParams(t, `{"env": {"A": 114716117, "B": true, "C": "x y", "D": 1147161170000000001, "E": 0.50, "F": 1e3}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Env != "A=114716117\nB=true\nC=x y\n" {
+	if r.Env != "A=114716117\nB=true\nC=x y\nD=1147161170000000001\nE=0.50\nF=1e3\n" {
 		t.Errorf("env:\n%s", r.Env)
 	}
 }
@@ -176,5 +176,49 @@ func TestHashStability(t *testing.T) {
 func TestProjectName(t *testing.T) {
 	if got := project(testRequest()); got != "crafter-testing-dev" {
 		t.Errorf("project %q", got)
+	}
+}
+
+func TestRenderRejectsNonScalarEnv(t *testing.T) {
+	for _, v := range []string{`null`, `[1]`, `{"a": 1}`} {
+		_, err := render(testRequest(), mustParams(t, `{"env": {"KEY": `+v+`}}`))
+		if err == nil || !strings.Contains(err.Error(), "env.KEY") {
+			t.Errorf("%s: %v", v, err)
+		}
+	}
+}
+
+func TestRenderDollarEverywhere(t *testing.T) {
+	r, err := render(testRequest(), mustParams(t, `{"volumes": ["/a$b:/c"], "labels": {"k$x": "v"}, "extra": {"command": ["echo", "$HOME"]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"/a$$b:/c", "k$$x:", "$$HOME"} {
+		if !strings.Contains(r.Compose, want) {
+			t.Errorf("missing %q in\n%s", want, r.Compose)
+		}
+	}
+}
+
+func TestRenderExtraOverridesModuleKey(t *testing.T) {
+	r, err := render(testRequest(), mustParams(t, `{"extra": {"restart": "no"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.Compose, "restart: \"no\"") && !strings.Contains(r.Compose, "restart: 'no'") || strings.Contains(r.Compose, "unless-stopped") {
+		t.Errorf("compose:\n%s", r.Compose)
+	}
+}
+
+func TestRenderOmitsOptional(t *testing.T) {
+	r, err := render(testRequest(), mustParams(t, `{"healthcheck": {"test": ["CMD", "true"]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(r.Compose, "networks") {
+		t.Errorf("networks present:\n%s", r.Compose)
+	}
+	if strings.Contains(r.Compose, "start_interval") {
+		t.Errorf("start_interval present:\n%s", r.Compose)
 	}
 }
