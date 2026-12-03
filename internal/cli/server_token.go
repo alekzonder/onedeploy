@@ -78,9 +78,10 @@ stored.
 Flags:
   --kind    user, agent or publisher (required)
   --name    a user name, an agent name, or, for a publisher, a product of the
-            configuration (required); a user cannot be named automation,
-            the name plans and deployments of automation carry, nor
-            registry, the name of the releases taken from the registry
+            configuration (required); no token of any kind can be named
+            automation, the name plans and deployments of automation
+            carry, nor registry, the name of the releases taken from the
+            registry (so a product of these names gets no publisher token)
   --serve   <product>/<environment> an agent may serve; required for and only
             allowed with --kind agent; may be repeated. It must name an
             environment of the configuration.
@@ -136,10 +137,10 @@ func (a *app) checkTokenFlags(c *config.Config, kind store.TokenKind, name strin
 	} else if err := names.Check(string(kind), name); err != nil {
 		return nil, &exitError{code: exitUsage, msg: err.Error()}
 	}
-	if kind == store.KindUser && name == reconciler.By {
+	if name == reconciler.By {
 		return nil, usageErrorf("--name %q is reserved: plans and deployments of automation carry it", name)
 	}
-	if kind == store.KindUser && name == intake.By {
+	if name == intake.By {
 		return nil, usageErrorf("--name %q is reserved: the audit log names the releases taken from the registry by it", name)
 	}
 	if kind != store.KindAgent {

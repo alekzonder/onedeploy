@@ -72,3 +72,33 @@ func TestTokenCommands(t *testing.T) {
 		t.Errorf("revoked token still listed with its row: %q", out)
 	}
 }
+
+// TestReservedTokenNames: automation and registry are refused as the name
+// of a token of every kind, also as a publisher of a product of that name.
+func TestReservedTokenNames(t *testing.T) {
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "server.yaml")
+	body := "tls: off\npaths:\n  data: " + filepath.Join(dir, "data") +
+		"\nproducts:\n  automation:\n    environments:\n      e: {}\n  registry:\n    environments:\n      e: {}\n"
+	if err := os.WriteFile(cfg, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ name, why string }{
+		{"automation", "plans and deployments of automation carry it"},
+		{"registry", "the audit log names the releases taken from the registry by it"},
+	} {
+		for _, args := range [][]string{
+			{"--kind", "user"},
+			{"--kind", "publisher"},
+			{"--kind", "agent", "--serve", c.name + "/e"},
+		} {
+			var out, errb bytes.Buffer
+			full := append([]string{"server", "token", "create", "--name", c.name, "-c", cfg}, args...)
+			code := Execute(full, strings.NewReader(""), &out, &errb)
+			want := "onedeploy: --name \"" + c.name + "\" is reserved: " + c.why + "\n"
+			if code != 2 || out.Len() != 0 || errb.String() != want {
+				t.Errorf("%v: code %d, out %q, err %q", args, code, out.String(), errb.String())
+			}
+		}
+	}
+}
