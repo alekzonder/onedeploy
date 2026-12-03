@@ -37,7 +37,8 @@ else is a product file (.onedeploy.yaml).
 
 Without --modules only the document itself is checked. With --modules every
 service's params are also checked against the params schema of its module in
-that directory: for a product file in every environment, for a release in its
+that directory: for a product file in every environment (a service in no
+environment: with its defaults and own params), for a release in its
 embedded product file, for a state in each service.
 
 Exit codes: 0 every file is valid, 1 some file is not, 2 bad arguments.`,
@@ -77,7 +78,7 @@ Exit codes: 0 every file is valid, 1 some file is not, 2 bad arguments.`,
 		},
 	}
 	cmd.Flags().StringVar(&kind, "kind", "", "kind of the documents: spec, release or state (default: guessed per file)")
-	cmd.Flags().StringVar(&modulesDir, "modules", defaultModulesDir(), "directory with the modules; when given, params are checked against their schemas")
+	cmd.Flags().StringVar(&modulesDir, "modules", defaultModulesDir(), "directory with the modules; when given, params are checked against their schemas (default: $"+modulesEnv+", else the platform default)")
 	return cmd
 }
 
@@ -173,6 +174,21 @@ func (v *validator) spec(f *spec.File) error {
 			if err := v.params(r.Module, r.Params); err != nil {
 				problems = append(problems, fmt.Sprintf("environment %q, service %q: %v", env, name, err))
 			}
+		}
+	}
+	// A service that is in no environment is never resolved above: check
+	// what it would get from the defaults and its own params.
+	for _, name := range sortedNames(f.Services) {
+		s := f.Services[name]
+		if len(s.Environments) > 0 {
+			continue
+		}
+		module := s.Module
+		if module == "" {
+			module = f.Defaults.Module
+		}
+		if err := v.params(module, spec.Merge(f.Defaults.Params, s.Params)); err != nil {
+			problems = append(problems, fmt.Sprintf("service %q (in no environment): %v", name, err))
 		}
 	}
 	return joinProblems(problems)

@@ -5,12 +5,15 @@ sidebar:
   label: Introduction
 ---
 
-onedeploy rolls out the artifacts built by
+onedeploy is meant to roll out the artifacts built by
 [onebuilder](https://github.com/alekzonder/onebuilder) to servers, by product
-and environment, carefully and without downtime. It remembers what should run
-where, can roll back and pin versions, and depends neither on an
+and environment, carefully and without downtime: to remember what should run
+where, to roll back, to pin versions, and to depend neither on an
 infrastructure repository nor on Ansible. It is a part of the one* family
-(onecheck, onenotify, onebuilder).
+(onecheck, onenotify, onebuilder). Today the foundations exist: the formats,
+`validate` and a docker module that replaces containers without downtime when
+you drive it by hand. The remembering, rolling back and pinning come with
+stages 2 and 3.
 
 The product describes itself in a `.onedeploy.yaml` file in its repository.
 The deployment itself is done by modules: separate executables that know one

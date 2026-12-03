@@ -21,12 +21,12 @@ expect() {
   fi
 }
 
-expect 1 relative page.md 'See [checks](checks.md).'
-expect 1 relative-anchor modules/disk.md 'See [checks](../checks.md#gt-gte-lt-lte).'
-expect 1 mdx page.mdx 'See [checks](./checks.md).'
-expect 0 route page.md 'See [checks](/checks#gt-gte-lt-lte).'
-expect 0 external page.md 'See [syntax](https://github.com/tidwall/gjson/blob/master/SYNTAX.md).'
-expect 0 superpowers superpowers/specs/x.md 'See [checks](../../checks.md).'
+expect 1 relative page.md 'See [state](state.md).'
+expect 1 relative-anchor modules/docker.md 'See [state](../state.md#comparing-two-states).'
+expect 1 mdx page.mdx 'See [state](./state.md).'
+expect 0 route page.md 'See [state](/state#comparing-two-states).'
+expect 0 external page.md 'See [rules](https://github.com/alekzonder/onedeploy/blob/main/AGENTS.md).'
+expect 0 superpowers superpowers/specs/x.md 'See [state](../../state.md).'
 expect 0 node-modules node_modules/blume/README.md 'See [a](a.md).'
 expect 1 h1 page.md '# Title'
 expect 1 h1-after-front-matter page.md $'---\ntitle: Title\n---\n\n# Title'

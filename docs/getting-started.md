@@ -10,6 +10,20 @@ later stage. Nothing here needs a master or an agent: they do not exist yet
 
 ## Install
 
+There is no release yet, so today onedeploy is built from a clone of the
+repository (Go and `make` are needed). `examples/` is in the clone as well:
+
+```sh
+git clone https://github.com/alekzonder/onedeploy
+cd onedeploy
+make build          # dist/onedeploy and dist/modules/onedeploy-docker
+export ONEDEPLOY_MODULES=$PWD/dist/modules
+export PATH=$PWD/dist:$PATH
+```
+
+Once a release has been published, the installer is the way. Until then it
+stops with `GitHub did not name a latest release`:
+
 ```sh
 curl -fsSL https://raw.githubusercontent.com/alekzonder/onedeploy/main/install.sh | sh
 ```
@@ -36,20 +50,16 @@ module protocol 1
 ```
 
 `version` prints the version of onedeploy and the module protocol version it
-speaks (see [the module protocol](/module-protocol)).
+speaks (see [the module protocol](/module-protocol)). A build from a clone
+says `dev`.
 
 ### Where onedeploy looks for modules
 
 `onedeploy module list` and `onedeploy validate --modules` look into one
-directory, `--modules <dir>`. Without the flag it is
-`/usr/lib/onedeploy/modules` for root and `~/.local/lib/onedeploy/modules`
-for every other user. The installer puts the modules into
-`/usr/lib/onedeploy/modules` on Linux, so as a normal Linux user pass the
-directory yourself:
-
-```sh
-onedeploy module list --modules /usr/lib/onedeploy/modules
-```
+directory. The order is: the flag `--modules <dir>`, then the environment
+variable `ONEDEPLOY_MODULES`, then the default: `/usr/lib/onedeploy/modules`
+on Linux (for every user, where the installer puts the modules) and
+`~/.local/lib/onedeploy/modules` on macOS.
 
 ## Validate the documents
 
@@ -87,7 +97,7 @@ The options of the command (`onedeploy validate --help` prints them too):
 |---|---|
 | `onedeploy validate <file>...` | one or more files |
 | `--kind spec\|release\|state` | do not guess the kind. The guess: `format` and `artifacts` make a release, `format` and `environment` make a state, anything else a product file |
-| `--modules <dir>` | also check params against the schemas of the modules in `<dir>`. A product file is checked in every environment after merging; a release in its embedded product file; a state in each service. An error names the environment, the service, the module and the path of the param |
+| `--modules <dir>` | also check params against the schemas of the modules in `<dir>`. A product file is checked in every environment after merging (a service that is in no environment is checked with what it gets from `defaults` and its own `params`); a release in its embedded product file; a state in each service. An error names the environment, the service, the module and the path of the param |
 | exit code | `0` every file is valid, `1` a file is not (or cannot be read), `2` wrong usage (no file, an unknown `--kind`) |
 
 Without `--modules` the params are not looked at, and the `OK` line says
@@ -143,9 +153,10 @@ cat > release-1.json <<EOF
     "healthcheck": {
       "test": ["CMD-SHELL", "test ! -e /tmp/drain && wget -qO- http://127.0.0.1:8080/ >/dev/null"],
       "interval": "2s",
+      "retries": 1,
       "start_period": "5s"
     },
-    "drain": { "command": "touch /tmp/drain", "wait": "3s" },
+    "drain": { "command": "touch /tmp/drain", "wait": "5s" },
     "rollout": { "settle": "2s" },
     "extra": {
       "init": true,
@@ -165,13 +176,15 @@ EOF
 healthcheck of its own. A real image has both; then `params` is only `port`,
 `replicas` and what else you need to set. The healthcheck of the example
 fails as soon as `/tmp/drain` exists: that is the
-[drain convention](/modules/docker#drain-and-health). Every field of the
+[drain convention](/modules/docker#drain-and-health). With `interval: 2s` and
+`retries: 1` a drained container is `unhealthy` within about 2 seconds, so a
+`drain.wait` of 5 seconds is enough; the rule is explained there. Every field of the
 request is described in [the module protocol](/module-protocol#the-request).
 
 ### Look at the module and at the service
 
 ```sh
-M=/usr/lib/onedeploy/modules/onedeploy-docker
+M=$ONEDEPLOY_MODULES/onedeploy-docker   # or /usr/lib/onedeploy/modules/onedeploy-docker
 $M describe                    # name, version, protocol and the JSON Schema of the params
 $M status < release-1.json
 ```
@@ -198,7 +211,7 @@ $M release < release-1.json 2> release-1.log
 the call; it contains lines like these:
 
 ```text
-compose up demo_local_web with 2 containers of compose.77e09e0d2957.yaml
+compose up demo_local_web with 2 containers of compose.726604c8f069.yaml
  Container demo_local_web-app-1 Started
  Container demo_local_web-app-2 Started
 wait until demo_local_web-app-1, demo_local_web-app-2 are healthy
@@ -215,13 +228,13 @@ $M status < release-1.json
 {
   "present": true,
   "version": "1.37",
-  "config_hash": "77e09e0d29578b62",
+  "config_hash": "726604c8f069e655",
   "instances": [
     {
       "id": "f674599b51e0...",
       "name": "demo_local_web-app-1",
       "version": "1.37",
-      "config_hash": "77e09e0d29578b62",
+      "config_hash": "726604c8f069e655",
       "state": "running",
       "health": "healthy",
       "started_at": "2026-12-03T05:12:20.442660321Z",
@@ -234,13 +247,15 @@ $M status < release-1.json
 ```
 
 (The module prints the answer on one line; it is wrapped here, and the
-second instance is shortened.) The ids and the hash differ on your machine.
+second instance is shortened.) Ids and times differ on your machine; the
+hashes depend only on the request, but yours may differ from these if you
+change it.
 
 What the module wrote into the service directory:
 
 ```console
 $ ls $DEMO/service
-app.7e719321eb96.env  compose.77e09e0d2957.yaml  state.json
+app.7e719321eb96.env  compose.726604c8f069.yaml  state.json
 ```
 
 - `compose.<hash>.yaml` is the compose file the module built from the
@@ -255,10 +270,11 @@ app.7e719321eb96.env  compose.77e09e0d2957.yaml  state.json
 ### Roll out a new version
 
 Change the version in the request and release again. Here the image moves
-from `busybox:1.37` to `busybox:1.36`:
+from `busybox:1.37` to `busybox:latest`; both are public images, and the
+example assumes you have both locally (`docker pull busybox:latest`):
 
 ```sh
-sed 's/"version": "1.37"/"version": "1.36"/' release-1.json > release-2.json
+sed 's/"version": "1.37"/"version": "latest"/' release-1.json > release-2.json
 $M release < release-2.json 2> release-2.log
 ```
 
@@ -275,21 +291,26 @@ watch -n1 "docker ps -a --filter label=com.docker.compose.project=demo_local_web
 What you see, abridged:
 
 ```text
-demo_local_web-app-1 1.37 Up 9 seconds (healthy)
-demo_local_web-app-2 1.37 Up 9 seconds (healthy)
+demo_local_web-app-1 1.37 Up 4 seconds (healthy)
+demo_local_web-app-2 1.37 Up 4 seconds (healthy)
 
-demo_local_web-app-4 1.36 Up Less than a second (health: starting)
-demo_local_web-app-3 1.36 Up Less than a second (health: starting)
-demo_local_web-app-1 1.37 Up 10 seconds (healthy)
-demo_local_web-app-2 1.37 Up 10 seconds (healthy)
+demo_local_web-app-3 latest Up Less than a second (health: starting)
+demo_local_web-app-4 latest Up Less than a second (health: starting)
+demo_local_web-app-1 1.37 Up 4 seconds (healthy)
+demo_local_web-app-2 1.37 Up 4 seconds (healthy)
 
-demo_local_web-app-4 1.36 Up 1 second (healthy)
-demo_local_web-app-3 1.36 Up 1 second (healthy)
-demo_local_web-app-1 1.37 Up 10 seconds (healthy)
-demo_local_web-app-2 1.37 Up 10 seconds (healthy)
-  ... the old ones are drained, stopped and removed ...
-demo_local_web-app-4 1.36 Up 8 seconds (healthy)
-demo_local_web-app-3 1.36 Up 8 seconds (healthy)
+demo_local_web-app-3 latest Up 1 second (healthy)
+demo_local_web-app-4 latest Up 1 second (healthy)
+demo_local_web-app-1 1.37 Up 5 seconds (healthy)
+demo_local_web-app-2 1.37 Up 5 seconds (healthy)
+  ... a few seconds later: the old ones are drained ...
+demo_local_web-app-3 latest Up 6 seconds (healthy)
+demo_local_web-app-4 latest Up 6 seconds (healthy)
+demo_local_web-app-1 1.37 Up 10 seconds (unhealthy)
+demo_local_web-app-2 1.37 Up 10 seconds (unhealthy)
+  ... and then stopped and removed ...
+demo_local_web-app-3 latest Up 12 seconds (healthy)
+demo_local_web-app-4 latest Up 12 seconds (healthy)
 ```
 
 The new containers start next to the old ones; the old ones are touched only
@@ -297,17 +318,17 @@ when all the new ones are healthy. The log of the call (`release-2.log`) says
 the same in words:
 
 ```text
-compose up demo_local_web with 4 containers of compose.44c9743f0338.yaml
+compose up demo_local_web with 4 containers of compose.07eca9a4e972.yaml
 wait until demo_local_web-app-3, demo_local_web-app-4 are healthy
 settle 2s
-drain demo_local_web-app-1
 drain demo_local_web-app-2
-wait 3s for the drain
+drain demo_local_web-app-1
+wait 5s for the drain
 stop demo_local_web-app-2
 stop demo_local_web-app-1
 remove demo_local_web-app-2
 remove demo_local_web-app-1
-delete compose.77e09e0d2957.yaml
+delete compose.726604c8f069.yaml
 ```
 
 A proxy in front of the service is what keeps the traffic going without a

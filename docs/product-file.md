@@ -162,7 +162,7 @@ Reading the file fails, and the error says why, when:
 | Rule | Error (the beginning) |
 |---|---|
 | The file is empty | `.onedeploy.yaml is empty` |
-| A key is unknown, at any level | `yaml: unmarshal errors: line 5: field colour not found in type spec.Service` |
+| A key is unknown, at any level | `yaml: unmarshal errors: line 5: unknown key "colour"` |
 | A key appears twice in a mapping | `mapping key "params" already defined at line 5` |
 | `artifact` has a key other than `ref` and `version` | `line 5: artifact: unknown key "digest"` |
 | `artifact.version` is not a quoted string | `line 5: artifact version must be a quoted string, got "7.4"` |
@@ -174,7 +174,7 @@ Reading the file fails, and the error says why, when:
 | A secret name breaks the rules | `service "web": secret name "Db_Pass": must match ^[a-z][a-z0-9_]*$` |
 | `.inf` or `.nan` appears anywhere in params | `service "web": params.timeout: .inf and .nan are not allowed` |
 
-Every error starts with `.onedeploy.yaml:` and a service error names the
+Every error starts with `.onedeploy.yaml:` (the empty-file error is `.onedeploy.yaml is empty`) and a service error names the
 service (and the environment when it is the environment's own). The same
 checks run when the file is embedded in a [release](/release-document).
 

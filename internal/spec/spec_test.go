@@ -173,3 +173,11 @@ func TestParseRejectsNonFiniteParams(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestUnknownKeyErrorHasNoGoTypes(t *testing.T) {
+	_, err := Parse([]byte("product: shop\nservices:\n  web:\n    module: docker\n    colour: red\n"))
+	if err == nil || !strings.Contains(err.Error(), `line 5: unknown key "colour"`) ||
+		!strings.HasPrefix(err.Error(), ".onedeploy.yaml: ") || strings.Contains(err.Error(), "type ") {
+		t.Errorf("err = %v", err)
+	}
+}

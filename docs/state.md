@@ -105,7 +105,7 @@ sorts the keys.
 | Rule | Error |
 |---|---|
 | The file is empty | `state is empty` |
-| A key is unknown | `state: yaml: unmarshal errors: line 5: field ... not found in type ...` |
+| A key is unknown | `state: yaml: unmarshal errors: line 5: unknown key "colour"` |
 | `format` is not 1 | `unsupported state format 2` |
 | `revision` is not an integer | `state: yaml: unmarshal errors: line 5: cannot unmarshal !!str `x` into int` |
 | A name breaks the [name rules](/product-file#names) | `state: environment name "Testing": must match ...` |

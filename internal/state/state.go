@@ -119,7 +119,7 @@ func Parse(data []byte) (*State, error) {
 		if errors.Is(err, io.EOF) {
 			return nil, errors.New("state is empty")
 		}
-		return nil, fmt.Errorf("state: %w", err)
+		return nil, fmt.Errorf("state: %w", spec.YAMLError(err))
 	}
 	if s.Format != Format {
 		return nil, fmt.Errorf("unsupported state format %d", s.Format)

@@ -158,3 +158,99 @@ services:
 		t.Errorf("state: code=%d out=%q", code, out)
 	}
 }
+
+func TestValidateKindReleaseWithoutArtifacts(t *testing.T) {
+	f := writeFile(t, "r.yaml", "format: 1\nproduct: shop\nrevision: abc\nspec:\n  product: shop\n  services:\n    web: { module: docker }\n")
+	code, out, _ := run("validate", f)
+	if code != 1 || !strings.Contains(out, "unknown key") {
+		t.Errorf("guessed: code=%d out=%q", code, out)
+	}
+	code, out, _ = run("validate", "--kind", "release", f)
+	if code != 0 || out != "OK  "+f+"  (release)\n" {
+		t.Errorf("--kind release: code=%d out=%q", code, out)
+	}
+}
+
+func TestValidateParamsFromDefaultsAndUnscopedServices(t *testing.T) {
+	dir := fakeModulesDir(t)
+	f := writeFile(t, "d.yaml", `product: shop
+defaults:
+  module: fake
+  params: { bogus: 1 }
+services:
+  web:
+    artifact: { ref: img, version: "1" }
+    environments:
+      prod: {}
+  idle:
+    artifact: { ref: img, version: "1" }
+`)
+	code, out, _ := run("validate", "--modules", dir, f)
+	if code != 1 || !strings.Contains(out, `environment "prod", service "web"`) ||
+		!strings.Contains(out, `service "idle" (in no environment)`) || strings.Count(out, "bogus") != 2 {
+		t.Errorf("code=%d out=%q", code, out)
+	}
+	// a spec without environments at all is still checked
+	g := writeFile(t, "g.yaml", "product: shop\nservices:\n  web:\n    module: fake\n    params: { bogus: 1 }\n")
+	code, out, _ = run("validate", "--modules", dir, g)
+	if code != 1 || !strings.Contains(out, "bogus") {
+		t.Errorf("no environments: code=%d out=%q", code, out)
+	}
+}
+
+func TestValidateIncompatibleModule(t *testing.T) {
+	dir := t.TempDir()
+	script := "#!/bin/sh\necho '{\"protocol\":99,\"name\":\"odd\",\"version\":\"1\"}'\n"
+	if err := os.WriteFile(filepath.Join(dir, "onedeploy-odd"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f := writeFile(t, "s.yaml", "product: shop\nservices:\n  web:\n    module: odd\n    environments:\n      prod: {}\n")
+	code, out, _ := run("validate", "--modules", dir, f)
+	if code != 1 || !strings.Contains(out, "incompatible protocol") {
+		t.Errorf("code=%d out=%q", code, out)
+	}
+}
+
+func TestValidateDirectoryAsFile(t *testing.T) {
+	dir := t.TempDir()
+	code, out, _ := run("validate", dir)
+	if code != 1 || !strings.HasPrefix(out, "FAIL  "+dir+"\n    ") {
+		t.Errorf("code=%d out=%q", code, out)
+	}
+}
+
+func TestModulesDirDefaults(t *testing.T) {
+	none := func(string) string { return "" }
+	home := func() (string, error) { return "/home/u", nil }
+	if got := modulesDirFor("linux", none, home); got != "/usr/lib/onedeploy/modules" {
+		t.Errorf("linux: %s", got)
+	}
+	if got := modulesDirFor("darwin", none, home); got != "/home/u/.local/lib/onedeploy/modules" {
+		t.Errorf("darwin: %s", got)
+	}
+	env := func(k string) string {
+		if k == "ONEDEPLOY_MODULES" {
+			return "/opt/mods"
+		}
+		return ""
+	}
+	for _, goos := range []string{"linux", "darwin"} {
+		if got := modulesDirFor(goos, env, home); got != "/opt/mods" {
+			t.Errorf("%s with the variable: %s", goos, got)
+		}
+	}
+}
+
+func TestModulesFlagBeatsVariable(t *testing.T) {
+	dir := fakeModulesDir(t)
+	t.Setenv("ONEDEPLOY_MODULES", filepath.Join(t.TempDir(), "missing"))
+	code, out, errb := run("module", "list", "--modules", dir)
+	if code != 0 || !strings.Contains(out, "fake") {
+		t.Errorf("flag: code=%d out=%q err=%q", code, out, errb)
+	}
+	t.Setenv("ONEDEPLOY_MODULES", dir)
+	code, out, _ = run("module", "list")
+	if code != 0 || !strings.Contains(out, "fake") {
+		t.Errorf("variable: code=%d out=%q", code, out)
+	}
+}

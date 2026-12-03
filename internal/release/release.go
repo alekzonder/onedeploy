@@ -89,7 +89,7 @@ func Parse(data []byte) (*Release, error) {
 		if errors.Is(err, io.EOF) {
 			return nil, errors.New("release is empty")
 		}
-		return nil, fmt.Errorf("release: %w", err)
+		return nil, fmt.Errorf("release: %w", spec.YAMLError(err))
 	}
 	if raw.Format != Format {
 		return nil, fmt.Errorf("unsupported release format %d", raw.Format)

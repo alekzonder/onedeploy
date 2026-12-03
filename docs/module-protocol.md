@@ -15,9 +15,10 @@ a build speaks.
 
 A module is a file named `onedeploy-<name>` in the modules directory:
 
-- The directory is given with `--modules <dir>`. The default is
-  `/usr/lib/onedeploy/modules` for root and
-  `~/.local/lib/onedeploy/modules` for every other user.
+- The directory is, in this order: the flag `--modules <dir>`, the
+  environment variable `ONEDEPLOY_MODULES`, the default. The default is
+  `/usr/lib/onedeploy/modules` on Linux for every user (where `install.sh`
+  puts the bundled modules) and `~/.local/lib/onedeploy/modules` on macOS.
 - The file must be a regular file with an executable bit. Files that do not
   start with `onedeploy-`, and names ending in `.tmp` (a half-copied file),
   are ignored. A missing directory is an empty list.
@@ -32,6 +33,13 @@ A module is a file named `onedeploy-<name>` in the modules directory:
 `onedeploy module list` shows what is found.
 
 ## How a module is run
+
+In stage 1 the command line itself only calls `describe` (`onedeploy module
+list` and `onedeploy validate --modules`). Running `check`, `prepare`,
+`release`, `remove` and `status` with timeouts is library code
+(`internal/modules`) that the agent uses from stage 2; until then you run
+them by hand, see [Getting started](/getting-started#deploy-a-service-by-hand-with-the-docker-module).
+The rest of this section describes that library.
 
 ```text
 onedeploy-<name> <command>      # command: describe, check, prepare, release, remove, status

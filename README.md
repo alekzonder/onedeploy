@@ -1,10 +1,12 @@
 # onedeploy
 
 onedeploy is a release and deploy service of the one* family (onecheck,
-onenotify, onebuilder). It rolls out the artifacts built by onebuilder to
-servers, by product and environment, carefully and without downtime. It keeps
-a detailed journal, remembers what is deployed where, can roll back and pin
-versions. It depends neither on an infrastructure repository nor on Ansible.
+onenotify, onebuilder). It is meant to roll out the artifacts built by
+onebuilder to servers, by product and environment, carefully and without
+downtime; to keep a detailed journal, remember what is deployed where, roll
+back and pin versions; and to depend neither on an infrastructure repository
+nor on Ansible. Today only the foundations work (see Status); the journal,
+the memory, rollback and pins come with stages 2 and 3.
 
 The product describes itself in a `.onedeploy.yaml` file in its repository.
 The deployment itself is done by modules, separate executables that know one
@@ -25,6 +27,13 @@ no master and no agent yet, so onedeploy cannot deploy on its own.
 | the `docker` module (`onedeploy-docker`): a rolling update without downtime, driven by hand with a JSON request on stdin | |
 
 ## Install
+
+There is no release yet, so build from a clone (`examples/` is in it):
+
+    git clone https://github.com/alekzonder/onedeploy && cd onedeploy
+    make build   # dist/onedeploy and dist/modules/onedeploy-docker
+
+Once a release exists, `install.sh` installs it:
 
     curl -fsSL https://raw.githubusercontent.com/alekzonder/onedeploy/main/install.sh | sh
 

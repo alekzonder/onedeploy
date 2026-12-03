@@ -13,7 +13,7 @@ repo_root="$(cd "$(dirname "$0")/.." && pwd -P)"
 docs="${1:-$repo_root/docs}"
 
 # A Markdown link target without a scheme whose path ends in .md, with an
-# optional #anchor: ](checks.md) ](../checks.md#x) ](./a/b.md "title").
+# optional #anchor: ](state.md) ](../state.md#x) ](./a/b.md "title").
 pattern='\]\((\./|\.\./)*[^):#[:space:]]*\.md(#[^)[:space:]]*)?([[:space:]][^)]*)?\)'
 
 if found="$(

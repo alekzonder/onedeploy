@@ -95,7 +95,8 @@ either, a container counts as healthy after it has run for `rollout.settle`;
 | `replicas` below 1 | `invalid params: replicas must be at least 1` |
 | `keep_images` negative | `invalid params: keep_images must not be negative` |
 | `rollout.strategy` other than `rolling` and `recreate` | `invalid params: rollout.strategy must be rolling or recreate` |
-| `healthcheck.test` empty or missing; `retries` negative | `invalid params: healthcheck.test must not be empty` |
+| `healthcheck.test` empty or missing | `invalid params: healthcheck.test must not be empty` |
+| `healthcheck.retries` negative | `invalid params: healthcheck.retries must not be negative` |
 | A duration is not a string, does not parse or is negative | `invalid params: stop_grace: invalid duration "soon"` |
 | A forbidden key in `extra` | `invalid params: extra.image, extra.ports: the module sets this key itself` |
 | An `env` name is not a variable name, or a value is not a string, number or boolean, or has a newline | `env.1BAD: invalid variable name`, `env.X: must be a string, number or boolean`, `env.X: value must not contain a newline` |
@@ -438,7 +439,10 @@ what the module does depends on what serves when the release fails:
    containers are removed: `; the service is degraded: no instance serves`.
 6. **The call is cancelled** (`timeout_ms` is over, or the module gets
    `SIGTERM` or `SIGINT`): no cleanup, there is no time for it. The error
-   says `stopped while ...` and what serves; the next call continues from
+   says what was interrupted (`stopped while waiting for ... to become
+   healthy`, `stopped while settling`, `stopped while draining`, or
+   `docker compose up: stopped: context canceled` for a cancelled
+   command) and what serves; the next call continues from
    what `state.json` and the containers say.
 
 After cases 2, 3 and 4 (except when the new version serves in full) and 5,

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"regexp"
 	"sort"
 
 	"gopkg.in/yaml.v3"
@@ -86,7 +87,7 @@ func Parse(data []byte) (*File, error) {
 		if errors.Is(err, io.EOF) {
 			return nil, errors.New(".onedeploy.yaml is empty")
 		}
-		return nil, fmt.Errorf(".onedeploy.yaml: %w", err)
+		return nil, fmt.Errorf(".onedeploy.yaml: %w", YAMLError(err))
 	}
 	f.Defaults.Params = normalize(f.Defaults.Params)
 	for name, s := range f.Services {
@@ -101,6 +102,23 @@ func Parse(data []byte) (*File, error) {
 		return nil, fmt.Errorf(".onedeploy.yaml: %w", err)
 	}
 	return &f, nil
+}
+
+var unknownFieldRe = regexp.MustCompile(`^(line \d+: )?field (\S+) not found in type .*$`)
+
+// YAMLError rewrites the messages of a yaml.v3 decoding error that name Go
+// types ("field colour not found in type spec.Service") into
+// "line 7: unknown key "colour"". Other errors are returned as they are.
+func YAMLError(err error) error {
+	var te *yaml.TypeError
+	if !errors.As(err, &te) {
+		return err
+	}
+	out := &yaml.TypeError{Errors: make([]string, len(te.Errors))}
+	for i, m := range te.Errors {
+		out.Errors[i] = unknownFieldRe.ReplaceAllString(m, `${1}unknown key "${2}"`)
+	}
+	return out
 }
 
 // normalize turns nested map[any]any into map[string]any so that the values
