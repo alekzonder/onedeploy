@@ -1,7 +1,9 @@
 // Package baotest is a stand-in for OpenBao in tests and in the local
 // demo: one KV version 2 mount in memory, enough for the secrets provider
 // (internal/secrets) and for writing a new version the way the OpenBao
-// API does. It checks one token and answers any other with 403.
+// API does. It accepts one token for everything (the agent's, which reads
+// values) and, when set, a second one for the metadata only (the
+// master's, as in docs/secrets.md); any other request gets 403.
 //
 //	GET  /v1/<mount>/metadata/<path>          the versions of an entry
 //	GET  /v1/<mount>/data/<path>?version=<n>  one version's fields
@@ -33,7 +35,8 @@ type Version struct {
 type Server struct {
 	mu        sync.Mutex
 	mount     string
-	token     string
+	token     string // reads and writes everything
+	metaToken string // reads metadata only; "" when none
 	entries   map[string]map[int]Version
 	requests  []string // "METHOD path?query" of every request
 	tokens    []string // the token of every request
@@ -93,6 +96,41 @@ func (s *Server) SetToken(token string) {
 	s.token = token
 }
 
+// SetMetadataToken makes the server accept a second token, for GET of
+// metadata only: data read or written with it gets 403, as with the policy
+// of the master's token in docs/secrets.md.
+func (s *Server) SetMetadataToken(token string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.metaToken = token
+}
+
+// Role names what a token may do: "full", "metadata", or "" for a token
+// the server does not accept.
+func (s *Server) Role(token string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.roleLocked(token)
+}
+
+func (s *Server) roleLocked(token string) string {
+	switch token {
+	case "":
+		return ""
+	case s.token:
+		return RoleFull
+	case s.metaToken:
+		return RoleMetadata
+	}
+	return ""
+}
+
+// The roles of the tokens.
+const (
+	RoleFull     = "full"
+	RoleMetadata = "metadata"
+)
+
 // Requests are the requests received, "METHOD path?query", in order.
 func (s *Server) Requests() []string {
 	s.mu.Lock()
@@ -116,12 +154,19 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	s.requests = append(s.requests, req)
 	s.tokens = append(s.tokens, r.Header.Get("X-Vault-Token"))
-	if r.Header.Get("X-Vault-Token") != s.token {
+	metadata, isMetadata := strings.CutPrefix(r.URL.Path, "/v1/"+s.mount+"/metadata/")
+	data, isData := strings.CutPrefix(r.URL.Path, "/v1/"+s.mount+"/data/")
+	switch s.roleLocked(r.Header.Get("X-Vault-Token")) {
+	case RoleFull:
+	case RoleMetadata:
+		if r.Method != http.MethodGet || !isMetadata {
+			writeError(w, http.StatusForbidden, "permission denied")
+			return
+		}
+	default:
 		writeError(w, http.StatusForbidden, "permission denied")
 		return
 	}
-	metadata, isMetadata := strings.CutPrefix(r.URL.Path, "/v1/"+s.mount+"/metadata/")
-	data, isData := strings.CutPrefix(r.URL.Path, "/v1/"+s.mount+"/data/")
 	switch {
 	case r.Method == http.MethodGet && isMetadata && metadata != "":
 		s.metadata(w, metadata)

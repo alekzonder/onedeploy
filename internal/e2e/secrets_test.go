@@ -55,8 +55,10 @@ artifacts:
 // an answer of the API, a state, the master's database, the agent's own
 // files or a notification.
 func TestE2ESecrets(t *testing.T) {
-	const token = "s.e2e-openbao-token"
+	// The agent's token reads values; the master's reads metadata only.
+	const token, masterToken = "s.e2e-openbao-agent", "s.e2e-openbao-master"
 	bao, ts := baotest.Start(t, token)
+	bao.SetMetadataToken(masterToken)
 	const path = "onedeploy/shop/testing/web/db_password"
 	values := []string{secretValue(t), secretValue(t), secretValue(t)}
 	bao.Put(path, 1, baotest.Version{Fields: map[string]any{"value": values[0]}})
@@ -64,6 +66,10 @@ func TestE2ESecrets(t *testing.T) {
 	side := t.TempDir()
 	tokenFile := filepath.Join(side, "openbao.token")
 	if err := os.WriteFile(tokenFile, []byte(token+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	masterTokenFile := filepath.Join(side, "openbao-master.token")
+	if err := os.WriteFile(masterTokenFile, []byte(masterToken+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	notifyDir := filepath.Join(side, "onenotify")
@@ -79,7 +85,7 @@ func TestE2ESecrets(t *testing.T) {
 notify:
   enabled: true
   command: %s
-`, ts.URL, tokenFile, filepath.Join(testmods.FakeOnenotify(), "onenotify")))
+`, ts.URL, masterTokenFile, filepath.Join(testmods.FakeOnenotify(), "onenotify")))
 	w.agentExtra = fmt.Sprintf("secrets:\n  provider: openbao\n  params:\n    addr: %s\n    token_file: %s\n", ts.URL, tokenFile)
 	w.startAgent("t", "shop/testing")
 	w.waitFor("agent t online", func() bool { return w.listAgents()["t"].Online })
@@ -152,6 +158,7 @@ notify:
 
 	// No value anywhere but in its file.
 	texts := w.secretTexts(notes.String())
+	checkTokens(t, bao, token, masterToken)
 	for what, text := range texts {
 		for i, v := range values {
 			if strings.Contains(text, v) {
@@ -224,5 +231,29 @@ func checkSecretFile(t *testing.T, file, value string) {
 	}
 	if fi.Mode().Perm() != 0o444 || string(data) != value {
 		t.Errorf("%s: mode %v, holds the value: %v", file, fi.Mode().Perm(), string(data) == value)
+	}
+}
+
+// checkTokens checks that every read of a value carried the agent's token
+// and that the master's token was used, for metadata only.
+func checkTokens(t *testing.T, bao *baotest.Server, agent, master string) {
+	t.Helper()
+	requests, tokens := bao.Requests(), bao.Tokens()
+	var dataReads, masterReads int
+	for i, req := range requests {
+		isData := strings.HasPrefix(req, "GET /v1/kv/data/")
+		switch {
+		case isData && tokens[i] != agent:
+			t.Errorf("%s carried a token other than the agent's (the master's: %v)", req, tokens[i] == master)
+		case isData:
+			dataReads++
+		case tokens[i] == master && !strings.HasPrefix(req, "GET /v1/kv/metadata/"):
+			t.Errorf("%s carried the master's token", req)
+		case tokens[i] == master:
+			masterReads++
+		}
+	}
+	if dataReads == 0 || masterReads == 0 {
+		t.Errorf("reads of values %d, of metadata with the master's token %d", dataReads, masterReads)
 	}
 }
