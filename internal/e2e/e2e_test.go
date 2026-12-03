@@ -1198,7 +1198,13 @@ func (w *world) autoProductionOnly() {
 		"    worker:\n      environments:\n        testing: {}\n        production:\n          params: { release_timeout_ms: 5000 }\n", 1)
 	testingPlans, testingDeployments := len(w.plansOf("testing")), len(w.deploymentsOf("testing"))
 	mustContain(t, "push 5", w.push(doc), "release 5 of shop accepted")
-	st := w.waitVerified("testing", 5)
+	w.waitVerified("testing", 5)
+	// The attempt is noted right after the verification.
+	var st api.EnvironmentStatus
+	w.waitFor("the attempt of release 5 on testing", func() bool {
+		st = w.envStatus("testing")
+		return st.Automation != nil && st.Automation.TargetRelease == 5
+	})
 	if st.Source != "release 4" || st.Automation == nil || st.Automation.TargetRelease != 5 || !st.Automation.AtTarget {
 		t.Errorf("testing after release 5: source %s, automation %+v", st.Source, st.Automation)
 	}
