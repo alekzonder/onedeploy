@@ -147,7 +147,8 @@ curl -s -X POST -H "Authorization: Bearer $PUBLISHER_TOKEN" \
 ```
 
 202 always for a product with `release.ref`; several pings while a look
-runs make one more look. A product without `release.ref` is 409: `product
+runs make one more look, and a ping within 2 s of the end of the last look
+is served by one look 2 s after it. A product without `release.ref` is 409: `product
 flat683 has no release.ref: releases are taken only by "onedeploy release
 push"`. A lost ping loses nothing: the master looks every
 `release.interval` anyway. The release taken is written to the audit log

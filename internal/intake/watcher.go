@@ -24,6 +24,9 @@ const (
 	maxStartDelay = time.Second
 	// CheckTimeout bounds one whole check of a product.
 	CheckTimeout = 2 * time.Minute
+	// pingFloor is the least time between the end of a check and a check
+	// a ping asks for: a ping sooner is served at the floor.
+	pingFloor = 2 * time.Second
 )
 
 // Watcher takes the releases of the products that have release.ref from
@@ -40,8 +43,11 @@ type Watcher struct {
 	onRejected func(product string, row store.ReleaseRow)
 	log        *slog.Logger
 
-	maxDelay time.Duration            // of the first check; tests set 0
-	wake     map[string]chan struct{} // by product with release.ref; one ping waits at most
+	maxDelay  time.Duration            // of the first check; tests set 0
+	pingFloor time.Duration            // see pingFloor; tests set 0
+	wake      map[string]chan struct{} // by product with release.ref; one ping waits at most
+	// accept stores a document: Accept; tests replace it.
+	accept func(st *store.Store, cfg *config.Config, product string, doc []byte) (store.ReleaseRow, bool, error)
 }
 
 // NewWatcher makes the watcher of the products of cfg that have
@@ -50,7 +56,7 @@ type Watcher struct {
 func NewWatcher(st *store.Store, cfg *config.Config, onAccepted func(product string, number int),
 	onRejected func(product string, row store.ReleaseRow), log *slog.Logger) *Watcher {
 	w := &Watcher{st: st, cfg: cfg, onAccepted: onAccepted, onRejected: onRejected, log: log,
-		maxDelay: maxStartDelay, wake: map[string]chan struct{}{}}
+		maxDelay: maxStartDelay, pingFloor: pingFloor, wake: map[string]chan struct{}{}, accept: Accept}
 	for name, p := range cfg.Products {
 		if p.Release.Ref != "" {
 			w.wake[name] = make(chan struct{}, 1)
@@ -70,8 +76,9 @@ func (w *Watcher) Run(ctx context.Context) {
 }
 
 // Check asks for a check of the product now (the ping); it does not
-// block. Pings that come while a check runs make one more check. A
-// product without release.ref is ignored.
+// block. Pings that come while a check runs make one more check; a ping
+// within 2 s of the end of the last check is served by one check 2 s after
+// it. A product without release.ref is ignored.
 func (w *Watcher) Check(product string) {
 	ch, ok := w.wake[product]
 	if !ok {
@@ -88,7 +95,7 @@ type watch struct {
 	product string
 	rel     config.Release
 	client  *registry.Client // nil: made again (the password read again) at the next check
-	done    string           // the digest of latest last taken
+	done    string           // the digest of the manifest last taken (or found unusable)
 	lastErr string           // the text of the last error logged; "" after a success
 	saidNil bool             // "nothing is published" was logged
 }
@@ -103,18 +110,51 @@ func (w *Watcher) loop(ctx context.Context, product string) {
 	if w.maxDelay > 0 {
 		wait = rand.N(w.maxDelay)
 	}
+	var lastEnd time.Time
 	for {
-		t := time.NewTimer(wait)
-		select {
-		case <-ctx.Done():
-			t.Stop()
+		pinged, ok := w.wait(ctx, product, wait)
+		if !ok {
 			return
-		case <-t.C:
+		}
+		if floor := w.pingFloor - time.Since(lastEnd); pinged && !lastEnd.IsZero() && floor > 0 {
+			if !sleep(ctx, floor) {
+				return
+			}
+		}
+		// A ping that came meanwhile is served by this check.
+		select {
 		case <-w.wake[product]:
-			t.Stop()
+		default:
 		}
 		w.check(ctx, p)
+		lastEnd = time.Now()
 		wait = interval
+	}
+}
+
+// wait waits d or for a ping of the product; ok is false when ctx ended.
+func (w *Watcher) wait(ctx context.Context, product string, d time.Duration) (pinged, ok bool) {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false, false
+	case <-t.C:
+		return false, true
+	case <-w.wake[product]:
+		return true, true
+	}
+}
+
+// sleep waits d; false when ctx ended first.
+func sleep(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
 	}
 }
 
@@ -144,7 +184,13 @@ func (w *Watcher) check(ctx context.Context, p *watch) {
 	}
 }
 
-// look takes the release of latest when its digest changed.
+// look takes the release of latest when its digest changed: the image is
+// read by that digest, so that the digest remembered is the one of what
+// was read (a registry whose tag lags behind its HEAD cannot make the
+// master remember a digest it never read). An image whose content cannot
+// give the file (registry.ErrBadImage) is remembered too: it is not read
+// again until latest moves; any other error is tried again at the next
+// check.
 func (w *Watcher) look(ctx context.Context, p *watch) error {
 	if p.client == nil {
 		c, err := NewClient(p.rel)
@@ -168,11 +214,14 @@ func (w *Watcher) look(ctx context.Context, p *watch) error {
 	if digest == p.done {
 		return nil
 	}
-	doc, err := p.client.File(ctx, Tag, File)
+	doc, err := p.client.File(ctx, digest, File)
+	if errors.Is(err, registry.ErrBadImage) {
+		p.done = digest
+	}
 	if err != nil {
 		return err
 	}
-	row, added, err := Accept(w.st, w.cfg, p.product, doc)
+	row, added, err := w.accept(w.st, w.cfg, p.product, doc)
 	if err != nil {
 		return fmt.Errorf("store the release from %s@%s: %w", p.rel.Ref, digest, err)
 	}

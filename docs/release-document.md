@@ -145,8 +145,9 @@ The master reads `<ref>:latest`:
 - every `release.interval` (30 s by default) it asks the registry for the
   digest of `latest` (a `HEAD` of the manifest). When the digest is the one
   it took last, nothing more happens; when it changed, the master reads
-  `/release.yaml` from the image's layers and takes it as a push would be
-  taken: accepted once per content, or rejected with the reason once per
+  `/release.yaml` from the layers of the image of that digest (read by the
+  digest, so that a registry whose tag lags behind cannot make it skip a
+  release) and takes it as a push would be taken: accepted once per content, or rejected with the reason once per
   document (see [releases](/history#releases));
 - when it is [pinged](#the-ping), at once.
 
@@ -156,7 +157,12 @@ took is in the audit log under the name `registry`, with the detail
 `release 7 added, revision ..., from <ref>@<digest>`. Errors of the
 registry are logged at warn once per distinct error and the master goes on
 looking; `the registry answers again` is logged when it does. `latest` not
-published yet is logged once, at info.
+published yet is logged once, at info. An image that cannot give the file
+(no `release.yaml`, a layer or the file too large, more than 16 layers, a
+layer that is not a gzip or plain tar) is read once per digest: it is not
+downloaded again until `latest` moves. Any other error (the network, a
+5xx, a blob that does not match its digest, the store) is tried again at
+the next look.
 
 onebuilder's support for publishing such an image is not part of this
 repository: the master only needs the image to exist. By hand it is two
@@ -176,9 +182,12 @@ onedeploy release check crafter    # optional: the master looks now
 
 What the master reads: OCI and Docker v2 image manifests and indexes (for a
 multi-platform index, the first manifest that is not an attestation),
-layers that are gzip or plain tar; the last layer that has `release.yaml`
-wins, and it must be a regular file. A layer is at most 10 MiB, compressed
-and decompressed, `release.yaml` at most 1 MiB; every blob is checked
+layers that are gzip or plain tar, at most 16 of them (a release image has
+one); the last layer that has `release.yaml` as a regular file wins (an
+entry of that name that is a link, a directory or a device is passed over,
+a name with a `..` element never matches, a whiteout removes the file of
+the layers below). A layer is at most 10 MiB, compressed and decompressed,
+`release.yaml` at most 1 MiB; every blob is checked
 against its digest, and nothing of the image is written to disk.
 
 A registry on a loopback host (`localhost`, `127.0.0.1`, `[::1]`) is reached
@@ -197,6 +206,8 @@ downloaded without them.
 token of the product) makes the master look at once. The build system calls
 it after it pushed the image. The ping carries no data: the master reads
 the image itself, and a lost ping is picked up by the next interval.
+Pings that come while the master looks make one more look; a ping within
+2 s of the end of the last look is served by one look 2 s after it.
 
 ### onedeploy release push
 

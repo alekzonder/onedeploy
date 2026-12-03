@@ -737,9 +737,6 @@ func TestE2ERecordAndWhere(t *testing.T) {
 	mustContain(t, "plan after the records", w.ok("plan", "shop", "testing", "-f", file), "nothing to change")
 }
 
-// TestE2EAutomation: the master plans and applies by itself. testing
-// deploys on its own (deploy: auto), production waits for an apply
-// (approve) and gets only what testing verified (after: testing).
 // TestE2EReleaseFromRegistry: the master takes the release image of shop
 // from a registry on a loopback host, by http, without credentials (the
 // case of the local demo), when pinged by the publisher.
@@ -756,6 +753,9 @@ func TestE2EReleaseFromRegistry(t *testing.T) {
 	mustContain(t, "audit", w.ok("audit", "shop"), "registry", "release.push", "from "+reg.Ref()+"@sha256:")
 }
 
+// TestE2EAutomation: the master plans and applies by itself. testing
+// deploys on its own (deploy: auto), production waits for an apply
+// (approve) and gets only what testing verified (after: testing).
 func TestE2EAutomation(t *testing.T) {
 	// debug: the master logs every pass that decides to do nothing, which
 	// is how the test knows automation had its turn before it asserts that

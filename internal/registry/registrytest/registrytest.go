@@ -60,6 +60,12 @@ type Registry struct {
 	noDigestHeader bool
 	fail           int
 	requests       []Request
+
+	manifestRedirect string              // non-empty: manifests answer a redirect there
+	tokenRedirect    string              // non-empty: the token service answers a redirect there
+	storageLoop      bool                // the storage redirects every blob to itself
+	storageFail      int                 // the storage answers every blob with this status
+	staleGet         map[string]manifest // by tag: what a GET by tag answers, while a HEAD answers the current one
 }
 
 // New starts a fake registry for the repository name; it stops when the
@@ -92,6 +98,13 @@ func (r *Registry) UseBearer(t *testing.T, user, pass string) {
 	r.bearer = true
 	r.tokenSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		r.record("token", req)
+		r.mu.Lock()
+		redirect := r.tokenRedirect
+		r.mu.Unlock()
+		if redirect != "" {
+			http.Redirect(w, req, redirect, http.StatusTemporaryRedirect)
+			return
+		}
 		u, p, ok := req.BasicAuth()
 		if user != "" && (!ok || u != user || p != pass) {
 			http.Error(w, `{"details":"bad credentials"}`, http.StatusUnauthorized)
@@ -118,7 +131,16 @@ func (r *Registry) RedirectBlobs(t *testing.T) {
 		r.record("storage", req)
 		r.mu.Lock()
 		b, ok := r.blobs[strings.TrimPrefix(req.URL.Path, "/blobs/")]
+		loop, fail := r.storageLoop, r.storageFail
 		r.mu.Unlock()
+		if loop {
+			http.Redirect(w, req, req.URL.Path+"?X-Signature=secret-signature", http.StatusFound)
+			return
+		}
+		if fail != 0 {
+			http.Error(w, http.StatusText(fail), fail)
+			return
+		}
 		if !ok {
 			http.NotFound(w, req)
 			return
@@ -126,6 +148,79 @@ func (r *Registry) RedirectBlobs(t *testing.T) {
 		_, _ = w.Write(b)
 	}))
 	t.Cleanup(r.storage.Close)
+}
+
+// Trap starts another loopback server that records every request as
+// server "trap" and answers 200 with an empty body; it returns its URL.
+func (r *Registry) Trap(t *testing.T) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		r.record("trap", req)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+// RedirectManifests makes every manifest call (HEAD and GET) answer a
+// redirect to the URL.
+func (r *Registry) RedirectManifests(url string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.manifestRedirect = url
+}
+
+// RedirectToken makes the token service answer a redirect to the URL.
+func (r *Registry) RedirectToken(url string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.tokenRedirect = url
+}
+
+// StorageLoop makes the storage of RedirectBlobs redirect every blob to
+// itself, for ever.
+func (r *Registry) StorageLoop() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.storageLoop = true
+}
+
+// StorageFail makes the storage of RedirectBlobs answer every blob with
+// the status.
+func (r *Registry) StorageFail(status int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.storageFail = status
+}
+
+// StaleGet makes a GET of the manifest of the tag answer the body (an
+// older manifest, as a lagging replica would), while a HEAD of the tag
+// answers the current one; empty body: GET answers the current one again.
+func (r *Registry) StaleGet(tag, mediaType string, body []byte) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.staleGet == nil {
+		r.staleGet = map[string]manifest{}
+	}
+	if body == nil {
+		delete(r.staleGet, tag)
+		return
+	}
+	r.staleGet[tag] = manifest{mediaType, body}
+}
+
+// PutManifestAs stores a manifest under a reference (a tag or a digest
+// that may not be its own).
+func (r *Registry) PutManifestAs(reference, mediaType string, body []byte) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.manifests[reference] = manifest{mediaType, body}
+}
+
+// Manifest is the manifest stored under a reference; nil when none.
+func (r *Registry) Manifest(reference string) []byte {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.manifests[reference].body
 }
 
 // NoDigestHeader makes the registry answer manifests without the
@@ -292,7 +387,7 @@ func (r *Registry) serve(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	r.mu.Lock()
-	fail, noDigest, storage := r.fail, r.noDigestHeader, r.storage
+	fail, noDigest, storage, mredirect := r.fail, r.noDigestHeader, r.storage, r.manifestRedirect
 	r.mu.Unlock()
 	if fail != 0 {
 		http.Error(w, http.StatusText(fail), fail)
@@ -304,9 +399,15 @@ func (r *Registry) serve(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	switch {
+	case strings.HasPrefix(rest, "manifests/") && mredirect != "":
+		http.Redirect(w, req, mredirect, http.StatusTemporaryRedirect)
 	case strings.HasPrefix(rest, "manifests/"):
+		reference := strings.TrimPrefix(rest, "manifests/")
 		r.mu.Lock()
-		m, ok := r.manifests[strings.TrimPrefix(rest, "manifests/")]
+		m, ok := r.manifests[reference]
+		if stale, isStale := r.staleGet[reference]; isStale && req.Method == http.MethodGet {
+			m = stale
+		}
 		r.mu.Unlock()
 		if !ok {
 			notFound(w, "MANIFEST_UNKNOWN")

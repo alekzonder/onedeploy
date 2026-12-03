@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -69,9 +70,13 @@ func TestDigestAndFile(t *testing.T) {
 	if _, err := c.File(ctx, "none", "release.yaml"); err == nil || !strings.Contains(err.Error(), "has no file release.yaml") {
 		t.Errorf("no file: %v", err)
 	}
-	r.PushImage("link", rt.Gzip(rt.Tar(rt.File{Name: "release.yaml", Typeflag: tar.TypeSymlink})))
-	if _, err := c.File(ctx, "link", "release.yaml"); err == nil || !strings.Contains(err.Error(), "not a regular file") {
-		t.Errorf("symlink: %v", err)
+	if _, err := c.File(ctx, "none", "release.yaml"); !errors.Is(err, ErrBadImage) {
+		t.Errorf("no file is not ErrBadImage: %v", err)
+	}
+
+	// The file of a manifest named by its digest.
+	if got, err := c.File(ctx, want, "release.yaml"); err != nil || string(got) != doc {
+		t.Errorf("by digest: %q %v", got, err)
 	}
 
 	// A blob whose content is not its digest is refused.
@@ -79,8 +84,73 @@ func TestDigestAndFile(t *testing.T) {
 	r.PutBlobAs(bad.Digest, rt.Gzip(rt.Tar(rt.File{Name: "release.yaml", Body: []byte("evil")})))
 	bad.Size = int64(len(rt.Gzip(rt.Tar(rt.File{Name: "release.yaml", Body: []byte("evil")}))))
 	r.PutManifest("tampered", rt.OCIManifest, rt.ImageManifest(cfg, bad))
-	if _, err := c.File(ctx, "tampered", "release.yaml"); err == nil || !strings.Contains(err.Error(), "does not match its digest") {
+	if _, err := c.File(ctx, "tampered", "release.yaml"); err == nil || !strings.Contains(err.Error(), "does not match its digest") ||
+		errors.Is(err, ErrBadImage) {
 		t.Errorf("tampered: %v", err)
+	}
+}
+
+func TestFileTakesOnlyARegularFile(t *testing.T) {
+	ctx := context.Background()
+	r := rt.New(t, "crafter/onedeploy-release")
+	r.PushRelease("latest", []byte(doc))
+	c := newClient(t, r.Ref(), "", "")
+	// Only a regular file is the file: a hard link, a symbolic link or a
+	// directory of the name is passed over, in its layer and down to the
+	// lower layers.
+	lower := rt.Gzip(rt.Tar(rt.File{Name: "release.yaml", Body: []byte("lower")}))
+	for _, typ := range []byte{tar.TypeLink, tar.TypeSymlink, tar.TypeChar, tar.TypeDir} {
+		tag := fmt.Sprintf("type-%c", typ)
+		r.PushImage(tag, lower, rt.Gzip(rt.Tar(rt.File{Name: "release.yaml", Typeflag: typ})))
+		if got, err := c.File(ctx, tag, "release.yaml"); err != nil || string(got) != "lower" {
+			t.Errorf("type %c over a lower layer: %q %v", typ, got, err)
+		}
+		r.PushImage(tag+"-alone", rt.Gzip(rt.Tar(rt.File{Name: "release.yaml", Typeflag: typ})))
+		if _, err := c.File(ctx, tag+"-alone", "release.yaml"); err == nil || !strings.Contains(err.Error(), "has no file release.yaml") {
+			t.Errorf("type %c alone: %v", typ, err)
+		}
+	}
+	// A name with a .. element is not the file.
+	for i, name := range []string{"../release.yaml", "x/../release.yaml", "./../release.yaml"} {
+		tag := fmt.Sprintf("dotdot-%d", i)
+		r.PushImage(tag, rt.Gzip(rt.Tar(rt.File{Name: name, Body: []byte("evil")})))
+		if _, err := c.File(ctx, tag, "release.yaml"); err == nil || !strings.Contains(err.Error(), "has no file") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := c.File(ctx, "latest", "../release.yaml"); err == nil {
+		t.Error("a wanted name with ..")
+	}
+	// A whiteout in a later layer removes the file of the lower ones.
+	r.PushImage("whiteout", lower, rt.Gzip(rt.Tar(rt.File{Name: ".wh.release.yaml"})))
+	if _, err := c.File(ctx, "whiteout", "release.yaml"); err == nil || !strings.Contains(err.Error(), "has no file") {
+		t.Errorf("whiteout: %v", err)
+	}
+}
+
+func TestFileRefusesABadImage(t *testing.T) {
+	ctx := context.Background()
+	r := rt.New(t, "crafter/onedeploy-release")
+	r.PushRelease("latest", []byte(doc))
+	c := newClient(t, r.Ref(), "", "")
+	// A zstd layer is refused with a clear error.
+	r.PushImage("zstd", []byte{0x28, 0xb5, 0x2f, 0xfd, 0, 0, 0})
+	if _, err := c.File(ctx, "zstd", "release.yaml"); !errors.Is(err, ErrBadImage) || !strings.Contains(err.Error(), "zstd") {
+		t.Errorf("zstd: %v", err)
+	}
+	// More than MaxLayers layers are refused before any download.
+	var many []rt.Descriptor
+	for i := range MaxLayers + 1 {
+		many = append(many, r.Blob(rt.OCILayerGz, rt.Gzip(rt.Tar(rt.File{Name: fmt.Sprint(i)}))))
+	}
+	cfgD := r.Blob(rt.OCIConfig, []byte(`{"many":1}`))
+	r.PutManifest("many", rt.OCIManifest, rt.ImageManifest(cfgD, many...))
+	blobsBefore := r.Count(http.MethodGet, "/blobs/")
+	if _, err := c.File(ctx, "many", "release.yaml"); !errors.Is(err, ErrBadImage) || !strings.Contains(err.Error(), "17 layers") {
+		t.Errorf("many layers: %v", err)
+	}
+	if r.Count(http.MethodGet, "/blobs/") != blobsBefore {
+		t.Error("layers of a manifest with too many were downloaded")
 	}
 }
 
@@ -108,6 +178,72 @@ func TestBlobRedirectWithoutCredentials(t *testing.T) {
 	}
 }
 
+// Redirects of a manifest call or of the token service are not followed:
+// nothing, credentials least of all, reaches the other host.
+func TestRedirectsCarryNoCredentials(t *testing.T) {
+	ctx := context.Background()
+	r := rt.New(t, "crafter/release")
+	r.UseBasic("pull", "s3cret")
+	r.PushRelease("latest", []byte(doc))
+	r.RedirectManifests(r.Trap(t) + "/elsewhere")
+	c := newClient(t, r.Ref(), "pull", "s3cret")
+	if _, err := c.Digest(ctx, "latest"); err == nil {
+		t.Error("Digest followed a redirect")
+	}
+	if _, err := c.File(ctx, "latest", "release.yaml"); err == nil {
+		t.Error("File followed a redirect")
+	}
+
+	b := rt.New(t, "crafter/release")
+	b.UseBearer(t, "pull", "s3cret")
+	b.PushRelease("latest", []byte(doc))
+	b.RedirectToken(r.Trap(t) + "/token")
+	cb := newClient(t, b.Ref(), "pull", "s3cret")
+	if _, err := cb.Digest(ctx, "latest"); err == nil {
+		t.Error("the token request followed a redirect")
+	}
+	for _, q := range append(r.Requests(), b.Requests()...) {
+		if q.Server == "trap" {
+			t.Errorf("a request reached the other host: %+v", q)
+		}
+	}
+}
+
+func TestBlobRedirectLimitsAndRedaction(t *testing.T) {
+	ctx := context.Background()
+	// The Bearer token is not sent to the storage either.
+	r := rt.New(t, "crafter/release")
+	r.UseBearer(t, "pull", "s3cret")
+	r.RedirectBlobs(t)
+	r.PushRelease("latest", []byte(doc))
+	c := newClient(t, r.Ref(), "pull", "s3cret")
+	if got, err := c.File(ctx, "latest", "release.yaml"); err != nil || string(got) != doc {
+		t.Fatalf("File = %q %v", got, err)
+	}
+	for _, q := range r.Requests() {
+		if q.Server == "storage" && q.Auth != "" {
+			t.Errorf("credentials sent to the storage: %+v", q)
+		}
+	}
+	// The signature in the storage's URL is not in an error.
+	r.StorageFail(http.StatusForbidden)
+	_, err := c.File(ctx, "latest", "release.yaml")
+	if err == nil || strings.Contains(err.Error(), "secret-signature") || !strings.Contains(err.Error(), "403") || errors.Is(err, ErrBadImage) {
+		t.Errorf("storage 403: %v", err)
+	}
+	// A redirect loop ends after a few hops.
+	r.StorageFail(0)
+	r.StorageLoop()
+	before := r.Count(http.MethodGet, "/blobs/")
+	_, err = c.File(ctx, "latest", "release.yaml")
+	if err == nil || !strings.Contains(err.Error(), "more than 3 redirects") || strings.Contains(err.Error(), "secret-signature") {
+		t.Errorf("loop: %v", err)
+	}
+	if n := r.Count(http.MethodGet, "/blobs/") - before; n > 4 {
+		t.Errorf("%d requests for one blob", n)
+	}
+}
+
 func TestFileFromIndex(t *testing.T) {
 	r := rt.New(t, "crafter/release")
 	cfg := r.Blob(rt.OCIConfig, []byte(`{}`))
@@ -132,6 +268,12 @@ func TestFileFromIndex(t *testing.T) {
 	got, err := c.File(context.Background(), "latest", "release.yaml")
 	if err != nil || string(got) != doc {
 		t.Fatalf("File = %q %v", got, err)
+	}
+
+	// A manifest the index names by a digest that is not its own is refused.
+	r.PutManifestAs(realD, rt.OCIManifest, attBody)
+	if _, err := c.File(context.Background(), "latest", "release.yaml"); err == nil || !strings.Contains(err.Error(), "does not match its digest") {
+		t.Errorf("tampered manifest: %v", err)
 	}
 }
 

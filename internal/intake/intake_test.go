@@ -73,6 +73,9 @@ type harness struct {
 	reg *rt.Registry
 	log *lockedBuffer
 
+	// configure changes the watcher before it runs; may be nil.
+	configure func(*Watcher)
+
 	mu       sync.Mutex
 	accepted []string
 	rejected []string
@@ -99,7 +102,10 @@ func (h *harness) run() (*Watcher, func()) {
 			defer h.mu.Unlock()
 			h.rejected = append(h.rejected, fmt.Sprintf("%s %d", product, row.Number))
 		}, log)
-	w.maxDelay = 0
+	w.maxDelay, w.pingFloor = 0, 0
+	if h.configure != nil {
+		h.configure(w)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
@@ -318,5 +324,115 @@ func TestPingChecksNow(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if n := h.reg.Count(http.MethodHead, "/manifests/latest") - before; n < 1 || n > 2 {
 		t.Errorf("%d checks for 20 pings", n)
+	}
+}
+
+// A registry whose GET by tag lags behind its HEAD (a replica, a cache):
+// the image is read by the digest of the HEAD, so the new release is taken.
+func TestWatcherReadsTheDigestItRemembers(t *testing.T) {
+	h := newHarness(t, 10*time.Millisecond)
+	h.reg.PushRelease("latest", exampleRelease(t, "a"))
+	oldBody := h.reg.Manifest("latest")
+	h.run()
+	waitFor(t, "release 1", func() bool { return len(h.releases()) == 1 })
+	h.reg.PushRelease("latest", exampleRelease(t, "b"))
+	h.reg.StaleGet("latest", rt.OCIManifest, oldBody)
+	waitFor(t, "release 2", func() bool { return len(h.releases()) == 2 })
+	if rows := h.releases(); rows[0].Subject != "b" {
+		t.Errorf("rows %+v", rows)
+	}
+}
+
+// An image that cannot give release.yaml is read once per digest; a new
+// latest is read again.
+func TestWatcherRemembersABadImage(t *testing.T) {
+	h := newHarness(t, 10*time.Millisecond)
+	h.reg.PushImage("latest", rt.Gzip(rt.Tar(rt.File{Name: "other", Body: []byte("x")})))
+	h.run()
+	h.heads(10)
+	if n := h.reg.Count(http.MethodGet, "/manifests/"); n != 1 {
+		t.Errorf("the bad image was read %d times, want 1", n)
+	}
+	if n := strings.Count(h.log.String(), "has no file release.yaml"); n != 1 {
+		t.Errorf("warned %d times:\n%s", n, h.log)
+	}
+	h.reg.PushRelease("latest", exampleRelease(t, "a"))
+	waitFor(t, "release 1", func() bool { return len(h.releases()) == 1 })
+}
+
+// A failure of the store is not remembered: the next check reads the image
+// again and stores it.
+func TestWatcherRetriesAfterAStoreError(t *testing.T) {
+	h := newHarness(t, 10*time.Millisecond)
+	h.reg.PushRelease("latest", exampleRelease(t, "a"))
+	var mu sync.Mutex
+	fails := 2
+	h.configure = func(w *Watcher) {
+		w.accept = func(st *store.Store, cfg *config.Config, product string, doc []byte) (store.ReleaseRow, bool, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if fails > 0 {
+				fails--
+				return store.ReleaseRow{}, false, fmt.Errorf("database is locked")
+			}
+			return Accept(st, cfg, product, doc)
+		}
+	}
+	h.run()
+	waitFor(t, "release 1", func() bool { return len(h.releases()) == 1 })
+	waitFor(t, "the recovery logged", func() bool { return strings.Contains(h.log.String(), "the registry answers again") })
+	if n := h.reg.Count(http.MethodGet, "/manifests/"); n != 3 {
+		t.Errorf("the image was read %d times, want 3", n)
+	}
+	log := h.log.String()
+	if strings.Count(log, "database is locked") != 1 {
+		t.Errorf("log:\n%s", log)
+	}
+}
+
+// After the registry refused the credentials, the password file is read
+// again: a rotated password is taken without a restart.
+func TestWatcherRereadsThePasswordAfterA401(t *testing.T) {
+	h := newHarness(t, 10*time.Millisecond)
+	h.reg.UseBasic("pull", "new-password")
+	h.reg.PushRelease("latest", exampleRelease(t, "a"))
+	pw := filepath.Join(t.TempDir(), "registry.password")
+	if err := os.WriteFile(pw, []byte("old-password\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := h.cfg.Products["crafter"]
+	p.Release.Username, p.Release.PasswordFile = "pull", pw
+	h.cfg.Products["crafter"] = p
+	h.run()
+	h.heads(3)
+	if !strings.Contains(h.log.String(), "401 Unauthorized") || len(h.releases()) != 0 {
+		t.Fatalf("log:\n%s", h.log)
+	}
+	if err := os.WriteFile(pw, []byte("new-password\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "release 1", func() bool { return len(h.releases()) == 1 })
+	if strings.Contains(h.log.String(), "password\n") || strings.Contains(h.log.String(), "old-password") {
+		t.Errorf("a password in the log:\n%s", h.log)
+	}
+}
+
+// Pings right after a check are served by one check at the floor.
+func TestPingFloor(t *testing.T) {
+	h := newHarness(t, time.Hour)
+	h.configure = func(w *Watcher) { w.pingFloor = 300 * time.Millisecond }
+	w, _ := h.run()
+	h.heads(1)
+	start := time.Now()
+	for range 10 {
+		w.Check("crafter")
+	}
+	h.heads(1)
+	if d := time.Since(start); d < 250*time.Millisecond {
+		t.Errorf("the ping was served after %s, before the floor", d)
+	}
+	time.Sleep(500 * time.Millisecond)
+	if n := h.reg.Count(http.MethodHead, "/manifests/latest"); n != 2 {
+		t.Errorf("%d checks, want 2", n)
 	}
 }

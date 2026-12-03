@@ -51,6 +51,10 @@ const (
 	MaxFile = 1 << 20
 	// maxRedirects bounds the redirects of a blob download.
 	maxRedirects = 3
+	// MaxLayers bounds the layers of an image: a release image has one.
+	MaxLayers = 16
+	// maxIndexEntries bounds the manifests of an index looked at.
+	maxIndexEntries = 64
 )
 
 // The media types of manifests the client asks for and reads.
@@ -70,7 +74,24 @@ var (
 	// ErrUnauthorized is a call the registry or its token service refused
 	// with the credentials given (or without any).
 	ErrUnauthorized = errors.New("401 Unauthorized")
+	// ErrBadImage is an image whose content, as named by its digest, cannot
+	// give the file: no such file, a file or a layer too large, too many
+	// layers, a layer that is not a gzip or plain tar stream, a manifest
+	// that is not an image manifest. Reading the same digest again gives
+	// the same error; a transport error, a 5xx or a blob that does not
+	// match its digest is not one.
+	ErrBadImage = errors.New("the image cannot give the file")
 )
+
+// badImage is an error that is ErrBadImage, with its own text.
+type badImage struct{ msg string }
+
+func (e *badImage) Error() string        { return e.msg }
+func (e *badImage) Is(target error) bool { return target == ErrBadImage }
+
+func badImagef(format string, args ...any) error {
+	return &badImage{msg: fmt.Sprintf(format, args...)}
+}
 
 var (
 	// pathComponent is a component of a repository name, as the docker
@@ -232,14 +253,20 @@ func (c *Client) Digest(ctx context.Context, tag string) (string, error) {
 }
 
 // File reads the file name (a leading / or ./ does not matter) from the
-// layers of the image of the tag: the last layer that has it wins. An
-// index (a multi-platform image) gives the first of its manifests that is
-// not an attestation. ErrNotFound when the registry has no such tag.
+// layers of the image of the tag, or of the digest of a manifest (read by
+// its digest and checked against it): the last layer that has it as a
+// regular file wins. An index (a multi-platform image) gives the first of
+// its manifests that is not an attestation. ErrNotFound when the registry
+// has no such tag; ErrBadImage when the image's content cannot give the
+// file.
 func (c *Client) File(ctx context.Context, tag, name string) ([]byte, error) {
-	if !tagRE.MatchString(tag) {
-		return nil, fmt.Errorf("tag %q is not a valid tag", tag)
+	if !tagRE.MatchString(tag) && !digestRE.MatchString(tag) {
+		return nil, fmt.Errorf("%q is neither a valid tag nor a sha256 digest", tag)
 	}
-	want := cleanName(name)
+	want, ok := entryName(name)
+	if !ok {
+		return nil, fmt.Errorf("file name %q must not have a .. element", name)
+	}
 	body, mediaType, err := c.manifest(ctx, tag)
 	if err != nil {
 		return nil, err
@@ -247,20 +274,23 @@ func (c *Client) File(ctx context.Context, tag, name string) ([]byte, error) {
 	if mediaType == MediaOCIIndex || mediaType == MediaDockerList {
 		d, err := pickManifest(body)
 		if err != nil {
-			return nil, fmt.Errorf("%s:%s: %w", c.ref, tag, err)
+			return nil, badImagef("%s:%s: %v", c.ref, tag, err)
 		}
 		if body, mediaType, err = c.manifest(ctx, d); err != nil {
 			return nil, err
 		}
 	}
 	if mediaType != MediaOCIManifest && mediaType != MediaDockerManifest {
-		return nil, fmt.Errorf("%s:%s: the manifest is of type %q, not an image manifest", c.ref, tag, mediaType)
+		return nil, badImagef("%s:%s: the manifest is of type %q, not an image manifest", c.ref, tag, mediaType)
 	}
 	var m struct {
 		Layers []descriptor `json:"layers"`
 	}
 	if err := json.Unmarshal(body, &m); err != nil {
-		return nil, fmt.Errorf("%s:%s: the manifest is not the JSON of an image manifest", c.ref, tag)
+		return nil, badImagef("%s:%s: the manifest is not the JSON of an image manifest", c.ref, tag)
+	}
+	if len(m.Layers) > MaxLayers {
+		return nil, badImagef("%s:%s: the image has %d layers, more than %d: a release image has one", c.ref, tag, len(m.Layers), MaxLayers)
 	}
 	for i := len(m.Layers) - 1; i >= 0; i-- {
 		data, found, err := c.fileInLayer(ctx, m.Layers[i], want)
@@ -274,12 +304,17 @@ func (c *Client) File(ctx context.Context, tag, name string) ([]byte, error) {
 			break
 		}
 	}
-	return nil, fmt.Errorf("the image %s:%s has no file %s", c.ref, tag, want)
+	return nil, badImagef("the image %s:%s has no file %s", c.ref, tag, want)
 }
 
-// cleanName is a name of a file in a layer without a leading / or ./.
-func cleanName(name string) string {
-	return strings.TrimPrefix(path.Clean("/"+name), "/")
+// entryName is a name of a file in a layer without a leading / or ./;
+// ok is false for a name with a .. element, which names no file of the
+// image.
+func entryName(name string) (string, bool) {
+	if slices.Contains(strings.Split(name, "/"), "..") {
+		return "", false
+	}
+	return strings.TrimPrefix(path.Clean("/"+name), "/"), true
 }
 
 // descriptor is a content descriptor of a manifest or an index.
@@ -302,7 +337,10 @@ func pickManifest(index []byte) (string, error) {
 	if err := json.Unmarshal(index, &idx); err != nil {
 		return "", errors.New("the index is not the JSON of an image index")
 	}
-	for _, m := range idx.Manifests {
+	for i, m := range idx.Manifests {
+		if i == maxIndexEntries {
+			return "", fmt.Errorf("the index has no manifest that is not an attestation among its first %d", maxIndexEntries)
+		}
 		if m.Annotations["vnd.docker.reference.type"] == "attestation-manifest" || (m.Platform != nil && m.Platform.OS == "unknown") {
 			continue
 		}
@@ -354,10 +392,10 @@ const (
 // fileInLayer reads the file from one layer, a tar stream, gzip or plain.
 func (c *Client) fileInLayer(ctx context.Context, d descriptor, want string) ([]byte, int, error) {
 	if !digestRE.MatchString(d.Digest) {
-		return nil, layerLacks, fmt.Errorf("%s: a layer has the digest %q, not sha256", c.ref, d.Digest)
+		return nil, layerLacks, badImagef("%s: a layer has the digest %q, not sha256", c.ref, d.Digest)
 	}
 	if d.Size > MaxLayer {
-		return nil, layerLacks, fmt.Errorf("%s: the layer %s is larger than %d bytes (%d)", c.ref, d.Digest, MaxLayer, d.Size)
+		return nil, layerLacks, badImagef("%s: the layer %s is larger than %d bytes (%d)", c.ref, d.Digest, MaxLayer, d.Size)
 	}
 	data, err := c.blob(ctx, d.Digest)
 	if err != nil {
@@ -368,25 +406,27 @@ func (c *Client) fileInLayer(ctx context.Context, d descriptor, want string) ([]
 	case bytes.HasPrefix(data, []byte{0x1f, 0x8b}):
 		zr, err := gzip.NewReader(stream)
 		if err != nil {
-			return nil, layerLacks, fmt.Errorf("%s: the layer %s: %w", c.ref, d.Digest, err)
+			return nil, layerLacks, badImagef("%s: the layer %s: %v", c.ref, d.Digest, err)
 		}
 		stream = zr
 	case bytes.HasPrefix(data, []byte{0x28, 0xb5, 0x2f, 0xfd}):
-		return nil, layerLacks, fmt.Errorf("%s: the layer %s is compressed with zstd: only gzip and plain tar layers are read", c.ref, d.Digest)
+		return nil, layerLacks, badImagef("%s: the layer %s is compressed with zstd: only gzip and plain tar layers are read", c.ref, d.Digest)
 	}
 	bounded := &boundedReader{r: stream, left: MaxLayer}
 	data, found, err := findInTar(bounded, want)
 	if bounded.exceeded {
-		return nil, layerLacks, fmt.Errorf("%s: the layer %s is larger than %d bytes decompressed", c.ref, d.Digest, MaxLayer)
+		return nil, layerLacks, badImagef("%s: the layer %s is larger than %d bytes decompressed", c.ref, d.Digest, MaxLayer)
 	}
 	if err != nil {
-		return nil, layerLacks, fmt.Errorf("%s: the layer %s: %w", c.ref, d.Digest, err)
+		return nil, layerLacks, badImagef("%s: the layer %s: %v", c.ref, d.Digest, err)
 	}
 	return data, found, nil
 }
 
-// findInTar reads a tar stream to its end; the last entry of the file (or
-// its whiteout) wins. Names are only compared.
+// findInTar reads a tar stream to its end; the last regular file of the
+// name (or its whiteout) wins. An entry of the name that is not a regular
+// file (a hard or symbolic link, a device, a directory) is not the file.
+// Names are only compared.
 func findInTar(r io.Reader, want string) ([]byte, int, error) {
 	whiteout := path.Join(path.Dir(want), ".wh."+path.Base(want))
 	tr := tar.NewReader(r)
@@ -402,10 +442,14 @@ func findInTar(r io.Reader, want string) ([]byte, int, error) {
 		if err != nil {
 			return nil, layerLacks, fmt.Errorf("not a tar stream: %w", err)
 		}
-		switch cleanName(h.Name) {
+		name, ok := entryName(h.Name)
+		if !ok {
+			continue
+		}
+		switch name {
 		case want:
-			if !h.FileInfo().Mode().IsRegular() {
-				return nil, layerLacks, fmt.Errorf("%s is not a regular file", want)
+			if h.Typeflag != tar.TypeReg && h.Typeflag != '\x00' { // '\x00': the old TypeRegA
+				continue
 			}
 			if h.Size > MaxFile {
 				return nil, layerLacks, fmt.Errorf("%s is larger than %d bytes", want, MaxFile)
