@@ -138,6 +138,12 @@ func (b *build) askOne(ctx context.Context, run TaskRunner, agent, name string) 
 	got := &answers{}
 	res, err := run.Run(ctx, agent, task(taskCheck), nil)
 	got.check = b.checkAnswer(agent, name, svc, res, err)
+	// The status is asked about what the plan would release: a target
+	// without a revision gets the one the check found (checkRevisions
+	// fills the target the same way).
+	if svc.Artifact.Revision == "" && got.check != nil && got.check.Artifact != nil {
+		svc.Artifact.Revision = got.check.Artifact.Revision
+	}
 	res, err = run.Run(ctx, agent, task(taskStatus), nil)
 	got.status = b.statusAnswer(agent, name, res, err)
 	b.mu.Lock()

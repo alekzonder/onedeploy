@@ -164,3 +164,23 @@ func TestNothingToChangeIsNilPlan(t *testing.T) {
 		t.Errorf("placement %+v", check(t, p, "placement"))
 	}
 }
+
+// The status of a service is asked about the artifact the plan would
+// release: when the target has no revision, the one the check found.
+func TestStatusAsksAboutTheRevisionTheCheckFound(t *testing.T) {
+	f := newFixture(t)
+	f.agent(t, "a", map[string]string{"role": "web"}, fakeModule())
+	f.run.set("a", "web", "check", api.TaskResult{OK: true, Check: &module.CheckResponse{
+		Artifact: &module.Artifact{Ref: "img/web", Version: "1", Revision: "abc"}}})
+	p := f.build(t, fileSource(stateDoc("prod", "1", 0)))
+	if got := p.Target.Services["web"].Artifact.Revision; got != "abc" {
+		t.Errorf("target revision %q", got)
+	}
+	revs := map[string]string{}
+	for _, c := range f.run.callsOf("a") {
+		revs[c.task.Kind] = c.task.Spec.Artifact.Revision
+	}
+	if revs["check"] != "" || revs["status"] != "abc" {
+		t.Errorf("revisions asked about: %v", revs)
+	}
+}
