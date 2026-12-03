@@ -77,10 +77,10 @@ services:
 
 | Key | Type | Required | Meaning |
 |---|---|---|---|
-| `module` | string | yes | The module that deploys the service. |
+| `module` | string | yes | The module that deploys the service, a [name](/product-file#names). |
 | `artifact` | mapping | yes | What runs: `ref` and `version` are required. |
-| `artifact.ref` | string | yes | Where the artifact is (for docker the image name without a tag). |
-| `artifact.version` | string, quoted | yes | Its version. An unquoted `14` or `7.4` is an error. |
+| `artifact.ref` | string | yes | Where the artifact is (for docker the image name without a tag). Not empty, no whitespace or control characters, not starting with `-`. |
+| `artifact.version` | string, quoted | yes | Its version. An unquoted `14` or `7.4` is an error; the rules of `ref` apply. |
 | `artifact.revision` | string | no | The commit the artifact was built from. Informational: it does not count when states are compared. |
 | `where` | mapping string to string | no | Labels a host must have. |
 | `secrets` | list or mapping | no | The secrets the service needs, see below. |
@@ -94,7 +94,8 @@ secrets: [db_password, api_key]            # the same as { db_password: 0, api_k
 secrets: { db_password: 3, api_key: ~ }    # api_key: 0
 ```
 
-The version is a non-negative integer, the version of the secret in the
+A name may appear only once: `{db_password: 1, db_password: 2}` is an
+error. The version is a non-negative integer, the version of the secret in the
 secret store; `0` means "the latest one when the plan is made" (stage 2).
 A state never contains a secret **value**, only names and versions. When
 onedeploy writes a state (`State.YAML`) it prints secrets as a mapping and

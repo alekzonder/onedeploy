@@ -4,6 +4,8 @@ package names
 import (
 	"fmt"
 	"regexp"
+	"strings"
+	"unicode"
 )
 
 const maxLen = 40
@@ -27,6 +29,22 @@ func Check(kind, value string) error {
 func CheckSecret(value string) error {
 	if !secretRe.MatchString(value) {
 		return fmt.Errorf("secret name %q: must match %s", value, secretRe)
+	}
+	return nil
+}
+
+// CheckArtifact validates an artifact ref or version; field ("artifact.ref",
+// "artifact.version") is used in the error text. The value must not be
+// empty, must not contain whitespace or control characters, and must not
+// begin with "-", which a command would read as a flag.
+func CheckArtifact(field, value string) error {
+	switch {
+	case value == "":
+		return fmt.Errorf("%s must not be empty", field)
+	case strings.IndexFunc(value, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0:
+		return fmt.Errorf("%s %q must not contain whitespace or control characters", field, value)
+	case strings.HasPrefix(value, "-"):
+		return fmt.Errorf("%s %q must not begin with \"-\"", field, value)
 	}
 	return nil
 }

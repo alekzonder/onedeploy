@@ -65,3 +65,32 @@ func TestVersionBefore(t *testing.T) {
 		}
 	}
 }
+
+// M9: a ref or version docker would not read as an image is refused
+// before docker is asked.
+func TestCheckRefusesABadImageReference(t *testing.T) {
+	cases := map[[2]string]string{
+		{"--help", "1"}:                       `artifact.ref "--help" is not a valid image name`,
+		{"Registry.example.com/Shop", "1"}:    `artifact.ref "Registry.example.com/Shop" is not a valid image name`,
+		{"shop/api:1", "1"}:                   `artifact.ref "shop/api:1" is not a valid image name`,
+		{apiRef, "1 2"}:                       `artifact.version "1 2" is not a valid image tag`,
+		{apiRef, "-v"}:                        `artifact.version "-v" is not a valid image tag`,
+		{apiRef, strings.Repeat("a", 129)}:    `is not a valid image tag`,
+		{"localhost:5000/shop/api", "v1.2_3"}: "",
+	}
+	for c, want := range cases {
+		f := newFakeEngine()
+		req := shopRequest(t, c[1], withHealthcheck)
+		req.Artifact.Ref = c[0]
+		resp := check(context.Background(), f, req, io.Discard)
+		if want == "" {
+			if resp.Error != nil && strings.Contains(resp.Error.Message, "valid image") {
+				t.Errorf("%v: %v", c, resp.Error.Message)
+			}
+			continue
+		}
+		if resp.Error == nil || !strings.Contains(resp.Error.Message, want) || len(f.calls) != 0 {
+			t.Errorf("%v: %+v, calls %q", c, resp.Error, f.calls)
+		}
+	}
+}

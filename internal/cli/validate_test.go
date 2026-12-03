@@ -254,3 +254,32 @@ func TestModulesFlagBeatsVariable(t *testing.T) {
 		t.Errorf("variable: code=%d out=%q", code, out)
 	}
 }
+
+// M10: the kind is guessed from the top-level keys only; a document that
+// is not YAML at all is of no kind.
+func TestValidateGuessesFromTopLevelKeysOnly(t *testing.T) {
+	st := writeFile(t, "state.yaml", "format: 1\nproduct: shop\nenvironment: prod\nservices:\n  web: {module: docker, module: x}\n")
+	code, out, _ := run("validate", st)
+	if code != 1 || strings.Contains(out, ".onedeploy.yaml") || !strings.Contains(out, "state:") {
+		t.Errorf("state with a duplicate key: code=%d out=%q", code, out)
+	}
+	broken := writeFile(t, "broken.yaml", "format: 1\nservices: [\n")
+	code, out, _ = run("validate", broken)
+	if code != 1 || !strings.Contains(out, "the kind of the document is unknown: yaml: ") || strings.Contains(out, ".onedeploy.yaml") {
+		t.Errorf("not YAML: code=%d out=%q", code, out)
+	}
+}
+
+// I6: a release from which a state cannot be derived is refused.
+func TestValidateRefusesAReleaseWithoutTheArtifactOfABuild(t *testing.T) {
+	data, err := os.ReadFile(examplesDir + "release.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	rel := writeFile(t, "release.yaml", text[:strings.LastIndex(text, "  probe:")])
+	code, out, _ := run("validate", rel)
+	if code != 1 || !strings.Contains(out, `service probe: the release has no artifact of build "probe"`) {
+		t.Errorf("code=%d out=%q", code, out)
+	}
+}

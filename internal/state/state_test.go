@@ -174,6 +174,10 @@ func TestParseStateRejects(t *testing.T) {
 		{"bad secret", head + "    secrets: [DB]\n", "DB"},
 		{"bad secret map", head + "    secrets: {DB: 1}\n", "DB"},
 		{"secret version", head + "    secrets: {db: x}\n", "db"},
+		{"repeated secret", head + "    secrets: {db: 1, db: 2}\n", `secret "db" is repeated`},
+		{"module path", strings.Replace(head, "module: docker", "module: ../tool", 1), `module name "../tool"`},
+		{"ref flag", strings.Replace(head, "ref: r,", "ref: -r,", 1), `artifact.ref "-r"`},
+		{"version newline", strings.Replace(head, `"1"`, `"1\n2"`, 1), `artifact.version "1\n2"`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

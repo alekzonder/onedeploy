@@ -96,12 +96,15 @@ The options of the command (`onedeploy validate --help` prints them too):
 | | |
 |---|---|
 | `onedeploy validate <file>...` | one or more files |
-| `--kind spec\|release\|state` | do not guess the kind. The guess: `format` and `artifacts` make a release, `format` and `environment` make a state, anything else a product file |
+| `--kind spec\|release\|state` | do not guess the kind. The guess looks at the top-level keys only: `format` and `artifacts` make a release, `format` and `environment` make a state, anything else a product file. A file that is not YAML at all fails as `the kind of the document is unknown: yaml: ...` |
 | `--modules <dir>` | also check params against the schemas of the modules in `<dir>`. A product file is checked in every environment after merging (a service that is in no environment is checked with what it gets from `defaults` and its own `params`); a release in its embedded product file; a state in each service. An error names the environment, the service, the module and the path of the param |
 | exit code | `0` every file is valid, `1` a file is not (or cannot be read), `2` wrong usage (no file, an unknown `--kind`) |
 
 Without `--modules` the params are not looked at, and the `OK` line says
-only the kind. With `--modules` it says `params checked`.
+only the kind. With `--modules` it says `params checked`: the params match the
+schema the module publishes. A module may check a little more when it runs
+(the docker module lists what its schema cannot express in
+[errors in params](/modules/docker#errors-in-params)).
 
 ## List the modules
 

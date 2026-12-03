@@ -4,8 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -32,9 +33,10 @@ func (a *app) validateCmd() *cobra.Command {
 		Use:   "validate <file>...",
 		Short: "Check .onedeploy.yaml, release and state documents",
 		Long: `Reads each file as the strict document it is and reports OK or FAIL for it.
-The kind is taken from --kind, else guessed from the top-level keys: format
-and artifacts make a release, format and environment make a state, anything
-else is a product file (.onedeploy.yaml).
+The kind is taken from --kind, else guessed from the top-level keys only:
+format and artifacts make a release, format and environment make a state,
+anything else is a product file (.onedeploy.yaml). A file that is not YAML
+fails without a kind.
 
 Without --modules only the document itself is checked. With --modules every
 service's params are also checked against the params schema of its module in
@@ -111,7 +113,9 @@ func (v *validator) file(path, kind string) (string, error) {
 		return "", err
 	}
 	if kind == "" {
-		kind = guessKind(data)
+		if kind, err = guessKind(data); err != nil {
+			return "", err
+		}
 	}
 	switch kind {
 	case kindRelease:
@@ -135,22 +139,28 @@ func (v *validator) file(path, kind string) (string, error) {
 	}
 }
 
-// guessKind looks at the top-level keys of a document.
-func guessKind(data []byte) string {
-	var top map[string]any
-	if yaml.Unmarshal(data, &top) != nil {
-		return kindSpec
+// guessKind looks at the top-level keys of a document and nothing below
+// them, so that an error inside is reported by the parser of its kind. A
+// document that is not YAML is of no kind: the error says why.
+func guessKind(data []byte) (string, error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return "", fmt.Errorf("the kind of the document is unknown: %w", err)
 	}
-	_, format := top["format"]
-	_, artifacts := top["artifacts"]
-	_, environment := top["environment"]
+	top := map[string]bool{}
+	if len(doc.Content) == 1 && doc.Content[0].Kind == yaml.MappingNode {
+		m := doc.Content[0]
+		for i := 0; i+1 < len(m.Content); i += 2 {
+			top[m.Content[i].Value] = true
+		}
+	}
 	switch {
-	case format && artifacts:
-		return kindRelease
-	case format && environment:
-		return kindState
+	case top["format"] && top["artifacts"]:
+		return kindRelease, nil
+	case top["format"] && top["environment"]:
+		return kindState, nil
 	}
-	return kindSpec
+	return kindSpec, nil
 }
 
 // spec checks the params of every service in every environment.
@@ -165,12 +175,12 @@ func (v *validator) spec(f *spec.File) error {
 		}
 	}
 	var problems []string
-	for _, env := range sortedNames(envs) {
+	for _, env := range slices.Sorted(maps.Keys(envs)) {
 		resolved, err := f.Resolve(env)
 		if err != nil {
 			return err
 		}
-		for _, name := range sortedNames(resolved) {
+		for _, name := range slices.Sorted(maps.Keys(resolved)) {
 			r := resolved[name]
 			if err := v.params(r.Module, r.Params); err != nil {
 				problems = append(problems, fmt.Sprintf("environment %q, service %q: %v", env, name, err))
@@ -179,7 +189,7 @@ func (v *validator) spec(f *spec.File) error {
 	}
 	// A service that is in no environment is never resolved above: check
 	// what it would get from the defaults and its own params.
-	for _, name := range sortedNames(f.Services) {
+	for _, name := range slices.Sorted(maps.Keys(f.Services)) {
 		s := f.Services[name]
 		if len(s.Environments) > 0 {
 			continue
@@ -201,7 +211,7 @@ func (v *validator) state(st *state.State) error {
 		return nil
 	}
 	var problems []string
-	for _, name := range sortedNames(st.Services) {
+	for _, name := range slices.Sorted(maps.Keys(st.Services)) {
 		svc := st.Services[name]
 		if err := v.params(svc.Module, svc.Params); err != nil {
 			problems = append(problems, fmt.Sprintf("service %q: %v", name, err))
@@ -238,13 +248,4 @@ func (v *validator) params(module string, p params.Map) error {
 		return fmt.Errorf("module %q: %w", module, err)
 	}
 	return nil
-}
-
-func sortedNames[V any](m map[string]V) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
 }

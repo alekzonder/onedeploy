@@ -200,6 +200,8 @@ Reading the file fails, and the error says why, when:
 | `artifact` lacks `ref` or `version` | `service "web": artifact needs both ref and version` |
 | `build` and `artifact` are both set | `service "web": build and artifact are mutually exclusive` |
 | A service has no module | `service "web": module is not set and there is no defaults.module` |
+| A module name breaks the [name rules](#names) | `service "web": module name "x/../tool": must match ^[a-z0-9][a-z0-9-]*$ and be at most 40 characters` (in `defaults`: `defaults: module name ...`) |
+| `artifact.ref` or `artifact.version` is empty, has whitespace or a control character, or begins with `-` | `service "web": artifact.ref "--help" must not begin with "-"` |
 | There are no services | `no services` |
 | A name breaks the [name rules](#names) | `product name "Shop": must match ^[a-z0-9][a-z0-9-]*$ and be at most 40 characters` |
 | A secret name breaks the rules | `service "web": secret name "Db_Pass": must match ^[a-z][a-z0-9_]*$` |
@@ -229,6 +231,8 @@ The same holds for the version of an artifact in a release and in a state.
 | What | Rule |
 |---|---|
 | product, environment, service | `^[a-z0-9][a-z0-9-]*$`, at most 40 characters: lower case letters, digits and hyphens, not starting with a hyphen. **No underscore**: the compose project of the docker module is `<product>_<environment>_<service>`, and the underscore is its separator. |
+| module | The same rule. A module name becomes the file name `onedeploy-<name>` in the modules directory, so a name with `/` or `..`, which could point to another file, is an error. |
+| artifact `ref` and `version` | Not empty, no whitespace or control characters, not starting with `-` (a command would read it as a flag). A module may require more: the docker module requires an image name and a tag that docker accepts. |
 | secret | `^[a-z][a-z0-9_]*$`: starts with a letter, then letters, digits and underscores. |
 
 `where` and the keys inside `params` are not names in this sense; their

@@ -2,8 +2,10 @@ package state
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -33,7 +35,7 @@ func TestDeriveFromExample(t *testing.T) {
 		t.Fatalf("header: %+v", s)
 	}
 	if len(s.Services) != 3 {
-		t.Fatalf("services: %v", sortedKeys(s.Services))
+		t.Fatalf("services: %v", slices.Sorted(maps.Keys(s.Services)))
 	}
 	dev := s.Services["dev"]
 	want := Artifact{Ref: "registry.example.internal/crafter/dev", Version: "14", Revision: rel.Artifacts["dev"].Revision}

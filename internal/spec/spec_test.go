@@ -57,6 +57,10 @@ func TestValidate(t *testing.T) {
 		{"build and artifact", "product: p\nservices: {a: {module: m, build: b, artifact: {ref: r, version: \"1\"}}}", `service "a"`},
 		{"artifact without ref", "product: p\nservices: {a: {module: m, artifact: {version: \"1\"}}}", `service "a"`},
 		{"artifact without version", "product: p\nservices: {a: {module: m, artifact: {ref: r}}}", `service "a"`},
+		{"module path", "product: p\nservices: {a: {module: x/../../tool}}", `module name "x/../../tool"`},
+		{"defaults module path", "product: p\ndefaults: {module: ../tool}\nservices: {a: {}}", `module name "../tool"`},
+		{"ref flag", "product: p\nservices: {a: {module: m, artifact: {ref: --help, version: \"1\"}}}", `artifact.ref "--help"`},
+		{"version space", "product: p\nservices: {a: {module: m, artifact: {ref: r, version: \"1 2\"}}}", `artifact.version "1 2"`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

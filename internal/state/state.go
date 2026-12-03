@@ -9,8 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"reflect"
-	"sort"
+	"slices"
 	"strconv"
 
 	"gopkg.in/yaml.v3"
@@ -76,6 +77,9 @@ func (s *Secrets) UnmarshalYAML(n *yaml.Node) error {
 	case yaml.MappingNode:
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			k, v := n.Content[i], n.Content[i+1]
+			if _, dup := out[k.Value]; dup {
+				return fmt.Errorf("line %d: secret %q is repeated", k.Line, k.Value)
+			}
 			if v.Tag == "!!null" {
 				out[k.Value] = 0
 				continue
@@ -157,13 +161,19 @@ func (s *State) validate() error {
 	if s.Revision < 0 {
 		return fmt.Errorf("revision must not be negative, got %d", s.Revision)
 	}
-	for _, name := range sortedKeys(s.Services) {
+	for _, name := range slices.Sorted(maps.Keys(s.Services)) {
 		if err := names.Check("service", name); err != nil {
 			return err
 		}
 		svc := s.Services[name]
 		if svc.Module == "" || svc.Artifact.Ref == "" || svc.Artifact.Version == "" {
 			return fmt.Errorf("service %q needs module, artifact.ref and artifact.version", name)
+		}
+		if err := names.Check("module", svc.Module); err != nil {
+			return fmt.Errorf("service %q: %w", name, err)
+		}
+		if err := spec.CheckArtifact(svc.Artifact.Ref, svc.Artifact.Version); err != nil {
+			return fmt.Errorf("service %q: %w", name, err)
 		}
 		for secret := range svc.Secrets {
 			if err := names.CheckSecret(secret); err != nil {
@@ -239,13 +249,4 @@ func (s Service) content() map[string]any {
 		m["params"] = map[string]any(s.Params)
 	}
 	return m
-}
-
-func sortedKeys[V any](m map[string]V) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
 }

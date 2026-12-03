@@ -2,7 +2,9 @@ package state
 
 import (
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
@@ -157,7 +159,7 @@ func secretChanges(from, to Secrets) []string {
 		names[n] = true
 	}
 	var out []string
-	for _, n := range sortedKeys(names) {
+	for _, n := range slices.Sorted(maps.Keys(names)) {
 		f, inFrom := from[n]
 		t, inTo := to[n]
 		switch {

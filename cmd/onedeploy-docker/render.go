@@ -5,9 +5,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,6 +24,27 @@ const (
 )
 
 var envKeyRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// The grammar of docker image references: an optional registry host with
+// an optional port, then lower-case path components; a tag is a word of at
+// most 128 characters.
+var (
+	imageNameRe = regexp.MustCompile(`^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)*(?::[0-9]+)?/)?` +
+		`[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*$`)
+	imageTagRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
+)
+
+// checkImage refuses a ref or version that docker would not read as an
+// image name and tag.
+func checkImage(a module.Artifact) error {
+	if !imageNameRe.MatchString(a.Ref) {
+		return fmt.Errorf("artifact.ref %q is not a valid image name", a.Ref)
+	}
+	if !imageTagRe.MatchString(a.Version) {
+		return fmt.Errorf("artifact.version %q is not a valid image tag", a.Version)
+	}
+	return nil
+}
 
 // rendered is the files of one service's compose project.
 type rendered struct {
@@ -55,6 +77,9 @@ func secretFile(req module.Request, name string) string {
 }
 
 func render(req module.Request, p Params) (rendered, error) {
+	if err := checkImage(req.Artifact); err != nil {
+		return rendered{}, err
+	}
 	if err := p.validateExtra(); err != nil {
 		return rendered{}, fmt.Errorf("invalid params: %w", err)
 	}
@@ -74,7 +99,7 @@ func render(req module.Request, p Params) (rendered, error) {
 	sum.Write([]byte{0})
 	sum.Write([]byte(env))
 	sum.Write([]byte{0})
-	for _, name := range sortedKeys(req.Secrets) {
+	for _, name := range slices.Sorted(maps.Keys(req.Secrets)) {
 		fmt.Fprintf(sum, "%s=%d\n", name, req.Secrets[name])
 	}
 	hash := hex.EncodeToString(sum.Sum(nil))[:16]
@@ -105,7 +130,7 @@ func renderEnv(env map[string]json.RawMessage, secrets map[string]int) (string, 
 		lines[key] = secretsTarget + name
 	}
 	var b strings.Builder
-	for _, k := range sortedKeys(lines) {
+	for _, k := range slices.Sorted(maps.Keys(lines)) {
 		b.WriteString(k + "=" + lines[k] + "\n")
 	}
 	return b.String(), nil
@@ -184,7 +209,7 @@ func composeText(req module.Request, p Params, envFile, revision, hash string) (
 		app["networks"] = svcNets
 	}
 	if len(req.Secrets) > 0 {
-		names := sortedKeys(req.Secrets)
+		names := slices.Sorted(maps.Keys(req.Secrets))
 		top := map[string]any{}
 		for _, n := range names {
 			top[n] = map[string]any{"file": secretFile(req, n)}
@@ -243,13 +268,4 @@ func escape(v any) any {
 	default:
 		return v
 	}
-}
-
-func sortedKeys[V any](m map[string]V) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
 }

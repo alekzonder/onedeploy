@@ -46,6 +46,10 @@ func TestParseReleaseRejects(t *testing.T) {
 		{"two documents", ex + "---\nformat: 1\n", "release holds more than one YAML document"},
 		{"hex param", strings.Replace(ex, "      port: 3000\n      networks", "      port: 0x10\n      networks", 1), `params.port: write "0x10" in quotes`},
 		{"no spec", ex[:strings.Index(ex, "spec:")] + ex[strings.Index(ex, "artifacts:"):], "spec"},
+		{"module path", strings.Replace(ex, "{ module: docker, ref: registry.example.internal/crafter/probe", "{ module: ../tool, ref: registry.example.internal/crafter/probe", 1), `module name "../tool"`},
+		{"ref flag", strings.Replace(ex, "ref: registry.example.internal/crafter/probe", "ref: --help", 1), `artifact probe: artifact.ref "--help"`},
+		{"no artifact of a build", ex[:strings.LastIndex(ex, "  probe:")], `release: service probe: the release has no artifact of build "probe"`},
+		{"artifact of another module", strings.Replace(ex, "module: docker\n      build: dev", "module: command\n      build: dev", 1), `release: service dev: module command, but the artifact of build "dev" is of module docker`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

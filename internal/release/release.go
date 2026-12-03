@@ -9,7 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -121,13 +122,60 @@ func Parse(data []byte) (*Release, error) {
 	if f.Product != r.Product {
 		return nil, fmt.Errorf("release: spec.product %q differs from product %q", f.Product, r.Product)
 	}
-	for _, name := range sortedKeys(r.Artifacts) {
+	for _, name := range slices.Sorted(maps.Keys(r.Artifacts)) {
 		a := r.Artifacts[name]
 		if a.Module == "" || a.Ref == "" || a.Version == "" {
 			return nil, fmt.Errorf("release: artifact %q needs module, ref and version", name)
 		}
+		if err := names.Check("module", a.Module); err != nil {
+			return nil, fmt.Errorf("release: artifact %s: %w", name, err)
+		}
+		if err := spec.CheckArtifact(a.Ref, a.Version); err != nil {
+			return nil, fmt.Errorf("release: artifact %s: %w", name, err)
+		}
+	}
+	if err := r.checkDerivable(); err != nil {
+		return nil, fmt.Errorf("release: %w", err)
 	}
 	return r, nil
+}
+
+// checkDerivable requires an artifact of the right module for every
+// service that is in an environment and has no artifact of its own, so that
+// the state of every environment can be derived; the errors are those of
+// state.Derive.
+func (r *Release) checkDerivable() error {
+	for _, name := range slices.Sorted(maps.Keys(r.Spec.Services)) {
+		s := r.Spec.Services[name]
+		if s.Artifact != nil || !inAnEnvironment(s) {
+			continue
+		}
+		build, module := s.Build, s.Module
+		if build == "" {
+			build = name
+		}
+		if module == "" {
+			module = r.Spec.Defaults.Module
+		}
+		a, ok := r.Artifacts[build]
+		if !ok {
+			return fmt.Errorf("service %s: the release has no artifact of build %q", name, build)
+		}
+		if a.Module != module {
+			return fmt.Errorf("service %s: module %s, but the artifact of build %q is of module %s", name, module, build, a.Module)
+		}
+	}
+	return nil
+}
+
+// inAnEnvironment reports whether the service is enabled in an environment.
+func inAnEnvironment(s spec.Service) bool {
+	for _, env := range s.Environments {
+		if env.Enabled == nil || *env.Enabled {
+			return true
+		}
+	}
+	return false
 }
 
 // parseSpec decodes the embedded spec as strictly as .onedeploy.yaml itself.
@@ -164,13 +212,4 @@ func (r *Release) Digest() string {
 	}
 	sum := sha256.Sum256(canonical)
 	return hex.EncodeToString(sum[:])
-}
-
-func sortedKeys[V any](m map[string]V) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
 }

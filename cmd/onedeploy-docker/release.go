@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -747,7 +749,7 @@ func servingText(byVersion map[string]int, total int) string {
 	if total == 0 {
 		return "no instance serves"
 	}
-	versions := sortedKeys(byVersion)
+	versions := slices.Sorted(maps.Keys(byVersion))
 	parts := make([]string, len(versions))
 	for i, v := range versions {
 		n := byVersion[v]

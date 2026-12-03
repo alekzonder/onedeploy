@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"regexp"
+	"slices"
 	"sort"
 
 	"gopkg.in/yaml.v3"
@@ -134,10 +136,15 @@ func (f *File) Validate() error {
 	if err := names.Check("product", f.Product); err != nil {
 		return err
 	}
+	if f.Defaults.Module != "" {
+		if err := names.Check("module", f.Defaults.Module); err != nil {
+			return fmt.Errorf("defaults: %w", err)
+		}
+	}
 	if len(f.Services) == 0 {
 		return errors.New("no services")
 	}
-	for _, name := range sortedKeys(f.Services) {
+	for _, name := range slices.Sorted(maps.Keys(f.Services)) {
 		if err := names.Check("service", name); err != nil {
 			return err
 		}
@@ -152,6 +159,11 @@ func (f *File) validateService(s Service) error {
 	if s.Module == "" && f.Defaults.Module == "" {
 		return errors.New("module is not set and there is no defaults.module")
 	}
+	if s.Module != "" {
+		if err := names.Check("module", s.Module); err != nil {
+			return err
+		}
+	}
 	if s.Artifact != nil {
 		if s.Build != "" {
 			return errors.New("build and artifact are mutually exclusive")
@@ -159,11 +171,14 @@ func (f *File) validateService(s Service) error {
 		if s.Artifact.Ref == "" || s.Artifact.Version == "" {
 			return errors.New("artifact needs both ref and version")
 		}
+		if err := CheckArtifact(s.Artifact.Ref, s.Artifact.Version); err != nil {
+			return err
+		}
 	}
 	if err := checkSecrets(s.Secrets); err != nil {
 		return err
 	}
-	for _, en := range sortedKeys(s.Environments) {
+	for _, en := range slices.Sorted(maps.Keys(s.Environments)) {
 		if err := names.Check("environment", en); err != nil {
 			return err
 		}
@@ -174,6 +189,15 @@ func (f *File) validateService(s Service) error {
 		}
 	}
 	return nil
+}
+
+// CheckArtifact checks the ref and the version of an artifact by
+// names.CheckArtifact.
+func CheckArtifact(ref, version string) error {
+	if err := names.CheckArtifact("artifact.ref", ref); err != nil {
+		return err
+	}
+	return names.CheckArtifact("artifact.version", version)
 }
 
 func checkSecrets(list []string) error {
@@ -244,13 +268,4 @@ func (f *File) resolveService(name string, s Service, env Environment) Resolved 
 		}
 	}
 	return r
-}
-
-func sortedKeys[V any](m map[string]V) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
 }

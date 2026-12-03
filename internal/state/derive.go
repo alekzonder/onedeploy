@@ -2,6 +2,8 @@ package state
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/alekzonder/onedeploy/internal/release"
 )
@@ -21,7 +23,7 @@ func Derive(rel *release.Release, number int, environment string, pins map[strin
 		Source:      fmt.Sprintf("release %d", number),
 		Services:    map[string]Service{},
 	}
-	for _, name := range sortedKeys(resolved) {
+	for _, name := range slices.Sorted(maps.Keys(resolved)) {
 		r := resolved[name]
 		svc := Service{Module: r.Module, Where: r.Where}
 		if len(r.Params) > 0 {

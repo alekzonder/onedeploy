@@ -92,7 +92,7 @@ to (the name of the service when `build` is not set).
 
 | Key | Type | Required | Meaning |
 |---|---|---|---|
-| `module` | string | yes | The module that runs this artifact. Must be the module of every service that uses the build. |
+| `module` | string | yes | The module that runs this artifact, a [name](/product-file#names). Must be the module of every service that uses the build. |
 | `ref` | string | yes | Where the artifact is, for the docker module the image name without a tag. |
 | `version` | string, quoted | yes | The version onebuilder gave it. |
 | `revision` | string | no | The commit the artifact was built from. |
@@ -113,6 +113,9 @@ to (the name of the service when `build` is not set).
 | `spec.product` differs from `product` | `release: spec.product "other" differs from product "crafter"` |
 | An artifact lacks `module`, `ref` or `version` | `release: artifact "dev" needs module, ref and version` |
 | An artifact `version` is not a quoted string | `release: line 45: artifact version must be a quoted string, got "14"` |
+| An artifact's `module` breaks the name rules, or its `ref` or `version` is empty, has whitespace or begins with `-` | `release: artifact dev: module name "../tool": must match ...`, `release: artifact dev: artifact.ref "--help" must not begin with "-"` |
+| A service that is in an environment and has no `artifact` of its own has no artifact of its build | `release: service probe: the release has no artifact of build "probe"` |
+| ... or the artifact of its build is of another module | `release: service dev: module command, but the artifact of build "dev" is of module docker` |
 | `created` is not a time | `release: parsing time "yesterday" as "2006-01-02T15:04:05Z07:00": ...` |
 
 Versions are quoted for the same reason as in the product file: `14` is
@@ -134,4 +137,7 @@ Which service runs which artifact is decided by [deriving a
 state](/state#deriving-a-state-from-a-release): the services of the product
 file that are in an environment, merged with the defaults, and for each the
 artifact of its build taken from `artifacts` (or the service's own
-`artifact`).
+`artifact`). A release is only accepted when this works for every
+environment: every service that is in an environment and has no `artifact`
+of its own has the artifact of its build, of its module. A release from which
+a state cannot be derived is refused when it is read, by `validate` too.

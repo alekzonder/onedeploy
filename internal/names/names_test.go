@@ -33,3 +33,18 @@ func TestCheckSecret(t *testing.T) {
 		}
 	}
 }
+
+// M9: an artifact ref or version is one word that cannot be read as a flag.
+func TestCheckArtifact(t *testing.T) {
+	for _, ok := range []string{"redis", "registry.example.com:5000/a/b", "1.37", "v1.2.3-rc.1"} {
+		if err := CheckArtifact("artifact.ref", ok); err != nil {
+			t.Errorf("%q: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"", "--help", "-x", "a b", "1\n2", "a\tb", "x\x00", " 1"} {
+		err := CheckArtifact("artifact.version", bad)
+		if err == nil || !strings.HasPrefix(err.Error(), "artifact.version ") {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+}
