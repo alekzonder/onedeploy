@@ -115,7 +115,7 @@ poll_wait: 30s                             # the longest wait of one poll for ta
 | `status_interval` | how often the agent reports its services | `30s` |
 | `poll_wait` | the longest wait of one poll for tasks; the master's heartbeat caps it | `30s` |
 | `secrets.provider` | the secrets provider the agent reads the values of secrets from: `openbao`, the only one. Without it, a task that needs a secret file the host does not have fails with `secret <name>: this agent has no secrets provider` | none |
-| `secrets.params.addr` | the URL of OpenBao, `http://` or `https://` | required |
+| `secrets.params.addr` | the URL of OpenBao, `https://` (an `http://` address of another host is a warning: the token travels in clear) | required |
 | `secrets.params.token_file` | a file holding OpenBao's token on one line; the token reads the values (see [secrets](/secrets#the-agents-token)); keep it `0600`: when its group or anybody can read it, the agent logs a warning at its start and `agent validate` prints it | required |
 | `secrets.params.mount` | the mount of the KV version 2 engine | `kv` |
 | `secrets.params.ca_file` | a PEM CA to trust for OpenBao's certificate (https only) | the system's CAs |

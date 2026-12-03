@@ -213,3 +213,14 @@ func TestConfigWarnsAboutAReadableProviderToken(t *testing.T) {
 		t.Errorf("warnings %q", w)
 	}
 }
+
+func TestConfigWarnsAboutAPlainHTTPProvider(t *testing.T) {
+	c, err := LoadConfig(writeConfig(t, minimalConfig+"secrets: { provider: openbao, params: { addr: \"http://bao.example.org:8200\", token_file: agent.token } }\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "secrets.params.addr http://bao.example.org:8200: the token of the secrets provider and the secret values are sent without TLS to bao.example.org; use https://"
+	if w := c.Warnings(); len(w) != 1 || w[0] != want {
+		t.Errorf("warnings %q", w)
+	}
+}

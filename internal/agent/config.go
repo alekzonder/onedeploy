@@ -260,7 +260,8 @@ func (c *Config) setSecrets(raw *rawSecrets, dir string) error {
 
 // Warnings are what is wrong with the configuration without making it
 // unusable: a token file (the agent's, the secrets provider's) that its
-// group or anybody can read.
+// group or anybody can read, a secrets provider reached by plain http on
+// another host.
 func (c *Config) Warnings() []string {
 	var out []string
 	files := []string{c.TokenFile}
@@ -272,6 +273,10 @@ func (c *Config) Warnings() []string {
 		if w := configfile.TokenFileWarning(f); w != "" {
 			out = append(out, w)
 		}
+	}
+	addr, _ := c.Secrets.Params["addr"].(string)
+	if host, ok := configfile.PlainHTTPHost(addr); ok && c.Secrets.Provider != "" {
+		out = append(out, fmt.Sprintf("secrets.params.addr %s: the token of the secrets provider and the secret values are sent without TLS to %s; use https://", addr, host))
 	}
 	return out
 }

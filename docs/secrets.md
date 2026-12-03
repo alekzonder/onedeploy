@@ -51,6 +51,14 @@ hold one line, should be `0600` (a file others can read is a warning of
 program starts; after OpenBao refuses a token (403) the file is read again,
 so a rotated token is picked up without a restart.
 
+Give `addr` as `https://`: over `http://` the token, and on an agent the
+values, travel in clear, and an `http://` address of another host than this
+one is a warning of the start and of `validate` (`secrets.params.addr
+http://...: ... sent without TLS to <host>; use https://`). OpenBao is
+reached through the environment's proxy settings (`HTTPS_PROXY`,
+`HTTP_PROXY`, `NO_PROXY`) like any HTTP client of the process; a redirect
+of OpenBao is never followed.
+
 ## Paths
 
 The path of a secret in OpenBao is built from the template `path` of the
@@ -99,6 +107,7 @@ The `secrets` check of a plan fails when a version is not there:
 
 ```text
 service web: secret db_password does not exist
+service web: secret db_password version 9 does not exist
 service web: secret db_password version 3 is deleted or destroyed
 service web: secret db_password cannot read: GET https://openbao.example.org:8200/v1/kv/metadata/onedeploy/crafter/production/web/db_password: 403 Forbidden: permission denied
 ```
@@ -154,8 +163,10 @@ for example
 The directories are `0700`, so only the agent's user reaches them; the file
 is `0444`, so that a process in a container that does not run as root can
 read it when it is mounted (for the docker module: `/run/secrets/<name>`).
-The file is written to a temporary file and renamed, and never rewritten: a
-file that is there is not read from OpenBao again. This directory is the
+The file is written to a temporary file, synced to disk, renamed, and the
+directory is synced too, so that a power loss cannot leave an empty file
+behind; it is never rewritten: a file that is there is not read from
+OpenBao again. This directory is the
 module's `secrets_dir` (see [secret files](/module-protocol#secret-files));
 every module call about the service gets it with the versions, and only
 `prepare` and `release` read from OpenBao.

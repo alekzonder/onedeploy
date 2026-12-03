@@ -318,6 +318,10 @@ func (b *build) resolveSecret(ctx context.Context, meta secrets.Meta, path, serv
 		return n, true
 	}
 	usable, err := meta.Usable(ctx, path, version)
+	if errors.Is(err, secrets.ErrVersionNotFound) {
+		b.detail(CheckSecrets, "service %s: secret %s version %d does not exist", service, secret, version)
+		return version, false
+	}
 	if err != nil {
 		return fail(err)
 	}

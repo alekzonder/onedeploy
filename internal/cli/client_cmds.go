@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -159,13 +158,8 @@ func warnReadable(path string, warn func(string)) {
 // plainHTTPWarning is the warning about a token sent without TLS to a host
 // that is not this one; "" for https and for loopback.
 func plainHTTPWarning(server string) string {
-	u, err := url.Parse(server)
-	if err != nil || u.Scheme != "http" {
-		return ""
-	}
-	host := u.Hostname()
-	name := strings.TrimSuffix(strings.ToLower(host), ".")
-	if ip := net.ParseIP(host); name == "localhost" || (ip != nil && ip.IsLoopback()) {
+	host, ok := configfile.PlainHTTPHost(server)
+	if !ok {
 		return ""
 	}
 	return "warning: the token is sent without TLS to " + host

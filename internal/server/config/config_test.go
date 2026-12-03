@@ -253,3 +253,17 @@ func TestSecretsTokenWarning(t *testing.T) {
 		t.Errorf("warnings %q", w)
 	}
 }
+
+func TestSecretsPlainHTTPWarning(t *testing.T) {
+	for addr, warn := range map[string]bool{"http://bao.example.org:8200": true, "https://bao.example.org:8200": false,
+		"http://127.0.0.1:8200": false, "http://localhost:8200": false} {
+		c, err := Load(write(t, "tls: off\nsecrets:\n  provider: openbao\n  params: { addr: \""+addr+"\", token_file: t }\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := c.Warnings()
+		if got := len(w) == 1 && strings.Contains(w[0], "without TLS to bao.example.org; use https://"); got != warn || (!warn && len(w) != 0) {
+			t.Errorf("%s: warnings %q", addr, w)
+		}
+	}
+}

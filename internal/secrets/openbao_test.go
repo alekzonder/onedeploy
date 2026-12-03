@@ -171,11 +171,14 @@ func TestOpenBaoUsable(t *testing.T) {
 	for _, c := range []struct {
 		version int
 		want    bool
-	}{{1, true}, {2, false}, {3, false}, {4, false}} {
+	}{{1, true}, {2, false}, {3, false}} {
 		got, err := o.Usable(context.Background(), path, c.version)
 		if err != nil || got != c.want {
 			t.Errorf("Usable(%d) = %v, %v; want %v", c.version, got, err, c.want)
 		}
+	}
+	if got, err := o.Usable(context.Background(), path, 4); got || !errors.Is(err, ErrVersionNotFound) || errors.Is(err, ErrNotFound) {
+		t.Errorf("Usable of a version that never existed = %v, %v", got, err)
 	}
 	for _, r := range f.requests() {
 		if !strings.HasPrefix(r, "GET /v1/kv/metadata/") {
@@ -365,5 +368,33 @@ func TestPathTemplate(t *testing.T) {
 	}
 	if err := CheckPath(DefaultPath); err != nil {
 		t.Error(err)
+	}
+}
+
+// TestOpenBaoNeverFollowsRedirects: neither the client NewOpenBao makes nor
+// the one an OpenBao made by hand gets follows a redirect, which would carry
+// the token to another place.
+func TestOpenBaoNeverFollowsRedirects(t *testing.T) {
+	var elsewhere []string
+	var mu sync.Mutex
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		elsewhere = append(elsewhere, r.Header.Get("X-Vault-Token"))
+		mu.Unlock()
+	}))
+	t.Cleanup(other.Close)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(ts.Close)
+	for _, o := range []*OpenBao{newProvider(t, ts), {Addr: ts.URL, Token: testToken, Mount: "kv"}} {
+		if _, err := o.Latest(context.Background(), "a/b"); err == nil || !strings.Contains(err.Error(), "307") {
+			t.Errorf("Latest through a redirect: %v", err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(elsewhere) != 0 {
+		t.Errorf("the redirect was followed, tokens sent elsewhere: %q", elsewhere)
 	}
 }

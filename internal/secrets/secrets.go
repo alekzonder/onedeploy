@@ -18,14 +18,19 @@ import (
 // there to read.
 var ErrNotFound = errors.New("secret not found")
 
+// ErrVersionNotFound: the secret exists but never had the version asked for
+// (or the provider no longer keeps it).
+var ErrVersionNotFound = errors.New("secret version not found")
+
 // Meta is the master's side of a provider: what versions exist. It never
 // returns a value.
 type Meta interface {
 	// Latest is the newest usable version (neither deleted nor destroyed);
 	// ErrNotFound when the secret does not exist or has no usable version.
 	Latest(ctx context.Context, path string) (int, error)
-	// Usable reports whether the version exists and is neither deleted nor
-	// destroyed; ErrNotFound when the secret does not exist.
+	// Usable reports whether the version is neither deleted nor destroyed;
+	// ErrNotFound when the secret does not exist, ErrVersionNotFound when
+	// it has no such version.
 	Usable(ctx context.Context, path string, version int) (bool, error)
 }
 

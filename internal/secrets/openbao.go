@@ -46,7 +46,7 @@ type OpenBao struct {
 	Timeout time.Duration
 
 	tokenFile string
-	mu        sync.Mutex // guards Token
+	mu        sync.Mutex // guards Token and HTTP
 }
 
 // OpenBaoParams are the params of the provider openbao.
@@ -109,20 +109,29 @@ func NewOpenBao(params map[string]any) (*OpenBao, error) {
 	if err != nil {
 		return nil, err
 	}
-	tr := http.DefaultTransport.(*http.Transport).Clone()
+	var pool *x509.CertPool
 	if p.CAFile != "" {
-		pool, err := caPool(p.CAFile)
-		if err != nil {
+		if pool, err = caPool(p.CAFile); err != nil {
 			return nil, err
 		}
-		tr.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
 	}
 	return &OpenBao{
 		Addr: p.Addr, Token: tok, Mount: p.Mount, CAFile: p.CAFile, tokenFile: p.TokenFile,
-		HTTP: &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		}},
+		HTTP: newHTTPClient(pool),
 	}, nil
+}
+
+// newHTTPClient is the client of the provider: the environment's proxy
+// settings like any HTTP client of the process, the CA pool when not nil,
+// and no redirect followed, so that the token is never sent elsewhere.
+func newHTTPClient(pool *x509.CertPool) *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	if pool != nil {
+		tr.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	}
+	return &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
 }
 
 // String names the provider without its token.
@@ -212,15 +221,18 @@ func (o *OpenBao) Latest(ctx context.Context, path string) (int, error) {
 	return latest, nil
 }
 
-// Usable reports whether the version exists and is neither deleted nor
-// destroyed.
+// Usable reports whether the version is neither deleted nor destroyed;
+// ErrVersionNotFound when the secret has no such version.
 func (o *OpenBao) Usable(ctx context.Context, path string, version int) (bool, error) {
 	vs, err := o.versions(ctx, path)
 	if err != nil {
 		return false, err
 	}
 	v, ok := vs[strconv.Itoa(version)]
-	return ok && v.usable(), nil
+	if !ok {
+		return false, fmt.Errorf("%s version %d: %w", path, version, ErrVersionNotFound)
+	}
+	return v.usable(), nil
 }
 
 // Read returns the value of the version: the field "value" of the entry,
@@ -317,11 +329,7 @@ func (o *OpenBao) call(ctx context.Context, u, token string) (int, []byte, error
 		return 0, nil, fmt.Errorf("GET %s: %w", u, err)
 	}
 	req.Header.Set("X-Vault-Token", token)
-	client := o.HTTP
-	if client == nil {
-		client = http.DefaultClient
-	}
-	resp, err := client.Do(req)
+	resp, err := o.client().Do(req)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -334,6 +342,17 @@ func (o *OpenBao) call(ctx context.Context, u, token string) (int, []byte, error
 		return 0, nil, fmt.Errorf("GET %s: the answer is larger than %d bytes", u, maxAnswer)
 	}
 	return resp.StatusCode, body, nil
+}
+
+// client is HTTP; an OpenBao made without NewOpenBao gets the same client
+// NewOpenBao makes (without a CA file), never one that follows redirects.
+func (o *OpenBao) client() *http.Client {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.HTTP == nil {
+		o.HTTP = newHTTPClient(nil)
+	}
+	return o.HTTP
 }
 
 // providerErrors is ": " and the "errors" of an error answer of OpenBao,

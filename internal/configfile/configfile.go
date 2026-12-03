@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -125,4 +127,21 @@ func SecretsParams(dir string, params map[string]any) {
 			params[k] = Abs(dir, s)
 		}
 	}
+}
+
+// PlainHTTPHost is the host of an http:// URL that is not this machine
+// (localhost or a loopback address): what a token sent to it travels to in
+// clear. ok is false for https, for loopback and for a URL that does not
+// parse.
+func PlainHTTPHost(addr string) (host string, ok bool) {
+	u, err := url.Parse(addr)
+	if err != nil || u.Scheme != "http" {
+		return "", false
+	}
+	host = u.Hostname()
+	name := strings.TrimSuffix(strings.ToLower(host), ".")
+	if ip := net.ParseIP(host); name == "localhost" || (ip != nil && ip.IsLoopback()) {
+		return "", false
+	}
+	return host, true
 }

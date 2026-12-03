@@ -74,7 +74,7 @@ products:
 | `notify` | kept as written, not checked yet | none |
 | `secrets.provider` | the secrets provider: `openbao`, the only one. Without a `secrets` section there is no provider, and a service with secrets cannot be planned | none |
 | `secrets.interval` | how often the versions of the secrets are looked at (read by the automation) | `60s` |
-| `secrets.params.addr` | the URL of OpenBao, `http://` or `https://` | required |
+| `secrets.params.addr` | the URL of OpenBao, `https://` (an `http://` address of another host is a warning: the token travels in clear) | required |
 | `secrets.params.token_file` | a file holding OpenBao's token on one line, relative to this file; the token may read metadata only (see [secrets](/secrets#the-masters-token)); keep it `0600` | required |
 | `secrets.params.mount` | the mount of the KV version 2 engine | `kv` |
 | `secrets.params.ca_file` | a PEM CA to trust for OpenBao's certificate (https only), relative to this file | the system's CAs |

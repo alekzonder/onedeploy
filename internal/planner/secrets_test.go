@@ -185,7 +185,7 @@ func TestSecretsCheckDestroyedVersion(t *testing.T) {
 	wantCheck(t, p, "secrets",
 		"service web: secret api_key does not exist",
 		"service web: secret db_password version 3 is deleted or destroyed",
-		"service web: secret db_user version 9 is deleted or destroyed",
+		"service web: secret db_user version 9 does not exist",
 		"service web: secret gone does not exist",
 		"service web: secret old_key does not exist")
 	if p.Status != "failed" || len(f.run.callsOf("a")) != 0 {

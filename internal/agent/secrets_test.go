@@ -6,14 +6,18 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/alekzonder/onedeploy/internal/api"
+	"github.com/alekzonder/onedeploy/internal/fsutil"
 	"github.com/alekzonder/onedeploy/internal/secrets"
 	"github.com/alekzonder/onedeploy/internal/state"
 )
@@ -209,19 +213,52 @@ func TestAgentStatusWithSecrets(t *testing.T) {
 	})
 }
 
+// leaked is a value that sits in the provider's answers to the failing
+// reads: it must appear nowhere.
+const leaked = "s3cr3t-leaked-value"
+
+// newBaoReader is a real OpenBao over a fake whose data answers are, by
+// path: a good entry (api_key), an entry with the value in a wrong field
+// (db_password), an answer that is not JSON (tls_key); each holds leaked
+// except the good one.
+func newBaoReader(t *testing.T) *secrets.OpenBao {
+	t.Helper()
+	answers := map[string]string{
+		"/v1/kv/data/onedeploy/crafter/testing/web/api_key": `{"data":{"data":{"value":"k"}}}`,
+		"/v1/kv/data/" + dbPath:                             `{"data":{"data":{"password":"` + leaked + `"}}}`,
+		"/v1/kv/data/onedeploy/crafter/testing/web/tls_key": `{"data":{"data":{"value":"` + leaked,
+	}
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, ok := answers[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(ts.Close)
+	tokenFile := filepath.Join(t.TempDir(), "bao.token")
+	if err := os.WriteFile(tokenFile, []byte("s.agent\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	o, err := secrets.NewOpenBao(map[string]any{"addr": ts.URL, "token_file": tokenFile})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return o
+}
+
 func TestAgentSecretFailureNamesNoValue(t *testing.T) {
 	m := newMaster(t)
-	r := &fakeReader{
-		values: map[string]map[int]string{"onedeploy/crafter/testing/web/api_key": {1: "hunter2"}},
-		fail:   map[string]error{dbPath: errors.New("GET https://bao/v1/kv/data/" + dbPath + "?version=2: 403 permission denied")},
-	}
 	var logs bytes.Buffer
-	ta := startAgent(t, m, testConfig(t, t.TempDir()), withReader(r), func(a *Agent) {
+	ta := startAgent(t, m, testConfig(t, t.TempDir()), withReader(newBaoReader(t)), func(a *Agent) {
 		a.log = slog.New(slog.NewTextHandler(&lockedWriter{w: &logs}, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	})
 	m.online()
+	var results []api.TaskResult
 	res := m.run(secretTask("release", "1", state.Secrets{"api_key": 1, "db_password": 2}), nil)
-	want := "secret db_password: GET https://bao/v1/kv/data/" + dbPath + "?version=2: 403 permission denied"
+	results = append(results, res)
+	want := "secret db_password: " + dbPath + ` version 2: the entry has neither a "value" nor a "b64" field`
 	if res.OK || res.Error != want {
 		t.Errorf("result: %+v", res)
 	}
@@ -230,6 +267,11 @@ func TestAgentSecretFailureNamesNoValue(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(ta.secretsDir(), "api_key", "1")); err != nil {
 		t.Errorf("the secret read before the failure: %v", err)
+	}
+	res = m.run(secretTask("prepare", "1", state.Secrets{"tls_key": 1}), nil)
+	results = append(results, res)
+	if want := "secret tls_key: onedeploy/crafter/testing/web/tls_key version 1: the answer is not the JSON of a KV version 2 entry"; res.OK || res.Error != want {
+		t.Errorf("result: %+v", res)
 	}
 
 	// A reference the agent does not trust.
@@ -257,8 +299,11 @@ func TestAgentSecretFailureNamesNoValue(t *testing.T) {
 
 	entries, _ := ReadJournal(ta.cfg.Paths.State, 0)
 	ta.stop(t)
-	for what, text := range map[string]string{"result": fmt.Sprintf("%+v", res), "journal": fmt.Sprintf("%+v", entries), "log": logs.String()} {
-		if strings.Contains(text, "hunter2") {
+	if len(entries) == 0 || logs.Len() == 0 {
+		t.Fatalf("nothing to look at: %d journal entries, %d bytes of log", len(entries), logs.Len())
+	}
+	for what, text := range map[string]string{"results": fmt.Sprintf("%+v", results), "journal": fmt.Sprintf("%+v", entries), "log": logs.String()} {
+		if strings.Contains(text, leaked) {
 			t.Errorf("the %s carries the value: %s", what, text)
 		}
 	}
@@ -315,5 +360,13 @@ func TestAgentRefusesSecretsWithoutReference(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(ta.serviceDir(), "calls")); !os.IsNotExist(err) {
 		t.Errorf("the module was called: %v", err)
+	}
+}
+
+// TestSecretFilesAreWrittenDurably: a version file is never rewritten, so
+// it is synced before the rename and its directory after it.
+func TestSecretFilesAreWrittenDurably(t *testing.T) {
+	if reflect.ValueOf(writeSecretFile).Pointer() != reflect.ValueOf(fsutil.WriteFileDurable).Pointer() {
+		t.Error("secret files are not written with fsutil.WriteFileDurable")
 	}
 }

@@ -56,7 +56,7 @@ func (a *Agent) deliverSecrets(ctx context.Context, t api.Task, dir string) erro
 }
 
 // writeSecret writes one version file unless it is there: directories
-// 0700, the file 0444, written to a temporary file and renamed.
+// 0700, the file 0444, written to a temporary file, synced and renamed.
 func (a *Agent) writeSecret(ctx context.Context, dir string, r api.SecretRef) error {
 	file := filepath.Join(dir, r.Name, strconv.Itoa(r.Version))
 	fi, err := os.Lstat(file)
@@ -82,8 +82,13 @@ func (a *Agent) writeSecret(ctx context.Context, dir string, r api.SecretRef) er
 			return err
 		}
 	}
-	return fsutil.WriteFileAtomic(file, value, 0o444)
+	return writeSecretFile(file, value, 0o444)
 }
+
+// writeSecretFile writes a version file durably: synced before the rename
+// and the directory after it. A file that is there is taken as delivered
+// and never rewritten, so a power loss must not leave it empty.
+var writeSecretFile = fsutil.WriteFileDurable
 
 // pruneSecrets removes from dir every version file, and every secret's
 // directory, that neither keep set names.
