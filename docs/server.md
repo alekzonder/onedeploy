@@ -283,14 +283,18 @@ results and status reports.
 ```console
 $ onedeploy audit
 TIME                 WHO                         ACTION        ENVIRONMENT             RESULT  DETAIL
-2026-12-03 09:56:58  demo (user)                 plan.apply    onedeploy-demo/testing  ok      deployment 3 of plan 3 started
-2026-12-03 09:56:58  demo (user)                 plan.create   onedeploy-demo/testing  ok      plan 3 ready (rollback to 1)
-2026-12-03 09:56:45  onedeploy-demo (publisher)  release.push  onedeploy-demo          ok      release 2 added, revision 0000000000000000000000000000000000000002
-2026-12-03 09:56:36  demo-host (agent)           agent.hello   -                       ok      version dev, serves onedeploy-demo/testing
+2026-12-03 10:20:00  demo (user)                 plan.apply    onedeploy-demo/testing  ok      deployment 3 of plan 3 started
+2026-12-03 10:20:00  demo (user)                 plan.create   onedeploy-demo/testing  ok      plan 3 ready (rollback to 1)
+2026-12-03 10:19:48  demo (user)                 plan.apply    onedeploy-demo/testing  ok      deployment 2 of plan 2 started
+2026-12-03 10:19:48  demo (user)                 plan.create   onedeploy-demo/testing  ok      plan 2 ready
+2026-12-03 10:19:47  onedeploy-demo (publisher)  release.push  onedeploy-demo          ok      release 2 added, revision 2b70ec53b3901aa1ecec0ff70836098ad9e613f8
+2026-12-03 10:19:39  demo (user)                 plan.apply    onedeploy-demo/testing  ok      deployment 1 of plan 1 started
+2026-12-03 10:19:39  demo (user)                 plan.create   onedeploy-demo/testing  ok      plan 1 ready
+2026-12-03 10:19:39  onedeploy-demo (publisher)  release.push  onedeploy-demo          ok      release 1 added, revision d844a7be883cf1a325700448f92f6e7252c61864
+2026-12-03 10:19:39  demo-host (agent)           agent.hello   -                       ok      version dev, serves onedeploy-demo/testing
 ```
 
-(Some lines of the [local demo](/getting-started#the-local-demo); the full
-log has an entry for every plan and apply.)
+(The whole log of one run of the [local demo](/getting-started#the-local-demo).)
 
 See [`onedeploy audit`](/cli#onedeploy-audit) and [history](/history#the-audit-log).
 

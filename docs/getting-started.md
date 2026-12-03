@@ -424,7 +424,9 @@ The product is called `onedeploy-tour`, so its containers are named
 ### Start the master
 
 The master's configuration names the products and environments it knows.
-Without TLS (`tls: off`) it must only listen on loopback:
+Without TLS (`tls: off`) it should only listen on loopback: the tokens
+would cross the network in clear text. The master does not check this, so
+the address is up to you:
 
 ```sh
 cat > master/server.yaml <<'EOF'

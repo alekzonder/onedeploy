@@ -32,6 +32,8 @@ RestartSec=5s
 # Exit 2 is a configuration error: restarting would not help.
 RestartPreventExitStatus=2
 
+# No sandboxing (ProtectSystem=, PrivateTmp=, ...) on purpose: the agent
+# runs docker and writes its state and secrets directories.
 # /var/lib/onedeploy-agent: paths.state of agent.yaml.
 StateDirectory=onedeploy-agent
 StateDirectoryMode=0700

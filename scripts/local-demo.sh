@@ -75,12 +75,32 @@ remove_docker_objects() {
 	remove_images
 }
 
-# stop_process sends SIGTERM to a process the demo started and waits for it.
+# own_child reports whether pid is still a child of this script running
+# the demo's onedeploy, so that a signal never reaches a process that took
+# over a reused pid.
+own_child() {
+	local pid=$1 ppid args
+	ppid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ') || return 1
+	args=$(ps -o args= -p "$pid" 2>/dev/null) || return 1
+	[ "$ppid" = "$$" ] && case "$args" in "$WORK/bin/onedeploy "*) true ;; *) false ;; esac
+}
+
+# stop_process sends SIGTERM to a process the demo started and waits for it
+# to end, at most 20 seconds; then it sends SIGKILL to that pid, if it is
+# still the demo's own child.
 stop_process() {
-	local pid=$1 what=$2
-	if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+	local pid=$1 what=$2 end
+	if [ -n "$pid" ] && own_child "$pid"; then
 		info "stop the $what (pid $pid)"
 		kill -TERM "$pid" 2>/dev/null || true
+		end=$((SECONDS + 20))
+		while own_child "$pid" && [ "$(ps -o stat= -p "$pid" 2>/dev/null | cut -c1)" != Z ] && [ "$SECONDS" -lt "$end" ]; do
+			sleep 0.2
+		done
+		if own_child "$pid" && [ "$(ps -o stat= -p "$pid" 2>/dev/null | cut -c1)" != Z ]; then
+			info "the $what did not stop within 20s: SIGKILL (pid $pid)"
+			kill -KILL "$pid" 2>/dev/null || true
+		fi
 		wait "$pid" 2>/dev/null || true
 	fi
 	if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
@@ -89,10 +109,23 @@ stop_process() {
 	fi
 }
 
+# left_behind prints every docker object of the demo that still exists.
+left_behind() {
+	docker ps -a --filter "name=^${PREFIX}" --format 'container {{.Names}}' | grep -E "^container ${PREFIX}"
+	docker network ls --filter "name=^${PREFIX}" --format 'network {{.Name}}' | grep -E "^network ${PREFIX}"
+	if docker volume inspect "$REGISTRY_VOLUME" >/dev/null 2>&1; then
+		echo "volume $REGISTRY_VOLUME"
+	fi
+	docker image ls --format 'image {{.Repository}}:{{.Tag}}' | grep -E "^image 127\.0\.0\.1:[0-9]+/${PREFIX}/app:[0-9]+$"
+	true
+}
+
 cleanup() {
 	local code=$?
 	set +e
-	trap - EXIT INT TERM
+	# A second Ctrl-C must not stop the clean-up half way.
+	trap - EXIT
+	trap '' INT TERM
 	step "clean up"
 	stop_process "$AGENT_PID" agent || code=1
 	stop_process "$MASTER_PID" master || code=1
@@ -105,9 +138,9 @@ cleanup() {
 	if [ -n "$WORK" ]; then
 		rm -rf "$WORK"
 	fi
-	left=$(docker ps -a --filter "name=^${PREFIX}" --format '{{.Names}}')
+	left=$(left_behind)
 	if [ -n "$left" ]; then
-		printf 'local-demo: containers left behind:\n%s\n' "$left" >&2
+		printf 'local-demo: docker objects left behind:\n%s\n' "$left" >&2
 		code=1
 	fi
 	if [ "$code" -eq 0 ]; then
@@ -240,7 +273,11 @@ show_containers() {
 
 # --- the demo ----------------------------------------------------------------
 
-step "check docker and the base images"
+step "check the tools, docker and the base images"
+for tool in go docker curl sha1sum pgrep ps; do
+	command -v "$tool" >/dev/null 2>&1 || die "$tool is not installed; the demo needs go, docker, curl, sha1sum, pgrep and ps"
+done
+docker compose version >/dev/null 2>&1 || die "the docker compose plugin is missing (docker compose version)"
 docker info >/dev/null 2>&1 || die "docker does not answer (docker info)"
 for img in "${BASE_IMAGES[@]}"; do
 	docker image inspect "$img" >/dev/null 2>&1 ||

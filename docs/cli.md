@@ -100,8 +100,8 @@ configuration files ([`server.yaml`](/server#keys),
 - **Escaping.** Text output never passes control or invisible characters
   that came from the master to the terminal: a name, a commit subject or a
   module's log line holding `ESC` is printed as `\x1b`, a right-to-left
-  override as `‮`, a line break inside a table cell as `\n`. JSON output
-  is not escaped beyond JSON's own rules.
+  override (U+202E) as `\u202e`, a line break inside a table cell as `\n`.
+  JSON output is not escaped beyond JSON's own rules.
 - **Names** of products, environments and agents are checked before the
   request is sent: a bad name is exit `2` and no call is made.
 - **`--limit`** of a client listing (`releases`, `plans`, `deployments`,

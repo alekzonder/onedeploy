@@ -61,7 +61,7 @@ Every directory `cmd/onedeploy-<name>` is built as a module.
 | `internal/server/config` | the master's `server.yaml` |
 | `internal/server/tasks` | the queue of tasks the master hands to agents |
 | `internal/planner` | making plans: placement, checks, actions |
-| `internal/deployer` | applying plans: deployments, rollback, retry |
+| `internal/deployer` | applying plans: deployments, their steps, resuming after a restart |
 | `internal/client` | the client of the HTTP API, used by the commands |
 | `internal/agent` | the agent: hello, long polls, tasks, its state and journal |
 | `internal/e2e` | the end-to-end test of the master, agents and the commands |
@@ -165,8 +165,10 @@ The filters match only names that contain `onedeploy-e2e`.
 installed): a real master, a real agent and the docker module against the
 local docker, as a person would run them. What it does is described in
 [Getting started](/getting-started#the-local-demo). It is not run in CI and
-not by `make check`; it needs Docker as above, plus `registry:2` present
-locally.
+not by `make check`. It needs Go, Docker with the `docker compose` plugin
+as above, `curl`, `sha1sum`, `pgrep` and `ps`, and the images `busybox:1.37`
+and `registry:2` present locally; it checks for all of them before it
+starts.
 
 Rules the script keeps, and a change to it must keep:
 
@@ -182,9 +184,14 @@ Rules the script keeps, and a change to it must keep:
   never removed and never pulled.
 - Ports are free loopback ports (`127.0.0.1::5000`, `127.0.0.1:0`).
 - Its files live in a `mktemp -d` directory. A trap on `EXIT`, `INT` and
-  `TERM` stops the master and the agent by pid, removes the docker objects
-  and the directory, and fails when anything is left; leftovers of an
-  earlier run are removed at the start.
+  `TERM` cleans up, and ignores `INT` and `TERM` while it does, so a second
+  Ctrl-C does not stop it half way. It stops the master and the agent by
+  pid: SIGTERM, then after 20 seconds SIGKILL, sent only to a pid that is
+  still the script's own child running the demo's `onedeploy`. Then it
+  removes the docker objects and the directory. It fails when a process of
+  the demo still runs, or when a container, a network, the volume or an
+  image named as above is left. Leftovers of an earlier run are removed at
+  the start.
 - `set -euo pipefail`, and every step checks what it expects.
 
 ## Rules the design rests on

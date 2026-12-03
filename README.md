@@ -40,22 +40,21 @@ Once a release exists, `install.sh` installs it:
 
 ## Quick start
 
-    onedeploy server token create -c server.yaml --kind user --name alice > alice.token
-    onedeploy server -c server.yaml &                 # the master
-    onedeploy agent -c agent.yaml &                   # an agent on each host
-    export ONEDEPLOY_SERVER=http://127.0.0.1:8443 ONEDEPLOY_TOKEN=$(cat alice.token)
-    onedeploy release push -f release.yaml            # what CI does
-    onedeploy plan shop testing                       # what would change
-    onedeploy apply 1                                 # do it
-    onedeploy status shop testing
-    onedeploy rollback shop testing
-
-[Getting started](https://alekzonder.github.io/onedeploy/getting-started)
-walks through it with real files, on one machine. To see it all run against
-your local docker in one command (it creates and removes only docker objects
-named `onedeploy-demo*`, and needs `busybox:1.37` and `registry:2` locally):
+To see a master, an agent and the docker module deploy, update and roll
+back a small web service on your local docker, in one command, from a
+clone:
 
     make demo
+
+It needs Go, Docker with the `docker compose` plugin, `curl`, `sha1sum`,
+`pgrep` and the images `busybox:1.37` and `registry:2` present locally (it
+pulls nothing). It creates and removes only docker objects named
+`onedeploy-demo*`, by their exact names.
+
+[Getting started](https://alekzonder.github.io/onedeploy/getting-started)
+does the same by hand, step by step: the master's `server.yaml`, the
+tokens, the agent's `agent.yaml`, a release, plan, apply, status and
+rollback.
 
 ## Development
 
