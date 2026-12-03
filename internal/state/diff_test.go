@@ -1,0 +1,111 @@
+package state
+
+import (
+	"reflect"
+	"testing"
+)
+
+func svc(version string) Service {
+	return Service{Module: "docker", Artifact: Artifact{Ref: "r", Version: version, Revision: "9f8e7d6c5b4a"}, Params: map[string]any{"replicas": 1, "env": "a"}}
+}
+
+func TestDiff(t *testing.T) {
+	from := map[string]Service{"old": svc("5"), "same": svc("1"), "rev": svc("1"), "ver": svc("14"), "par": svc("1"), "sec": svc("1"), "whe": svc("1")}
+	to := map[string]Service{"new": svc("3"), "same": svc("1"), "rev": svc("1"), "ver": svc("12"), "par": svc("1"), "sec": svc("1"), "whe": svc("1")}
+	r := to["rev"]
+	r.Artifact.Revision = "other"
+	to["rev"] = r
+	p := to["par"]
+	p.Params = map[string]any{"replicas": 2.0, "env": "b"}
+	to["par"] = p
+	s := from["sec"]
+	s.Secrets = Secrets{"db": 3}
+	from["sec"] = s
+	s.Secrets = Secrets{"db": 4}
+	to["sec"] = s
+	w := to["whe"]
+	w.Where = map[string]string{"role": "web"}
+	to["whe"] = w
+
+	got := map[string]Change{}
+	var order []string
+	for _, c := range Diff(from, to) {
+		got[c.Service] = c
+		order = append(order, c.Service)
+	}
+	if !reflect.DeepEqual(order, []string{"new", "old", "par", "rev", "same", "sec", "ver", "whe"}) {
+		t.Fatalf("order: %v", order)
+	}
+	check := func(name string, a Action, f []string) {
+		t.Helper()
+		if got[name].Action != a || !reflect.DeepEqual(got[name].Fields, f) {
+			t.Errorf("%s: %+v", name, got[name])
+		}
+	}
+	check("new", Create, nil)
+	check("old", Remove, nil)
+	check("same", None, nil)
+	check("rev", None, nil)
+	check("ver", Update, []string{"version"})
+	check("par", Update, []string{"params.env", "params.replicas"})
+	check("sec", Update, []string{"secrets"})
+	check("whe", Update, []string{"where"})
+	if got["new"].From != nil || got["new"].To == nil || got["old"].To != nil || got["old"].From == nil {
+		t.Error("From/To")
+	}
+}
+
+func TestDiffParamsAddedRemovedAndModule(t *testing.T) {
+	a, b := svc("1"), svc("1")
+	b.Module = "command"
+	b.Params = map[string]any{"replicas": 1, "extra": true}
+	c := Diff(map[string]Service{"x": a}, map[string]Service{"x": b})[0]
+	if !reflect.DeepEqual(c.Fields, []string{"module", "params.env", "params.extra"}) {
+		t.Fatalf("%v", c.Fields)
+	}
+}
+
+func TestSummary(t *testing.T) {
+	from, to := svc("14"), svc("12")
+	to.Artifact.Revision = "4c1a0b2ffff"
+	cases := []struct {
+		c    Change
+		want string
+	}{
+		{Change{Service: "dev", Action: Update, Fields: []string{"version"}, From: &from, To: &to}, "~ dev  14 (9f8e7d6) -> 12 (4c1a0b2)"},
+		{Change{Service: "probe", Action: Create, To: &to}, "+ probe  12 (4c1a0b2)"},
+		{Change{Service: "old", Action: Remove, From: &from}, "- old  14"},
+		{Change{Service: "keep", Action: None, From: &from, To: &from}, "= keep  14 (9f8e7d6)"},
+	}
+	for _, tc := range cases {
+		if got := tc.c.Summary(); got != tc.want {
+			t.Errorf("got %q want %q", got, tc.want)
+		}
+	}
+	noRev := svc("3")
+	noRev.Artifact.Revision = ""
+	if got := (Change{Service: "p", Action: Create, To: &noRev}).Summary(); got != "+ p  3" {
+		t.Errorf("got %q", got)
+	}
+	a, b := svc("1"), svc("1")
+	a.Secrets = Secrets{"db_password": 3, "gone": 1, "keep": 1}
+	b.Secrets = Secrets{"db_password": 4, "new": 0, "keep": 1}
+	b.Params = map[string]any{"replicas": 2, "env": "a"}
+	c := Diff(map[string]Service{"dev": a}, map[string]Service{"dev": b})[0]
+	if got, want := c.Summary(), "~ dev  params.replicas, secrets: db_password 3 -> 4, secrets: -gone, secrets: +new"; got != want {
+		t.Errorf("got %q want %q", got, want)
+	}
+	b.Artifact.Version = "2"
+	c = Diff(map[string]Service{"dev": a}, map[string]Service{"dev": b})[0]
+	if got, want := c.Summary(), "~ dev  1 (9f8e7d6) -> 2 (9f8e7d6), params.replicas, secrets: db_password 3 -> 4, secrets: -gone, secrets: +new"; got != want {
+		t.Errorf("got %q want %q", got, want)
+	}
+}
+
+func TestDiffNilParams(t *testing.T) {
+	a, b := svc("1"), svc("1")
+	a.Params, b.Params = nil, map[string]any{"x": 1}
+	if c := Diff(map[string]Service{"s": a}, map[string]Service{"s": b})[0]; !reflect.DeepEqual(c.Fields, []string{"params.x"}) {
+		t.Fatalf("%v", c.Fields)
+	}
+}

@@ -1,0 +1,173 @@
+package state
+
+import (
+	"fmt"
+	"reflect"
+	"sort"
+	"strings"
+)
+
+// Action is what a change does to a service.
+type Action string
+
+// The actions of a change.
+const (
+	Create Action = "create"
+	Update Action = "update"
+	Remove Action = "remove"
+	None   Action = "none"
+)
+
+// Change is the difference of one service between two states.
+type Change struct {
+	Service string
+	Action  Action
+	Fields  []string // for Update, sorted: "module", "version", "secrets", "where", "params.<top-level key>"
+	From    *Service // nil for Create
+	To      *Service // nil for Remove
+}
+
+// Diff compares two sets of services; the result is sorted by service name
+// and lists unchanged services with None.
+func Diff(from, to map[string]Service) []Change {
+	seen := map[string]bool{}
+	var names []string
+	for _, m := range []map[string]Service{from, to} {
+		for name := range m {
+			if !seen[name] {
+				seen[name] = true
+				names = append(names, name)
+			}
+		}
+	}
+	sort.Strings(names)
+	out := make([]Change, 0, len(names))
+	for _, name := range names {
+		f, inFrom := from[name]
+		t, inTo := to[name]
+		c := Change{Service: name}
+		if inFrom {
+			c.From = &f
+		}
+		if inTo {
+			c.To = &t
+		}
+		switch {
+		case !inFrom:
+			c.Action = Create
+		case !inTo:
+			c.Action = Remove
+		default:
+			c.Fields = changedFields(f, t)
+			c.Action = None
+			if len(c.Fields) > 0 {
+				c.Action = Update
+			}
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+func changedFields(a, b Service) []string {
+	var fields []string
+	if a.Module != b.Module {
+		fields = append(fields, "module")
+	}
+	if a.Artifact.Ref != b.Artifact.Ref || a.Artifact.Version != b.Artifact.Version {
+		fields = append(fields, "version")
+	}
+	if len(secretChanges(a.Secrets, b.Secrets)) > 0 {
+		fields = append(fields, "secrets")
+	}
+	if len(a.Where) != len(b.Where) || (len(a.Where) > 0 && !reflect.DeepEqual(a.Where, b.Where)) {
+		fields = append(fields, "where")
+	}
+	pa, _ := roundTrip(a.Params).(map[string]any) // nil params round-trip to nil
+	pb, _ := roundTrip(b.Params).(map[string]any)
+	keys := map[string]bool{}
+	for k := range pa {
+		keys[k] = true
+	}
+	for k := range pb {
+		keys[k] = true
+	}
+	for k := range keys {
+		va, ina := pa[k]
+		vb, inb := pb[k]
+		if ina != inb || !reflect.DeepEqual(va, vb) {
+			fields = append(fields, "params."+k)
+		}
+	}
+	sort.Strings(fields)
+	return fields
+}
+
+// Summary is a one-line description of the change.
+func (c Change) Summary() string {
+	switch c.Action {
+	case Create:
+		return "+ " + c.Service + "  " + describe(c.To.Artifact)
+	case Remove:
+		return "- " + c.Service + "  " + c.From.Artifact.Version
+	case None:
+		return "= " + c.Service + "  " + describe(c.To.Artifact)
+	}
+	var parts []string
+	versionChanged := false
+	for _, f := range c.Fields {
+		switch f {
+		case "version":
+			versionChanged = true
+		case "secrets":
+			parts = append(parts, secretChanges(c.From.Secrets, c.To.Secrets)...)
+		default:
+			parts = append(parts, f)
+		}
+	}
+	line := "~ " + c.Service + "  "
+	rest := strings.Join(parts, ", ")
+	if versionChanged {
+		line += describe(c.From.Artifact) + " -> " + describe(c.To.Artifact)
+		if rest != "" {
+			line += ", " + rest
+		}
+		return line
+	}
+	return line + rest
+}
+
+func describe(a Artifact) string {
+	if a.Revision == "" {
+		return a.Version
+	}
+	rev := a.Revision
+	if len(rev) > 7 {
+		rev = rev[:7]
+	}
+	return a.Version + " (" + rev + ")"
+}
+
+func secretChanges(from, to Secrets) []string {
+	names := map[string]bool{}
+	for n := range from {
+		names[n] = true
+	}
+	for n := range to {
+		names[n] = true
+	}
+	var out []string
+	for _, n := range sortedKeys(names) {
+		f, inFrom := from[n]
+		t, inTo := to[n]
+		switch {
+		case !inFrom:
+			out = append(out, "secrets: +"+n)
+		case !inTo:
+			out = append(out, "secrets: -"+n)
+		case f != t:
+			out = append(out, fmt.Sprintf("secrets: %s %d -> %d", n, f, t))
+		}
+	}
+	return out
+}
