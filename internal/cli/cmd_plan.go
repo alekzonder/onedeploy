@@ -130,7 +130,7 @@ func (a *app) showNewPlan(raw []byte, output, pair string) error {
 		if output == outputJSON {
 			return a.printRawJSON(raw)
 		}
-		fmt.Fprintf(a.stdout, "nothing to change: %s is at revision %d\n", pair, n.Revision)
+		outf(a.stdout, "nothing to change: %s is at revision %d\n", pair, n.Revision)
 		return nil
 	}
 	var p api.Plan
@@ -150,7 +150,8 @@ func (a *app) showNewPlan(raw []byte, output, pair string) error {
 	return nil
 }
 
-// renderPlan writes a plan as text: the header, the actions by agent, the
+// renderPlan writes a plan as text, every string of the plan escaped by
+// outf: the header, the actions by agent, the
 // checks, the warnings and, for a ready plan, how to apply it. plan, plans
 // show and apply print plans with it.
 func renderPlan(w io.Writer, p *api.Plan) {
@@ -158,7 +159,7 @@ func renderPlan(w io.Writer, p *api.Plan) {
 	if p.BaseRevision > 0 {
 		src += fmt.Sprintf(", from revision %d", p.BaseRevision)
 	}
-	fmt.Fprintf(w, "plan %d  %s/%s  (%s)  %s\n", p.ID, p.Product, p.Environment, src, strings.ToUpper(p.Status))
+	outf(w, "plan %d  %s/%s  (%s)  %s\n", p.ID, p.Product, p.Environment, src, strings.ToUpper(p.Status))
 	actions := slices.Clone(p.Actions)
 	slices.SortStableFunc(actions, func(x, y api.Action) int {
 		if c := strings.Compare(x.Agent, y.Agent); c != 0 {
@@ -168,25 +169,25 @@ func renderPlan(w io.Writer, p *api.Plan) {
 	})
 	width := 0
 	for _, act := range actions {
-		width = max(width, len(act.Service))
+		width = max(width, len(safe(act.Service)))
 	}
 	agent := ""
 	for i, act := range actions {
 		if i == 0 || act.Agent != agent {
 			agent = act.Agent
-			fmt.Fprintf(w, "  %s\n", agent)
+			outf(w, "  %s\n", agent)
 		}
-		fmt.Fprintf(w, "    %s %-*s%s\n", actionSign(act.Action), width+2, act.Service, actionLine(act))
+		outf(w, "    %s %-*s%s\n", actionSign(act.Action), width+2, act.Service, actionLine(act))
 		if changed := changedText(act); changed != "" {
-			fmt.Fprintf(w, "      changed: %s\n", changed)
+			outf(w, "      changed: %s\n", changed)
 		}
 	}
 	renderChecks(w, p.Checks)
 	for _, warning := range p.Warnings {
-		fmt.Fprintf(w, "  warning: %s\n", warning)
+		outf(w, "  warning: %s\n", warning)
 	}
 	if p.Status == "ready" {
-		fmt.Fprintf(w, "apply with: onedeploy apply %d\n", p.ID)
+		outf(w, "apply with: onedeploy apply %d\n", p.ID)
 	}
 }
 
@@ -268,18 +269,18 @@ func renderChecks(w io.Writer, checks []api.Check) {
 		parts = append(parts, c.Name+" ok")
 	}
 	if ok {
-		fmt.Fprintf(w, "  checks: %s\n", strings.Join(parts, ", "))
+		outf(w, "  checks: %s\n", strings.Join(parts, ", "))
 		return
 	}
-	fmt.Fprintln(w, "  checks:")
+	outf(w, "  checks:\n")
 	for _, c := range checks {
 		if c.OK {
-			fmt.Fprintf(w, "    %s ok\n", c.Name)
+			outf(w, "    %s ok\n", c.Name)
 			continue
 		}
-		fmt.Fprintf(w, "    %s FAILED\n", c.Name)
+		outf(w, "    %s FAILED\n", c.Name)
 		for _, d := range c.Details {
-			fmt.Fprintf(w, "      %s\n", d)
+			outf(w, "      %s\n", d)
 		}
 	}
 }
@@ -313,8 +314,8 @@ Exit codes: 0 ok, 1 the call failed, 2 a usage or configuration error.`,
 					return err
 				}
 			}
-			if limit < 1 {
-				return usageErrorf("--limit %d: must be 1 or more", limit)
+			if err := checkLimit(limit); err != nil {
+				return err
 			}
 			s, err := a.session(cmd.Context())
 			if err != nil {
@@ -353,11 +354,11 @@ func (a *app) printPlans(list []api.Plan) error {
 		return nil
 	}
 	tw := newTable(a.stdout)
-	fmt.Fprintln(tw, "ID\tCREATED\tPRODUCT\tENVIRONMENT\tSOURCE\tSTATUS\tBY")
+	tw.row("ID", "CREATED", "PRODUCT", "ENVIRONMENT", "SOURCE", "STATUS", "BY")
 	for _, p := range list {
-		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\t%s\n", p.ID, timeText(p.Created), p.Product, p.Environment, p.Source, p.Status, p.By)
+		tw.row(p.ID, timeText(p.Created), p.Product, p.Environment, p.Source, p.Status, p.By)
 	}
-	return tw.Flush()
+	return tw.flush()
 }
 
 // planID reads the id of a plan argument.

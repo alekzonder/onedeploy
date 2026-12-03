@@ -127,16 +127,16 @@ func (a *app) pushRelease(s *session, product string, doc []byte) error {
 	if errors.As(err, &ce) && ce.Status == http.StatusUnprocessableEntity {
 		var body api.Error
 		if json.Unmarshal(ce.Body, &body) == nil && body.Number > 0 {
-			return &exitError{code: exitFailed, msg: fmt.Sprintf("release %d of %s rejected: %s", body.Number, product, body.Error)}
+			return &exitError{code: exitFailed, msg: safe(fmt.Sprintf("release %d of %s rejected: %s", body.Number, product, body.Error))}
 		}
 	}
 	if err != nil {
 		return s.fail(err)
 	}
 	if res.Added {
-		fmt.Fprintf(a.stdout, "release %d of %s accepted\n", res.Number, product)
+		outf(a.stdout, "release %d of %s accepted\n", res.Number, product)
 	} else {
-		fmt.Fprintf(a.stdout, "already known as release %d\n", res.Number)
+		outf(a.stdout, "already known as release %d\n", res.Number)
 	}
 	return nil
 }
@@ -167,15 +167,20 @@ Exit codes: 0 ok, 1 the call failed, 2 a usage or configuration error.`,
 			if err := checkNames(args[0]); err != nil {
 				return err
 			}
-			if n, err := strconv.Atoi(args[1]); args[1] != "latest" && (err != nil || n < 1) {
-				return usageErrorf("release %q: want a number from 1 or latest", args[1])
+			number := args[1]
+			if number != "latest" {
+				n, err := strconv.Atoi(number)
+				if err != nil || n < 1 {
+					return usageErrorf("release %q: want a number from 1 or latest", number)
+				}
+				number = strconv.Itoa(n)
 			}
 			s, err := a.session(cmd.Context())
 			if err != nil {
 				return err
 			}
 			var raw []byte
-			if err := s.do(http.MethodGet, "/api/v1/products/"+args[0]+"/releases/"+args[1], nil, &raw); err != nil {
+			if err := s.do(http.MethodGet, "/api/v1/products/"+args[0]+"/releases/"+number, nil, &raw); err != nil {
 				return err
 			}
 			if output == outputJSON {
@@ -195,19 +200,19 @@ Exit codes: 0 ok, 1 the call failed, 2 a usage or configuration error.`,
 }
 
 func (a *app) printRelease(r api.Release, document bool) {
-	fmt.Fprintf(a.stdout, "release %d of %s  %s\n", r.Number, r.Product, r.Status)
+	outf(a.stdout, "release %d of %s  %s\n", r.Number, r.Product, r.Status)
 	tw := newTable(a.stdout)
-	fmt.Fprintf(tw, "  commit\t%s\n", orDash(r.Revision))
-	fmt.Fprintf(tw, "  subject\t%s\n", orDash(r.Subject))
-	fmt.Fprintf(tw, "  created\t%s\n", timeText(r.Created))
-	fmt.Fprintf(tw, "  received\t%s\n", timeText(r.Received))
-	fmt.Fprintf(tw, "  digest\t%s\n", orDash(r.Digest))
+	tw.row("  commit", orDash(r.Revision))
+	tw.row("  subject", orDash(r.Subject))
+	tw.row("  created", timeText(r.Created))
+	tw.row("  received", timeText(r.Received))
+	tw.row("  digest", orDash(r.Digest))
 	if r.Reason != "" {
-		fmt.Fprintf(tw, "  reason\t%s\n", r.Reason)
+		tw.row("  reason", r.Reason)
 	}
-	_ = tw.Flush()
+	_ = tw.flush()
 	if document {
-		fmt.Fprint(a.stdout, r.Document)
+		fmt.Fprint(a.stdout, safeText(r.Document))
 		if !strings.HasSuffix(r.Document, "\n") {
 			fmt.Fprintln(a.stdout)
 		}
@@ -240,8 +245,8 @@ Exit codes: 0 ok, 1 the call failed, 2 a usage or configuration error.`,
 			if err := checkNames(args[0]); err != nil {
 				return err
 			}
-			if limit < 1 {
-				return usageErrorf("--limit %d: must be 1 or more", limit)
+			if err := checkLimit(limit); err != nil {
+				return err
 			}
 			s, err := a.session(cmd.Context())
 			if err != nil {
@@ -272,9 +277,9 @@ func (a *app) printReleases(list []api.Release) error {
 		return nil
 	}
 	tw := newTable(a.stdout)
-	fmt.Fprintln(tw, "NUMBER\tSTATUS\tCOMMIT\tCREATED\tSUBJECT")
+	tw.row("NUMBER", "STATUS", "COMMIT", "CREATED", "SUBJECT")
 	for _, r := range list {
-		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\n", r.Number, r.Status, orDash(shortRevision(r.Revision)), timeText(r.Created), r.Subject)
+		tw.row(r.Number, r.Status, orDash(shortRevision(r.Revision)), timeText(r.Created), r.Subject)
 	}
-	return tw.Flush()
+	return tw.flush()
 }

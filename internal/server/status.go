@@ -202,6 +202,9 @@ func releasedOther(name string, got, want state.Service) string {
 	}
 	ch := state.Diff(map[string]state.Service{name: got}, map[string]state.Service{name: want})[0]
 	fields := slices.DeleteFunc(slices.Clone(ch.Fields), func(f string) bool { return f == "version" })
+	if len(fields) == 0 {
+		return text + ", other fields"
+	}
 	return text + ", other " + strings.Join(fields, ", ")
 }
 

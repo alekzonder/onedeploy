@@ -33,6 +33,9 @@ type cliRunner struct {
 	status   map[string]module.StatusResponse
 	downtime map[string]bool
 	missing  map[string]bool
+	// warnings and checkError (agent/service) go into the check answer.
+	warnings   map[string][]string
+	checkError map[string]string
 }
 
 func (r *cliRunner) Run(_ context.Context, agent string, t api.Task, _ func([]api.LogLine)) (api.TaskResult, error) {
@@ -44,8 +47,11 @@ func (r *cliRunner) Run(_ context.Context, agent string, t api.Task, _ func([]ap
 		if r.missing[k] {
 			return api.TaskResult{OK: true, Check: &module.CheckResponse{Missing: true}}, nil
 		}
+		if msg := r.checkError[k]; msg != "" {
+			return api.TaskResult{OK: false, Error: msg}, nil
+		}
 		a := t.Spec.Artifact
-		return api.TaskResult{OK: true, Check: &module.CheckResponse{Downtime: r.downtime[k],
+		return api.TaskResult{OK: true, Check: &module.CheckResponse{Downtime: r.downtime[k], Warnings: r.warnings[k],
 			Artifact: &module.Artifact{Ref: a.Ref, Version: a.Version, Revision: a.Revision}}}, nil
 	case "status":
 		st := r.status[k]

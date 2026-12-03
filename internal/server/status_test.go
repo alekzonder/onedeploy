@@ -97,6 +97,38 @@ func TestStatusSync(t *testing.T) {
 	}
 }
 
+func TestStatusSyncTwoAgentsAndANewRevision(t *testing.T) {
+	e := newEnv(t)
+	e.register("web1", crafterTesting)
+	e.register("web2", crafterTesting)
+	e.revision(devState("12"))
+	ok := module.StatusResponse{Present: true, Converged: true, Serving: 1, Wanted: 1}
+	e.reports("web1", api.ServiceStatus{Service: "dev", Module: "docker", Released: released(t, "12"), Status: ok})
+	e.reports("web2", api.ServiceStatus{Service: "dev", Module: "docker", Released: released(t, "11"), Status: ok})
+	st := e.detail()
+	if st.Sync != "out of sync" || len(st.Agents) != 2 || st.Agents[0].Services[0].Reason != "" ||
+		!st.Agents[0].Services[0].InSync || st.Agents[1].Services[0].Reason != "released 11, desired 12" {
+		t.Errorf("one agent behind: %+v", st)
+	}
+	e.reports("web2", api.ServiceStatus{Service: "dev", Module: "docker", Released: released(t, "12"), Status: ok})
+	if st = e.detail(); st.Sync != "synced" {
+		t.Errorf("both at 12: %+v", st)
+	}
+	e.revision(devState("13")) // the reports are of the old revision
+	st = e.detail()
+	if st.Sync != "out of sync" || st.Revision != 2 || st.Agents[0].Services[0].Reason != "released 12, desired 13" ||
+		st.Agents[1].Services[0].Reason != "released 12, desired 13" {
+		t.Errorf("new revision: %+v", st)
+	}
+}
+
+func TestReleasedOtherWithoutAField(t *testing.T) {
+	svc := mustState(t, devState("12")).Services["dev"]
+	if got := releasedOther("dev", svc, svc); got != "released 12, desired 12, other fields" {
+		t.Errorf("%q", got)
+	}
+}
+
 func TestStatusExtraServiceIsOutOfSync(t *testing.T) {
 	e := newEnv(t)
 	e.register("web1", crafterTesting)

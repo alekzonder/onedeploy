@@ -7,13 +7,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
@@ -72,8 +75,9 @@ type clientFile struct {
 
 // readClientFile reads the client file; a missing file is empty. Relative
 // paths are resolved against its directory; the token of token_file is
-// read into Token.
-func readClientFile(path string) (*clientFile, error) {
+// read into Token. warn is told when a file holding the token can be read
+// by others than its owner.
+func readClientFile(path string, warn func(string)) (*clientFile, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return &clientFile{}, nil
@@ -88,14 +92,41 @@ func readClientFile(path string) (*clientFile, error) {
 	if f.Token != "" && f.TokenFile != "" {
 		return nil, fmt.Errorf("%s: give token or token_file, not both", path)
 	}
+	if f.Token != "" {
+		warnReadable(path, warn)
+	}
 	dir := filepath.Dir(path)
 	f.CAFile = configfile.Abs(dir, f.CAFile)
 	if f.TokenFile != "" {
-		if f.Token, err = readTokenFile(configfile.Abs(dir, f.TokenFile)); err != nil {
+		tokenFile := configfile.Abs(dir, f.TokenFile)
+		if f.Token, err = readTokenFile(tokenFile); err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
+		warnReadable(tokenFile, warn)
 	}
 	return &f, nil
+}
+
+// warnReadable warns when a file that holds the token can be read by its
+// group or by anybody.
+func warnReadable(path string, warn func(string)) {
+	if fi, err := os.Stat(path); err == nil && fi.Mode().Perm()&0o077 != 0 {
+		warn(fmt.Sprintf("warning: %s holds the token and can be read by others than its owner: chmod 600 %s", path, path))
+	}
+}
+
+// plainHTTPWarning is the warning about a token sent without TLS to a host
+// that is not this one; "" for https and for loopback.
+func plainHTTPWarning(server string) string {
+	u, err := url.Parse(server)
+	if err != nil || u.Scheme != "http" {
+		return ""
+	}
+	host := u.Hostname()
+	if ip := net.ParseIP(host); host == "localhost" || (ip != nil && ip.IsLoopback()) {
+		return ""
+	}
+	return "warning: the token is sent without TLS to " + host
 }
 
 // readTokenFile reads a token: a regular file holding one non-empty line.
@@ -144,8 +175,8 @@ func (a *app) session(ctx context.Context) (*session, error) {
 	fill(&token, os.Getenv(envToken))
 	fill(&ca, os.Getenv(envCAFile))
 	path := clientFilePath()
-	if server == "" || token == "" || ca == "" {
-		f, err := readClientFile(path)
+	if server == "" || token == "" {
+		f, err := readClientFile(path, a.warn)
 		if err != nil {
 			return nil, &exitError{code: exitUsage, msg: err.Error()}
 		}
@@ -164,7 +195,15 @@ func (a *app) session(ctx context.Context) (*session, error) {
 	if err != nil {
 		return nil, &exitError{code: exitUsage, msg: err.Error()}
 	}
+	if w := plainHTTPWarning(server); w != "" {
+		a.warn(w)
+	}
 	return &session{ctx: ctx, c: c, server: server, file: path}, nil
+}
+
+// warn writes one warning line on stderr.
+func (a *app) warn(msg string) {
+	fmt.Fprintf(a.stderr, "onedeploy: %s\n", safe(msg))
 }
 
 // do calls the master; out may be a *[]byte for the answer as it is. Any
@@ -182,7 +221,7 @@ func (s *session) fail(err error) error {
 	}
 	var ce *client.Error
 	if errors.As(err, &ce) {
-		msg := ce.Message
+		msg := safe(ce.Message)
 		if ce.Status == http.StatusUnauthorized || ce.Status == http.StatusForbidden {
 			msg += fmt.Sprintf("\n  hint: the token is taken from --token, else %s, else token or token_file in %s; a user token is needed", envToken, s.file)
 		}
@@ -193,9 +232,9 @@ func (s *session) fail(err error) error {
 		if errors.Is(err, context.Canceled) {
 			return &exitError{code: exitFailed, msg: "interrupted"}
 		}
-		return &exitError{code: exitFailed, msg: fmt.Sprintf("cannot reach the master at %s: %v", s.server, ue.Err)}
+		return &exitError{code: exitFailed, msg: safe(fmt.Sprintf("cannot reach the master at %s: %v", s.server, ue.Err))}
 	}
-	return &exitError{code: exitFailed, msg: err.Error()}
+	return &exitError{code: exitFailed, msg: safe(err.Error())}
 }
 
 // The values of --output.
@@ -235,8 +274,87 @@ func decodeAnswer(raw []byte, v any) error {
 	return nil
 }
 
-// newTable is the writer of a table: columns two spaces apart.
-func newTable(w io.Writer) *tabwriter.Writer { return tabwriter.NewWriter(w, 0, 0, 2, ' ', 0) }
+// table writes aligned columns, two spaces apart. Every cell and every
+// argument of a line goes through safe: a table never prints a control
+// character it was given.
+type table struct{ tw *tabwriter.Writer }
+
+func newTable(w io.Writer) *table { return &table{tw: tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)} }
+
+// row writes one row; each cell is printed with fmt.Sprint, then escaped.
+func (t *table) row(cells ...any) {
+	parts := make([]string, len(cells))
+	for i, c := range cells {
+		parts[i] = safe(fmt.Sprint(c))
+	}
+	fmt.Fprintln(t.tw, strings.Join(parts, "\t"))
+}
+
+// line writes a line outside the columns (it ends a block of aligned
+// rows); the arguments are escaped as by outf.
+func (t *table) line(format string, args ...any) { outf(t.tw, format+"\n", args...) }
+
+func (t *table) flush() error { return t.tw.Flush() }
+
+// safe returns s with every control character (C0, DEL, C1, also line
+// breaks and tabs) and every byte that is not UTF-8 shown as a visible
+// escape such as \x1b, \r, \n or \u0085. Every string that comes from the
+// master or a module goes through it (or safeText) before it reaches the
+// terminal; JSON output is left as the master sent it.
+func safe(s string) string { return escape(s, false) }
+
+// safeText is safe for a text of several lines: it keeps line breaks and
+// tabs.
+func safeText(s string) string { return escape(s, true) }
+
+func escape(s string, text bool) string {
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		switch {
+		case r == utf8.RuneError && size == 1:
+			fmt.Fprintf(&b, `\x%02x`, s[i])
+		case text && (r == '\n' || r == '\t'):
+			b.WriteRune(r)
+		case r == '\n':
+			b.WriteString(`\n`)
+		case r == '\r':
+			b.WriteString(`\r`)
+		case r == '\t':
+			b.WriteString(`\t`)
+		case r < 0x20 || r == 0x7f:
+			fmt.Fprintf(&b, `\x%02x`, r)
+		case r >= 0x80 && r < 0xa0:
+			fmt.Fprintf(&b, `\u%04x`, r)
+		default:
+			b.WriteString(s[i : i+size])
+		}
+		i += size
+	}
+	return b.String()
+}
+
+// outf is fmt.Fprintf with every argument whose kind is string escaped
+// by safe. The format is the program's own; the arguments may come from
+// the master.
+func outf(w io.Writer, format string, args ...any) {
+	for i, a := range args {
+		if v := reflect.ValueOf(a); v.IsValid() && v.Kind() == reflect.String {
+			args[i] = safe(v.String())
+		} else if e, ok := a.(error); ok {
+			args[i] = safe(e.Error())
+		}
+	}
+	fmt.Fprintf(w, format, args...)
+}
+
+// checkLimit checks --limit: from 1 to 1000, as the master takes it.
+func checkLimit(n int) error {
+	if n < 1 || n > 1000 {
+		return usageErrorf("--limit %d: must be from 1 to 1000", n)
+	}
+	return nil
+}
 
 // timeText is a time in UTC as 2006-01-02 15:04:05; "-" for none.
 func timeText(t time.Time) string {

@@ -63,7 +63,7 @@ func (a *app) printAgents(list []api.Agent) error {
 		return nil
 	}
 	tw := newTable(a.stdout)
-	fmt.Fprintln(tw, "NAME\tSTATUS\tLAST SEEN\tVERSION\tSERVES\tLABELS\tMODULES")
+	tw.row("NAME", "STATUS", "LAST SEEN", "VERSION", "SERVES", "LABELS", "MODULES")
 	for _, ag := range list {
 		status := "offline"
 		if ag.Online {
@@ -84,10 +84,10 @@ func (a *app) printAgents(list []api.Agent) error {
 		for _, m := range ag.Modules {
 			mods = append(mods, m.Name+" "+m.Version)
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", ag.Name, status, timeText(ag.LastSeen), orDash(ag.Version),
+		tw.row(ag.Name, status, timeText(ag.LastSeen), orDash(ag.Version),
 			orDash(strings.Join(serves, ",")), orDash(strings.Join(labels, ",")), orDash(strings.Join(mods, ", ")))
 	}
-	return tw.Flush()
+	return tw.flush()
 }
 
 // agentsSetCmd is agents disable (disable true) or agents enable.

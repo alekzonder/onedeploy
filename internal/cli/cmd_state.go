@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -9,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/alekzonder/onedeploy/internal/api"
+	"github.com/alekzonder/onedeploy/internal/names"
 )
 
 func (a *app) stateCmd() *cobra.Command {
@@ -76,7 +78,7 @@ or configuration error.`,
 			if err := s.do(http.MethodGet, path, nil, &raw); err != nil {
 				return err
 			}
-			_, err = a.stdout.Write(raw)
+			_, err = io.WriteString(a.stdout, safeText(string(raw)))
 			return err
 		},
 	}
@@ -118,8 +120,13 @@ Exit codes: 0 ok, 1 the call failed, 2 a usage or configuration error.`,
 			if err := checkNames(args[0], args[1]); err != nil {
 				return err
 			}
-			if limit < 1 {
-				return usageErrorf("--limit %d: must be 1 or more", limit)
+			if err := checkLimit(limit); err != nil {
+				return err
+			}
+			if service != "" {
+				if err := names.Check("service", service); err != nil {
+					return usageErrorf("--service: %v", err)
+				}
 			}
 			s, err := a.session(cmd.Context())
 			if err != nil {
@@ -156,13 +163,13 @@ func (a *app) printHistory(list []api.Revision) {
 		return
 	}
 	for _, r := range list {
-		line := fmt.Sprintf("revision %d  %s  %s  by %s", r.Number, timeText(r.Created), r.Source, r.By)
+		outf(a.stdout, "revision %d  %s  %s  by %s", r.Number, timeText(r.Created), r.Source, r.By)
 		if r.DeploymentID != 0 {
-			line += fmt.Sprintf("  deployment %d %s", r.DeploymentID, r.DeploymentStatus)
+			outf(a.stdout, "  deployment %d %s", r.DeploymentID, r.DeploymentStatus)
 		}
-		fmt.Fprintln(a.stdout, line)
+		fmt.Fprintln(a.stdout)
 		for _, c := range r.Changes {
-			fmt.Fprintln(a.stdout, "  "+c)
+			outf(a.stdout, "  %s\n", c)
 		}
 	}
 }

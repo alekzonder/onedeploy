@@ -1,9 +1,7 @@
 package cli
 
 import (
-	"fmt"
 	"os"
-	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
@@ -48,20 +46,20 @@ be read.`,
 				}
 			}
 			infos, errs := modules.List(cmd.Context(), dir)
-			tw := tabwriter.NewWriter(a.stdout, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(tw, "NAME\tVERSION\tPROTOCOL\tDESCRIPTION")
+			tw := newTable(a.stdout)
+			tw.row("NAME", "VERSION", "PROTOCOL", "DESCRIPTION")
 			for _, i := range infos {
 				desc := i.Description.Description
 				if err := i.CompatError(); err != nil {
 					desc = "incompatible: " + err.Error()
 				}
-				fmt.Fprintf(tw, "%s\t%s\t%d\t%s\n", i.Name, i.Version, i.Protocol, desc)
+				tw.row(i.Name, i.Version, i.Protocol, desc)
 			}
-			if err := tw.Flush(); err != nil {
+			if err := tw.flush(); err != nil {
 				return err
 			}
 			for _, err := range errs {
-				fmt.Fprintf(a.stderr, "onedeploy: %v\n", err)
+				outf(a.stderr, "onedeploy: %v\n", err)
 			}
 			if len(errs) > 0 {
 				return &exitError{code: exitFailed}

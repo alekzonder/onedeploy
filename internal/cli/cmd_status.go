@@ -96,16 +96,16 @@ func (a *app) printStatusList(list []api.EnvironmentStatus) error {
 		return nil
 	}
 	tw := newTable(a.stdout)
-	fmt.Fprintln(tw, "PRODUCT\tENVIRONMENT\tDEPLOY\tREVISION\tSOURCE\tSYNC\tAGENTS")
+	tw.row("PRODUCT", "ENVIRONMENT", "DEPLOY", "REVISION", "SOURCE", "SYNC", "AGENTS")
 	for _, st := range list {
 		rev := "-"
 		if st.Revision > 0 {
 			rev = strconv.Itoa(st.Revision)
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%d/%d\n", st.Product, st.Environment, st.Deploy, rev, orDash(st.Source),
-			st.Sync, st.AgentsOnline, st.AgentsTotal)
+		tw.row(st.Product, st.Environment, st.Deploy, rev, orDash(st.Source), st.Sync,
+			fmt.Sprintf("%d/%d", st.AgentsOnline, st.AgentsTotal))
 	}
-	return tw.Flush()
+	return tw.flush()
 }
 
 // printEnvironmentStatus writes the detail of one environment.
@@ -119,34 +119,34 @@ func printEnvironmentStatus(w io.Writer, st api.EnvironmentStatus) error {
 		sync += fmt.Sprintf(" (deployment %d)", st.DeploymentID)
 	}
 	tw := newTable(w)
-	fmt.Fprintf(tw, "%s/%s  %s  %s  %s\n", st.Product, st.Environment, st.Deploy, head, sync)
+	tw.line("%s/%s  %s  %s  %s", st.Product, st.Environment, st.Deploy, head, sync)
 	for _, ag := range st.Agents {
 		seen := "online"
 		if !ag.Online {
 			seen = "offline, last seen " + timeText(ag.LastSeen)
 		}
-		fmt.Fprintf(tw, "  %s  %s\n", ag.Name, seen)
+		tw.line("  %s  %s", ag.Name, seen)
 		if len(ag.Services) == 0 {
-			fmt.Fprintln(tw, "    no services")
+			tw.line("    no services")
 		}
 		for _, svc := range ag.Services {
-			fmt.Fprintf(tw, "    %s\t%s\t%s\t%d/%d\t%s\n", svc.Service, artifactOrDash(svc.Desired), artifactOrDash(svc.Actual),
-				svc.Serving, svc.Wanted, svc.Reason)
+			tw.row("    "+svc.Service, artifactOrDash(svc.Desired), artifactOrDash(svc.Actual),
+				fmt.Sprintf("%d/%d", svc.Serving, svc.Wanted), svc.Reason)
 		}
 	}
 	if len(st.Agents) == 0 {
-		fmt.Fprintln(tw, "  no agent serves the environment")
+		tw.line("  no agent serves the environment")
 	}
 	if len(st.Unplaced) > 0 {
-		fmt.Fprintf(tw, "  unplaced: %s (no agent of the environment matches)\n", strings.Join(st.Unplaced, ", "))
+		tw.line("  unplaced: %s (no agent of the environment matches)", strings.Join(st.Unplaced, ", "))
 	}
 	if len(st.Left) > 0 {
-		fmt.Fprintln(tw, "  left")
+		tw.line("  left")
 		for _, l := range st.Left {
-			fmt.Fprintf(tw, "    %s\t%s\t%s\t%s\n", l.Agent, l.Service, artifactOrDash(l.Actual), l.Reason)
+			tw.row("    "+l.Agent, l.Service, artifactOrDash(l.Actual), l.Reason)
 		}
 	}
-	return tw.Flush()
+	return tw.flush()
 }
 
 // artifactOrDash is "<version> (<commit, 7>)", the version alone, or "-".

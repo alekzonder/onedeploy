@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -228,8 +227,8 @@ func (a *app) printJSON(v any) error {
 }
 
 func (a *app) printJournal(entries []agent.JournalEntry) error {
-	tw := tabwriter.NewWriter(a.stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "TIME\tSERVICE\tACTION\tFROM\tTO\tRESULT\tDEPLOYMENT")
+	tw := newTable(a.stdout)
+	tw.row("TIME", "SERVICE", "ACTION", "FROM", "TO", "RESULT", "DEPLOYMENT")
 	for _, e := range entries {
 		result := "ok"
 		if !e.OK {
@@ -239,10 +238,10 @@ func (a *app) printJournal(entries []agent.JournalEntry) error {
 		if e.Deployment != 0 {
 			depl = fmt.Sprint(e.Deployment)
 		}
-		fmt.Fprintf(tw, "%s\t%s/%s/%s\t%s\t%s\t%s\t%s\t%s\n", e.Time.UTC().Format(time.RFC3339),
-			e.Product, e.Environment, e.Service, e.Action, versionText(e.From), versionText(e.To), result, depl)
+		tw.row(e.Time.UTC().Format(time.RFC3339), e.Product+"/"+e.Environment+"/"+e.Service, e.Action,
+			versionText(e.From), versionText(e.To), result, depl)
 	}
-	return tw.Flush()
+	return tw.flush()
 }
 
 // versionText is "<version> (<commit, 12 characters>)", or "-" for none.
