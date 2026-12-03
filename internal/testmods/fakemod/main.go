@@ -41,6 +41,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/alekzonder/onedeploy/internal/fsutil"
 	"github.com/alekzonder/onedeploy/pkg/module"
 
 	paramsmap "github.com/alekzonder/onedeploy/internal/params"
@@ -194,7 +195,8 @@ func release(_ context.Context, req module.Request, log io.Writer) module.Respon
 		changed = string(prev) != string(data)
 	}
 	if changed {
-		if err := os.WriteFile(filepath.Join(req.Dir, "released"), data, 0o644); err != nil {
+		// Atomically: the tests read the file while the module runs.
+		if err := fsutil.WriteFileAtomic(filepath.Join(req.Dir, "released"), data, 0o644); err != nil {
 			return module.Response{Error: module.Errorf("%v", err)}
 		}
 	}
