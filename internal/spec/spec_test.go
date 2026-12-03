@@ -145,3 +145,31 @@ services:
 		t.Fatalf("secrets: %v", got["none"].Secrets)
 	}
 }
+
+func TestParseRejectsNonFiniteParams(t *testing.T) {
+	for _, v := range []string{".inf", "-.inf", ".nan"} {
+		for name, params := range map[string]string{
+			"top":    "{x: " + v + "}",
+			"map":    "{a: {x: " + v + "}}",
+			"list":   "{a: [1, " + v + "]}",
+			"nested": "{a: [{x: " + v + "}]}",
+		} {
+			docs := map[string]string{
+				"defaults":    "product: p\ndefaults: {module: m, params: " + params + "}\nservices: {s: {}}\n",
+				"service":     "product: p\nservices: {s: {module: m, params: " + params + "}}\n",
+				"environment": "product: p\nservices: {s: {module: m, environments: {e: {params: " + params + "}}}}\n",
+			}
+			for where, doc := range docs {
+				_, err := Parse([]byte(doc))
+				if err == nil || !strings.Contains(err.Error(), "params.") ||
+					!strings.Contains(err.Error(), ".inf and .nan are not allowed") {
+					t.Fatalf("%s %s %s: got %v", where, v, name, err)
+				}
+			}
+		}
+	}
+	_, err := Parse([]byte("product: p\nservices: {dev: {module: m, params: {x: .inf}}}\n"))
+	if err == nil || !strings.Contains(err.Error(), `service "dev": params.x: .inf and .nan are not allowed`) {
+		t.Fatalf("got %v", err)
+	}
+}

@@ -140,3 +140,20 @@ func TestParseStateRejects(t *testing.T) {
 		})
 	}
 }
+
+func TestParseRejectsNonFiniteParams(t *testing.T) {
+	for _, v := range []string{".inf", "-.inf", ".nan"} {
+		for name, params := range map[string]string{
+			"top":    "{x: " + v + "}",
+			"map":    "{a: {x: " + v + "}}",
+			"list":   "{a: [1, " + v + "]}",
+			"nested": "{a: [{x: " + v + "}]}",
+		} {
+			_, err := Parse([]byte(head + "    params: " + params + "\n"))
+			if err == nil || !strings.Contains(err.Error(), `service "s": params.`) ||
+				!strings.Contains(err.Error(), ".inf and .nan are not allowed") {
+				t.Fatalf("%s %s: got %v", v, name, err)
+			}
+		}
+	}
+}

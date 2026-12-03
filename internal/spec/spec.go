@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"sort"
 
 	"gopkg.in/yaml.v3"
@@ -141,6 +142,9 @@ func (f *File) Validate() error {
 	if err := names.Check("product", f.Product); err != nil {
 		return err
 	}
+	if err := CheckFinite(f.Defaults.Params); err != nil {
+		return fmt.Errorf("defaults: %w", err)
+	}
 	if len(f.Services) == 0 {
 		return errors.New("no services")
 	}
@@ -167,12 +171,18 @@ func (f *File) validateService(s Service) error {
 			return errors.New("artifact needs both ref and version")
 		}
 	}
+	if err := CheckFinite(s.Params); err != nil {
+		return err
+	}
 	if err := checkSecrets(s.Secrets); err != nil {
 		return err
 	}
 	for _, en := range sortedKeys(s.Environments) {
 		if err := names.Check("environment", en); err != nil {
 			return err
+		}
+		if err := CheckFinite(s.Environments[en].Params); err != nil {
+			return fmt.Errorf("environment %q: %w", en, err)
 		}
 		if sec := s.Environments[en].Secrets; sec != nil {
 			if err := checkSecrets(*sec); err != nil {
@@ -260,4 +270,38 @@ func sortedKeys[V any](m map[string]V) []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+// CheckFinite rejects .inf and .nan anywhere in params: JSON cannot carry
+// them. The error names the path, e.g. "params.x: .inf and .nan are not allowed".
+func CheckFinite(params map[string]any) error {
+	return checkFinite("params", params)
+}
+
+func checkFinite(path string, v any) error {
+	switch t := v.(type) {
+	case float64:
+		if math.IsInf(t, 0) || math.IsNaN(t) {
+			return fmt.Errorf("%s: .inf and .nan are not allowed", path)
+		}
+	case map[string]any:
+		for _, k := range sortedKeys(t) {
+			if err := checkFinite(path+"."+k, t[k]); err != nil {
+				return err
+			}
+		}
+	case map[any]any:
+		for k, e := range t {
+			if err := checkFinite(fmt.Sprintf("%s.%v", path, k), e); err != nil {
+				return err
+			}
+		}
+	case []any:
+		for i, e := range t {
+			if err := checkFinite(fmt.Sprintf("%s[%d]", path, i), e); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

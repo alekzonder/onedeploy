@@ -41,6 +41,7 @@ func TestParseReleaseRejects(t *testing.T) {
 		{"invalid spec", strings.Replace(ex, "defaults:\n    module: docker\n", "defaults:\n", 1), "spec: "},
 		{"unquoted version", strings.Replace(ex, `version: "14"`, "version: 14", 1), "quoted"},
 		{"artifact without ref", strings.Replace(ex, "ref: registry.example.internal/crafter/probe, ", "", 1), "ref"},
+		{"non-finite param", strings.Replace(ex, "      port: 3000\n      networks", "      port: .inf\n      networks", 1), "params.port: .inf and .nan are not allowed"},
 		{"no spec", ex[:strings.Index(ex, "spec:")] + ex[strings.Index(ex, "artifacts:"):], "spec"},
 	}
 	for _, c := range cases {

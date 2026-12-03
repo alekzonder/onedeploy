@@ -15,6 +15,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/alekzonder/onedeploy/internal/names"
+	"github.com/alekzonder/onedeploy/internal/spec"
 )
 
 // Format is the only supported version of the state document.
@@ -156,6 +157,9 @@ func (s *State) validate() error {
 		svc := s.Services[name]
 		if svc.Module == "" || svc.Artifact.Ref == "" || svc.Artifact.Version == "" {
 			return fmt.Errorf("service %q needs module, artifact.ref and artifact.version", name)
+		}
+		if err := spec.CheckFinite(svc.Params); err != nil {
+			return fmt.Errorf("service %q: %w", name, err)
 		}
 		for secret := range svc.Secrets {
 			if err := names.CheckSecret(secret); err != nil {
