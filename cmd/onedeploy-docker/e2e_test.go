@@ -319,11 +319,11 @@ func (s *e2eService) wantStatus(t *testing.T, version string, n int) {
 	healthy := 0
 	for _, in := range st.Instances {
 		fmt.Fprintf(&b, "\n  %s version %s %s %s", in.Name, in.Version, in.State, in.Health)
-		if in.Version == version && in.State == "running" && in.Health == "healthy" {
+		if in.Version == version && in.State == "running" && in.Health == "healthy" && in.Serving {
 			healthy++
 		}
 	}
-	if st.Version != version || healthy != n || len(st.Instances) != n {
+	if st.Version != version || healthy != n || len(st.Instances) != n || st.Serving != n || st.InProgress {
 		t.Fatalf("status: version %q, want exactly %d healthy instances of version %s:%s", st.Version, n, version, b.String())
 	}
 }
