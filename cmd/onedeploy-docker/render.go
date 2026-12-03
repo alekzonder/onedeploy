@@ -206,6 +206,10 @@ func escape(v any) any {
 	switch x := v.(type) {
 	case string:
 		return strings.ReplaceAll(x, "$", "$$")
+	case json.Number:
+		// Plain and without a tag, a number literal is written as it was
+		// written to the module.
+		return &yaml.Node{Kind: yaml.ScalarNode, Value: string(x)}
 	case []string:
 		out := make([]any, len(x))
 		for i, s := range x {

@@ -239,6 +239,9 @@ key `extra` wins, also over the keys the module sets for itself (`restart`,
 replace them, and you are responsible for the result. Do not set `scale` or
 `deploy.replicas`: the module scales with `--scale` and `replicas`.
 
+Numbers in `extra` reach the compose file as they were written:
+`mem_limit: 1073741824` stays `1073741824`, `cpus: 0.50` stays `0.50`.
+
 ## Drain and health
 
 A rollout is without downtime only if something in front of the service

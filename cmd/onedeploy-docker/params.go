@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -68,8 +69,27 @@ type Params struct {
 		Timeout  duration `json:"timeout"`
 		Settle   duration `json:"settle"`
 	} `json:"rollout"`
-	KeepImages int            `json:"keep_images"`
-	Extra      map[string]any `json:"extra"`
+	KeepImages int      `json:"keep_images"`
+	Extra      extraMap `json:"extra"`
+}
+
+// extraMap is the extra compose keys; numbers keep their text
+// (json.Number), so that they reach compose as written.
+type extraMap map[string]any
+
+// UnmarshalJSON reads a mapping, keeping the text of numbers.
+func (m *extraMap) UnmarshalJSON(b []byte) error {
+	if string(b) == "null" {
+		return nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	var v map[string]any
+	if err := dec.Decode(&v); err != nil {
+		return fmt.Errorf("extra must be a mapping")
+	}
+	*m = v
+	return nil
 }
 
 // forbiddenExtra are compose keys the module owns; extra may not set them.

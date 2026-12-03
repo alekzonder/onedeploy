@@ -297,3 +297,17 @@ func TestEnvFromYAMLArrivesVerbatim(t *testing.T) {
 		t.Errorf("replicas: 2: %v", err)
 	}
 }
+
+// I1: numbers in extra reach compose as written.
+func TestRenderExtraNumbersAsWritten(t *testing.T) {
+	r, err := render(testRequest(), mustParams(t, `{"extra": {"mem_limit": 1073741824,
+		"ulimits": {"nofile": {"soft": 1048576, "hard": 1048576}}, "cpus": 0.50, "big": 9007199254740993}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"mem_limit: 1073741824\n", "soft: 1048576\n", "hard: 1048576\n", "cpus: 0.50\n", "big: 9007199254740993\n"} {
+		if !strings.Contains(r.Compose, want) {
+			t.Errorf("missing %q in\n%s", want, r.Compose)
+		}
+	}
+}
