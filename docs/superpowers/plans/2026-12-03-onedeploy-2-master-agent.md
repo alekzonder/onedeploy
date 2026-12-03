@@ -565,6 +565,58 @@ Commands: `onedeploy apply <plan> [--yes] [--detach]`: shows the plan and asks `
 
 ---
 
+## Changes made during execution
+
+Decisions taken while the stage was built and reviewed; where they differ from
+the task texts above, they are what the code does.
+
+- **Task 1** was added before execution: what the review of stage 1 left open
+  (new containers re-checked after `drain.wait`; `status` takes `wanted` from the
+  request; a per-service lock in the module SDK — a locked-out call exits 0 with
+  an `error` answer).
+- **Agent liveness** (Tasks 6, 7): any request counts; `hello` answers a
+  `heartbeat` (a third of `agent_timeout`) and the agent posts empty log batches
+  during a task; a `LastSeen` before the queue's start counts as the start.
+- **Tasks and shutdown** (Tasks 6, 10): a deployment's task is not failed when
+  the master's context is cancelled, only on a deadline or when its agent goes
+  offline, is disabled or is unknown. The deployer runs under one lifetime
+  context of the server; its runner is `Add` + `Wait` (not `Run`), so the task id
+  is stored with the step before waiting; a step found `running` without a task
+  id adopts the newest unheld task of its deployment or queues anew.
+- **The agent's record** is `<service>.json` (`module`, `released`); `status`
+  and `remove` take the module from it. `ServiceStatus.ReleasedHash` and
+  `Service.Hash()` were dropped.
+- **Planner** (Task 8, final review): actions come from a fresh `status` answer;
+  `where` is not part of "the same release"; a converged host with a missing or
+  different record is `update` with field `record`; a target without services
+  warns that everything is removed. Other `ready` plans become `stale` when a
+  revision is recorded (`superseded` is stage 3's).
+- **Store** (Task 10): `SetPlanStatus` became the conditional `MovePlan`;
+  `StartDeployment` is one transaction; `ErrBusy` is read from the driver's error
+  code. Migration 1 was edited in place until the end of this stage; from stage 3
+  on the schema changes by new migrations.
+- **Rollback default** (Task 11, Task 12 review): the newest revision below the
+  desired one — or below N when the desired revision is itself `rollback to N` —
+  whose deployment was applied and whose content differs.
+- **`onedeploy server`** (Task 11): one master per database (`<database>.lock`);
+  a configuration error exits 2, other start failures 1.
+- **The master–agent protocol** (final review): `api.ProtocolVersion` 1 checked
+  in `hello` both ways; `instance` and `session`; agent bodies decoded leniently,
+  user bodies strictly; log batches carry `first`; a status report is validated
+  whole; the 503 of a plan that was not built names the agents and carries
+  `reason`.
+- **CLI**: every string from the server is printed through the escaping helpers;
+  client configuration is read from flags, environment and `client.yaml`, the
+  file whenever one of the three values is still missing.
+- **Docs**: the pages of the master, the agent, the API and the CLI were written
+  in Task 12, not task by task.
+- **Left for stage 3's first task** (the re-review of the final fix wave): the
+  deployer's store retry needs a backoff that grows across cycles and one ERROR
+  and one INFO per outage; no WARN for a reconnect of the same process; the
+  refusal of a replacement host says how long to wait and is documented; the
+  OpenAPI schemas reachable from agent routes do not forbid unknown fields;
+  `StalePlans` also runs when a retry finds the revision already recorded.
+
 ## What stage 2 leaves for stage 3
 
 Release intake from the registry and the ping; the reconciliation rule (`auto`, `approve`, `after`, last verified release, failure policy); pins; hold and resume, hold set by a manual apply; secrets (OpenBao metadata on the master, values on the agent, `--latest-secrets`, the periodic check); notifications through onenotify; agent offline/online events; log retention.
