@@ -156,13 +156,17 @@ func (s *Server) watchPresence(ctx context.Context, every time.Duration) {
 }
 
 // startBackground starts what runs beside the API under the server's
-// lifetime: the watch of the agents' presence and, when the server runs
-// it, automation.
+// lifetime: the watch of the agents' presence, the intake of releases
+// from the registry and, when the server runs it, automation.
 func (s *Server) startBackground() {
-	s.bg.Add(1)
+	s.bg.Add(2)
 	go func() {
 		defer s.bg.Done()
 		s.watchPresence(s.lifetime, s.queue.Heartbeat())
+	}()
+	go func() {
+		defer s.bg.Done()
+		s.watcher.Run(s.lifetime)
 	}()
 	if s.rec != nil {
 		s.bg.Add(1)

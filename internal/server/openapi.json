@@ -155,6 +155,84 @@
         ]
       }
     },
+    "/api/v1/products/{product}/releases/check": {
+      "post": {
+        "summary": "Ask the master to look at the release image now (the ping)",
+        "description": "The master looks at <release.ref>:latest of the product in the background, at once instead of at the next release.interval; a new /release.yaml is taken as a push would be. Several pings while a look runs make one more look. The body is absent, empty or {}. A publisher token may ping the product of its name only.",
+        "parameters": [
+          {
+            "name": "product",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]*$",
+              "maxLength": 40
+            },
+            "description": "The product.",
+            "required": true
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "description": "Nothing, or {}.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "The master looks now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "description": "The product has no release.ref: releases are taken only by push.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-onedeploy-token-kinds": [
+          "user",
+          "publisher"
+        ],
+        "x-onedeploy-audit-action": "release.check"
+      }
+    },
     "/api/v1/products/{product}/releases/{number}": {
       "get": {
         "summary": "Get one release with its document",
@@ -3103,6 +3181,25 @@
         "required": [
           "number",
           "added"
+        ]
+      },
+      "CheckResult": {
+        "type": "object",
+        "description": "The answer to a ping: the master looks at the release image of the product now, in the background.",
+        "properties": {
+          "checking": {
+            "type": "boolean",
+            "description": "Always true."
+          },
+          "ref": {
+            "type": "string",
+            "description": "The release.ref of the product, without the tag."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "checking",
+          "ref"
         ]
       },
       "Release": {

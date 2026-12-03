@@ -373,6 +373,15 @@ type PushResult struct {
 	Added bool `json:"added"`
 }
 
+// CheckResult answers a ping: the master checks the release image of the
+// product now, in the background.
+type CheckResult struct {
+	// Checking is always true.
+	Checking bool `json:"checking"`
+	// Ref is the release.ref of the product, without the tag.
+	Ref string `json:"ref"`
+}
+
 // Release is a release document as the master stored it.
 type Release struct {
 	// Product is the product of the release.

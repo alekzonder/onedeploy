@@ -43,6 +43,8 @@ Rules for anyone (human or AI agent) changing this repository.
 | `internal/params` | free-form params: read as written, merge, compare |
 | `internal/spec` | the product file `.onedeploy.yaml` |
 | `internal/release` | the release document |
+| `internal/registry` | minimal client of a docker registry: the digest of a tag, one file from an image's layers; `registrytest`: a fake registry for tests |
+| `internal/intake` | release intake: `Accept` (push and registry alike) and the watcher of `release.ref` |
 | `internal/state` | the state document, deriving and diffing |
 | `internal/schema` | JSON Schema validation |
 | `internal/modules` | module discovery and process execution |

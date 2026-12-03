@@ -43,7 +43,7 @@ may call it ([the table](#routes)):
 | Kind | Who uses it | What it may call |
 |---|---|---|
 | `user` | a person, through the client commands | everything below `/api/v1/` except the routes of the agents: releases, plans, deployments, states, status, pins, hold, agents, audit; it may also push releases |
-| `publisher` | the CI of one product | only `POST /api/v1/products/{product}/releases`, and only for its own product: `the publisher token of crafter may push releases of crafter only, not of flat683` |
+| `publisher` | the CI of one product | only `POST /api/v1/products/{product}/releases` and `POST /api/v1/products/{product}/releases/check`, and only for its own product: `the publisher token of crafter may push releases of crafter only, not of flat683` |
 | `agent` | one agent | only the routes below `/api/v1/agent/`, and in its hello only the pairs `<product>/<environment>` given when the token was made |
 
 Without a token or with an unknown one the answer is 401: `a token is
@@ -125,6 +125,30 @@ number it already has when the master has the same content already; 422 with
 `error` and `number` when the master rejects it (the rejected release is
 kept, once per document: the same document again answers with the same
 number; see [releases](/history#releases)).
+
+### Ping
+
+A build system that published a [release image](/release-document#how-a-release-reaches-the-master)
+asks the master to look at it now instead of at its next `release.interval`.
+The call carries no data (no body, or `{}`): the master reads the image
+itself. It answers at once and looks in the background:
+
+```sh
+curl -s -X POST -H "Authorization: Bearer $PUBLISHER_TOKEN" \
+  http://127.0.0.1:8443/api/v1/products/crafter/releases/check
+```
+
+```json
+{"checking":true,"ref":"registry.example.org/crafter/onedeploy-release"}
+```
+
+202 always for a product with `release.ref`; several pings while a look
+runs make one more look. A product without `release.ref` is 409: `product
+flat683 has no release.ref: releases are taken only by "onedeploy release
+push"`. A lost ping loses nothing: the master looks every
+`release.interval` anyway. The release taken is written to the audit log
+under the name `registry`, as a `release.push` whose detail ends with
+`from <ref>@<digest>`.
 
 ### Plan
 
@@ -372,6 +396,7 @@ action written to the audit log, `-` when the call is not audited.
 | Route | Tokens | Audit | What it does |
 |---|---|---|---|
 | `POST /api/v1/products/{product}/releases` | user, publisher | `release.push` | Push a release document (YAML body); 201 new (triggers automation), 200 known, 422 rejected |
+| `POST /api/v1/products/{product}/releases/check` | user, publisher | `release.check` | The ping: look at the release image `<release.ref>:latest` now; no body or `{}`; 202 `{"checking":true,"ref":"…"}`, 409 without `release.ref` |
 | `GET /api/v1/products/{product}/releases` | user | - | List the releases of a product, newest first; `limit` |
 | `GET /api/v1/products/{product}/releases/{number}` | user | - | One release with its document; `number` may be `latest` |
 | `POST /api/v1/agent/hello` | agent | `agent.hello` | Register an agent; answers the heartbeat, the protocol and a session |

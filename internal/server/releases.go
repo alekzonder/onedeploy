@@ -1,12 +1,13 @@
 package server
 
 import (
-	"fmt"
+	"bytes"
+	"encoding/json"
 	"net/http"
 	"strconv"
 
 	"github.com/alekzonder/onedeploy/internal/api"
-	"github.com/alekzonder/onedeploy/internal/release"
+	"github.com/alekzonder/onedeploy/internal/intake"
 	"github.com/alekzonder/onedeploy/internal/store"
 )
 
@@ -20,10 +21,10 @@ func (s *Server) product(c *call) (string, error) {
 	return p, nil
 }
 
-// pushRelease takes a release document. A usable one is stored (201, or
-// 200 when the same content is already stored); an unusable one is stored
-// as rejected with the reason, once per document, and answered 422 with
-// its number.
+// pushRelease takes a release document (intake.Accept). A usable one is
+// stored (201, or 200 when the same content is already stored); an
+// unusable one is stored as rejected with the reason, once per document,
+// and answered 422 with its number.
 func (s *Server) pushRelease(c *call) (any, error) {
 	product, err := s.product(c)
 	if err != nil {
@@ -33,33 +34,65 @@ func (s *Server) pushRelease(c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	rel, unusable := release.Parse(doc)
-	if unusable == nil && rel.Product != product {
-		unusable = fmt.Errorf("the release is of product %s, not of %s", rel.Product, product)
-	}
-	if unusable != nil {
-		row, added, err := s.st.AddRejectedRelease(product, unusable.Error(), doc)
-		if err != nil {
-			return nil, err
-		}
-		c.detail = fmt.Sprintf("release %d rejected: %s", row.Number, row.Reason)
-		if !added {
-			c.detail = fmt.Sprintf("release %d already stored as rejected: %s", row.Number, row.Reason)
-		}
-		return nil, &httpError{status: http.StatusUnprocessableEntity, message: row.Reason, number: row.Number}
-	}
-	row, added, err := s.st.AddRelease(rel, doc)
+	row, added, err := intake.Accept(s.st, s.cfg, product, doc)
 	if err != nil {
 		return nil, err
 	}
+	c.detail = intake.Detail(row, added)
+	if row.Status == store.ReleaseRejected {
+		if added {
+			s.releaseRejected(product, row)
+		}
+		return nil, &httpError{status: http.StatusUnprocessableEntity, message: row.Reason, number: row.Number}
+	}
 	if added {
 		c.status = http.StatusCreated
-		c.detail = fmt.Sprintf("release %d added, revision %s", row.Number, row.Revision)
-		s.triggerProduct(product)
-	} else {
-		c.detail = fmt.Sprintf("release %d already stored with the same content", row.Number)
+		s.releaseAccepted(product, row.Number)
 	}
 	return api.PushResult{Number: row.Number, Added: added}, nil
+}
+
+// releaseAccepted acts on a release newly accepted, pushed or taken from
+// the registry: automation reconciles the environments of the product.
+func (s *Server) releaseAccepted(product string, _ int) { s.triggerProduct(product) }
+
+// releaseRejected acts on a rejected release newly stored, pushed or taken
+// from the registry: it is logged at warn.
+func (s *Server) releaseRejected(product string, row store.ReleaseRow) {
+	s.log.Warn("release rejected", "product", product, "number", row.Number, "reason", row.Reason)
+}
+
+// checkReleases is the ping: the master looks at the release image of the
+// product now (in the background) instead of at the next interval. The
+// body is empty or {}.
+func (s *Server) checkReleases(c *call) (any, error) {
+	product, err := s.product(c)
+	if err != nil {
+		return nil, err
+	}
+	data, err := c.body()
+	if err != nil {
+		return nil, err
+	}
+	if len(bytes.TrimSpace(data)) > 0 {
+		dec := json.NewDecoder(bytes.NewReader(data))
+		dec.DisallowUnknownFields()
+		var empty struct{}
+		if err := dec.Decode(&empty); err != nil {
+			return nil, errorf(http.StatusBadRequest, "request body: %v; send no body or {}", err)
+		}
+		if dec.More() {
+			return nil, errorf(http.StatusBadRequest, "request body: more than one JSON document")
+		}
+	}
+	ref := s.cfg.Products[product].Release.Ref
+	if ref == "" {
+		return nil, errorf(http.StatusConflict, `product %s has no release.ref: releases are taken only by "onedeploy release push"`, product)
+	}
+	s.watcher.Check(product)
+	c.status = http.StatusAccepted
+	c.detail = "check " + ref + " now"
+	return api.CheckResult{Checking: true, Ref: ref}, nil
 }
 
 // listReleases lists the releases of a product, newest first; ?limit=N

@@ -134,6 +134,77 @@ code (`Release.Digest`); the master stores it with every release
 has seen already: pushing the same content again answers `already known as
 release <n>`.
 
+## How a release reaches the master
+
+The main path is the registry. The build system publishes a release as a
+tiny image built `FROM scratch` with the single file `/release.yaml`,
+tagged with the commit and `latest`, in the repository named by
+`release.ref` of the product in the [master's configuration](/server#products).
+The master reads `<ref>:latest`:
+
+- every `release.interval` (30 s by default) it asks the registry for the
+  digest of `latest` (a `HEAD` of the manifest). When the digest is the one
+  it took last, nothing more happens; when it changed, the master reads
+  `/release.yaml` from the image's layers and takes it as a push would be
+  taken: accepted once per content, or rejected with the reason once per
+  document (see [releases](/history#releases));
+- when it is [pinged](#the-ping), at once.
+
+The master remembers the last digest in memory only: after a restart it
+reads the file once more, and stores nothing it already has. A release it
+took is in the audit log under the name `registry`, with the detail
+`release 7 added, revision ..., from <ref>@<digest>`. Errors of the
+registry are logged at warn once per distinct error and the master goes on
+looking; `the registry answers again` is logged when it does. `latest` not
+published yet is logged once, at info.
+
+onebuilder's support for publishing such an image is not part of this
+repository: the master only needs the image to exist. By hand it is two
+lines of a Dockerfile:
+
+```dockerfile
+FROM scratch
+COPY release.yaml /release.yaml
+```
+
+```sh
+docker build -t registry.example.org/crafter/onedeploy-release:a1b2c3d \
+  -t registry.example.org/crafter/onedeploy-release:latest .
+docker push --all-tags registry.example.org/crafter/onedeploy-release
+onedeploy release check crafter    # optional: the master looks now
+```
+
+What the master reads: OCI and Docker v2 image manifests and indexes (for a
+multi-platform index, the first manifest that is not an attestation),
+layers that are gzip or plain tar; the last layer that has `release.yaml`
+wins, and it must be a regular file. A layer is at most 10 MiB, compressed
+and decompressed, `release.yaml` at most 1 MiB; every blob is checked
+against its digest, and nothing of the image is written to disk.
+
+A registry on a loopback host (`localhost`, `127.0.0.1`, `[::1]`) is reached
+by `http`, any other by `https`. The credentials (`username` and
+`password_file`) are sent as Basic auth to the registry, or, when the
+registry asks for a token (`WWW-Authenticate: Bearer realm=...`), to its
+token service, which must be `https` (or on a loopback host): the master
+refuses to send the password in clear anywhere else. They are never sent
+along a redirect to another host: a blob redirected to object storage is
+downloaded without them.
+
+### The ping
+
+`onedeploy release check <product>` (`POST
+/api/v1/products/<product>/releases/check`, a user token or the publisher
+token of the product) makes the master look at once. The build system calls
+it after it pushed the image. The ping carries no data: the master reads
+the image itself, and a lost ping is picked up by the next interval.
+
+### onedeploy release push
+
+`onedeploy release push -f release.yaml` gives the master a document
+directly, without a registry: for a product without `release.ref`, for
+tests, or to take a document the registry does not have. Both ways end the
+same: the same checks, the same deduplication, the same rejected releases.
+
 ## From a release to a state
 
 Which service runs which artifact is decided by [deriving a

@@ -122,6 +122,38 @@ func TestServerValidateCommand(t *testing.T) {
 	}
 }
 
+func TestServerValidateRelease(t *testing.T) {
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "server.yaml")
+	body := "tls: off\nproducts:\n  p:\n    environments: {e: {}}\n" +
+		"    release: {ref: registry.example.org/p/onedeploy-release, username: pull, password_file: registry.password}\n"
+	if err := os.WriteFile(cfg, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run := func() (int, string, string) {
+		var out, errb bytes.Buffer
+		code := Execute([]string{"server", "validate", "-c", cfg}, strings.NewReader(""), &out, &errb)
+		return code, out.String(), errb.String()
+	}
+	code, out, errs := run()
+	if code != 2 || out != "" || !strings.Contains(errs, `product p: release.password_file: `) || !strings.Contains(errs, "registry.password") {
+		t.Errorf("missing password file: code=%d out=%q err=%q", code, out, errs)
+	}
+	pw := filepath.Join(dir, "registry.password")
+	if err := os.WriteFile(pw, []byte("the-secret-password\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errs = run()
+	want := "OK " + cfg + "\n  product p: e\n    release: registry.example.org/p/onedeploy-release:latest every 30s\n  secrets: none\n" +
+		"  warning: product p: release.password_file " + pw + " holds the password of the registry and can be read by others than its owner: chmod 600 " + pw + "\n"
+	if code != 0 || out != want || errs != "" {
+		t.Errorf("readable password file: code=%d out=%q err=%q", code, out, errs)
+	}
+	if strings.Contains(out+errs, "the-secret-password") {
+		t.Error("the password is printed")
+	}
+}
+
 func TestServerValidateSecrets(t *testing.T) {
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "server.yaml")

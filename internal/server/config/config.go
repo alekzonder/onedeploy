@@ -14,6 +14,7 @@ import (
 
 	"github.com/alekzonder/onedeploy/internal/configfile"
 	"github.com/alekzonder/onedeploy/internal/names"
+	"github.com/alekzonder/onedeploy/internal/registry"
 	"github.com/alekzonder/onedeploy/internal/secrets"
 )
 
@@ -26,6 +27,11 @@ const (
 	// DefaultSecretsInterval is how often the versions of the secrets are
 	// looked at, when secrets.interval is not given.
 	DefaultSecretsInterval = 60 * time.Second
+	// DefaultReleaseInterval is how often the master looks at the tag
+	// latest of release.ref, when release.interval is not given.
+	DefaultReleaseInterval = 30 * time.Second
+	// MinReleaseInterval is the shortest release.interval.
+	MinReleaseInterval = 5 * time.Second
 )
 
 // Deploy modes of an environment.
@@ -116,8 +122,26 @@ func (t *TLS) UnmarshalYAML(n *yaml.Node) error {
 
 // Product is one product the master deploys.
 type Product struct {
-	Release      map[string]any // kept raw; read in stage 3
+	// Release is where the master takes the releases of the product from;
+	// zero when the section is absent: releases come only by push.
+	Release      Release
 	Environments map[string]Environment
+}
+
+// Release is the image in a docker registry the releases of a product are
+// published as: the master reads /release.yaml of its tag latest.
+type Release struct {
+	// Ref is host[:port]/path, without a scheme or a tag; empty: no
+	// section.
+	Ref string
+	// Interval is how often the tag latest is looked at.
+	Interval time.Duration
+	// Username and PasswordFile are the credentials of the registry, both
+	// or neither; the password is read from the file, never kept here.
+	Username     string
+	PasswordFile string
+	// CAFile is a CA the registry's certificate is signed by.
+	CAFile string
 }
 
 // Environment is one environment of a product.
@@ -137,7 +161,7 @@ type rawConfig struct {
 	Notify       map[string]any `yaml:"notify"`
 	Secrets      *rawSecrets    `yaml:"secrets"`
 	Products     map[string]struct {
-		Release      map[string]any `yaml:"release"`
+		Release      *rawRelease `yaml:"release"`
 		Environments map[string]struct {
 			Deploy string `yaml:"deploy"`
 			After  string `yaml:"after"`
@@ -149,6 +173,14 @@ type rawSecrets struct {
 	Provider string         `yaml:"provider"`
 	Interval string         `yaml:"interval"`
 	Params   map[string]any `yaml:"params"`
+}
+
+type rawRelease struct {
+	Ref          string `yaml:"ref"`
+	Interval     string `yaml:"interval"`
+	Username     string `yaml:"username"`
+	PasswordFile string `yaml:"password_file"`
+	CAFile       string `yaml:"ca_file"`
 }
 
 type rawPaths struct {
@@ -202,7 +234,7 @@ func parse(data []byte, dir string) (*Config, error) {
 	if err := c.setSecrets(raw.Secrets, dir); err != nil {
 		return nil, err
 	}
-	if err := c.setProducts(&raw); err != nil {
+	if err := c.setProducts(&raw, dir); err != nil {
 		return nil, err
 	}
 	return c, nil
@@ -286,13 +318,20 @@ func (c *Config) setSecrets(raw *rawSecrets, dir string) error {
 }
 
 // Warnings are what is wrong with the configuration without making it
-// unusable: a token file of the secrets provider that its group or anybody
-// can read, a provider reached by plain http on another host.
+// unusable: a token file of the secrets provider or a password file of a
+// registry that its group or anybody can read, a provider reached by
+// plain http on another host. (A registry on another host is always
+// reached by https.)
 func (c *Config) Warnings() []string {
-	if c.Secrets.Provider == "" {
-		return nil
-	}
 	var out []string
+	for _, pn := range slices.Sorted(maps.Keys(c.Products)) {
+		if w := configfile.SecretFileWarning(c.Products[pn].Release.PasswordFile, "the password of the registry"); w != "" {
+			out = append(out, fmt.Sprintf("product %s: release.password_file %s", pn, w))
+		}
+	}
+	if c.Secrets.Provider == "" {
+		return out
+	}
 	tf, _ := c.Secrets.Params["token_file"].(string)
 	if w := configfile.TokenFileWarning(tf); w != "" {
 		out = append(out, w)
@@ -304,7 +343,7 @@ func (c *Config) Warnings() []string {
 	return out
 }
 
-func (c *Config) setProducts(raw *rawConfig) error {
+func (c *Config) setProducts(raw *rawConfig, dir string) error {
 	c.Products = map[string]Product{}
 	for _, pn := range slices.Sorted(maps.Keys(raw.Products)) {
 		rp := raw.Products[pn]
@@ -314,7 +353,11 @@ func (c *Config) setProducts(raw *rawConfig) error {
 		if len(rp.Environments) == 0 {
 			return fmt.Errorf("product %q: at least one environment is required", pn)
 		}
-		p := Product{Release: rp.Release, Environments: map[string]Environment{}}
+		rel, err := readRelease(rp.Release, dir)
+		if err != nil {
+			return fmt.Errorf("product %q: %w", pn, err)
+		}
+		p := Product{Release: rel, Environments: map[string]Environment{}}
 		for _, en := range slices.Sorted(maps.Keys(rp.Environments)) {
 			re := rp.Environments[en]
 			if err := names.Check("environment", en); err != nil {
@@ -336,6 +379,35 @@ func (c *Config) setProducts(raw *rawConfig) error {
 		c.Products[pn] = p
 	}
 	return nil
+}
+
+// readRelease reads the release section of a product; no section is the
+// zero Release.
+func readRelease(raw *rawRelease, dir string) (Release, error) {
+	if raw == nil {
+		return Release{}, nil
+	}
+	if raw.Ref == "" {
+		return Release{}, errors.New("release.ref is required")
+	}
+	if err := registry.CheckRef(raw.Ref); err != nil {
+		return Release{}, fmt.Errorf("release.%w", err)
+	}
+	interval, err := configfile.Duration("release.interval", raw.Interval, DefaultReleaseInterval)
+	if err != nil {
+		return Release{}, err
+	}
+	if interval < MinReleaseInterval {
+		return Release{}, fmt.Errorf("release.interval %q: must be at least %s", raw.Interval, MinReleaseInterval)
+	}
+	if (raw.Username == "") != (raw.PasswordFile == "") {
+		return Release{}, errors.New("release.username and release.password_file go together: give both or neither")
+	}
+	if raw.CAFile != "" && registry.IsPlainHTTP(raw.Ref) {
+		return Release{}, fmt.Errorf("release.ca_file is only for https; %s is on a loopback host, reached by http", raw.Ref)
+	}
+	return Release{Ref: raw.Ref, Interval: interval, Username: raw.Username,
+		PasswordFile: configfile.Abs(dir, raw.PasswordFile), CAFile: configfile.Abs(dir, raw.CAFile)}, nil
 }
 
 func checkAfter(p Product) error {

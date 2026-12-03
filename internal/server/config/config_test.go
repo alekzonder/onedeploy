@@ -67,7 +67,7 @@ log: {dir: logs}
 notify: {anything: [1, 2]}
 products:
   p:
-    release: {whatever: true}
+    release: {ref: registry.example.org/p/onedeploy-release, username: pull, password_file: registry.password, ca_file: ca.pem}
     environments: {e: {}}
 `)
 	c, err := Load(p)
@@ -79,8 +79,11 @@ products:
 		c.Paths.Data != filepath.Join(dir, "data") || c.Log.Dir != filepath.Join(dir, "logs") {
 		t.Errorf("paths: %+v", c)
 	}
-	if c.Notify == nil || c.Products["p"].Release == nil {
+	if c.Notify == nil {
 		t.Error("raw keys lost")
+	}
+	if r := c.Products["p"].Release; r.PasswordFile != filepath.Join(dir, "registry.password") || r.CAFile != filepath.Join(dir, "ca.pem") {
+		t.Errorf("release paths: %+v", r)
 	}
 }
 
@@ -265,5 +268,79 @@ func TestSecretsPlainHTTPWarning(t *testing.T) {
 		if got := len(w) == 1 && strings.Contains(w[0], "without TLS to bao.example.org; use https://"); got != warn || (!warn && len(w) != 0) {
 			t.Errorf("%s: warnings %q", addr, w)
 		}
+	}
+}
+
+func TestReleaseSection(t *testing.T) {
+	c, err := Load(write(t, "tls: off\nproducts:\n  p:\n    environments: {e: {}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := c.Products["p"].Release; r != (Release{}) {
+		t.Errorf("no section: %+v", r)
+	}
+	c, err = Load(write(t, "tls: off\nproducts:\n  p:\n    release: {ref: 127.0.0.1:5000/p/release}\n    environments: {e: {}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := c.Products["p"].Release; r.Ref != "127.0.0.1:5000/p/release" || r.Interval != DefaultReleaseInterval || r.Username != "" {
+		t.Errorf("section: %+v", r)
+	}
+	c, err = Load(write(t, "tls: off\nproducts:\n  p:\n    release: {ref: r.example.org/p/release, interval: 5s, username: u, password_file: /pw}\n    environments: {e: {}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := c.Products["p"].Release; r.Interval != 5*time.Second || r.Username != "u" || r.PasswordFile != "/pw" {
+		t.Errorf("section: %+v", r)
+	}
+}
+
+func TestReleaseSectionRejects(t *testing.T) {
+	const head = "tls: off\nproducts:\n  p:\n    environments: {e: {}}\n    release:\n"
+	for _, tc := range []struct{ name, body, want string }{
+		{"unknown key", head + "      ref: r.example.org/p/r\n      colour: red\n", `line 7: unknown key "colour"`},
+		{"no ref", head + "      interval: 30s\n", "product \"p\": release.ref is required"},
+		{"scheme", head + "      ref: https://r.example.org/p/r\n", "without a scheme"},
+		{"tag", head + "      ref: r.example.org/p/r:latest\n", "without a tag"},
+		{"digest", head + "      ref: r.example.org/p/r@sha256:00\n", "without a digest"},
+		{"no path", head + "      ref: r.example.org\n", "must be host[:port]/path"},
+		{"bad interval", head + "      ref: r.example.org/p/r\n      interval: soon\n", `release.interval "soon"`},
+		{"short interval", head + "      ref: r.example.org/p/r\n      interval: 1s\n", `release.interval "1s": must be at least 5s`},
+		{"username alone", head + "      ref: r.example.org/p/r\n      username: u\n", "release.username and release.password_file go together"},
+		{"password alone", head + "      ref: r.example.org/p/r\n      password_file: pw\n", "release.username and release.password_file go together"},
+		{"ca_file with http", head + "      ref: 127.0.0.1:5000/p/r\n      ca_file: ca.pem\n", "release.ca_file is only for https"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Load(write(t, tc.body))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestReleasePasswordWarning(t *testing.T) {
+	dir := t.TempDir()
+	pw := filepath.Join(dir, "registry.password")
+	if err := os.WriteFile(pw, []byte("s3cret\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "server.yaml")
+	body := "tls: off\nproducts:\n  p:\n    environments: {e: {}}\n    release: {ref: r.example.org/p/r, username: u, password_file: registry.password}\n"
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := c.Warnings(); len(w) != 1 || !strings.Contains(w[0], pw) || !strings.Contains(w[0], "password") || !strings.Contains(w[0], "chmod 600") {
+		t.Errorf("warnings %q", w)
+	}
+	if err := os.Chmod(pw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if w := c.Warnings(); len(w) != 0 {
+		t.Errorf("warnings %q", w)
 	}
 }

@@ -113,8 +113,18 @@ func LogDefaults(level, format *string) error {
 // TokenFileWarning is the warning about a token file that its group or
 // anybody can read; "" when it cannot be read by others or is not there.
 func TokenFileWarning(path string) string {
+	return SecretFileWarning(path, "the token")
+}
+
+// SecretFileWarning is the warning about a file holding what (such as
+// "the token") that its group or anybody can read; "" when it cannot be
+// read by others, is not there or path is empty.
+func SecretFileWarning(path, what string) string {
+	if path == "" {
+		return ""
+	}
 	if fi, err := os.Stat(path); err == nil && fi.Mode().Perm()&0o077 != 0 {
-		return fmt.Sprintf("%s holds the token and can be read by others than its owner: chmod 600 %s", path, path)
+		return fmt.Sprintf("%s holds %s and can be read by others than its owner: chmod 600 %s", path, what, path)
 	}
 	return ""
 }

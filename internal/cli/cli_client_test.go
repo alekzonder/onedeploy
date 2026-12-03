@@ -143,10 +143,11 @@ func newCLIEnvWith(t *testing.T, tls bool) *cliEnv {
 	cfg := &config.Config{
 		TLS: config.TLS{Off: true}, AgentTimeout: 90 * time.Second, CheckTimeout: time.Minute,
 		Products: map[string]config.Product{
-			"crafter": {Environments: map[string]config.Environment{
-				"testing":    {Deploy: config.DeployAuto},
-				"production": {Deploy: config.DeployApprove, After: "testing"},
-			}},
+			"crafter": {Release: config.Release{Ref: "127.0.0.1:5000/crafter/onedeploy-release", Interval: time.Hour},
+				Environments: map[string]config.Environment{
+					"testing":    {Deploy: config.DeployAuto},
+					"production": {Deploy: config.DeployApprove, After: "testing"},
+				}},
 		},
 	}
 	run := &cliRunner{status: map[string]module.StatusResponse{}, downtime: map[string]bool{}, missing: map[string]bool{},
@@ -476,6 +477,31 @@ func TestCLIReleasePushShowAndList(t *testing.T) {
 	}
 	if code, _, _ = e.exec("", "release", "show", "crafter", "x"); code != 2 {
 		t.Errorf("show x: %d", code)
+	}
+}
+
+func TestCLIReleaseCheck(t *testing.T) {
+	e := newCLIEnv(t)
+	if code, out, errs := e.exec("", "release", "check", "crafter"); code != 0 ||
+		out != "asked the master to check 127.0.0.1:5000/crafter/onedeploy-release now\n" {
+		t.Errorf("check: %d %q %q", code, out, errs)
+	}
+	code, out, _ := e.exec("", "release", "check", "crafter", "--output", "json")
+	var res api.CheckResult
+	if code != 0 || json.Unmarshal([]byte(out), &res) != nil || !res.Checking || res.Ref != "127.0.0.1:5000/crafter/onedeploy-release" {
+		t.Errorf("json: %d %q", code, out)
+	}
+	if code, _, errs := e.exec("", "release", "check", "nosuch"); code != 1 || !strings.Contains(errs, "unknown product nosuch") {
+		t.Errorf("unknown: %d %q", code, errs)
+	}
+	for _, args := range [][]string{{"release", "check"}, {"release", "check", "Bad_Name"}, {"release", "check", "crafter", "-o", "xml"}} {
+		if code, _, _ := e.exec("", args...); code != 2 {
+			t.Errorf("%v: %d", args, code)
+		}
+	}
+	entries, _ := e.st.AuditEntries("crafter", "", 0)
+	if len(entries) == 0 || entries[0].Action != "release.check" {
+		t.Errorf("audit %+v", entries)
 	}
 }
 

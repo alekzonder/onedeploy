@@ -80,6 +80,11 @@ products:
 | `secrets.params.ca_file` | a PEM CA to trust for OpenBao's certificate (https only), relative to this file | the system's CAs |
 | `secrets.params.path` | the template of a secret's path, of `{product}`, `{environment}`, `{service}` and `{name}`; must contain `{name}` | `onedeploy/{product}/{environment}/{service}/{name}` |
 | `products` | the products, see below | none (may be empty) |
+| `products.<p>.release.ref` | the release image of the product in a docker registry, `host[:port]/path`, without a scheme, a tag or a digest; see [how a release reaches the master](/release-document#how-a-release-reaches-the-master) | none: releases come only by `onedeploy release push` |
+| `products.<p>.release.interval` | how often the master looks at `<ref>:latest`; at least `5s` | `30s` |
+| `products.<p>.release.username` | the user of the registry; given together with `password_file` | none: no credentials |
+| `products.<p>.release.password_file` | a file holding the registry's password, relative to this file; one trailing line break is not part of it; keep it `0600` | none |
+| `products.<p>.release.ca_file` | a PEM CA to trust for the registry's certificate, relative to this file (https only) | the system's CAs |
 
 Durations are Go duration strings (`90s`, `15m`) and must be positive.
 
@@ -111,8 +116,8 @@ opened when the file is validated.
 
 A product name follows the same rule as in the [product file](/product-file):
 `^[a-z0-9][a-z0-9-]*$`, at most 40 characters. A product has `environments`
-(at least one) and optionally `release`, kept as written and not checked yet.
-Each environment has:
+(at least one) and optionally `release`, where the master takes its
+releases from (below). Each environment has:
 
 - `deploy`: `auto` or `approve` (default `approve`): whether
   [automation](/automation#auto-and-approve) applies the plans it builds
@@ -125,6 +130,40 @@ Each environment has:
 Only the products and environments of this file can be planned, have agents
 and take releases.
 
+```yaml
+products:
+  crafter:
+    release:
+      ref: registry.example.org/crafter/onedeploy-release
+      interval: 30s
+      username: crafter-pull
+      password_file: /etc/onedeploy/crafter-registry.password
+      ca_file: ""
+    environments:
+      testing:    { deploy: auto }
+      production: { deploy: approve, after: testing }
+```
+
+With `release.ref` the master reads `/release.yaml` of the image
+`<ref>:latest` every `interval` and when [pinged](/release-document#the-ping)
+(see [how a release reaches the master](/release-document#how-a-release-reaches-the-master)).
+A registry on a loopback host (`localhost`, `127.0.0.1`, `[::1]`) is reached
+by `http`, any other by `https`: credentials never travel in clear to
+another host, so there is no plain-http warning to give. `ca_file` is
+therefore only for a registry that is not on a loopback host. An unknown key
+under `release`, a `ref` with a scheme, a tag or a digest, an `interval`
+under `5s`, or `username` without `password_file` (or the reverse) is an
+error that names it.
+
+The master reads the password file when it starts; a password file that is
+missing or cannot be read, or a CA file that holds no certificate, keeps it
+from starting (exit `2`), and a password file that its group or anybody can
+read is a warning (`product <p>: release.password_file <file> holds the
+password of the registry and can be read by others than its owner: chmod
+600 <file>`). After the registry refuses the credentials (401) the master
+reads the file again at the next look, so a rotated password is picked up
+without a restart. The password never appears in a log or an error.
+
 ## onedeploy server validate
 
 ```
@@ -132,21 +171,25 @@ onedeploy server validate [-c <file>]
 ```
 
 Reads the file and prints `OK <file>` followed by the products and their
-environments, the secrets provider (`none` without one) and, with one, the
+environments (with the release image and its interval for a product with
+`release.ref`), the secrets provider (`none` without one) and, with one, the
 template of the secrets' paths:
 
 ```
 OK ./server.yaml
   product crafter: production, testing
+    release: registry.example.org/crafter/onedeploy-release:latest every 30s
   secrets: openbao
   secrets path: onedeploy/{product}/{environment}/{service}/{name}
 ```
 
-A token file of the secrets provider that its group or anybody can read is
-listed as `  warning: ...`. OpenBao is not contacted.
+A token file of the secrets provider or a password file of a registry that
+its group or anybody can read is listed as `  warning: ...`. Neither OpenBao
+nor a registry is contacted.
 
-On an invalid or unreadable file, or a token file of the secrets provider
-that is missing or cannot be read, it prints the error on stderr and exits
+On an invalid or unreadable file, a token file of the secrets provider or a
+password file of a registry that is missing or cannot be read, or a CA file
+of a registry that holds no certificate, it prints the error on stderr and exits
 with `2`. It does not take the [lock](#one-master-per-database), so it works
 while the master runs.
 
@@ -189,7 +232,9 @@ stderr that it is shown only once.
 - The name of a token is unique per kind among the tokens that are not
   revoked.
 - A user token cannot be named `automation`: plans and deployments of
-  [automation](/automation) carry that name.
+  [automation](/automation) carry that name. Nor can it be named
+  `registry`: the audit log names the releases the master took from the
+  registry by it.
 
 ```
 onedeploy server token create --kind agent --name web-1 --serve crafter/testing
@@ -322,10 +367,14 @@ deployment's log whose write failed is not written again.
 ### The audit log
 
 Every call that changes something is written to the audit log, together
-with the calls the master refused: a release push, a plan made or cancelled,
-a plan applied, an agent's hello, an agent disabled or enabled. Each entry
-has the time (UTC), the token's name and kind, the action (`release.push`,
-`plan.create`, `plan.cancel`, `plan.apply`, `agent.hello`, `agent.disable`,
+with the calls the master refused: a release push, a ping
+(`release.check`), a plan made or cancelled, a plan applied, an agent's
+hello, an agent disabled or enabled. A release the master took from the
+registry is written as well, under the name `registry` without a kind, with
+the action `release.push` and a detail that ends with `from
+<ref>@<digest>`; a look at the registry that finds nothing new writes
+nothing. Each entry has the time (UTC), the token's name and kind, the
+action (`release.push`, `release.check`, `plan.create`, `plan.cancel`, `plan.apply`, `agent.hello`, `agent.disable`,
 `agent.enable`), the product and environment, `ok` or `refused`, and a
 detail such as `deployment 3 of plan 3 started` or `plan 5 ready (rollback to
 3)`. Reading is not audited, and neither are an agent's polls, log lines,

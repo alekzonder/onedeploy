@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/alekzonder/onedeploy/internal/intake"
 	"github.com/alekzonder/onedeploy/internal/secrets"
 	"github.com/alekzonder/onedeploy/internal/server"
 	"github.com/alekzonder/onedeploy/internal/server/config"
@@ -77,6 +78,9 @@ func (a *app) runServer(ctx context.Context, path string) error {
 	if err != nil {
 		return &exitError{code: exitUsage, msg: fmt.Sprintf("%s: %v", path, err)}
 	}
+	if err := checkReleaseRefs(cfg); err != nil {
+		return &exitError{code: exitUsage, msg: fmt.Sprintf("%s: %v", path, err)}
+	}
 	log, closeLog, err := newLogger(logSetup{level: cfg.Log.Level, format: cfg.Log.Format, dir: cfg.Log.Dir,
 		file: "onedeploy-server.log", dirMode: 0o750}, a.stderr)
 	if err != nil {
@@ -130,10 +134,13 @@ func (a *app) serverValidateCmd(configPath *string) *cobra.Command {
 current user) as a strict document and prints OK, the file, the products
 with their environments and the secrets provider. Unknown keys, a missing
 tls, a bad duration, a bad name, a wrong "after", an unknown secrets
-provider or a token file of the provider that is missing or cannot be read
-are errors; a token file of the provider that its group or anybody can read
-is a warning. The files named by tls are not opened, and neither the
-provider nor any agent is contacted.
+provider, a token file of the provider or a password or CA file of a
+product's release section that is missing or cannot be read, and a bad
+release.ref are errors; a token file of the provider or a password file
+that its group or anybody can read is a warning. A product with release.ref
+gets a line "release: <ref>:latest every <interval>". The files named by
+tls are not opened, and neither the provider, the registry nor any agent is
+contacted.
 
 Exit codes: 0 the configuration is valid, 2 it is not or cannot be read.`,
 		Example: "  onedeploy server validate\n  onedeploy server validate -c ./server.yaml",
@@ -146,10 +153,16 @@ Exit codes: 0 the configuration is valid, 2 it is not or cannot be read.`,
 			if _, err := masterSecrets(c); err != nil {
 				return &exitError{code: exitUsage, msg: fmt.Sprintf("%s: %v", *configPath, err)}
 			}
+			if err := checkReleaseRefs(c); err != nil {
+				return &exitError{code: exitUsage, msg: fmt.Sprintf("%s: %v", *configPath, err)}
+			}
 			fmt.Fprintf(a.stdout, "OK %s\n", *configPath)
 			for _, pn := range slices.Sorted(maps.Keys(c.Products)) {
 				envs := slices.Sorted(maps.Keys(c.Products[pn].Environments))
 				fmt.Fprintf(a.stdout, "  product %s: %s\n", pn, strings.Join(envs, ", "))
+				if r := c.Products[pn].Release; r.Ref != "" {
+					fmt.Fprintf(a.stdout, "    release: %s:%s every %s\n", r.Ref, intake.Tag, r.Interval)
+				}
 			}
 			fmt.Fprintf(a.stdout, "  secrets: %s\n", secretsText(c.Secrets.Provider))
 			if c.Secrets.Provider != "" {
@@ -161,6 +174,20 @@ Exit codes: 0 the configuration is valid, 2 it is not or cannot be read.`,
 			return nil
 		},
 	}
+}
+
+// checkReleaseRefs makes the registry client of every product with
+// release.ref, reading its password file and its CA file; the registry is
+// not contacted.
+func checkReleaseRefs(cfg *config.Config) error {
+	for _, pn := range slices.Sorted(maps.Keys(cfg.Products)) {
+		if r := cfg.Products[pn].Release; r.Ref != "" {
+			if _, err := intake.NewClient(r); err != nil {
+				return fmt.Errorf("product %s: %w", pn, err)
+			}
+		}
+	}
+	return nil
 }
 
 // masterSecrets builds the master's secrets provider of the configuration,

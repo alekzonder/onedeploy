@@ -18,6 +18,7 @@ import (
 	"github.com/alekzonder/onedeploy/internal/api"
 	"github.com/alekzonder/onedeploy/internal/cli"
 	"github.com/alekzonder/onedeploy/internal/fsutil"
+	"github.com/alekzonder/onedeploy/internal/registry/registrytest"
 	"github.com/alekzonder/onedeploy/internal/testmods"
 )
 
@@ -127,6 +128,13 @@ func newWorld(t *testing.T) *world {
 // production with deploy approve after testing; logLevel is the master's.
 func newMaster(t *testing.T, logLevel, testing string) *world {
 	t.Helper()
+	return newMasterWith(t, logLevel, testing, "")
+}
+
+// newMasterWith is newMaster with a release section of shop (one line such
+// as "release: { ref: ... }"; empty: none).
+func newMasterWith(t *testing.T, logLevel, testing, release string) *world {
+	t.Helper()
 	mods, err := testmods.BuildFake()
 	if err != nil {
 		t.Fatal(err)
@@ -146,10 +154,11 @@ step_timeout: 30s
 check_timeout: 20s
 products:
   shop:
+    %s
     environments:
       %s
       production: { deploy: approve, after: testing }
-`, logLevel, testing))
+`, logLevel, release, testing))
 	w.user = w.token("--kind", "user", "--name", "alice")
 	w.pub = w.token("--kind", "publisher", "--name", "shop")
 	w.startMaster()
@@ -731,6 +740,22 @@ func TestE2ERecordAndWhere(t *testing.T) {
 // TestE2EAutomation: the master plans and applies by itself. testing
 // deploys on its own (deploy: auto), production waits for an apply
 // (approve) and gets only what testing verified (after: testing).
+// TestE2EReleaseFromRegistry: the master takes the release image of shop
+// from a registry on a loopback host, by http, without credentials (the
+// case of the local demo), when pinged by the publisher.
+func TestE2EReleaseFromRegistry(t *testing.T) {
+	reg := registrytest.New(t, "shop/onedeploy-release")
+	w := newMasterWith(t, "info", "testing: { deploy: approve }", "release: { ref: "+reg.Ref()+", interval: 1h }")
+	reg.PushRelease("latest", []byte(releaseDoc(commit(1), "1", "1", "")))
+	out := w.ok("--token", w.pub, "release", "check", "shop")
+	mustContain(t, "check", out, "asked the master to check "+reg.Ref()+" now")
+	w.waitFor("release 1 from the registry", func() bool {
+		_, out, _ := w.run("", "release", "show", "shop", "latest")
+		return strings.HasPrefix(out, "release 1 of shop  accepted")
+	})
+	mustContain(t, "audit", w.ok("audit", "shop"), "registry", "release.push", "from "+reg.Ref()+"@sha256:")
+}
+
 func TestE2EAutomation(t *testing.T) {
 	// debug: the master logs every pass that decides to do nothing, which
 	// is how the test knows automation had its turn before it asserts that

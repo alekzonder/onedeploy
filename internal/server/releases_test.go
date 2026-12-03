@@ -6,8 +6,11 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/alekzonder/onedeploy/internal/api"
+	rt "github.com/alekzonder/onedeploy/internal/registry/registrytest"
+	"github.com/alekzonder/onedeploy/internal/server/config"
 	"github.com/alekzonder/onedeploy/internal/store"
 )
 
@@ -141,5 +144,83 @@ func TestPublisherTokenScope(t *testing.T) {
 	errorOf(t, body)
 	if list, _ := e.st.Releases("flat683", 0); len(list) != 0 {
 		t.Fatalf("stored: %+v", list)
+	}
+}
+
+// releaseConfig is the test configuration with crafter's releases taken
+// from the fake registry.
+func releaseConfig(reg *rt.Registry) *config.Config {
+	cfg := testConfig()
+	p := cfg.Products["crafter"]
+	p.Release = config.Release{Ref: reg.Ref(), Interval: time.Hour}
+	cfg.Products["crafter"] = p
+	return cfg
+}
+
+func TestPingRoute(t *testing.T) {
+	reg := rt.New(t, "crafter/onedeploy-release")
+	e := newEnvWith(t, releaseConfig(reg))
+	code, body := e.do("POST", "/api/v1/products/nosuch/releases/check", e.user, nil)
+	if code != 404 || errorOf(t, body).Error != "unknown product nosuch" {
+		t.Fatalf("unknown product: %d %s", code, body)
+	}
+	code, body = e.do("POST", "/api/v1/products/flat683/releases/check", e.user, nil)
+	if code != 409 || errorOf(t, body).Error != `product flat683 has no release.ref: releases are taken only by "onedeploy release push"` {
+		t.Fatalf("no release.ref: %d %s", code, body)
+	}
+	for _, bad := range []string{`{"x":1}`, `[]`, `nonsense`} {
+		if code, body = e.do("POST", "/api/v1/products/crafter/releases/check", e.user, []byte(bad)); code != 400 {
+			t.Fatalf("body %s: %d %s", bad, code, body)
+		}
+	}
+	for _, ok := range [][]byte{nil, []byte("{}"), []byte(" \n")} {
+		code, body = e.do("POST", "/api/v1/products/crafter/releases/check", e.user, ok)
+		var res api.CheckResult
+		decode(t, body, &res)
+		if code != 202 || !res.Checking || res.Ref != reg.Ref() {
+			t.Fatalf("body %q: %d %s", ok, code, body)
+		}
+	}
+	entries, err := e.st.AuditEntries("crafter", "", 1)
+	if err != nil || len(entries) != 1 || entries[0].Action != "release.check" || entries[0].Token != "alice" ||
+		entries[0].Detail != "check "+reg.Ref()+" now" {
+		t.Fatalf("audit %+v %v", entries, err)
+	}
+}
+
+func TestPublisherMayPing(t *testing.T) {
+	reg := rt.New(t, "crafter/onedeploy-release")
+	e := newEnvWith(t, releaseConfig(reg))
+	reg.PushRelease("latest", exampleRelease(t, "crafter", "a"))
+	e.s.startBackground()
+	code, body := e.do("POST", "/api/v1/products/crafter/releases/check", e.publisher, nil)
+	if code != 202 {
+		t.Fatalf("%d %s", code, body)
+	}
+	waitFor(t, "the release from the registry", func() bool {
+		row, _ := e.st.LatestRelease("crafter")
+		return row != nil
+	})
+	// The publisher of crafter may not ping another product.
+	if code, body = e.do("POST", "/api/v1/products/flat683/releases/check", e.publisher, nil); code != 403 {
+		t.Fatalf("other product: %d %s", code, body)
+	}
+	if code, body = e.do("POST", "/api/v1/products/crafter/releases/check", e.agent, nil); code != 403 {
+		t.Fatalf("agent: %d %s", code, body)
+	}
+}
+
+func TestRejectedReleaseIsLogged(t *testing.T) {
+	reg := rt.New(t, "crafter/onedeploy-release")
+	e := newEnvWith(t, releaseConfig(reg))
+	reg.PushRelease("latest", []byte("format: 2\n"))
+	e.s.startBackground()
+	waitFor(t, "the rejected release logged", func() bool {
+		return strings.Contains(e.logText(), "level=WARN msg=\"release rejected\" product=crafter number=1")
+	})
+	// A rejected push is logged the same way.
+	e.do("POST", "/api/v1/products/crafter/releases", e.user, []byte("garbage\n"))
+	if !strings.Contains(e.logText(), "level=WARN msg=\"release rejected\" product=crafter number=2") {
+		t.Errorf("log:\n%s", e.logText())
 	}
 }

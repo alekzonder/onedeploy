@@ -21,19 +21,24 @@ import (
 func (a *app) releaseCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "release",
-		Short: "Push a release to the master or show one",
+		Short: "Push a release to the master, ask it to check the registry, or show one",
 		Long: `A release is the document onebuilder publishes for a commit of a product:
 the product file of that commit and the artifacts built from it. The master
 keeps every release it is given, numbered per product; one that cannot be
 used is kept as rejected, with the reason.
 
+A product with release.ref in the master's configuration has its releases
+taken from the registry: the image <ref>:latest holds /release.yaml, and the
+master looks at it every release.interval and when asked by "release
+check". "release push" gives the master a document directly.
+
 ` + clientFileHelp,
-		Example: "  onedeploy release push -f release.yaml\n  onedeploy release show crafter latest",
+		Example: "  onedeploy release push -f release.yaml\n  onedeploy release check crafter\n  onedeploy release show crafter latest",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return cmd.Help()
 		},
 	}
-	cmd.AddCommand(a.releasePushCmd(), a.releaseShowCmd())
+	cmd.AddCommand(a.releasePushCmd(), a.releaseCheckCmd(), a.releaseShowCmd())
 	return cmd
 }
 
@@ -139,6 +144,63 @@ func (a *app) pushRelease(s *session, product string, doc []byte) error {
 		outf(a.stdout, "already known as release %d\n", res.Number)
 	}
 	return nil
+}
+
+func (a *app) releaseCheckCmd() *cobra.Command {
+	var output string
+	cmd := &cobra.Command{
+		Use:   "check <product>",
+		Short: "Ask the master to look at the release image in the registry now",
+		Long: `Asks the master to look at the image <release.ref>:latest of the product now,
+instead of at its next release.interval (the "ping" a build system sends
+after it published a release image). The master answers at once and looks
+in the background: a new /release.yaml is taken as "release push" would
+take it; "onedeploy releases <product>" shows it a moment later. Nothing
+is lost if the ping is: the master looks every release.interval anyway.
+
+A product without release.ref takes releases only by "release push": the
+master answers 409. A user token or the publisher token of the product may
+ask.
+
+Prints "asked the master to check <ref> now".
+
+Flags:
+  -o, --output   text (default) or json (the API's JSON)
+
+` + clientFileHelp + `
+
+Exit codes: 0 asked, 1 the call failed (also: an unknown product, one
+without release.ref), 2 a usage or configuration error.`,
+		Example: "  onedeploy release check crafter\n  onedeploy release check crafter --output json",
+		Args:    cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := checkOutput(output); err != nil {
+				return err
+			}
+			if err := checkNames(args[0]); err != nil {
+				return err
+			}
+			s, err := a.session(cmd.Context())
+			if err != nil {
+				return err
+			}
+			var raw []byte
+			if err := s.do(http.MethodPost, "/api/v1/products/"+args[0]+"/releases/check", nil, &raw); err != nil {
+				return err
+			}
+			if output == outputJSON {
+				return a.printRawJSON(raw)
+			}
+			var res api.CheckResult
+			if err := decodeAnswer(raw, &res); err != nil {
+				return err
+			}
+			outf(a.stdout, "asked the master to check %s now\n", res.Ref)
+			return nil
+		},
+	}
+	addOutputFlag(cmd, &output)
+	return cmd
 }
 
 func (a *app) releaseShowCmd() *cobra.Command {

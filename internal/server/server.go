@@ -21,6 +21,7 @@ import (
 
 	"github.com/alekzonder/onedeploy/internal/api"
 	"github.com/alekzonder/onedeploy/internal/deployer"
+	"github.com/alekzonder/onedeploy/internal/intake"
 	"github.com/alekzonder/onedeploy/internal/planner"
 	"github.com/alekzonder/onedeploy/internal/reconciler"
 	"github.com/alekzonder/onedeploy/internal/secrets"
@@ -78,6 +79,8 @@ type Server struct {
 	withAutomation bool                   // WithAutomation was given
 	rec            *reconciler.Reconciler // the automation Run starts; nil without WithAutomation
 	bg             sync.WaitGroup         // the goroutines startBackground started
+
+	watcher *intake.Watcher // takes the releases from the registry; Run starts it
 
 	presMu    sync.Mutex
 	presKnown map[string]bool // under presMu: by agent, online at the last look; nil before the first
@@ -167,6 +170,7 @@ func New(cfg *config.Config, st *store.Store, log *slog.Logger, opts ...Option) 
 	s.deployer = deployer.New(s.lifetime, st, deployRunner{s}, stepTimeout, func() time.Time { return s.queue.Now() }, log).
 		WithSecretsPath(secretsPath(cfg))
 	s.setUpAutomation()
+	s.watcher = intake.NewWatcher(st, cfg, s.releaseAccepted, s.releaseRejected, log)
 	s.routes = s.routeTable()
 	return s
 }
@@ -214,6 +218,7 @@ func (s *Server) routeTable() []route {
 	agent := []store.TokenKind{store.KindAgent}
 	return []route{
 		{"POST /api/v1/products/{product}/releases", []store.TokenKind{store.KindUser, store.KindPublisher}, "release.push", s.pushRelease},
+		{"POST /api/v1/products/{product}/releases/check", []store.TokenKind{store.KindUser, store.KindPublisher}, "release.check", s.checkReleases},
 		{"GET /api/v1/products/{product}/releases", user, "", s.listReleases},
 		{"GET /api/v1/products/{product}/releases/{number}", user, "", s.getRelease},
 		{helloRoute, agent, auditHello, s.hello},
