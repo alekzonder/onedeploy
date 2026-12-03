@@ -3,3 +3,7 @@
 /.superpowers/
 *.test
 coverage.out
+
+# editor swap files
+*.swp
+*.swo
