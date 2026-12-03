@@ -91,13 +91,29 @@ func (a *app) resumeCmd() *cobra.Command {
 		Use:   "resume <product> <environment> [--yes]",
 		Short: "Give an environment on hold back to automation",
 		Long: `Takes an environment off hold, so that automation plans and applies for it
-again. First the command shows the plan automation would build now
-(rendered as "onedeploy plan" does), or "automation would change nothing",
-and asks "resume automation of <product>/<environment>? [y/N]" (on stderr;
-the answer is read from stdin); it asks also when the environment deploys
-on its own (deploy: auto). Only after a yes is hold cleared, and automation
-then reconciles the environment at once. Without --yes the input must be a
-terminal. With --yes the command neither shows the plan nor asks.
+again. First the command shows what automation will do once resumed, by
+the rules of its passes, with the plan it would act on (rendered as
+"onedeploy plan" does), in one line after "automation: ":
+
+  automation will apply this plan of release 5 (deploy: auto)
+  automation will leave this plan of release 5 ready for a person (deploy: approve)
+  plan 12 of release 5 already waits for a person: onedeploy apply 12
+  automation would change nothing
+  the environment is at automation's target (release 5); automation acts
+    on a new release or pin only: to repair the hosts, onedeploy plan ...
+  release 5 failed to deploy here; automation will not apply it again:
+    onedeploy retry <product> <environment>, or wait for a new release
+  the plan of release 5 fails its checks (artifact): automation applies nothing
+  automation waits: <why no plan can be built now>
+
+The plan is shown for the first three and for a plan that fails its
+checks, never for a target automation will not apply. Then the command
+asks "resume automation of <product>/<environment>? [y/N]" (on stderr; the
+answer is read from stdin); it asks also when the environment deploys on
+its own (deploy: auto). Only after a yes is hold cleared, and automation
+then reconciles the environment at once; the last line repeats what it
+will do. Without --yes the input must be a terminal. With --yes the
+command neither shows the plan nor asks.
 
 An environment that is not on hold has nothing to resume: the command says
 so and exits 0.
@@ -142,6 +158,7 @@ the input is not a terminal).`,
 func (a *app) resume(s *session, product, environment string, yes bool, output string) error {
 	pair := product + "/" + environment
 	path := pairPath(product, environment) + "/resume"
+	will := "" // what automation will do, as the master said
 	if !yes {
 		res, err := a.resumeCall(s, path, false, output)
 		if err != nil {
@@ -154,11 +171,7 @@ func (a *app) resume(s *session, product, environment string, yes bool, output s
 			return nil
 		}
 		if output != outputJSON {
-			if res.Plan == nil || len(res.Plan.Actions) == 0 && res.Plan.Status == "ready" {
-				fmt.Fprintln(a.stdout, "automation would change nothing")
-			} else {
-				renderPlanBody(a.stdout, res.Plan)
-			}
+			will = a.showPreview(res)
 		}
 		if err := a.ask(fmt.Sprintf("resume automation of %s?", pair), "not resumed"); err != nil {
 			return err
@@ -168,12 +181,34 @@ func (a *app) resume(s *session, product, environment string, yes bool, output s
 	if err != nil || output == outputJSON {
 		return err
 	}
-	if res.Resumed {
+	switch {
+	case res.Resumed && will != "":
+		outf(a.stdout, "automation of %s resumed: %s\n", pair, will)
+	case res.Resumed:
 		outf(a.stdout, "automation of %s resumed\n", pair)
-	} else {
+	default:
 		outf(a.stdout, "%s is not on hold: nothing to resume\n", pair)
 	}
 	return nil
+}
+
+// showPreview prints what the master said automation will do after the
+// resume, with its plan, and returns that line ("" from a master that does
+// not say it: then the plan, or "automation would change nothing").
+func (a *app) showPreview(res *api.ResumeResult) string {
+	switch {
+	case res.Automation != nil:
+		if res.Plan != nil {
+			renderPlanBody(a.stdout, res.Plan)
+		}
+		outf(a.stdout, "automation: %s\n", res.Automation.Text)
+		return res.Automation.Text
+	case res.Plan == nil || len(res.Plan.Actions) == 0 && res.Plan.Status == "ready":
+		fmt.Fprintln(a.stdout, "automation would change nothing")
+	default:
+		renderPlanBody(a.stdout, res.Plan)
+	}
+	return ""
 }
 
 // resumeCall calls resume; with --output json the answer is printed.

@@ -193,22 +193,28 @@ func automationLine(st api.EnvironmentStatus) string {
 		return fmt.Sprintf("at %s; the hosts differ from revision %d; automation acts on a new release only: onedeploy plan %s %s",
 			at, st.Revision, st.Product, st.Environment)
 	}
-	return a.Outcome + ": " + automationText(a)
+	return a.Outcome + ": " + automationText(a, st)
 }
 
-// automationText says what the last attempt of automation means.
-func automationText(a *api.AutomationStatus) string {
+// automationText says what the last attempt of automation means. An
+// environment at automation's target whose desired revision came from
+// another source than the target's release (a release that changes
+// nothing here) says what runs.
+func automationText(a *api.AutomationStatus, st api.EnvironmentStatus) string {
 	target := "the target"
 	if a.TargetRelease > 0 {
 		target = fmt.Sprintf("release %d", a.TargetRelease)
 	}
 	switch a.Outcome {
 	case "applied":
+		if a.AtTarget && a.TargetRelease > 0 && st.Revision > 0 && st.Source != target {
+			return fmt.Sprintf("%s changes nothing here; revision %d (%s) runs", target, st.Revision, safe(st.Source))
+		}
 		return target + " is applied"
 	case "waiting":
 		return "the plan of " + target + ` waits for "onedeploy apply"`
 	case "plan-failed":
-		return "the plan of " + target + " failed its checks; automation builds it again when the target or the online agents change"
+		return "the plan of " + target + " failed its checks; automation builds it again when the target, the online agents or its secrets change"
 	case "deploy-failed":
 		return target + " failed on this environment; automation waits for a new release, a rollback or a retry"
 	}

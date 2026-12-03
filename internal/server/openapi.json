@@ -2728,7 +2728,7 @@
               "plan-failed",
               "deploy-failed"
             ],
-            "description": "applied: the environment is at the target; waiting: a plan waits for apply; plan-failed: the plan failed its checks and is built again when the target or the online agents change; deploy-failed: the deployment failed and automation waits for a new target, a rollback or a retry."
+            "description": "applied: the environment is at the target; waiting: a plan waits for apply; plan-failed: the plan failed its checks and is built again when the target, the online agents or the secrets it names change, or when the secrets provider answers again; deploy-failed: the deployment failed and automation waits for a new target, a rollback or a retry."
           },
           "target_release": {
             "type": "integer",
@@ -3871,7 +3871,10 @@
                 "type": "null"
               }
             ],
-            "description": "With confirm false: the plan automation would build now; null when it would change nothing, when the environment is not on hold, or when the master runs no automation. Null with confirm true."
+            "description": "With confirm false: the plan automation would act on once the environment is resumed (see automation); null when there is none to show (nothing to change, no plan can be built now, the target is the desired revision or failed to deploy before), when the environment is not on hold, or when the master runs no automation. Null with confirm true."
+          },
+          "automation": {
+            "$ref": "#/components/schemas/AutomationPreview"
           },
           "resumed": {
             "type": "boolean",
@@ -3887,6 +3890,35 @@
           "plan",
           "resumed",
           "hold"
+        ]
+      },
+      "AutomationPreview": {
+        "type": "object",
+        "description": "What automation will do with an environment once it is resumed, by the rules of its passes. Present with confirm false when the environment is on hold and the master runs automation; absent otherwise.",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "apply",
+              "approve",
+              "waits",
+              "nothing",
+              "at-target",
+              "failed-before",
+              "plan-failed",
+              "waiting"
+            ],
+            "description": "apply: plan is applied (deploy: auto); approve: plan is left ready for a person; waits: a ready plan of the same target waits already; nothing: nothing to change; at-target: the target is the desired revision, nothing is done, also when the hosts differ; failed-before: the target failed to deploy on the environment and is not applied again (no plan is shown); plan-failed: plan fails its checks and nothing is applied; waiting: no plan can be built now (text says why)."
+          },
+          "text": {
+            "type": "string",
+            "description": "The same in one English line, as the CLI prints it, e.g. \"release 15 failed to deploy here; automation will not apply it again: onedeploy retry crafter testing, or wait for a new release\"."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "action",
+          "text"
         ]
       }
     },

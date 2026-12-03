@@ -564,8 +564,8 @@ type EnvironmentStatus struct {
 type AutomationStatus struct {
 	// Outcome is applied (the environment is at the target), waiting (a
 	// plan waits for "onedeploy apply"), plan-failed (the plan failed its
-	// checks; it is built again when the target or the online agents
-	// change) or deploy-failed (the deployment failed; automation waits
+	// checks; it is built again when the target, the online agents or the
+	// secrets it names change) or deploy-failed (the deployment failed; automation waits
 	// for a new target, a rollback or a retry).
 	Outcome string `json:"outcome"`
 	// TargetRelease is the release of that target; absent when unknown.
@@ -689,12 +689,30 @@ type ResumeRequest struct {
 
 // ResumeResult answers a resume.
 type ResumeResult struct {
-	// Plan is, when Confirm was false, the plan automation would build
-	// now; null when it would change nothing, when Confirm was true, or
-	// when the master runs no automation.
+	// Plan is, when Confirm was false, the plan automation would act on
+	// after the resume (see Automation); null when there is none to show,
+	// when Confirm was true, or when the master runs no automation.
 	Plan *Plan `json:"plan"`
+	// Automation says, when Confirm was false and the environment is on
+	// hold, what automation will do once it is resumed; absent otherwise.
+	Automation *AutomationPreview `json:"automation,omitempty"`
 	// Resumed is true when this call cleared hold.
 	Resumed bool `json:"resumed"`
 	// Hold is true when the environment is on hold after the call.
 	Hold bool `json:"hold"`
+}
+
+// AutomationPreview is what automation will do with an environment once
+// it is resumed, by the rules of its passes.
+type AutomationPreview struct {
+	// Action is apply (deploy: auto; Plan is applied), approve (Plan is
+	// left ready for a person), waits (a ready plan of the same target
+	// waits already), nothing (nothing to change), at-target (the target
+	// is the desired revision: nothing is done, also when the hosts
+	// differ), failed-before (the target failed to deploy here: it is not
+	// applied again), plan-failed (Plan fails its checks: nothing is
+	// applied) or waiting (no plan can be built now: Text says why).
+	Action string `json:"action"`
+	// Text says it in one English line.
+	Text string `json:"text"`
 }

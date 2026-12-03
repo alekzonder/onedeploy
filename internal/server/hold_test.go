@@ -44,6 +44,14 @@ func (e *env) hold(token, reason string, want api.HoldResult) {
 	}
 }
 
+// checkPreview checks that resume answered what automation said.
+func checkPreview(t *testing.T, got, want *api.AutomationPreview) {
+	t.Helper()
+	if got == nil || *got != *want {
+		t.Errorf("automation: %+v, want %+v", got, want)
+	}
+}
+
 func TestHoldAndResumeFlow(t *testing.T) {
 	e := newEnv(t)
 	bob := e.token(store.KindUser, "bob", nil)
@@ -55,10 +63,12 @@ func TestHoldAndResumeFlow(t *testing.T) {
 
 	auto := e.withAutomation()
 	auto.plan = &api.Plan{ID: 77, Product: "crafter", Environment: "testing", Status: "ready", Actions: []api.Action{}}
+	auto.preview = &api.AutomationPreview{Action: "approve", Text: "automation will leave this plan of release 1 ready for a person (deploy: approve)"}
 	res := e.resume(false)
 	if res.Plan == nil || res.Plan.ID != 77 || res.Resumed || !res.Hold {
 		t.Errorf("resume, not confirmed: %+v", res)
 	}
+	checkPreview(t, res.Automation, auto.preview)
 	previews, triggers := auto.calls()
 	if len(previews) != 1 || previews[0] != "crafter/testing" || len(triggers) != 0 {
 		t.Errorf("not confirmed: previews %q, triggers %q", previews, triggers)

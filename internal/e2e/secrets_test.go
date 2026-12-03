@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"testing"
@@ -145,6 +146,8 @@ notify:
 		w.waitFor(fmt.Sprintf("the version files %s", want), func() bool { return versionFiles() == want })
 	}
 
+	w.secretsComeBack(bao, masterToken, notifyDir)
+
 	calls, err := testmods.OnenotifyCalls(notifyDir)
 	if err != nil {
 		t.Fatal(err)
@@ -168,6 +171,67 @@ notify:
 	}
 	if len(texts) < 15 {
 		t.Errorf("only %d texts searched", len(texts))
+	}
+}
+
+// planFailedNotes counts the notifications PLAN FAILED shop/testing.
+func planFailedNotes(t *testing.T, notifyDir string) int {
+	t.Helper()
+	calls, err := testmods.OnenotifyCalls(notifyDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, c := range calls {
+		if slices.Contains(c.Args, "--title=PLAN FAILED shop/testing") {
+			n++
+		}
+	}
+	return n
+}
+
+// waitFailedPlan waits for a failed plan of automation of the source on
+// testing.
+func (w *world) waitFailedPlan(source string) {
+	w.t.Helper()
+	w.waitFor("a failed plan of "+source, func() bool {
+		return slices.ContainsFunc(w.plansOf("testing"), func(p api.Plan) bool {
+			return p.Source == source && p.Auto && p.Status == "failed"
+		})
+	})
+}
+
+// secretsComeBack: release 2 arrives while the provider refuses the
+// master (its plan fails, told once); when the provider answers again,
+// automation builds it again and applies it. Release 3 names api_key,
+// which does not exist (its plan fails, told once); once api_key is
+// written, automation applies it. No second notification of a target.
+func (w *world) secretsComeBack(bao *baotest.Server, masterToken, notifyDir string) {
+	t := w.t
+	failedBefore := planFailedNotes(t, notifyDir)
+	bao.SetMetadataToken("s.e2e-refused")
+	from := len(w.master.log.String())
+	mustContain(t, "push 2", w.push(secretReleaseDoc(2)), "release 2 of shop accepted")
+	w.waitFailedPlan("release 2")
+	w.waitFor("the secrets check to see the provider fail", func() bool {
+		return strings.Contains(w.master.log.String()[from:], `msg="secrets check: the secrets provider did not answer"`)
+	})
+	bao.SetMetadataToken(masterToken)
+	w.waitSynced("testing", "release 2")
+	if d := w.waitDeployment("testing", "release 2"); d.By != "automation" || d.Status != "applied" {
+		t.Errorf("release 2: by %s, %s", d.By, d.Status)
+	}
+	if n := planFailedNotes(t, notifyDir) - failedBefore; n != 1 {
+		t.Errorf("release 2 was told failed %d times", n)
+	}
+
+	doc := strings.Replace(secretReleaseDoc(3), "secrets: [db_password]", "secrets: [db_password, api_key]", 1)
+	mustContain(t, "push 3", w.push(doc), "release 3 of shop accepted")
+	w.waitFailedPlan("release 3")
+	bao.Write("onedeploy/shop/testing/web/api_key", map[string]any{"value": secretValue(t)})
+	w.waitSynced("testing", "release 3")
+	if n := planFailedNotes(t, notifyDir) - failedBefore; n != 2 {
+		t.Errorf("%d notifications of failed plans for releases 2 and 3, want 2", n)
 	}
 }
 

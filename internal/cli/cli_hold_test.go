@@ -18,13 +18,14 @@ import (
 type cliAutomation struct {
 	mu       sync.Mutex
 	plan     *api.Plan
+	preview  *api.AutomationPreview
 	triggers int
 }
 
-func (a *cliAutomation) Preview(context.Context, string, string) (*api.Plan, error) {
+func (a *cliAutomation) Preview(context.Context, string, string) (*api.Plan, *api.AutomationPreview, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.plan, nil
+	return a.plan, a.preview, nil
 }
 
 func (a *cliAutomation) Trigger(string, string) {
@@ -33,10 +34,18 @@ func (a *cliAutomation) Trigger(string, string) {
 	a.triggers++
 }
 
+func (a *cliAutomation) Recheck(string, string) { a.Trigger("", "") }
+
 func (a *cliAutomation) set(p *api.Plan) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.plan = p
+}
+
+func (a *cliAutomation) setPreview(p *api.Plan, what *api.AutomationPreview) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.plan, a.preview = p, what
 }
 
 func (e *cliEnv) held() bool {
@@ -216,4 +225,34 @@ func TestCLIStateFromAReleaseSaysWhichPins(t *testing.T) {
 	if code, _, errs = e.exec("", "state", "get", "crafter", "testing"); code != 0 || errs != "" {
 		t.Errorf("revision: %d %q", code, errs)
 	}
+}
+
+// TestResumeSaysWhatAutomationWillDo: the question shows what the master
+// says automation will do, with its plan when there is one to apply, and
+// the last line repeats it; a target that failed to deploy shows no plan.
+func TestResumeSaysWhatAutomationWillDo(t *testing.T) {
+	e := newCLIEnv(t)
+	auto := &cliAutomation{}
+	e.srv.SetAutomation(auto)
+	terminal(t)
+	e.expect("", 0, "crafter/testing is on hold (by alice)\n", "", "hold", "crafter", "testing")
+	failed := "release 5 failed to deploy here; automation will not apply it again: onedeploy retry crafter testing, or wait for a new release"
+	auto.setPreview(nil, &api.AutomationPreview{Action: "failed-before", Text: failed})
+	e.expect("n\n", 1, "automation: "+failed+"\n", "resume automation of crafter/testing? [y/N] onedeploy: not resumed\n",
+		"resume", "crafter", "testing")
+	e.expectHeld(auto, true, 0)
+	e.expect("y\n", 0, "automation: "+failed+"\nautomation of crafter/testing resumed: "+failed+"\n",
+		"resume automation of crafter/testing? [y/N] ", "resume", "crafter", "testing")
+	e.expectHeld(auto, false, 1)
+
+	e.expect("", 0, "crafter/testing is on hold (by alice)\n", "", "hold", "crafter", "testing")
+	target := serviceOf(t, planTarget, "dev")
+	apply := "automation will apply this plan of release 5 (deploy: auto)"
+	auto.setPreview(&api.Plan{Product: "crafter", Environment: "testing", Source: "release 5", Status: "ready",
+		Actions: []api.Action{{Agent: "host-a", Service: "dev", Action: state.Create, To: &target}},
+		Checks:  []api.Check{{Name: "state", OK: true}}}, &api.AutomationPreview{Action: "apply", Text: apply})
+	e.expect("y\n", 0, "plan 0  crafter/testing  (release 5)  READY\n  host-a\n    + dev  12 (4c1a0b2)\n  checks: state ok\n"+
+		"automation: "+apply+"\nautomation of crafter/testing resumed: "+apply+"\n",
+		"resume automation of crafter/testing? [y/N] ", "resume", "crafter", "testing")
+	e.expectHeld(auto, false, 2)
 }

@@ -13,13 +13,18 @@ import (
 // Automation is what the server asks of the master's automation: the
 // reconciler.
 type Automation interface {
-	// Preview builds the plan automation would build now for the pair,
-	// without applying it; nil when it would change nothing. Its errors
-	// are those of the planner's Build.
-	Preview(ctx context.Context, product, environment string) (*api.Plan, error)
+	// Preview says what automation would do now with the pair, by the
+	// rules of its passes, and builds the plan it would act on, without
+	// storing or applying it; the plan is nil when there is none to show.
+	// Its errors are those of the planner's Build.
+	Preview(ctx context.Context, product, environment string) (*api.Plan, *api.AutomationPreview, error)
 	// Trigger asks for a reconciliation of the pair: a pin changed or hold
 	// was cleared. It must not block.
 	Trigger(product, environment string)
+	// Recheck is Trigger for a pass that also builds again a plan that
+	// failed its checks for the same target and agents: the secrets
+	// check saw a change. It must not block.
+	Recheck(product, environment string)
 }
 
 // SetAutomation gives the server its automation; until it is called (or
@@ -40,6 +45,14 @@ func (s *Server) auto() Automation {
 func (s *Server) trigger(pair api.Pair) {
 	if a := s.auto(); a != nil {
 		a.Trigger(pair.Product, pair.Environment)
+	}
+}
+
+// recheck asks automation, if any, to reconcile the pair and to build
+// again a plan that failed its checks (see Automation.Recheck).
+func (s *Server) recheck(pair api.Pair) {
+	if a := s.auto(); a != nil {
+		a.Recheck(pair.Product, pair.Environment)
 	}
 }
 
@@ -94,9 +107,10 @@ func (s *Server) hold(c *call) (any, error) {
 }
 
 // resume gives a pair on hold back to automation. Without confirm it
-// changes nothing, is not audited, and answers the plan automation would
-// build (when the pair is on hold and the master runs automation); with
-// confirm it clears hold and triggers automation.
+// changes nothing, is not audited, and answers what automation will do
+// after the resume, with the plan it would act on (when the pair is on
+// hold and the master runs automation); with confirm it clears hold and
+// triggers automation.
 func (s *Server) resume(c *call) (any, error) {
 	var req api.ResumeRequest
 	if err := c.decode(&req); err != nil {
@@ -116,7 +130,7 @@ func (s *Server) resume(c *call) (any, error) {
 		}
 		res := api.ResumeResult{Hold: es.Hold}
 		if a := s.auto(); a != nil && es.Hold {
-			if res.Plan, err = s.preview(c, a, pair); err != nil {
+			if res.Plan, res.Automation, err = s.preview(c, a, pair); err != nil {
 				return nil, err
 			}
 		}
@@ -134,14 +148,15 @@ func (s *Server) resume(c *call) (any, error) {
 	return api.ResumeResult{Resumed: cleared}, nil
 }
 
-// preview asks automation for its plan within the bound of a plan.
-func (s *Server) preview(c *call, a Automation, pair api.Pair) (*api.Plan, error) {
+// preview asks automation what it would do, with its plan, within the
+// bound of a plan.
+func (s *Server) preview(c *call, a Automation, pair api.Pair) (*api.Plan, *api.AutomationPreview, error) {
 	bound := s.cfg.CheckTimeout + s.planGrace
 	ctx, cancel := context.WithTimeout(c.r.Context(), bound)
 	defer cancel()
-	p, err := a.Preview(ctx, pair.Product, pair.Environment)
+	p, what, err := a.Preview(ctx, pair.Product, pair.Environment)
 	if err != nil {
-		return nil, s.buildError(err, bound)
+		return nil, nil, s.buildError(err, bound)
 	}
-	return p, nil
+	return p, what, nil
 }

@@ -16,21 +16,36 @@ import (
 type fakeAutomation struct {
 	mu       sync.Mutex
 	plan     *api.Plan
+	preview  *api.AutomationPreview
 	previews []string
 	triggers []string
+	rechecks []string
 }
 
-func (f *fakeAutomation) Preview(_ context.Context, product, environment string) (*api.Plan, error) {
+func (f *fakeAutomation) Preview(_ context.Context, product, environment string) (*api.Plan, *api.AutomationPreview, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.previews = append(f.previews, product+"/"+environment)
-	return f.plan, nil
+	return f.plan, f.preview, nil
 }
 
 func (f *fakeAutomation) Trigger(product, environment string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.triggers = append(f.triggers, product+"/"+environment)
+}
+
+func (f *fakeAutomation) Recheck(product, environment string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.rechecks = append(f.rechecks, product+"/"+environment)
+}
+
+// rechecked lists the rechecks asked for so far.
+func (f *fakeAutomation) rechecked() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.rechecks)
 }
 
 func (f *fakeAutomation) calls() (previews, triggers []string) {

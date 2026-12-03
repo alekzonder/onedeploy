@@ -37,7 +37,7 @@ func TestStatusShowsAutomation(t *testing.T) {
 	for outcome, want := range map[string]string{
 		"applied":       "  automation: applied: release 14 is applied\n",
 		"waiting":       "  automation: waiting: the plan of release 14 waits for \"onedeploy apply\"\n",
-		"plan-failed":   "  automation: plan-failed: the plan of release 14 failed its checks; automation builds it again when the target or the online agents change\n",
+		"plan-failed":   "  automation: plan-failed: the plan of release 14 failed its checks; automation builds it again when the target, the online agents or its secrets change\n",
 		"deploy-failed": "  automation: deploy-failed: release 14 failed on this environment; automation waits for a new release, a rollback or a retry\n",
 	} {
 		var out bytes.Buffer
@@ -51,8 +51,27 @@ func TestStatusShowsAutomation(t *testing.T) {
 			t.Errorf("%s:\n%s", outcome, out.String())
 		}
 	}
+	// A release that changes nothing here: the desired revision came from
+	// an older release.
+	var unchanged bytes.Buffer
+	st := api.EnvironmentStatus{Product: "crafter", Environment: "testing", Deploy: "auto", Sync: "synced", Revision: 3,
+		Source: "release 13", Automation: &api.AutomationStatus{Outcome: "applied", TargetRelease: 14, AtTarget: true}}
+	if err := printEnvironmentStatus(&unchanged, st); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(unchanged.String(), "  automation: applied: release 14 changes nothing here; revision 3 (release 13) runs\n") {
+		t.Errorf("a release that changes nothing here:\n%s", unchanged.String())
+	}
+	st.Source = "release 14"
+	unchanged.Reset()
+	if err := printEnvironmentStatus(&unchanged, st); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(unchanged.String(), "  automation: applied: release 14 is applied\n") {
+		t.Errorf("the release applied:\n%s", unchanged.String())
+	}
 	var out bytes.Buffer
-	st := api.EnvironmentStatus{Product: "crafter", Environment: "testing", Deploy: "auto", Sync: "empty",
+	st = api.EnvironmentStatus{Product: "crafter", Environment: "testing", Deploy: "auto", Sync: "empty",
 		Automation: &api.AutomationStatus{Outcome: "deploy-failed"}}
 	if err := printEnvironmentStatus(&out, st); err != nil {
 		t.Fatal(err)

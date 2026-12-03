@@ -93,6 +93,9 @@ type Server struct {
 	secretsMu   sync.Mutex
 	secretsFail string             // under secretsMu: the last failure of the provider in the secrets check; "" when it answered
 	secretsGone map[secretKey]bool // under secretsMu: the secrets the last complete secrets check found missing
+	// secretsSeen is, under secretsMu, what the last complete secrets
+	// check found, by pair (see look); a pair on hold has none.
+	secretsSeen map[api.Pair]look
 }
 
 // Option changes a server made by New.

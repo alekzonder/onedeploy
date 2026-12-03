@@ -4,14 +4,16 @@
 // deploy mode, applies it (auto) or leaves it ready for a person
 // (approve). It remembers in the store what it tried last, so that a
 // failed deployment is never retried and a failed plan is rebuilt only
-// when the target or the online agents change.
+// when the target, the online agents or the secrets it names change.
 package reconciler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -109,6 +111,7 @@ type Reconciler struct {
 	timers  map[api.Pair]func()
 	order   map[api.Pair]*sync.Mutex // see announcing
 	waiting map[api.Pair]string      // see Waiting
+	recheck map[api.Pair]bool        // see Recheck
 	wake    chan struct{}
 }
 
@@ -126,8 +129,8 @@ func New(st *store.Store, cfg *config.Config, pl Planner, dp Deployer, onlineAge
 		},
 		queued: map[api.Pair]bool{}, running: map[api.Pair]bool{}, again: map[api.Pair]bool{},
 		backoff: map[api.Pair]time.Duration{}, timers: map[api.Pair]func(){}, order: map[api.Pair]*sync.Mutex{},
-		waiting: map[api.Pair]string{},
-		wake:    make(chan struct{}, 1),
+		waiting: map[api.Pair]string{}, recheck: map[api.Pair]bool{},
+		wake: make(chan struct{}, 1),
 	}
 }
 
@@ -148,6 +151,37 @@ func (r *Reconciler) Trigger(product, environment string) {
 		r.enqueueLocked(pair)
 	}
 	r.mu.Unlock()
+}
+
+// Recheck asks for a pass of the pair, like Trigger, that builds the plan
+// of its target again also when that plan failed its checks before with
+// the same online agents: the secrets the target names changed in the
+// secrets provider, or the provider answers again. A plan that fails again
+// for the same target tells nobody; a target whose deployment failed is
+// still never tried again. The recheck is kept, in memory, until a pass
+// of the pair builds a plan (or finds the pair on hold).
+func (r *Reconciler) Recheck(product, environment string) {
+	if !r.cfg.HasEnvironment(product, environment) {
+		return
+	}
+	r.keepRecheck(api.Pair{Product: product, Environment: environment})
+	r.Trigger(product, environment)
+}
+
+func (r *Reconciler) keepRecheck(pair api.Pair) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.recheck[pair] = true
+}
+
+// takeRecheck reports whether a recheck of the pair was asked for, and
+// forgets it.
+func (r *Reconciler) takeRecheck(pair api.Pair) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	asked := r.recheck[pair]
+	delete(r.recheck, pair)
+	return asked
 }
 
 // TriggerProduct triggers every environment of the product: a release
@@ -213,12 +247,27 @@ func (r *Reconciler) work(ctx context.Context) {
 		if !ok {
 			return
 		}
-		retry := r.pass(ctx, pair)
+		retry := r.safePass(ctx, pair)
 		r.done(pair, retry && ctx.Err() == nil)
 		if r.passed != nil {
 			r.passed(pair)
 		}
 	}
+}
+
+// safePass is a pass that does not end the master when it panics: the
+// panic is logged with the stack, and the pair waits for its next trigger
+// (no retry: a pass that panics would panic again at once). The master
+// never holds a value of a secret, so the stack holds none.
+func (r *Reconciler) safePass(ctx context.Context, pair api.Pair) (retry bool) {
+	defer func() {
+		if v := recover(); v != nil {
+			r.log.Error("automation: the pass panicked; the environment waits for its next trigger",
+				"product", pair.Product, "environment", pair.Environment, "panic", fmt.Sprint(v), "stack", string(debug.Stack()))
+			retry = false
+		}
+	}()
+	return r.pass(ctx, pair)
 }
 
 // next takes the next pair to reconcile; false when ctx ended.
@@ -343,13 +392,93 @@ func (r *Reconciler) noEligible(pair api.Pair) string {
 	return "no release of " + pair.Product + " has been accepted yet"
 }
 
-// Preview builds, without storing it, the plan automation would build now
-// for the pair; nil when it would change nothing or there is no eligible
-// release. Its errors are those of the planner.
-func (r *Reconciler) Preview(ctx context.Context, product, environment string) (*api.Plan, error) {
-	n, err := r.pl.Eligible(product, environment)
-	if err != nil || n == 0 {
-		return nil, err
+// The actions of a preview (api.AutomationPreview.Action).
+const (
+	PreviewApply        = "apply"
+	PreviewApprove      = "approve"
+	PreviewWaits        = "waits"
+	PreviewNothing      = "nothing"
+	PreviewAtTarget     = "at-target"
+	PreviewFailedBefore = "failed-before"
+	PreviewPlanFailed   = "plan-failed"
+	PreviewWaiting      = "waiting"
+)
+
+// Preview says what a pass of automation would do now for the pair, also
+// on hold (resume asks it before it clears hold), by the rules a pass uses
+// (judge), and builds the plan it would act on without storing it. The
+// plan is nil when there is none to show: nothing to change, no eligible
+// release or no target, a deployment running, and when the pass would act
+// on no plan (the target is the desired revision, or it failed to deploy
+// before). Its errors are those of the store and of the planner, but a
+// target that cannot be planned (a *planner.Error), which is a reason to
+// wait.
+func (r *Reconciler) Preview(ctx context.Context, product, environment string) (*api.Plan, *api.AutomationPreview, error) {
+	pair := api.Pair{Product: product, Environment: environment}
+	waiting := func(reason string) (*api.Plan, *api.AutomationPreview, error) {
+		return nil, &api.AutomationPreview{Action: PreviewWaiting, Text: "automation waits: " + reason}, nil
 	}
-	return r.pl.Prepare(ctx, product, environment, planner.Source{Kind: planner.SourceAuto}, By)
+	es, err := r.st.EnvState(product, environment)
+	if err != nil {
+		return nil, nil, err
+	}
+	busy, err := r.deploying(pair)
+	if err != nil {
+		return nil, nil, err
+	}
+	if busy {
+		return waiting("a deployment of the environment runs")
+	}
+	n, err := r.pl.Eligible(product, environment)
+	if err != nil {
+		return nil, nil, err
+	}
+	if n == 0 {
+		return waiting(r.noEligible(pair))
+	}
+	plan, err := r.pl.Prepare(ctx, product, environment, planner.Source{Kind: planner.SourceAuto}, By)
+	var pe *planner.Error
+	switch {
+	case errors.As(err, &pe):
+		return waiting(oneLine(err.Error()))
+	case err != nil:
+		return nil, nil, err
+	case plan == nil:
+		return nil, &api.AutomationPreview{Action: PreviewNothing, Text: "automation would change nothing"}, nil
+	}
+	v, ready, err := r.judge(pair, es, plan, r.online(product, environment), false)
+	if err != nil {
+		return nil, nil, err
+	}
+	shown, preview := previewOf(pair, plan, v, ready)
+	return shown, preview, nil
+}
+
+// previewOf words a verdict for a person who is about to resume the pair.
+func previewOf(pair api.Pair, plan *api.Plan, v verdict, ready int64) (*api.Plan, *api.AutomationPreview) {
+	target := "this target"
+	if n, ok := planner.ReleaseOf(plan.Source); ok {
+		target = fmt.Sprintf("release %d", n)
+	}
+	switch v {
+	case verdictFailedBefore:
+		return nil, &api.AutomationPreview{Action: PreviewFailedBefore, Text: fmt.Sprintf(
+			"%s failed to deploy here; automation will not apply it again: onedeploy retry %s %s, or wait for a new release",
+			target, pair.Product, pair.Environment)}
+	case verdictAtTarget:
+		return nil, &api.AutomationPreview{Action: PreviewAtTarget, Text: fmt.Sprintf(
+			"the environment is at automation's target (%s); automation acts on a new release or pin only: "+
+				"to repair the hosts, onedeploy plan %s %s", target, pair.Product, pair.Environment)}
+	case verdictPlanFailed, verdictFailedAgain:
+		return plan, &api.AutomationPreview{Action: PreviewPlanFailed, Text: fmt.Sprintf(
+			"the plan of %s fails its checks (%s): automation applies nothing", target, failedChecks(plan))}
+	case verdictWaits:
+		return plan, &api.AutomationPreview{Action: PreviewWaits, Text: fmt.Sprintf(
+			"plan %d of %s already waits for a person: onedeploy apply %d", ready, target, ready)}
+	case verdictOffer:
+		return plan, &api.AutomationPreview{Action: PreviewApprove, Text: fmt.Sprintf(
+			"automation will leave this plan of %s ready for a person (deploy: approve)", target)}
+	}
+	return plan, &api.AutomationPreview{Action: PreviewApply, Text: fmt.Sprintf(
+		"automation will apply this plan of %s (deploy: auto)", target)}
 }

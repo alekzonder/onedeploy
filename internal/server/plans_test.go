@@ -20,11 +20,13 @@ type fakeRunner struct {
 	mu     sync.Mutex
 	status map[string]*module.StatusResponse
 	block  map[string]bool
+	tasks  int // how many tasks were run
 }
 
 func (r *fakeRunner) Run(ctx context.Context, agent string, t api.Task, _ func([]api.LogLine)) (api.TaskResult, error) {
 	r.mu.Lock()
 	st, blk := r.status[agent+"/"+t.Service], r.block[agent]
+	r.tasks++
 	r.mu.Unlock()
 	if ctx.Err() != nil {
 		return api.TaskResult{}, fmt.Errorf("wait: %w", ctx.Err())
@@ -45,6 +47,12 @@ func (r *fakeRunner) Run(ctx context.Context, agent string, t api.Task, _ func([
 		return api.TaskResult{OK: true, Status: st}, nil
 	}
 	return api.TaskResult{}, fmt.Errorf("unexpected task %q", t.Kind)
+}
+
+func (r *fakeRunner) count() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.tasks
 }
 
 func (r *fakeRunner) set(agent, service string, st *module.StatusResponse) {

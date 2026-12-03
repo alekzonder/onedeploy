@@ -977,7 +977,7 @@ func TestSecretsOutageNotifiesOnce(t *testing.T) {
 		t.Errorf("%+v", d)
 	}
 	texts := w.eventTexts()
-	if !strings.HasPrefix(texts[0], "shop/testing: plan 1 for release 1 failed its checks (secrets); retry with: onedeploy retry shop testing") {
+	if !strings.HasPrefix(texts[0], "shop/testing: plan 1 for release 1 failed its checks (secrets); retry with: onedeploy plan shop testing") {
 		t.Errorf("%q", texts[0])
 	}
 }
@@ -1017,17 +1017,17 @@ func TestNothingToChangeVerifies(t *testing.T) {
 
 func TestPreviewStoresNothing(t *testing.T) {
 	w := newWorld(t, nil)
-	if p, err := w.r.Preview(context.Background(), "shop", "production"); err != nil || p != nil {
-		t.Fatalf("no verified release: %+v %v", p, err)
+	if p, what, err := w.r.Preview(context.Background(), "shop", "production"); err != nil || p != nil || what.Action != PreviewWaiting {
+		t.Fatalf("no verified release: %+v %+v %v", p, what, err)
 	}
 	if err := w.st.SetHold("shop", "testing", true, "alice", ""); err != nil {
 		t.Fatal(err)
 	}
 	w.release("1")
 	w.settle()
-	p, err := w.r.Preview(context.Background(), "shop", "testing")
-	if err != nil || p == nil || p.ID != 0 || !p.Auto || p.Source != "release 1" || p.Status != "ready" {
-		t.Fatalf("%+v %v", p, err)
+	p, what, err := w.r.Preview(context.Background(), "shop", "testing")
+	if err != nil || p == nil || p.ID != 0 || !p.Auto || p.Source != "release 1" || p.Status != "ready" || what.Action != PreviewApply {
+		t.Fatalf("%+v %+v %v", p, what, err)
 	}
 	if len(w.plans("testing")) != 0 {
 		t.Errorf("preview stored a plan")

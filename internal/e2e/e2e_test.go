@@ -783,6 +783,7 @@ func TestE2EAutomation(t *testing.T) {
 	w.autoHold()
 	w.autoFailedRelease()
 	w.autoNextRelease()
+	w.autoProductionOnly()
 }
 
 // autoReleaseDoc is a release of shop with web and worker in testing and
@@ -1185,5 +1186,26 @@ func (w *world) autoNextRelease() {
 	// Release 3 was still never tried again, up to the end.
 	if n := countSource(w.deploymentsOf("testing"), "release 3"); n != 1 {
 		t.Errorf("release 3 has %d deployments on testing, want 1", n)
+	}
+}
+
+// autoProductionOnly: release 5 changes production only (a param of
+// worker there); testing has nothing to change, verifies it without a
+// plan or a deployment, and production gets its plan.
+func (w *world) autoProductionOnly() {
+	t := w.t
+	doc := strings.Replace(autoReleaseDoc(commit(5), "4", "1", ""), "    worker:\n      environments:\n        testing: {}\n        production: {}\n",
+		"    worker:\n      environments:\n        testing: {}\n        production:\n          params: { release_timeout_ms: 5000 }\n", 1)
+	testingPlans, testingDeployments := len(w.plansOf("testing")), len(w.deploymentsOf("testing"))
+	mustContain(t, "push 5", w.push(doc), "release 5 of shop accepted")
+	st := w.waitVerified("testing", 5)
+	if st.Source != "release 4" || st.Automation == nil || st.Automation.TargetRelease != 5 || !st.Automation.AtTarget {
+		t.Errorf("testing after release 5: source %s, automation %+v", st.Source, st.Automation)
+	}
+	mustContain(t, "status of testing", w.ok("status", "shop", "testing"),
+		"automation: applied: release 5 changes nothing here; revision ")
+	w.waitReadyPlan("production", "release 5")
+	if n, m := len(w.plansOf("testing")), len(w.deploymentsOf("testing")); n != testingPlans || m != testingDeployments {
+		t.Errorf("testing got %d plans and %d deployments for a release that changes nothing there", n-testingPlans, m-testingDeployments)
 	}
 }
