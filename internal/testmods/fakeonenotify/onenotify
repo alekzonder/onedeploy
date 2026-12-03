@@ -1,0 +1,23 @@
+#!/bin/sh
+# An onenotify for tests and the demo. $FAKE_ONENOTIFY_DIR holds its world:
+#   calls/<n>   one file per call, written atomically (temp file + rename):
+#               a line "arg: <argument>" per argument, a line "stdin:",
+#               then standard input as it came
+# and knobs, files whose presence changes its behaviour:
+#   exit        it exits with the number in the file (after recording)
+#   stderr      it prints the content of the file on stderr
+#   sleep       it sleeps that many seconds before recording
+D="${FAKE_ONENOTIFY_DIR:?FAKE_ONENOTIFY_DIR is not set}"
+mkdir -p "$D/calls"
+[ -f "$D/sleep" ] && sleep "$(cat "$D/sleep")"
+tmp="$D/.call.$$"
+{
+  for a in "$@"; do printf 'arg: %s\n' "$a"; done
+  echo "stdin:"
+  cat
+} > "$tmp"
+n=$(ls "$D/calls" | wc -l)
+mv "$tmp" "$D/calls/$(printf '%06d' $((n + 1)))-$$"
+[ -f "$D/stderr" ] && cat "$D/stderr" >&2
+[ -f "$D/exit" ] && exit "$(cat "$D/exit")"
+exit 0

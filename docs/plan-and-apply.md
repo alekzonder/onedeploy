@@ -502,9 +502,5 @@ failed. See [the command line](/cli#scripts-and-ci).
 These parts of the design do not exist in this version:
 
 - taking releases from the registry or a ping (CI pushes them);
-- notifications through onenotify: the events of [automation](/automation#events)
-  are written to the master's log;
-- automation does not yet look at the versions of the secrets every
-  `secrets.interval`: a new version of a secret is taken by the next pass
-  of the environment;
-- retention of old logs, plans and deployments.
+- retention of old plans and deployments: the master removes only old
+  logs and tasks (see [retention](/server#retention)).

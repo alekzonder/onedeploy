@@ -62,11 +62,11 @@ git ─► onebuilder ─► registry (images) + release document
 | | Works today | Not yet |
 |---|---|---|
 | Documents | The product file, the release and the state document: strict parsing, merging, `validate`, deriving a state from a release, comparing two states. | |
-| Master | `onedeploy server`: the store, the HTTP API with its OpenAPI document, tokens of three kinds, the audit log, releases, plans with checks (with the versions of secrets in OpenBao), deployments, revisions, rollback and retry. | Taking releases from the registry or a ping; retention of old data. |
+| Master | `onedeploy server`: the store, the HTTP API with its OpenAPI document, tokens of three kinds, the audit log, releases, plans with checks (with the versions of secrets in OpenBao), deployments, revisions, rollback and retry. | Taking releases from the registry or a ping; retention of old plans and deployments. |
 | Agent | `onedeploy agent`: registration, long polls, tasks, its own state and journal, status reports, [secret files](/secrets) read from OpenBao. | |
 | Commands | The client commands: `release`, `plan`, `apply`, `rollback`, `retry`, `status`, `history`, `state`, `releases`, `plans`, `deployments`, `logs`, `agents`, `audit`, `pin`, `unpin`, `pins`, `hold`, `resume`; and `validate`, `module list`, `version`. See [the command line](/cli). | |
 | Modules | The protocol and the SDK `pkg/module`; the `docker` module with the rolling update. | |
-| Automation | [Automation](/automation): `deploy: auto` and `approve`, `after` and the verified release, the failure policy; [pins and hold](/plan-and-apply#pins-and-hold). | The periodic look at the versions of secrets, notifications through onenotify. See [not there yet](/plan-and-apply#not-there-yet). |
+| Automation | [Automation](/automation): `deploy: auto` and `approve`, `after` and the verified release, the failure policy, the periodic look at the versions of secrets; [pins and hold](/plan-and-apply#pins-and-hold); [notifications](/notifications) through onenotify. | See [not there yet](/plan-and-apply#not-there-yet). |
 
 ## Where to go next
 

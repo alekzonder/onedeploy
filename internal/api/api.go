@@ -320,6 +320,13 @@ type DeploymentLog struct {
 	// Finished is true when the deployment no longer runs and Lines hold
 	// every line after the one asked for: the log is complete.
 	Finished bool `json:"finished"`
+	// Removed is true when the deployment ended longer than the master's
+	// log.max_age ago and its log has no line left to give: the master
+	// removed it (or it never had one).
+	Removed bool `json:"removed,omitempty"`
+	// MaxAge is log.max_age of the master, such as "90d"; only with
+	// Removed.
+	MaxAge string `json:"max_age,omitempty"`
 }
 
 // AuditEntry is one line of the audit log: a mutating call.

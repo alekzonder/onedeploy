@@ -184,3 +184,20 @@ func TestServerValidateSecrets(t *testing.T) {
 		t.Error("the token is printed")
 	}
 }
+
+// TestServerValidateNotify: an enabled notify whose command is not found
+// is a warning; the configuration is valid.
+func TestServerValidateNotify(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	path := filepath.Join(dir, "server.yaml")
+	if err := os.WriteFile(path, []byte("tls: off\nnotify: {enabled: true}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	code := Execute([]string{"server", "validate", "-c", path}, strings.NewReader(""), &out, &errb)
+	want := `  warning: notify.command "onenotify": not found in PATH; notifications will fail until it is installed` + "\n"
+	if code != 0 || !strings.HasSuffix(out.String(), want) {
+		t.Errorf("code=%d out=%q err=%q", code, out.String(), errb.String())
+	}
+}

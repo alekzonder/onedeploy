@@ -1,0 +1,31 @@
+APPLY FAILED crafter/testing
+error
+
+failed at: release dev on host-b
+error: the new containers did not become healthy
+log of the step:
+  dev-2 health: starting (1/20)
+  dev-2 health: starting (2/20)
+  dev-2 health: starting (3/20)
+  dev-2 health: starting (4/20)
+  dev-2 health: starting (5/20)
+  dev-2 health: starting (6/20)
+  dev-2 health: starting (7/20)
+  dev-2 health: starting (8/20)
+  dev-2 health: starting (9/20)
+  dev-2 health: starting (10/20)
+  dev-2 health: starting (11/20)
+  dev-2 health: starting (12/20)
+  dev-2 health: starting (13/20)
+  dev-2 health: starting (14/20)
+  dev-2 health: starting (15/20)
+  dev-2 health: starting (16/20)
+  dev-2 health: starting (17/20)
+  dev-2 health: starting (18/20)
+  dev-2 health: starting (19/20)
+  dev-2 health: starting (20/20)
+applied: dev on host-a
+not applied: dev on host-b, remove old on host-a
+source: release 118 (a1b2c3d fix login redirect)
+retry: onedeploy retry crafter testing
+rollback: onedeploy rollback crafter testing

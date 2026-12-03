@@ -1,0 +1,8 @@
+PLAN FAILED crafter/testing
+error
+
+source: release 118 (a1b2c3d fix login redirect)
+failed checks:
+- placement: service dev: no agent of testing matches where role=web
+- secrets: service dev: secret db_password: not found at onedeploy/crafter/testing/dev/db_password
+retry: onedeploy plan crafter testing

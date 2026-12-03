@@ -1029,3 +1029,41 @@ func TestHoldDuringDeploymentDoesNotVerify(t *testing.T) {
 	}
 	same(t, "production", w.plansText("production"), []string{"2 release 1 ready auto=true by=automation"})
 }
+
+// An environment moved by hand to another release, then resumed while its
+// hosts differ: automation finds it at its target and notes that target
+// (applied, the target's hash and release), once, without a plan or an
+// event, so that status does not show the outcome of an older target.
+func TestAtTargetNotesTheTarget(t *testing.T) {
+	w := newWorld(t, map[string]config.Environment{"testing": {Deploy: config.DeployAuto}})
+	w.release("1")
+	w.settle()
+	if err := w.st.SetHold("shop", "testing", true, "alice", "by hand"); err != nil {
+		t.Fatal(err)
+	}
+	w.release("2")
+	w.settle()
+	p, err := w.pl.Build(context.Background(), "shop", "testing", planner.Source{Kind: planner.SourceRelease, Release: 2}, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.apply(p.ID, "alice")
+	if es := w.envState("testing"); es.AutoTargetRelease != 1 {
+		t.Fatalf("before: %+v", es)
+	}
+	w.hosts.drift("t", "web")
+	if err := w.st.SetHold("shop", "testing", false, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	events, plans := len(w.eventKinds()), len(w.plans("testing"))
+	for range 3 {
+		w.trigger("testing")
+	}
+	es := w.envState("testing")
+	if es.AutoOutcome != OutcomeApplied || es.AutoTargetHash != w.desired("testing").ContentHash || es.AutoTargetRelease != 2 || es.AutoNotified {
+		t.Errorf("after: %+v", es)
+	}
+	if len(w.eventKinds()) != events || len(w.plans("testing")) != plans || w.cd.count() != 1 {
+		t.Errorf("events %q, plans %q, starts %d", w.eventKinds(), w.plansText("testing"), w.cd.count())
+	}
+}

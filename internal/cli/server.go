@@ -99,7 +99,7 @@ func (a *app) runServer(ctx context.Context, path string) error {
 	}
 	log.Info("the master starts", "version", version.String(), "config", path, "database", db,
 		"listen", cfg.Listen, "tls", !cfg.TLS.Off, "products", len(cfg.Products), "environments", envs,
-		"secrets", secretsText(cfg.Secrets.Provider))
+		"secrets", secretsText(cfg.Secrets.Provider), "notify", notifyText(cfg.Notify))
 	for _, w := range cfg.Warnings() {
 		log.Warn(w)
 	}
@@ -136,8 +136,9 @@ with their environments and the secrets provider. Unknown keys, a missing
 tls, a bad duration, a bad name, a wrong "after", an unknown secrets
 provider, a token file of the provider or a password or CA file of a
 product's release section that is missing or cannot be read, and a bad
-release.ref are errors; a token file of the provider or a password file
-that its group or anybody can read is a warning. A product with release.ref
+release.ref, and an unknown kind in notify.on are errors; a token file of
+the provider or a password file that its group or anybody can read, and
+an enabled notify whose command is not found, are warnings. A product with release.ref
 gets a line "release: <ref>:latest every <interval>". The files named by
 tls are not opened, and neither the provider, the registry nor any agent is
 contacted.
@@ -202,6 +203,15 @@ func masterSecrets(cfg *config.Config) (secrets.Meta, error) {
 		return nil, fmt.Errorf("secrets: %w", err)
 	}
 	return secrets.MetaOnly(o), nil
+}
+
+// notifyText is the command notifications are sent with, "off" when
+// notify is not enabled.
+func notifyText(n config.Notify) string {
+	if !n.Enabled {
+		return "off"
+	}
+	return n.Command
 }
 
 // secretsText names a secrets provider, "none" for none.

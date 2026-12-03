@@ -952,7 +952,8 @@ last (applied, waiting for an apply, plan-failed, deploy-failed), so that
 you can see why it does nothing, or `automation: at release <n>; the hosts
 differ from revision <r> ...` when the environment is at automation's target
 but out of sync ([automation acts on a new release
-only](/automation#what-automation-does-not-do)); per agent, its services with
+only](/automation#what-automation-does-not-do)), or `automation: off (hold)`
+when the environment is on hold; per agent, its services with
 the desired and the actual version, how many instances serve of how many
 wanted, `pinned <version>` for a pinned service and, when the service is
 not in sync, why (not released; released 14, desired 12; not converged: 1
@@ -962,7 +963,7 @@ that no longer serve the environment or are disabled (left).
 
 ```
 crafter/testing  auto  revision 7 (release 12)  SYNCED  HOLD (by alice: db migration)
-  automation: applied: release 12 is applied
+  automation: off (hold)
   web-1  online
     web  12 (4c1a0b2)  12 (4c1a0b2)  2/2  pinned 12
 ```
@@ -1138,7 +1139,14 @@ and the output of the modules the agents ran. Each line is
 
   <time, UTC>  `<agent>`  `<service>`  `<text>`
 
-with the agent and the service only on the lines that have them.
+with the agent and the service only on the lines that have them. The
+master keeps the logs for `log.max_age` (90 days by default, see [the
+master](/server#keys)) after the deployment ended; an older log is answered
+with
+
+```text
+the log of deployment 12 was removed after 90d
+```
 
 With -f the command follows the log until the deployment finished, as
 "onedeploy apply" does. Stopping it (Ctrl-C) stops only the following: the

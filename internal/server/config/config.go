@@ -6,9 +6,13 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 
@@ -32,7 +36,19 @@ const (
 	DefaultReleaseInterval = 30 * time.Second
 	// MinReleaseInterval is the shortest release.interval.
 	MinReleaseInterval = 5 * time.Second
+	// DefaultLogMaxAge is how long the logs of deployments are kept, when
+	// log.max_age is not given.
+	DefaultLogMaxAge = 90 * 24 * time.Hour
+	// MinLogMaxAge is the shortest log.max_age but 0 (for ever).
+	MinLogMaxAge = 24 * time.Hour
+	// DefaultNotifyCommand is notify.command when it is not given.
+	DefaultNotifyCommand = "onenotify"
 )
+
+// NotifyKinds are the kinds of notifications, the values of notify.on;
+// an absent on is all of them.
+var NotifyKinds = []string{"release-rejected", "plan-ready", "plan-failed", "apply-succeeded", "apply-failed",
+	"agent-offline", "agent-online"}
 
 // Deploy modes of an environment.
 const (
@@ -49,7 +65,7 @@ type Config struct {
 	AgentTimeout time.Duration
 	StepTimeout  time.Duration
 	CheckTimeout time.Duration
-	Notify       map[string]any // kept raw; read in stage 3
+	Notify       Notify
 	Secrets      Secrets
 	Products     map[string]Product
 }
@@ -75,11 +91,33 @@ type Paths struct {
 	Data string
 }
 
-// Log says where and how the master logs.
+// Log says where and how the master logs, and how long it keeps the logs
+// of deployments.
 type Log struct {
 	Level  string // debug, info, warn or error
 	Dir    string // empty: stderr only
 	Format string // text or json
+	// MaxAge is how long the logs of deployments (and the tasks of the
+	// agents) are kept after they ended; 0 keeps them for ever.
+	MaxAge time.Duration
+}
+
+// Notify is how the master tells people what happens: through
+// "<command> send" of onenotify.
+type Notify struct {
+	// Enabled is false without the section: nothing is sent.
+	Enabled bool
+	// Command is onenotify: a name looked up in PATH, or a path.
+	Command string
+	// Config is onenotify's configuration file (its --config); empty:
+	// onenotify's default.
+	Config string
+	// Channels are the channels to send to; empty: every enabled one.
+	Channels []string
+	// Tags go with every message.
+	Tags []string
+	// On are the kinds that are sent (NotifyKinds).
+	On []string
 }
 
 // TLS is the transport security of the listener: off, or a certificate and a key.
@@ -151,15 +189,15 @@ type Environment struct {
 }
 
 type rawConfig struct {
-	Listen       string         `yaml:"listen"`
-	TLS          *TLS           `yaml:"tls"`
-	Paths        rawPaths       `yaml:"paths"`
-	Log          Log            `yaml:"log"`
-	AgentTimeout string         `yaml:"agent_timeout"`
-	StepTimeout  string         `yaml:"step_timeout"`
-	CheckTimeout string         `yaml:"check_timeout"`
-	Notify       map[string]any `yaml:"notify"`
-	Secrets      *rawSecrets    `yaml:"secrets"`
+	Listen       string      `yaml:"listen"`
+	TLS          *TLS        `yaml:"tls"`
+	Paths        rawPaths    `yaml:"paths"`
+	Log          rawLog      `yaml:"log"`
+	AgentTimeout string      `yaml:"agent_timeout"`
+	StepTimeout  string      `yaml:"step_timeout"`
+	CheckTimeout string      `yaml:"check_timeout"`
+	Notify       *rawNotify  `yaml:"notify"`
+	Secrets      *rawSecrets `yaml:"secrets"`
 	Products     map[string]struct {
 		Release      *rawRelease `yaml:"release"`
 		Environments map[string]struct {
@@ -167,6 +205,22 @@ type rawConfig struct {
 			After  string `yaml:"after"`
 		} `yaml:"environments"`
 	} `yaml:"products"`
+}
+
+type rawLog struct {
+	Level  string `yaml:"level"`
+	Dir    string `yaml:"dir"`
+	Format string `yaml:"format"`
+	MaxAge string `yaml:"max_age"`
+}
+
+type rawNotify struct {
+	Enabled  bool      `yaml:"enabled"`
+	Command  string    `yaml:"command"`
+	Config   string    `yaml:"config"`
+	Channels []string  `yaml:"channels"`
+	Tags     []string  `yaml:"tags"`
+	On       *[]string `yaml:"on"`
 }
 
 type rawSecrets struct {
@@ -220,8 +274,7 @@ func parse(data []byte, dir string) (*Config, error) {
 	c := &Config{
 		Listen: raw.Listen,
 		Paths:  Paths{Data: raw.Paths.Data},
-		Log:    raw.Log,
-		Notify: raw.Notify,
+		Log:    Log{Level: raw.Log.Level, Dir: raw.Log.Dir, Format: raw.Log.Format},
 	}
 	if raw.TLS == nil {
 		return nil, errors.New("tls must be given as off or with cert and key")
@@ -231,6 +284,9 @@ func parse(data []byte, dir string) (*Config, error) {
 		return nil, err
 	}
 	c.resolvePaths(dir)
+	if err := c.setNotify(raw.Notify, dir); err != nil {
+		return nil, err
+	}
 	if err := c.setSecrets(raw.Secrets, dir); err != nil {
 		return nil, err
 	}
@@ -250,6 +306,11 @@ func (c *Config) setDefaults(raw *rawConfig) error {
 	if err := configfile.LogDefaults(&c.Log.Level, &c.Log.Format); err != nil {
 		return err
 	}
+	maxAge, err := readMaxAge(raw.Log.MaxAge)
+	if err != nil {
+		return err
+	}
+	c.Log.MaxAge = maxAge
 	for _, d := range []struct {
 		key  string
 		text string
@@ -275,6 +336,83 @@ func (c *Config) resolvePaths(dir string) {
 	c.TLS.Key = abs(c.TLS.Key)
 	c.Paths.Data = abs(c.Paths.Data)
 	c.Log.Dir = abs(c.Log.Dir)
+}
+
+// readMaxAge reads log.max_age: a number of days ("90d"), a Go duration
+// of at least a day, or 0 for ever; empty is the default.
+func readMaxAge(text string) (time.Duration, error) {
+	const what = "must be a number of days such as 90d, a duration such as 36h, or 0"
+	var v time.Duration
+	switch {
+	case text == "":
+		return DefaultLogMaxAge, nil
+	case text == "0":
+		return 0, nil
+	case strings.HasSuffix(text, "d"):
+		n, err := strconv.Atoi(strings.TrimSuffix(text, "d"))
+		if err != nil || n < 0 || n > 100000 {
+			return 0, fmt.Errorf("log.max_age %q: %s", text, what)
+		}
+		v = time.Duration(n) * 24 * time.Hour
+	default:
+		d, err := time.ParseDuration(text)
+		if err != nil {
+			return 0, fmt.Errorf("log.max_age %q: %s", text, what)
+		}
+		v = d
+	}
+	if v < MinLogMaxAge {
+		return 0, fmt.Errorf("log.max_age %q: must be at least 1d, or 0 to keep the logs for ever", text)
+	}
+	return v, nil
+}
+
+// FormatAge writes a max_age as log.max_age is written: whole days as
+// "90d", anything else as a Go duration.
+func FormatAge(d time.Duration) string {
+	if d > 0 && d%(24*time.Hour) == 0 {
+		return strconv.FormatInt(int64(d/(24*time.Hour)), 10) + "d"
+	}
+	return d.String()
+}
+
+// setNotify reads the notify section: without one, or with enabled false,
+// nothing is sent.
+func (c *Config) setNotify(raw *rawNotify, dir string) error {
+	if raw == nil {
+		return nil
+	}
+	n := Notify{Enabled: raw.Enabled, Command: raw.Command, Channels: raw.Channels, Tags: raw.Tags, On: NotifyKinds}
+	if n.Command == "" {
+		n.Command = DefaultNotifyCommand
+	}
+	if strings.Contains(n.Command, "/") {
+		n.Command = configfile.Abs(dir, n.Command)
+	}
+	n.Config = configfile.Abs(dir, raw.Config)
+	if raw.On != nil {
+		n.On = *raw.On
+	}
+	for _, k := range n.On {
+		if !slices.Contains(NotifyKinds, k) {
+			return fmt.Errorf("notify.on: unknown kind %q; the kinds are %s", k, strings.Join(NotifyKinds, ", "))
+		}
+	}
+	for _, l := range []struct {
+		key, what string
+		values    []string
+	}{{"notify.channels", "a channel", n.Channels}, {"notify.tags", "a tag", n.Tags}} {
+		for _, v := range l.values {
+			if v == "" {
+				return fmt.Errorf("%s: %s must not be empty", l.key, l.what)
+			}
+			if strings.IndexFunc(v, unicode.IsControl) >= 0 {
+				return fmt.Errorf("%s: %q must not contain control characters", l.key, v)
+			}
+		}
+	}
+	c.Notify = n
+	return nil
 }
 
 // setSecrets reads the secrets section: without one, there is no provider.
@@ -318,12 +456,21 @@ func (c *Config) setSecrets(raw *rawSecrets, dir string) error {
 }
 
 // Warnings are what is wrong with the configuration without making it
-// unusable: a token file of the secrets provider or a password file of a
+// unusable: an enabled notify whose command is not there, a token file of the secrets provider or a password file of a
 // registry that its group or anybody can read, a provider reached by
 // plain http on another host. (A registry on another host is always
 // reached by https.)
 func (c *Config) Warnings() []string {
 	var out []string
+	if c.Notify.Enabled {
+		if _, err := exec.LookPath(c.Notify.Command); err != nil {
+			where := "not found in PATH"
+			if strings.Contains(c.Notify.Command, "/") {
+				where = "not found or not executable"
+			}
+			out = append(out, fmt.Sprintf("notify.command %q: %s; notifications will fail until it is installed", c.Notify.Command, where))
+		}
+	}
 	for _, pn := range slices.Sorted(maps.Keys(c.Products)) {
 		if w := configfile.SecretFileWarning(c.Products[pn].Release.PasswordFile, "the password of the registry"); w != "" {
 			out = append(out, fmt.Sprintf("product %s: release.password_file %s", pn, w))

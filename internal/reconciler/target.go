@@ -154,7 +154,7 @@ func (r *Reconciler) decide(pair api.Pair, es store.EnvState, plan *api.Plan, ag
 	case desired != nil && desired.ContentHash == hash:
 		r.log.Debug("automation: at its target, the hosts differ or cannot be checked: nothing is done",
 			"product", pair.Product, "environment", pair.Environment, "revision", desired.Number)
-		return nil
+		return r.noteAtTarget(pair, es, plan, hash, agents)
 	case plan.Status == planner.StatusFailed:
 		return r.planFailed(pair, es, plan, hash, agents)
 	}
@@ -182,6 +182,18 @@ func (r *Reconciler) decide(pair api.Pair, es store.EnvState, plan *api.Plan, ag
 		return nil
 	}
 	return r.start(pair, plan)
+}
+
+// noteAtTarget remembers that the pair is at the target of the plan
+// (outcome applied) when the remembered attempt is about another target:
+// the environment got there by hand. One write, no plan, no event.
+func (r *Reconciler) noteAtTarget(pair api.Pair, es store.EnvState, plan *api.Plan, hash, agents string) error {
+	if es.AutoTargetHash == hash {
+		return nil
+	}
+	release, _ := planner.ReleaseOf(plan.Source)
+	return r.st.SetAutoAttempt(pair.Product, pair.Environment, store.AutoAttempt{
+		TargetHash: hash, TargetRelease: release, Outcome: OutcomeApplied, Agents: agents})
 }
 
 // start applies a ready plan. A start refused because the world changed

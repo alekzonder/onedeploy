@@ -89,7 +89,11 @@ Two routes wait for something to happen instead of being called in a loop.
   the deployment finished, or when `wait` is over (0s to 60s, default 0: answer
   at once), whichever comes first. The answer is `{"lines": [...],
   "finished": bool}`; each line has its `seq`, so the next call asks for
-  `after` = the last `seq`. `limit` (1 to 1000, default 1000) caps the lines of
+  `after` = the last `seq`. The master keeps a log for `log.max_age` after
+  the deployment ended (see [the master](/server#keys)): the log of a
+  deployment that ended longer ago and has no line left is answered
+  `{"lines": [], "finished": true, "removed": true, "max_age": "90d"}`;
+  `removed` is absent otherwise. `limit` (1 to 1000, default 1000) caps the lines of
   one answer. This is how `onedeploy apply` and `onedeploy logs -f` follow a
   deployment.
 - **`GET /api/v1/agent/tasks?wait=30s`** is how an agent waits for work: 200

@@ -22,6 +22,7 @@ import (
 	"github.com/alekzonder/onedeploy/internal/api"
 	"github.com/alekzonder/onedeploy/internal/deployer"
 	"github.com/alekzonder/onedeploy/internal/intake"
+	"github.com/alekzonder/onedeploy/internal/notify"
 	"github.com/alekzonder/onedeploy/internal/planner"
 	"github.com/alekzonder/onedeploy/internal/reconciler"
 	"github.com/alekzonder/onedeploy/internal/secrets"
@@ -84,6 +85,12 @@ type Server struct {
 
 	presMu    sync.Mutex
 	presKnown map[string]bool // under presMu: by agent, online at the last look; nil before the first
+
+	notes     notifier      // takes the notifications; nil: notify is off
+	noteQueue *notify.Queue // the queue behind notes; Close drains it
+
+	secretsMu   sync.Mutex
+	secretsFail string // under secretsMu: the last failure of the provider in the secrets check; "" when it answered
 }
 
 // Option changes a server made by New.
@@ -166,6 +173,7 @@ func New(cfg *config.Config, st *store.Store, log *slog.Logger, opts ...Option) 
 	if stepTimeout <= 0 {
 		stepTimeout = config.DefaultStepTimeout
 	}
+	s.setUpNotify()
 	s.lifetime, s.endLifetime = context.WithCancel(context.Background())
 	s.deployer = deployer.New(s.lifetime, st, deployRunner{s}, stepTimeout, func() time.Time { return s.queue.Now() }, log).
 		WithSecretsPath(secretsPath(cfg))
@@ -177,15 +185,18 @@ func New(cfg *config.Config, st *store.Store, log *slog.Logger, opts ...Option) 
 
 // Close ends the long polls and the deployer's lifetime and waits until
 // automation, the watch of the agents and the deployer's goroutines
-// returned. A deployment that runs stays
-// running: a restarted master continues it. Close may be called more than
-// once.
+// returned; then it lets the queued notifications go out for a few
+// seconds. A deployment that runs stays running: a restarted master
+// continues it. Close may be called more than once.
 func (s *Server) Close() {
 	s.closeOnce.Do(func() {
 		s.stop()
 		s.endLifetime()
 		s.bg.Wait()
 		s.deployer.Wait()
+		if s.noteQueue != nil {
+			s.noteQueue.Close(noteDrain)
+		}
 	})
 }
 

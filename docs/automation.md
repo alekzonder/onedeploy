@@ -80,12 +80,19 @@ An environment is reconciled when:
 - the verified release of the environment its `after` names grows;
 - `onedeploy resume` gives it back to automation;
 - an agent that serves it comes online (a hello) or goes offline (silent
-  for `agent_timeout`; disabling an agent counts as offline);
+  for `agent_timeout`; disabling an agent counts as offline): the master
+  looks at the agents' presence every 10 seconds (every heartbeat, a third
+  of `agent_timeout`, when that is shorter), and also tells it as
+  [notifications](/notifications) `agent-offline` and `agent-online`;
+- a secret its desired revision names has a new version in OpenBao: the
+  master looks every `secrets.interval` (see
+  [secrets](/secrets#versions)), only at environments without hold, and
+  reconciles only when a version really changed;
 - the master starts (every environment, after the deployments a stopped
   master left running are resumed).
 
-Nothing reconciles on a timer, except a plan whose agents did not answer
-(below). One environment is reconciled by one pass at a time: a trigger
+Nothing else reconciles on a timer, except a plan whose agents did not
+answer (below). One environment is reconciled by one pass at a time: a trigger
 during a pass makes one more pass after it. An environment where a
 deployment runs is left alone until it ends.
 
@@ -160,7 +167,11 @@ crafter/testing: deployment 8 of plan 15 (release 15) failed in release: release
 crafter/testing: plan 16 for release 16 failed its checks (secrets); retry with: onedeploy retry crafter testing
 ```
 
-Notifications through onenotify are [not there yet](/plan-and-apply#not-there-yet).
+When notify is enabled, each event is also sent as a
+[notification](/notifications) through onenotify, with the changed
+services, the source, and for a failure the step, its error and the last
+lines of its log; a rejected release and an agent that goes offline or
+comes back are notified too.
 
 ## What status shows
 

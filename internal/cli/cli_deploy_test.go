@@ -301,3 +301,22 @@ func TestCLIFollowRetriesALostConnection(t *testing.T) {
 		t.Errorf("code=%d err=%q", code, errb.String())
 	}
 }
+
+// TestCLILogRemoved: a log the master removed after log.max_age is said
+// to be removed, with and without -f.
+func TestCLILogRemoved(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(api.DeploymentLog{Lines: []api.DeploymentLogLine{}, Finished: true, Removed: true, MaxAge: "90d"})
+	}))
+	t.Cleanup(ts.Close)
+	t.Setenv("ONEDEPLOY_SERVER", ts.URL)
+	t.Setenv("ONEDEPLOY_TOKEN", "od_test")
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	for _, args := range [][]string{{"logs", "7"}, {"logs", "7", "-f"}} {
+		var out, errb bytes.Buffer
+		code := Execute(args, strings.NewReader(""), &out, &errb)
+		if code != 0 || out.String() != "the log of deployment 7 was removed after 90d\n" {
+			t.Errorf("%q: code=%d err=%q out=%q", args, code, errb.String(), out.String())
+		}
+	}
+}

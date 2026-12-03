@@ -103,6 +103,16 @@ deployment writes: a rollback gets back the secrets it was released with.
 A new version of a secret makes the service an `update` with the changed
 field `secrets` (`changed: secrets` in `onedeploy plan`).
 
+Automation picks up a rotation by itself: every `secrets.interval` (`60s`
+by default) the master asks OpenBao for the latest version of every secret
+the desired revision of each environment names (environments on hold are
+left out), and reconciles an environment when one of them has a newer
+version. The pass that follows builds the plan with the latest versions,
+by the [usual rules](/automation#what-starts-a-pass): applied on `deploy:
+auto`, waiting for `onedeploy apply` on `approve`. The check itself sends
+no notification; when OpenBao does not answer, it triggers nothing and is
+a warning in the master's log, once per distinct error.
+
 The `secrets` check of a plan fails when a version is not there:
 
 ```text

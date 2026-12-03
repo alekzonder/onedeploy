@@ -56,12 +56,6 @@ func (s *Server) pushRelease(c *call) (any, error) {
 // the registry: automation reconciles the environments of the product.
 func (s *Server) releaseAccepted(product string, _ int) { s.triggerProduct(product) }
 
-// releaseRejected acts on a rejected release newly stored, pushed or taken
-// from the registry: it is logged at warn.
-func (s *Server) releaseRejected(product string, row store.ReleaseRow) {
-	s.log.Warn("release rejected", "product", product, "number", row.Number, "reason", row.Reason)
-}
-
 // checkReleases is the ping: the master looks at the release image of the
 // product now (in the background) instead of at the next interval. The
 // body is empty or {}.

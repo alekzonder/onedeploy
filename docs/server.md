@@ -68,12 +68,18 @@ products:
 | `log.level` | `debug`, `info`, `warn` or `error` | `info` |
 | `log.dir` | directory for log files; empty: stderr only | empty |
 | `log.format` | `text` or `json` | `text` |
+| `log.max_age` | how long the logs of deployments and the agents' tasks are kept after they ended: days (`90d`) or a Go duration of at least a day (`36h`); `0` keeps them for ever. See [retention](#retention) | `90d` |
 | `agent_timeout` | an agent silent this long is offline | `90s` |
 | `step_timeout` | one task of a deployment | `15m` |
 | `check_timeout` | the checks of one plan | `2m` |
-| `notify` | kept as written, not checked yet | none |
+| `notify.enabled` | send [notifications](/notifications) through onenotify; without the section nothing is sent | `false` |
+| `notify.command` | onenotify: a name in `PATH` or a path; not found while enabled is a warning | `onenotify` |
+| `notify.config` | onenotify's configuration file (`--config`), relative to this file | onenotify's default |
+| `notify.channels` | onenotify's channels to send to | every enabled channel |
+| `notify.tags` | tags of every message | none |
+| `notify.on` | the kinds to send: `release-rejected`, `plan-ready`, `plan-failed`, `apply-succeeded`, `apply-failed`, `agent-offline`, `agent-online`; an unknown kind is an error | all seven |
 | `secrets.provider` | the secrets provider: `openbao`, the only one. Without a `secrets` section there is no provider, and a service with secrets cannot be planned | none |
-| `secrets.interval` | how often the versions of the secrets are looked at (read by the automation) | `60s` |
+| `secrets.interval` | how often the master looks at the latest versions of the secrets the desired revisions name, and reconciles an environment one of whose secrets has a new version (see [secrets](/secrets#versions)) | `60s` |
 | `secrets.params.addr` | the URL of OpenBao, `https://` (an `http://` address of another host is a warning: the token travels in clear) | required |
 | `secrets.params.token_file` | a file holding OpenBao's token on one line, relative to this file; the token may read metadata only (see [secrets](/secrets#the-masters-token)); keep it `0600` | required |
 | `secrets.params.mount` | the mount of the KV version 2 engine | `kv` |
@@ -86,7 +92,22 @@ products:
 | `products.<p>.release.password_file` | a file holding the registry's password, relative to this file; one trailing line break is not part of it; keep it `0600` | none |
 | `products.<p>.release.ca_file` | a PEM CA to trust for the registry's certificate, relative to this file (https only) | the system's CAs |
 
-Durations are Go duration strings (`90s`, `15m`) and must be positive.
+Durations are Go duration strings (`90s`, `15m`) and must be positive
+(`log.max_age` also takes days, `90d`, and `0`).
+
+```yaml
+notify:
+  enabled: true
+  command: onenotify
+  config: /etc/onenotify/config.yaml
+  channels: []
+  tags: [deploy]
+  on: [release-rejected, plan-ready, plan-failed, apply-succeeded, apply-failed, agent-offline, agent-online]
+```
+
+The master hands every notification to `onenotify send` and never waits
+for it; a notification that cannot be sent is a warning in the log and
+stops nothing. See [notifications](/notifications) for the texts.
 
 ```yaml
 secrets:
@@ -292,7 +313,7 @@ SIGTERM.
 The first lines it logs say what it runs with and where it listens:
 
 ```
-time=2026-12-03T09:57:59.360Z level=INFO msg="the master starts" version=0.2.0 config=/etc/onedeploy/server.yaml database=/var/lib/onedeploy/onedeploy.db listen=0.0.0.0:8443 tls=true products=1 environments=2
+time=2026-12-03T09:57:59.360Z level=INFO msg="the master starts" version=0.2.0 config=/etc/onedeploy/server.yaml database=/var/lib/onedeploy/onedeploy.db listen=0.0.0.0:8443 tls=true products=1 environments=2 secrets=none notify=onenotify
 time=2026-12-03T09:57:59.363Z level=INFO msg=listening address=[::]:8443 tls=true
 ```
 
@@ -316,6 +337,30 @@ status, duration and the name of the token. A token and the
 
 onedeploy does not rotate the log file: use `logrotate` with `copytruncate`,
 or leave `log.dir` empty and let systemd's journal keep stderr.
+
+### Retention
+
+The logs of deployments and the agents' tasks grow with every plan and
+deployment (automation adds a `check` and a `status` task per service for
+each plan it builds). A minute after the start, and then once a day, the
+master deletes
+
+- the log lines of the deployments that ended more than `log.max_age` ago;
+- the tasks that ended more than `log.max_age` ago and belong to no
+  deployment or to a deployment that ended that long ago.
+
+A task that has not ended, or belongs to a deployment that runs, is never
+deleted. Plans, deployments with their steps, revisions and the audit log
+are kept. The rows are deleted in batches of 5000, so that the API is not
+held up, and one line is logged when something was deleted:
+
+```
+time=2026-12-04T09:58:59.360Z level=INFO msg="old logs and tasks removed" max_age=90d log_lines=48213 tasks=9120
+```
+
+The log of such a deployment then answers `onedeploy logs` with `the log of
+deployment <id> was removed after 90d`. `log.max_age: 0` keeps everything
+for ever.
 
 ### One master per database
 

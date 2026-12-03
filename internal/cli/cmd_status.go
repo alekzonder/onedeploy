@@ -37,7 +37,7 @@ the last verified release, when there is one, and "HOLD (by <name>:
 plan-failed, deploy-failed), so that you can see why it does nothing, or
 "automation: at release <n>; the hosts differ from revision <r> ..." when the
 environment is at automation's target but out of sync (automation acts on a
-new release only); per agent, its services with
+new release only), or "automation: off (hold)" on hold; per agent, its services with
 the desired and the actual version, how many instances serve of how many
 wanted, "pinned <version>" for a pinned service and, when the service is
 not in sync, why (not released; released 14, desired 12; not converged: 1
@@ -172,9 +172,13 @@ func printEnvironmentStatus(w io.Writer, st api.EnvironmentStatus) error {
 
 // automationLine is what follows "automation: ": the outcome and what it
 // means, or, when the environment is at automation's target but out of
-// sync, that automation will not repair it.
+// sync, that automation will not repair it; "off (hold)" on hold, where
+// automation does nothing.
 func automationLine(st api.EnvironmentStatus) string {
 	a := st.Automation
+	if st.Hold != nil {
+		return "off (hold)"
+	}
 	if a.AtTarget && st.Sync == api.SyncOutOfSync {
 		at := "the target"
 		if a.TargetRelease > 0 {

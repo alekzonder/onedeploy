@@ -2568,6 +2568,14 @@
           "finished": {
             "type": "boolean",
             "description": "The deployment no longer runs and lines hold every line after the one asked for."
+          },
+          "removed": {
+            "type": "boolean",
+            "description": "The deployment ended longer than the master's log.max_age ago and its log has no line left: the master removed it. Absent otherwise."
+          },
+          "max_age": {
+            "type": "string",
+            "description": "log.max_age of the master, such as 90d; only with removed."
           }
         },
         "additionalProperties": false,

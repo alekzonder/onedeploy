@@ -52,7 +52,10 @@ and the output of the modules the agents ran. Each line is
 
   <time, UTC>  <agent>  <service>  <text>
 
-with the agent and the service only on the lines that have them.
+with the agent and the service only on the lines that have them. The
+master keeps the logs for log.max_age (90 days by default) after the
+deployment ended; an older log is answered with "the log of deployment
+<id> was removed after <max_age>".
 
 With -f the command follows the log until the deployment finished, as
 "onedeploy apply" does. Stopping it (Ctrl-C) stops only the following: the
@@ -117,6 +120,10 @@ func (a *app) streamLog(s *session, id int64, follow bool) error {
 			return s.fail(err)
 		}
 		fails = 0
+		if l.Removed && len(l.Lines) == 0 && after == 0 {
+			outf(a.stdout, "the log of deployment %d was removed after %s\n", id, l.MaxAge)
+			return nil
+		}
 		for _, line := range l.Lines {
 			a.printLogLine(line)
 			after = line.Seq

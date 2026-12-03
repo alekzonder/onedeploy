@@ -75,3 +75,22 @@ func TestStatusShowsAutomation(t *testing.T) {
 		}
 	}
 }
+
+// TestStatusOnHoldShowsAutomationOff: on hold automation does nothing, so
+// the automation line says so instead of the last attempt or the hint.
+func TestStatusOnHoldShowsAutomationOff(t *testing.T) {
+	for _, a := range []*api.AutomationStatus{
+		{Outcome: "applied", TargetRelease: 14, AtTarget: true},
+		{Outcome: "deploy-failed", TargetRelease: 14},
+	} {
+		var out bytes.Buffer
+		st := api.EnvironmentStatus{Product: "crafter", Environment: "testing", Deploy: "auto", Sync: "out of sync", Revision: 9,
+			Source: "release 15", Hold: &api.Hold{By: "alice", Reason: "by hand"}, Automation: a}
+		if err := printEnvironmentStatus(&out, st); err != nil {
+			t.Fatal(err)
+		}
+		if lines := strings.SplitAfter(out.String(), "\n"); len(lines) < 2 || lines[1] != "  automation: off (hold)\n" {
+			t.Errorf("%+v:\n%s", a, out.String())
+		}
+	}
+}

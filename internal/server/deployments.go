@@ -10,6 +10,7 @@ import (
 
 	"github.com/alekzonder/onedeploy/internal/api"
 	"github.com/alekzonder/onedeploy/internal/deployer"
+	"github.com/alekzonder/onedeploy/internal/server/config"
 	"github.com/alekzonder/onedeploy/internal/store"
 )
 
@@ -180,7 +181,9 @@ func (s *Server) deploymentLog(c *call) (any, error) {
 
 // readLog reads a part of the log. The status is read before the lines:
 // a deployment seen finished wrote its last line before, so finished is
-// true only when this answer holds every line there is.
+// true only when this answer holds every line there is. A finished log
+// without lines whose deployment ended more than log.max_age ago is
+// answered as removed.
 func (s *Server) readLog(id int64, lq logQuery) (api.DeploymentLog, error) {
 	d, err := s.st.Deployment(id)
 	if err != nil {
@@ -198,5 +201,16 @@ func (s *Server) readLog(id int64, lq logQuery) (api.DeploymentLog, error) {
 	for _, r := range rows {
 		out.Lines = append(out.Lines, api.DeploymentLogLine{Seq: r.Seq, Time: r.Time, Agent: r.Agent, Service: r.Service, Text: r.Text})
 	}
+	if out.Finished && len(rows) == 0 && lq.after == 0 && s.logRemoved(d) {
+		out.Removed, out.MaxAge = true, config.FormatAge(s.cfg.Log.MaxAge)
+	}
 	return out, nil
+}
+
+// logRemoved reports whether the log of a deployment that ended is past
+// log.max_age, so that retention removes it: a log without lines is then
+// said to be removed rather than empty.
+func (s *Server) logRemoved(d *api.Deployment) bool {
+	maxAge := s.cfg.Log.MaxAge
+	return maxAge > 0 && d.Finished != nil && d.Finished.Before(s.queue.Now().Add(-maxAge))
 }

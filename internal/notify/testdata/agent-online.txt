@@ -1,0 +1,5 @@
+AGENT ONLINE host-b
+ok
+
+serves: crafter/production, crafter/testing
+last seen: 2026-12-03 09:58:25 UTC

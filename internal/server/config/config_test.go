@@ -46,7 +46,7 @@ func TestDefaults(t *testing.T) {
 		wantData = filepath.Join(home, ".local", "state", "onedeploy")
 		wantPath = filepath.Join(home, ".config", "onedeploy", "server.yaml")
 	}
-	if c.Listen != "127.0.0.1:8443" || !c.TLS.Off || c.Paths.Data != wantData || c.Log != (Log{Level: "info", Format: "text"}) ||
+	if c.Listen != "127.0.0.1:8443" || !c.TLS.Off || c.Paths.Data != wantData || c.Log != (Log{Level: "info", Format: "text", MaxAge: 90 * 24 * time.Hour}) ||
 		c.AgentTimeout != 90*time.Second || c.StepTimeout != 15*time.Minute || c.CheckTimeout != 2*time.Minute {
 		t.Errorf("defaults: %+v", c)
 	}
@@ -58,13 +58,13 @@ func TestDefaults(t *testing.T) {
 	}
 }
 
-func TestRelativePathsAndRawKeys(t *testing.T) {
+func TestRelativePaths(t *testing.T) {
 	p := write(t, `tls:
   cert: tls/c.pem
   key: /abs/k.pem
 paths: {data: data}
 log: {dir: logs}
-notify: {anything: [1, 2]}
+notify: {enabled: true, config: notify/onenotify.yaml}
 products:
   p:
     release: {ref: registry.example.org/p/onedeploy-release, username: pull, password_file: registry.password, ca_file: ca.pem}
@@ -79,8 +79,8 @@ products:
 		c.Paths.Data != filepath.Join(dir, "data") || c.Log.Dir != filepath.Join(dir, "logs") {
 		t.Errorf("paths: %+v", c)
 	}
-	if c.Notify == nil {
-		t.Error("raw keys lost")
+	if c.Notify.Config != filepath.Join(dir, "notify/onenotify.yaml") {
+		t.Errorf("notify.config: %+v", c.Notify)
 	}
 	if r := c.Products["p"].Release; r.PasswordFile != filepath.Join(dir, "registry.password") || r.CAFile != filepath.Join(dir, "ca.pem") {
 		t.Errorf("release paths: %+v", r)
@@ -342,5 +342,104 @@ func TestReleasePasswordWarning(t *testing.T) {
 	}
 	if w := c.Warnings(); len(w) != 0 {
 		t.Errorf("warnings %q", w)
+	}
+}
+
+// TestNotifySection: notify is off without the section; enabled, the
+// command defaults to onenotify and on to every kind; an unknown kind,
+// an empty tag or channel and an unknown key are errors that name them.
+func TestNotifySection(t *testing.T) {
+	c, err := Load(write(t, "tls: off\n"))
+	if err != nil || c.Notify.Enabled {
+		t.Fatalf("%+v %v", c.Notify, err)
+	}
+	c, err = Load(write(t, "tls: off\nnotify: {enabled: true}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := c.Notify; !n.Enabled || n.Command != "onenotify" || strings.Join(n.On, ",") != strings.Join(NotifyKinds, ",") ||
+		n.Config != "" || len(n.Channels) != 0 || len(n.Tags) != 0 {
+		t.Errorf("defaults: %+v", n)
+	}
+	c, err = Load(write(t, `tls: off
+notify:
+  enabled: true
+  command: /usr/local/bin/onenotify
+  config: /etc/onenotify/config.yaml
+  channels: [ops-telegram]
+  tags: [deploy]
+  on: [apply-failed, plan-failed]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := c.Notify; n.Command != "/usr/local/bin/onenotify" || n.Config != "/etc/onenotify/config.yaml" ||
+		strings.Join(n.Channels, ",") != "ops-telegram" || strings.Join(n.Tags, ",") != "deploy" || strings.Join(n.On, ",") != "apply-failed,plan-failed" {
+		t.Errorf("%+v", n)
+	}
+	if c, err = Load(write(t, "tls: off\nnotify: {enabled: false, on: []}\n")); err != nil || c.Notify.Enabled {
+		t.Errorf("%+v %v", c, err)
+	}
+	for _, tc := range []struct{ body, want string }{
+		{"notify: {enabled: true, on: [plan-ready, deployed]}\n", `notify.on: unknown kind "deployed"`},
+		{"notify: {enabled: true, tags: [\"\"]}\n", "notify.tags: a tag must not be empty"},
+		{"notify: {enabled: true, channels: [\"a\\nb\"]}\n", "notify.channels: \"a\\nb\" must not contain control characters"},
+		{"notify: {enabled: true, command: \"\"}\n", ""},
+		{"notify: {enabled: true, colour: red}\n", `unknown key "colour"`},
+	} {
+		_, err := Load(write(t, "tls: off\n"+tc.body))
+		if tc.want == "" {
+			if err != nil {
+				t.Errorf("%s: %v", tc.body, err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want %q", tc.body, err, tc.want)
+		}
+	}
+}
+
+// TestNotifyCommandWarning: an enabled notify whose command is not found
+// is a warning, not an error: a failed notification stops nothing.
+func TestNotifyCommandWarning(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	c, err := Load(write(t, "tls: off\nnotify: {enabled: true}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := strings.Join(c.Warnings(), "\n"); !strings.Contains(w, `notify.command "onenotify": not found in PATH; notifications will fail until it is installed`) {
+		t.Errorf("warnings %q", w)
+	}
+	c, err = Load(write(t, "tls: off\nnotify: {enabled: false}\n"))
+	if err != nil || len(c.Warnings()) != 0 {
+		t.Errorf("disabled: %q %v", c.Warnings(), err)
+	}
+}
+
+// TestLogMaxAge: log.max_age is days or a Go duration, at least a day; 0
+// keeps logs for ever.
+func TestLogMaxAge(t *testing.T) {
+	for _, tc := range []struct {
+		text string
+		want time.Duration
+	}{{"30d", 30 * 24 * time.Hour}, {"36h", 36 * time.Hour}, {"0", 0}, {"1d", 24 * time.Hour}} {
+		c, err := Load(write(t, "tls: off\nlog: {max_age: \""+tc.text+"\"}\n"))
+		if err != nil || c.Log.MaxAge != tc.want {
+			t.Errorf("%s: %+v %v", tc.text, c, err)
+		}
+	}
+	for _, tc := range []struct{ text, want string }{
+		{"12h", `log.max_age "12h": must be at least 1d, or 0 to keep the logs for ever`},
+		{"soon", `log.max_age "soon": must be a number of days such as 90d, a duration such as 36h, or 0`},
+		{"-3d", `log.max_age "-3d"`},
+	} {
+		_, err := Load(write(t, "tls: off\nlog: {max_age: \""+tc.text+"\"}\n"))
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want %q", tc.text, err, tc.want)
+		}
+	}
+	if FormatAge(90*24*time.Hour) != "90d" || FormatAge(36*time.Hour) != "36h0m0s" {
+		t.Errorf("FormatAge %s %s", FormatAge(90*24*time.Hour), FormatAge(36*time.Hour))
 	}
 }

@@ -2,8 +2,10 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/alekzonder/onedeploy/internal/api"
 )
@@ -96,5 +98,120 @@ func TestAppendTaskLog(t *testing.T) {
 	}
 	if _, err := s.AppendTaskLog(id+100, 1, lines("x")); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown task: %v", err)
+	}
+}
+
+// TestLogRetention: the log lines of the deployments that finished before
+// the cutoff are deleted, in batches; the lines of a deployment that
+// finished later or still runs stay. Tasks that ended before the cutoff
+// are deleted when they belong to no deployment or to one that finished
+// before it; a task that has not ended, or belongs to a deployment that
+// runs or finished later, stays whatever its age. Plans, deployments with
+// their steps and revisions stay.
+func TestLogRetention(t *testing.T) {
+	s, _ := openTemp(t)
+	retentionBatch = 3
+	t.Cleanup(func() { retentionBatch = defaultRetentionBatch })
+	cutoff := t0.Add(24 * time.Hour)
+	finish := func(id int64, at time.Time) {
+		t.Helper()
+		d, err := s.Deployment(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.Status, d.Finished = "applied", &at
+		if err := s.FinishDeployment(d, "applied"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lines := func(n int) []api.LogLine {
+		var out []api.LogLine
+		for i := range n {
+			out = append(out, api.LogLine{Time: t0, Text: fmt.Sprintf("line %d", i)})
+		}
+		return out
+	}
+	old, _ := s.AddDeployment(newDepl("shop", "prod"))
+	finish(old, t0)
+	recent, _ := s.AddDeployment(newDepl("shop", "prod"))
+	finish(recent, cutoff.Add(time.Second))
+	running, _ := s.AddDeployment(newDepl("shop", "prod"))
+	for _, id := range []int64{old, recent, running} {
+		if err := s.AppendLog(id, "a1", "web", lines(7)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	task := func(dep int64, end bool, at time.Time) int64 {
+		t.Helper()
+		s.now = func() time.Time { return at }
+		id, err := s.AddTask("a1", api.Task{Kind: "check", Service: "web", DeploymentID: dep})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if end {
+			if _, err := s.FinishTask(id, api.TaskResult{OK: true}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return id
+	}
+	gone := []int64{task(0, true, t0), task(0, true, t0), task(old, true, t0), task(0, true, t0), task(0, true, t0)}
+	kept := []int64{
+		task(0, false, t0),                     // never ended
+		task(running, true, t0),                // its deployment runs
+		task(running, false, t0),               // neither
+		task(recent, true, t0),                 // its deployment finished after the cutoff
+		task(0, true, cutoff.Add(time.Second)), // ended after the cutoff
+	}
+	logs, err := s.DeleteLogsBefore(cutoff)
+	if err != nil || logs != 7 {
+		t.Fatalf("logs %d %v", logs, err)
+	}
+	tasks, err := s.DeleteTasksBefore(cutoff)
+	if err != nil || tasks != int64(len(gone)) {
+		t.Fatalf("tasks %d %v", tasks, err)
+	}
+	if rows, _ := s.Log(old, 0, 0); len(rows) != 0 {
+		t.Errorf("old: %d lines", len(rows))
+	}
+	for _, id := range []int64{recent, running} {
+		if rows, _ := s.Log(id, 0, 0); len(rows) != 7 {
+			t.Errorf("deployment %d: %d lines", id, len(rows))
+		}
+	}
+	for _, id := range gone {
+		if _, err := s.Task(id); !errors.Is(err, ErrNotFound) {
+			t.Errorf("task %d: %v", id, err)
+		}
+	}
+	for _, id := range kept {
+		if _, err := s.Task(id); err != nil {
+			t.Errorf("task %d: %v", id, err)
+		}
+	}
+	if d, err := s.Deployment(old); err != nil || len(d.Steps) != 1 {
+		t.Errorf("the deployment or its steps went: %+v %v", d, err)
+	}
+	if n, _ := s.DeleteLogsBefore(cutoff); n != 0 {
+		t.Errorf("again: %d", n)
+	}
+}
+
+// TestLogTail: the last lines of one agent and service of a deployment,
+// oldest first.
+func TestLogTail(t *testing.T) {
+	s, _ := openTemp(t)
+	id, _ := s.AddDeployment(newDepl("shop", "prod"))
+	_ = s.AppendLog(id, "a1", "web", []api.LogLine{{Time: t0, Text: "w1"}, {Time: t0, Text: "w2"}, {Time: t0, Text: "w3"}})
+	_ = s.AppendLog(id, "a2", "web", []api.LogLine{{Time: t0, Text: "other agent"}})
+	_ = s.AppendLog(id, "a1", "db", []api.LogLine{{Time: t0, Text: "other service"}})
+	_ = s.AppendLog(id, "a1", "web", []api.LogLine{{Time: t0, Text: "w4"}})
+	rows, err := s.LogTail(id, "a1", "web", 3)
+	var got []string
+	for _, r := range rows {
+		got = append(got, r.Text)
+	}
+	if err != nil || strings.Join(got, ",") != "w2,w3,w4" {
+		t.Errorf("%q %v", got, err)
 	}
 }
