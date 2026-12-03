@@ -1,0 +1,118 @@
+package store
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/alekzonder/onedeploy/internal/api"
+	"github.com/alekzonder/onedeploy/pkg/module"
+)
+
+var t0 = time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+
+func hello(name string) api.Hello {
+	return api.Hello{
+		Name: name, Version: "1.0", Serves: []api.Pair{{Product: "shop", Environment: "prod"}},
+		Labels:  map[string]string{"zone": "a"},
+		Modules: []module.Description{{Protocol: 1, Name: "docker", Version: "1"}},
+	}
+}
+
+func TestUpsertAgentKeepsDisabled(t *testing.T) {
+	s, _ := openTemp(t)
+	if err := s.UpsertAgent(hello("a1"), t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetAgentDisabled("a1", true); err != nil {
+		t.Fatal(err)
+	}
+	h := hello("a1")
+	h.Version = "2.0"
+	h.Labels = map[string]string{"zone": "b"}
+	if err := s.UpsertAgent(h, t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	agents, err := s.Agents()
+	if err != nil || len(agents) != 1 {
+		t.Fatalf("%v %v", agents, err)
+	}
+	a := agents[0]
+	if !a.Disabled || a.Version != "2.0" || a.Labels["zone"] != "b" || a.Online {
+		t.Errorf("%+v", a)
+	}
+	if !a.Registered.Equal(t0) || !a.LastSeen.Equal(t0.Add(time.Hour)) {
+		t.Errorf("registered %v last seen %v", a.Registered, a.LastSeen)
+	}
+	if len(a.Serves) != 1 || len(a.Modules) != 1 || a.Modules[0].Name != "docker" {
+		t.Errorf("%+v", a)
+	}
+}
+
+func TestTouchAgentAndDisableUnknown(t *testing.T) {
+	s, _ := openTemp(t)
+	if err := s.UpsertAgent(hello("a1"), t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.TouchAgent("a1", t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	agents, _ := s.Agents()
+	if !agents[0].LastSeen.Equal(t0.Add(time.Minute)) {
+		t.Errorf("%v", agents[0].LastSeen)
+	}
+	if err := s.SetAgentDisabled("nope", true); !errors.Is(err, ErrNotFound) {
+		t.Errorf("err=%v", err)
+	}
+}
+
+func svc(product, env, name, mod string) api.ServiceStatus {
+	return api.ServiceStatus{Product: product, Environment: env, Service: name, Module: mod, At: t0,
+		Status: module.StatusResponse{Present: true, Wanted: 1}}
+}
+
+func TestReplaceAgentServices(t *testing.T) {
+	s, _ := openTemp(t)
+	for _, n := range []string{"a1", "a2"} {
+		if err := s.UpsertAgent(hello(n), t0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.ReplaceAgentServices("a1", []api.ServiceStatus{svc("shop", "prod", "web", "docker"), svc("shop", "prod", "db", "docker"), svc("blog", "prod", "web", "docker")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReplaceAgentServices("a2", []api.ServiceStatus{svc("shop", "prod", "web", "docker")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReplaceAgentServices("a1", []api.ServiceStatus{svc("shop", "prod", "web", "other")}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.AgentServices("shop", "prod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got["a1"]) != 1 || got["a1"][0].Module != "other" || got["a1"][0].Released != nil || !got["a1"][0].Status.Present {
+		t.Errorf("a1: %+v", got["a1"])
+	}
+	if len(got["a2"]) != 1 {
+		t.Errorf("a2: %+v", got["a2"])
+	}
+	other, _ := s.AgentServices("blog", "prod")
+	if len(other) != 0 {
+		t.Errorf("blog should be replaced away: %+v", other)
+	}
+}
+
+func TestDeleteAgentRemovesServices(t *testing.T) {
+	s, _ := openTemp(t)
+	_ = s.UpsertAgent(hello("a1"), t0)
+	_ = s.ReplaceAgentServices("a1", []api.ServiceStatus{svc("shop", "prod", "web", "docker")})
+	if err := s.DeleteAgent("a1"); err != nil {
+		t.Fatal(err)
+	}
+	agents, _ := s.Agents()
+	got, _ := s.AgentServices("shop", "prod")
+	if len(agents) != 0 || len(got) != 0 {
+		t.Errorf("%v %v", agents, got)
+	}
+}

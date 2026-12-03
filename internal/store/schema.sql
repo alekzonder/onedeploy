@@ -70,7 +70,7 @@ CREATE TABLE deployments (
 	product     TEXT NOT NULL,
 	environment TEXT NOT NULL,
 	status      TEXT NOT NULL,
-	stage       INTEGER NOT NULL DEFAULT 0,
+	stage       TEXT NOT NULL DEFAULT '',
 	revision    INTEGER NOT NULL DEFAULT 0,
 	started     TEXT NOT NULL,
 	finished    TEXT,
@@ -84,7 +84,7 @@ CREATE TABLE steps (
 	id            INTEGER PRIMARY KEY AUTOINCREMENT,
 	deployment_id INTEGER NOT NULL REFERENCES deployments(id) ON DELETE CASCADE,
 	seq           INTEGER NOT NULL,
-	stage         INTEGER NOT NULL DEFAULT 0,
+	stage         TEXT NOT NULL DEFAULT '',
 	agent         TEXT NOT NULL,
 	service       TEXT NOT NULL,
 	kind          TEXT NOT NULL,
@@ -95,7 +95,7 @@ CREATE TABLE steps (
 	error         TEXT NOT NULL DEFAULT '',
 	serves        TEXT
 );
-CREATE INDEX steps_deployment ON steps(deployment_id, seq);
+CREATE UNIQUE INDEX steps_deployment ON steps(deployment_id, seq);
 
 CREATE TABLE tasks (
 	id            INTEGER PRIMARY KEY AUTOINCREMENT,
