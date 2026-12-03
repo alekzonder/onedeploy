@@ -118,7 +118,9 @@ check stops until the next interval, triggers nothing and is a warning in
 the master's log, once per distinct error. A secret that no longer exists
 is a warning once for its environment (`secrets check: crafter/testing:
 secret db_password of service dev no longer exists in the secrets
-provider`) and an info line when it is back; it triggers nothing (the
+provider`) and an info line when it is back; a secret the desired
+revision no longer names is forgotten, so that it is a warning again if it
+is named again and still missing. It triggers nothing (the
 services keep the files of the version they run, and the next plan of the
 environment fails its `secrets` check), and the check goes on with the
 other secrets and environments.

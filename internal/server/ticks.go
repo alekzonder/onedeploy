@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/alekzonder/onedeploy/internal/api"
@@ -59,7 +60,8 @@ func (e *providerError) Error() string { return e.err.Error() }
 // check until the next tick, triggers nothing and is logged once per
 // distinct failure, and once when it answers again. A secret that no
 // longer exists is logged once for its pair and the check goes on; it
-// triggers nothing. The whole check is bounded by secrets.interval.
+// triggers nothing (see noteMissing). The whole check is bounded by
+// secrets.interval.
 func (s *Server) secretsTick(ctx context.Context) {
 	if s.secrets == nil {
 		return
@@ -67,10 +69,11 @@ func (s *Server) secretsTick(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, s.secretsInterval())
 	defer cancel()
 	answered := false
+	seen := secretsSeen{missing: map[secretKey]bool{}, found: map[secretKey]bool{}}
 	for _, product := range slices.Sorted(maps.Keys(s.cfg.Products)) {
 		for _, env := range slices.Sorted(maps.Keys(s.cfg.Products[product].Environments)) {
 			pair := api.Pair{Product: product, Environment: env}
-			changed, asked, err := s.secretsChanged(ctx, pair)
+			changed, asked, err := s.secretsChanged(ctx, pair, seen)
 			if err != nil {
 				s.providerFailed(err)
 				return
@@ -82,16 +85,27 @@ func (s *Server) secretsTick(ctx context.Context) {
 			}
 		}
 	}
+	s.noteMissing(seen)
 	if answered {
 		s.providerAnswered()
 	}
 }
 
+// secretKey names one secret of one service of a pair.
+type secretKey struct {
+	pair          api.Pair
+	service, name string
+}
+
+// secretsSeen is what one secrets check found: the secrets that no longer
+// exist and those that do.
+type secretsSeen struct{ missing, found map[secretKey]bool }
+
 // secretsChanged reports whether a secret the desired revision of the
 // pair names has another latest version; asked says whether the provider
 // was asked. Only a failure of the provider is returned: one of the store
 // is logged and the pair skipped.
-func (s *Server) secretsChanged(ctx context.Context, pair api.Pair) (changed, asked bool, err error) {
+func (s *Server) secretsChanged(ctx context.Context, pair api.Pair, seen secretsSeen) (changed, asked bool, err error) {
 	log := s.log.With("product", pair.Product, "environment", pair.Environment)
 	es, err := s.st.EnvState(pair.Product, pair.Environment)
 	if err != nil {
@@ -116,49 +130,57 @@ func (s *Server) secretsChanged(ctx context.Context, pair api.Pair) (changed, as
 			if sec[name] == 0 {
 				continue // no version to compare with
 			}
+			key := secretKey{pair: pair, service: svc, name: name}
 			latest, err := s.secrets.Latest(ctx, secrets.Path(tmpl, pair.Product, pair.Environment, svc, name))
 			if errors.Is(err, secrets.ErrNotFound) {
 				// The running revision keeps its files; a plan finds the
 				// missing secret when it is built. No trigger.
 				asked = true
-				s.secretMissing(pair, svc, name, true)
+				seen.missing[key] = true
 				continue
 			}
 			if err != nil {
 				return false, asked, &providerError{fmt.Errorf("service %s, secret %s: %w", svc, name, err)}
 			}
 			asked = true
-			s.secretMissing(pair, svc, name, false)
-			if latest != sec[name] {
-				return true, true, nil
-			}
+			seen.found[key] = true
+			changed = changed || latest != sec[name]
 		}
 	}
-	return false, asked, nil
+	return changed, asked, nil
 }
 
-// secretMissing notes whether a secret the desired revision of the pair
-// names no longer exists in the provider: a warning once when it goes,
-// an info line once when it is back.
-func (s *Server) secretMissing(pair api.Pair, service, name string, missing bool) {
-	key := pair.Product + "/" + pair.Environment + "/" + service + "/" + name
+// noteMissing replaces what the last complete check found missing by
+// what this one found: a secret newly missing is a warning; one that was
+// missing and was found now is an info line; one that is no longer looked
+// at (no longer named, its pair on hold or gone) is forgotten silently,
+// so that it is a warning again when it is named again and still missing.
+func (s *Server) noteMissing(seen secretsSeen) {
 	s.secretsMu.Lock()
 	defer s.secretsMu.Unlock()
-	if s.secretsGone[key] == missing {
-		return
+	text := func(k secretKey, what string) string {
+		return fmt.Sprintf("secrets check: %s/%s: secret %s of service %s %s", k.pair.Product, k.pair.Environment, k.name, k.service, what)
 	}
-	log := s.log.With("product", pair.Product, "environment", pair.Environment, "service", service, "secret", name)
-	if missing {
-		if s.secretsGone == nil {
-			s.secretsGone = map[string]bool{}
+	for _, k := range sortedKeys(seen.missing) {
+		if !s.secretsGone[k] {
+			s.log.Warn(text(k, "no longer exists in the secrets provider"))
 		}
-		s.secretsGone[key] = true
-		log.Warn(fmt.Sprintf("secrets check: %s/%s: secret %s of service %s no longer exists in the secrets provider",
-			pair.Product, pair.Environment, name, service))
-		return
 	}
-	delete(s.secretsGone, key)
-	log.Info(fmt.Sprintf("secrets check: %s/%s: secret %s of service %s exists again", pair.Product, pair.Environment, name, service))
+	for _, k := range sortedKeys(s.secretsGone) {
+		if !seen.missing[k] && seen.found[k] {
+			s.log.Info(text(k, "exists again"))
+		}
+	}
+	s.secretsGone = seen.missing
+}
+
+func sortedKeys(m map[secretKey]bool) []secretKey {
+	keys := slices.Collect(maps.Keys(m))
+	slices.SortFunc(keys, func(a, b secretKey) int {
+		return strings.Compare(a.pair.Product+"/"+a.pair.Environment+"/"+a.service+"/"+a.name,
+			b.pair.Product+"/"+b.pair.Environment+"/"+b.service+"/"+b.name)
+	})
+	return keys
 }
 
 func (s *Server) providerFailed(err error) {

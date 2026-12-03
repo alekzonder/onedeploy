@@ -225,17 +225,22 @@ lines), and none of it can pass for a line of the master's own, such as
 `apply:` or `retry:`:
 
 - a value that belongs on one line (a commit subject, a check's detail, a
-  log line, a name) is kept on one line: its line breaks and other control
-  characters become spaces, and it is cut to 300 characters, ending with
-  `…`;
+  log line, a name) is kept on one line: its line breaks (also U+0085,
+  U+2028 and U+2029) and other control characters become spaces, and it
+  is cut to 300 characters, ending with `…`;
 - the further lines of an error or of a reason are indented by four
-  spaces (at most 10 lines);
+  spaces (at most 10 lines and 1000 bytes);
+- the lists `applied:`, `not applied:` and `serves:` show at most 10
+  entries, then `… and <k> more`;
 - control characters (but line breaks and tabs) and format characters
-  such as U+202E are dropped, and a title stays on one line;
-- when the log lines of a failed step would make the text longer than 4000
-  bytes, its oldest lines are left out (a line `  …` says so), so that the
-  commands at the end stay; any other text longer than 4000 bytes is cut
-  and ends with `… (cut)`.
+  such as U+202E are dropped; a title stays on one line and is cut to 200
+  characters.
+
+A text is at most 4000 bytes. The master's own lines at the end (`apply:`,
+`applying now`, `retry:`, `rollback:`, `revision:`, `took:`, `by:`) are
+always kept: when the rest is too long, the oldest log lines of a failed
+step are left out first (a line `  …` says so), then the rest is cut and
+ends with `… (cut)`, just before those lines.
 
 ## When onenotify fails
 

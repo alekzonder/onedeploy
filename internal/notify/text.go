@@ -55,8 +55,22 @@ const cutMark = "\n… (cut)"
 // "…".
 const maxValue = 300
 
-// maxErrorLines is how many lines of an error a text shows.
-const maxErrorLines = 10
+// maxErrorLines is how many lines of an error a text shows, and
+// maxErrorBytes how many bytes they take at most.
+const (
+	maxErrorLines = 10
+	maxErrorBytes = 1000
+)
+
+// maxTitle is the longest title, in characters.
+const maxTitle = 200
+
+// maxItems is how many entries a list on one line (applied, not applied,
+// serves) shows, and maxListBytes how many bytes they take at most.
+const (
+	maxItems     = 10
+	maxListBytes = 800
+)
 
 // maxServices is how many changed services a text lists.
 const maxServices = 30
@@ -103,15 +117,15 @@ func Text(e reconciler.Event, d Details) Message {
 			b.line("warning: %s", w)
 		}
 		if d.Approve && e.Plan != nil {
-			b.line("apply: onedeploy apply %d", e.Plan.ID)
+			b.foot("apply: onedeploy apply %d", e.Plan.ID)
 		} else {
-			b.line("applying now")
+			b.foot("applying now")
 		}
 		return b.message(e.Kind, LevelInfo, "PLAN "+pair)
 	case reconciler.EventPlanFailed:
 		b.source(e.Plan, d.Release)
 		b.failedChecks(e.Plan)
-		b.line("retry: onedeploy plan %s %s", e.Product, e.Environment)
+		b.foot("retry: onedeploy plan %s %s", e.Product, e.Environment)
 		return b.message(e.Kind, LevelError, "PLAN FAILED "+pair)
 	case reconciler.EventApplySucceeded:
 		b.changes(e.Plan)
@@ -121,8 +135,8 @@ func Text(e reconciler.Event, d Details) Message {
 	case reconciler.EventApplyFailed:
 		b.failure(e.Deployment, d.StepLog)
 		b.source(e.Plan, d.Release)
-		b.line("retry: onedeploy retry %s %s", e.Product, e.Environment)
-		b.line("rollback: onedeploy rollback %s %s", e.Product, e.Environment)
+		b.foot("retry: onedeploy retry %s %s", e.Product, e.Environment)
+		b.foot("rollback: onedeploy rollback %s %s", e.Product, e.Environment)
 		return b.message(e.Kind, LevelError, "APPLY FAILED "+pair)
 	}
 	b.line("%s", e.Text)
@@ -146,12 +160,12 @@ func ReleaseRejected(product string, number int, reason string, rel *Release) Me
 // AgentOffline is the notification of an agent that went offline (silent
 // for agent_timeout, or disabled).
 func AgentOffline(a api.Agent) Message {
-	return agentText(a).message(KindAgentOffline, LevelWarning, "AGENT OFFLINE "+a.Name)
+	return agentText(a).message(KindAgentOffline, LevelWarning, "AGENT OFFLINE "+value(a.Name))
 }
 
 // AgentOnline is the notification of an agent that came online.
 func AgentOnline(a api.Agent) Message {
-	return agentText(a).message(KindAgentOnline, LevelOK, "AGENT ONLINE "+a.Name)
+	return agentText(a).message(KindAgentOnline, LevelOK, "AGENT ONLINE "+value(a.Name))
 }
 
 func agentText(a api.Agent) *text {
@@ -161,7 +175,7 @@ func agentText(a api.Agent) *text {
 		pairs = append(pairs, value(p.Product+"/"+p.Environment))
 	}
 	slices.Sort(pairs)
-	b.raw("serves: " + orNothing(pairs))
+	b.raw("serves: " + list(pairs))
 	if !a.LastSeen.IsZero() {
 		b.line("last seen: %s", a.LastSeen.UTC().Format("2006-01-02 15:04:05 UTC"))
 	}
@@ -172,8 +186,13 @@ func agentText(a api.Agent) *text {
 // this package: a value from outside is kept on one line (see value), and
 // the continuation lines of a multi-line one are indented, so that it can
 // never pass for a line of its own (such as "apply: ...").
+//
+// A message is a body and a footer: the footer is the package's own
+// short action lines (apply, retry, rollback, revision, took, by), which
+// are always kept; only the body is shortened to fit maxText.
 type text struct {
 	lines []string
+	feet  []string
 	// tail are the indented lines of a log, put at tailAt: the oldest
 	// are left out when the text would be too long.
 	tail   []string
@@ -191,6 +210,15 @@ func (b *text) line(format string, args ...any) {
 	b.lines = append(b.lines, fmt.Sprintf(format, args...))
 }
 
+// foot appends a line of the footer; string arguments are values from
+// outside, as for line.
+func (b *text) foot(format string, args ...any) {
+	n := len(b.lines)
+	b.line(format, args...)
+	b.feet = append(b.feet, b.lines[n])
+	b.lines = b.lines[:n]
+}
+
 // raw appends lines built of values that went through value already.
 func (b *text) raw(s string) { b.lines = append(b.lines, s) }
 
@@ -206,7 +234,7 @@ func (b *text) multi(prefix, s string) {
 	if len(lines) > maxErrorLines {
 		lines = append(lines[:maxErrorLines], "…")
 	}
-	b.raw(prefix + strings.Join(lines, "\n    "))
+	b.raw(prefix + cutTo(strings.Join(lines, "\n    "), maxErrorBytes, "…"))
 }
 
 func (b *text) message(kind, level, title string) Message {
@@ -214,26 +242,42 @@ func (b *text) message(kind, level, title string) Message {
 	if b.tail == nil {
 		head, rest = b.lines, nil
 	}
-	size := len(strings.Join(b.lines, "\n")) + 1
+	footer := clean(strings.Join(b.feet, "\n"))
+	room := maxText // what the body may take
+	if footer != "" {
+		room -= len(footer) + 1
+	}
+	size := len(clean(strings.Join(b.lines, "\n"))) + 1
 	tail := b.tail
 	dropped := false
-	for len(tail) > 0 && size+len(strings.Join(tail, "\n"))+len("\n  …") > maxText {
+	for len(tail) > 0 && size+len(clean(strings.Join(tail, "\n")))+len("\n  …") > room {
 		tail, dropped = tail[1:], true
 	}
 	if dropped {
 		tail = append([]string{"  …"}, tail...)
 	}
 	all := append(append(slices.Clone(head), tail...), rest...)
-	return Message{Kind: kind, Level: level, Title: oneLine(title), Text: cut(clean(strings.Join(all, "\n")))}
+	body := cutTo(clean(strings.Join(all, "\n")), room, cutMark)
+	text := body
+	switch {
+	case footer != "" && body != "":
+		text = body + "\n" + footer
+	case footer != "":
+		text = footer
+	}
+	return Message{Kind: kind, Level: level, Title: valueOf(title, maxTitle), Text: text}
 }
 
 // value keeps a value from outside on one line (control and format
 // characters become spaces) and cuts it to maxValue characters.
-func value(s string) string {
+func value(s string) string { return valueOf(s, maxValue) }
+
+// valueOf is value with another limit.
+func valueOf(s string, limit int) string {
 	s = strings.TrimSpace(oneLine(s))
-	if utf8.RuneCountInString(s) > maxValue {
+	if utf8.RuneCountInString(s) > limit {
 		r := []rune(s)
-		s = string(r[:maxValue-1]) + "…"
+		s = string(r[:limit-1]) + "…"
 	}
 	return s
 }
@@ -397,12 +441,12 @@ func (b *text) deployment(d *api.Deployment) {
 		return
 	}
 	if d.Revision > 0 {
-		b.line("revision: %d", d.Revision)
+		b.foot("revision: %d", d.Revision)
 	}
 	if d.Finished != nil {
-		b.line("took: %s", Took(d.Finished.Sub(d.Started)))
+		b.foot("took: %s", Took(d.Finished.Sub(d.Started)))
 	}
-	b.line("by: %s", d.By)
+	b.foot("by: %s", d.By)
 }
 
 // failure says where a deployment failed and why, with the last lines of
@@ -451,15 +495,26 @@ func (b *text) failure(d *api.Deployment, stepLog []string) {
 			not = append(not, what)
 		}
 	}
-	b.raw("applied: " + orNothing(applied))
-	b.raw("not applied: " + orNothing(not))
+	b.raw("applied: " + list(applied))
+	b.raw("not applied: " + list(not))
 }
 
-func orNothing(items []string) string {
+// list is the entries, at most maxItems of them in at most maxListBytes
+// (the first always), then "… and <k> more"; "nothing" when there is none.
+func list(items []string) string {
 	if len(items) == 0 {
 		return "nothing"
 	}
-	return strings.Join(items, ", ")
+	n, size := 1, len(items[0])
+	for n < len(items) && n < maxItems && size+2+len(items[n]) <= maxListBytes {
+		size += 2 + len(items[n])
+		n++
+	}
+	out := strings.Join(items[:n], ", ")
+	if n < len(items) {
+		out += fmt.Sprintf(", … and %d more", len(items)-n)
+	}
+	return out
 }
 
 // short is the first seven characters of a commit.
@@ -500,6 +555,9 @@ func clean(s string) string {
 		if r == '\n' || r == '\t' {
 			return r
 		}
+		if unicode.In(r, unicode.Zl, unicode.Zp) {
+			return ' '
+		}
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			return -1
 		}
@@ -512,7 +570,7 @@ func clean(s string) string {
 func oneLine(s string) string {
 	s = strings.ToValidUTF8(s, "")
 	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp) {
 			return ' '
 		}
 		if unicode.Is(unicode.Cf, r) {
@@ -522,14 +580,15 @@ func oneLine(s string) string {
 	}, s)
 }
 
-// cut cuts a text to maxText bytes, never inside a character, and says so.
-func cut(s string) string {
-	if len(s) <= maxText {
+// cutTo cuts s to limit bytes, never inside a character, ending with
+// mark when it was cut.
+func cutTo(s string, limit int, mark string) string {
+	if len(s) <= limit {
 		return s
 	}
-	n := maxText - len(cutMark)
+	n := max(limit-len(mark), 0)
 	for n > 0 && !utf8.RuneStart(s[n]) {
 		n--
 	}
-	return s[:n] + cutMark
+	return s[:n] + mark
 }

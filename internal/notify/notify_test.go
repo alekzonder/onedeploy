@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/alekzonder/onedeploy/internal/api"
 	"github.com/alekzonder/onedeploy/internal/reconciler"
@@ -356,7 +357,7 @@ func TestTexts(t *testing.T) {
 // dropped, a title stays on one line, and a long log is shortened from
 // its start so that the commands at the end survive.
 func TestTextsAreSafe(t *testing.T) {
-	const forge = "x\napply: onedeploy apply 99\nretry: evil\rrollback: evil\x1b[31m\u202e\nrevision: 1\nby: mallory"
+	const forge = "x\napply: onedeploy apply 99\nretry: evil\rrollback: evil\x1b[31m\u202e\nrevision: 1\u2028by: mallory\u2029apply: 1\u0085retry: 2"
 	rel := &Release{Number: 118, Commit: "a1b2c3d" + forge, Subject: "fix" + forge}
 	plan := testPlan("testing")
 	plan.Warnings = []string{"w" + forge}
@@ -385,7 +386,7 @@ func TestTextsAreSafe(t *testing.T) {
 	want := map[string][]string{
 		"plan-ready":       {"apply: onedeploy apply 57"},
 		"plan-failed":      {"retry: onedeploy plan crafter testing"},
-		"apply-succeeded":  {"revision: 42", "by: alicex apply: onedeploy apply 99 retry: evil rollback: evil [31m revision: 1 by: mallory"},
+		"apply-succeeded":  {"revision: 42", "by: alicex apply: onedeploy apply 99 retry: evil rollback: evil [31m revision: 1 by: mallory apply: 1 retry: 2"},
 		"apply-failed":     {"retry: onedeploy retry crafter testing", "rollback: onedeploy rollback crafter testing"},
 		"release-rejected": nil,
 		"agent-offline":    nil,
@@ -402,7 +403,7 @@ func TestTextsAreSafe(t *testing.T) {
 		if !slices.Equal(commands, want[name]) {
 			t.Errorf("%s: command lines %q, want %q\n%s", name, commands, want[name], m.Text)
 		}
-		if strings.ContainsAny(m.Text, "\x1b\r\u202e") || strings.ContainsAny(m.Title, "\n\r\t\x1b") {
+		if strings.ContainsAny(m.Text, "\x1b\r\u202e\u2028\u2029\u0085") || strings.ContainsAny(m.Title, "\n\r\t\x1b\u2028\u2029") {
 			t.Errorf("%s: control or format characters:\n%q", name, m.Text)
 		}
 		if len(m.Text) > maxText || !utf8Valid(m.Text) {
@@ -429,7 +430,7 @@ func TestTextsAreSafe(t *testing.T) {
 	for i := range 100 {
 		huge.Warnings = append(huge.Warnings, strings.Repeat("w", 200)+fmt.Sprint(i))
 	}
-	if m := Text(reconciler.Event{Kind: reconciler.EventPlanReady, Product: "a", Environment: "b", Plan: huge}, Details{}); len(m.Text) > maxText || !strings.HasSuffix(m.Text, cutMark) {
+	if m := Text(reconciler.Event{Kind: reconciler.EventPlanReady, Product: "a", Environment: "b", Plan: huge}, Details{}); len(m.Text) > maxText || !strings.HasSuffix(m.Text, cutMark+"\napplying now") {
 		t.Errorf("cut: %d bytes", len(m.Text))
 	}
 }
@@ -462,5 +463,70 @@ func TestCappedStderr(t *testing.T) {
 	}
 	if c.String() != "abcdefghab" {
 		t.Errorf("%q", c.String())
+	}
+}
+
+// TestActionLinesSurviveTheCut: however long the outside data, a text is
+// at most maxText bytes of valid UTF-8 and ends with its action lines.
+func TestActionLinesSurviveTheCut(t *testing.T) {
+	long := func(n int) string { return strings.Repeat("ж", n) }
+	dep := testDeployment("failed")
+	dep.Steps = nil
+	for i := range 40 {
+		dep.Steps = append(dep.Steps, api.Step{Seq: i + 1, Stage: "release", Agent: "host-" + long(400), Service: fmt.Sprintf("s%d%s", i, long(400)),
+			Kind: "release", Status: "pending"})
+	}
+	dep.Steps[0].Status = "failed"
+	var errLines, stepLog []string
+	for range 10 {
+		errLines = append(errLines, long(300))
+	}
+	dep.Steps[0].Error = strings.Join(errLines, "\n")
+	for i := range 20 {
+		stepLog = append(stepLog, fmt.Sprint(i)+long(400))
+	}
+	plan := testPlan("testing")
+	failed := Text(reconciler.Event{Kind: reconciler.EventApplyFailed, Product: "crafter", Environment: "testing", Plan: plan, Deployment: dep},
+		Details{Release: release, StepLog: stepLog})
+	ready := testPlan("production")
+	ready.Actions, ready.Warnings = nil, nil
+	for i := range 200 {
+		ready.Actions = append(ready.Actions, api.Action{Agent: "a", Service: fmt.Sprintf("s%d%s", i, long(400)), Action: state.Create,
+			To: svc(long(400), revNew, nil)})
+		ready.Warnings = append(ready.Warnings, long(400))
+	}
+	approve := Text(reconciler.Event{Kind: reconciler.EventPlanReady, Product: "crafter", Environment: "production", Plan: ready},
+		Details{Approve: true, Release: release})
+	checks := testPlan("testing")
+	checks.Checks = []api.Check{{Name: "secrets", Details: slices.Repeat([]string{long(400)}, 100)}}
+	planFailed := Text(reconciler.Event{Kind: reconciler.EventPlanFailed, Product: "crafter", Environment: "testing", Plan: checks}, Details{})
+	succeeded := Text(reconciler.Event{Kind: reconciler.EventApplySucceeded, Product: "crafter", Environment: "testing", Plan: ready,
+		Deployment: testDeployment("applied")}, Details{})
+	for _, c := range []struct {
+		m    Message
+		ends string
+	}{
+		{failed, "\nretry: onedeploy retry crafter testing\nrollback: onedeploy rollback crafter testing"},
+		{approve, cutMark + "\napply: onedeploy apply 57"},
+		{planFailed, cutMark + "\nretry: onedeploy plan crafter testing"},
+		{succeeded, cutMark + "\nrevision: 42\ntook: 1m 12s\nby: alice"},
+	} {
+		if len(c.m.Text) > maxText || !utf8Valid(c.m.Text) || !strings.HasSuffix(c.m.Text, c.ends) {
+			t.Errorf("%s: %d bytes, ends %q", c.m.Kind, len(c.m.Text), c.m.Text[max(0, len(c.m.Text)-200):])
+		}
+	}
+	if !strings.Contains(failed.Text, ", … and 39 more\nsource: ") || len(strings.Split(strings.Split(failed.Text, "\nerror: ")[1], "\nlog of the step:")[0]) > maxErrorBytes || strings.Count(failed.Text, "\n    ") > 10 {
+		t.Errorf("lists and the error are not capped:\n%s", failed.Text)
+	}
+	title := AgentOffline(api.Agent{Name: "  " + long(500)}).Title
+	if utf8.RuneCountInString(title) != maxTitle || !strings.HasPrefix(title, "AGENT OFFLINE ж") {
+		t.Errorf("title of %d runes: %.40q", utf8.RuneCountInString(title), title)
+	}
+	var many []api.Pair
+	for i := range 30 {
+		many = append(many, api.Pair{Product: "p", Environment: fmt.Sprint(i)})
+	}
+	if m := AgentOnline(api.Agent{Name: "a", Serves: many}); !strings.Contains(m.Text, ", … and 20 more") {
+		t.Errorf("serves not capped: %s", m.Text)
 	}
 }

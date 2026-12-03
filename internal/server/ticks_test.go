@@ -239,3 +239,30 @@ func TestSecretsTickGoesOnPastAMissingSecret(t *testing.T) {
 		t.Errorf("the missing secret triggered: %q", triggers)
 	}
 }
+
+// TestMissingSecretForgottenWhenNoLongerNamed: a missing secret the
+// desired revision no longer names is forgotten silently; named again and
+// still missing, it is a new warning.
+func TestMissingSecretForgottenWhenNoLongerNamed(t *testing.T) {
+	cfg := testConfig()
+	cfg.Secrets.Provider, cfg.Secrets.Interval, cfg.Secrets.Path = "openbao", time.Minute, secrets.DefaultPath
+	meta := &fakeMeta{latest: map[string]int{}}
+	e := newEnvWithOptions(t, cfg, WithSecrets(meta))
+	e.withAutomation()
+	meta.set("onedeploy/crafter/testing/dev/other", 1, nil)
+	ctx := context.Background()
+	gone := `msg="secrets check: crafter/testing: secret api_key of service dev no longer exists in the secrets provider"`
+	e.desire("testing", state.Secrets{"api_key": 2})
+	e.s.secretsTick(ctx)
+	e.desire("testing", state.Secrets{"other": 1})
+	e.s.secretsTick(ctx)
+	if log := e.logText(); strings.Count(log, gone) != 1 || strings.Contains(log, "exists again") {
+		t.Fatalf("log:\n%s", log)
+	}
+	e.desire("testing", state.Secrets{"api_key": 2})
+	e.s.secretsTick(ctx)
+	e.s.secretsTick(ctx)
+	if log := e.logText(); strings.Count(log, gone) != 2 || strings.Contains(log, "exists again") {
+		t.Errorf("log:\n%s", log)
+	}
+}

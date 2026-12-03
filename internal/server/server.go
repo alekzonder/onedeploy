@@ -91,8 +91,8 @@ type Server struct {
 	noteQueue *notify.Queue // the queue behind notes; Close drains it
 
 	secretsMu   sync.Mutex
-	secretsFail string          // under secretsMu: the last failure of the provider in the secrets check; "" when it answered
-	secretsGone map[string]bool // under secretsMu: "<product>/<environment>/<service>/<secret>" found missing by the secrets check
+	secretsFail string             // under secretsMu: the last failure of the provider in the secrets check; "" when it answered
+	secretsGone map[secretKey]bool // under secretsMu: the secrets the last complete secrets check found missing
 }
 
 // Option changes a server made by New.
