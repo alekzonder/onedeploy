@@ -417,26 +417,23 @@ func (q *Queue) lockLog(id int64) func() {
 	}
 }
 
-// Log takes a batch of log lines of a task. The lines of a task of a
-// deployment are appended to the deployment's log in the store, with the
-// agent and service of the task, whether anybody waits or not; then they
-// are handed to the waiters' onLog. The batches of one task are handled one
-// at a time, so onLog sees them in the order they were stored. An empty
-// batch does nothing. An unknown task is store.ErrNotFound.
-func (q *Queue) Log(taskID int64, lines []api.LogLine) error {
+// Log takes a batch of log lines of a task, whose first line has the
+// number first within the task (see store.AppendTaskLog: lines the master
+// has are ignored). The new lines of a task of a deployment are appended
+// to the deployment's log in the store, with the agent and service of the
+// task, whether anybody waits or not; then they are handed to the waiters'
+// onLog. The batches of one task are handled one at a time, so onLog sees
+// them in the order they were stored. An empty batch does nothing. A task
+// that has ended is store.ErrTaskEnded, an unknown one store.ErrNotFound.
+func (q *Queue) Log(taskID int64, first int, lines []api.LogLine) error {
 	if len(lines) == 0 {
 		return nil
 	}
-	row, err := q.st.Task(taskID)
-	if err != nil {
-		return err
-	}
 	unlock := q.lockLog(taskID)
 	defer unlock()
-	if row.Task.DeploymentID != 0 {
-		if err := q.st.AppendLog(row.Task.DeploymentID, row.Agent, row.Task.Service, lines); err != nil {
-			return err
-		}
+	fresh, err := q.st.AppendTaskLog(taskID, first, lines)
+	if err != nil || len(fresh) == 0 {
+		return err
 	}
 	q.mu.Lock()
 	var calls []func([]api.LogLine)
@@ -447,7 +444,7 @@ func (q *Queue) Log(taskID int64, lines []api.LogLine) error {
 	}
 	q.mu.Unlock()
 	for _, f := range calls {
-		f(lines)
+		f(fresh)
 	}
 	return nil
 }

@@ -367,7 +367,7 @@ func TestOnLogIsSerialized(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if err := q.Log(got.ID, []api.LogLine{{Time: t0, Text: "x"}}); err != nil {
+			if err := q.Log(got.ID, 0, []api.LogLine{{Time: t0, Text: "x"}}); err != nil {
 				t.Error(err)
 			}
 		}()
@@ -481,7 +481,7 @@ func TestLogOfADeploymentIsStoredWithoutAWaiter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := q.Log(id, []api.LogLine{{Time: t0, Text: "one"}}); err != nil {
+	if err := q.Log(id, 0, []api.LogLine{{Time: t0, Text: "one"}}); err != nil {
 		t.Fatal(err)
 	}
 	var seen []api.LogLine
@@ -499,7 +499,7 @@ func TestLogOfADeploymentIsStoredWithoutAWaiter(t *testing.T) {
 	// Wait attaches in its goroutine: post until the waiter sees a line.
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		if err := q.Log(id, []api.LogLine{{Time: t0, Text: "two"}}); err != nil {
+		if err := q.Log(id, 0, []api.LogLine{{Time: t0, Text: "two"}}); err != nil {
 			t.Fatal(err)
 		}
 		mu.Lock()

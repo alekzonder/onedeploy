@@ -342,7 +342,7 @@
     "/api/v1/agent/tasks/{id}/log": {
       "post": {
         "summary": "Send log lines of a task",
-        "description": "403 when the task is another agent's; 409 when the session is not current.",
+        "description": "403 when the task is another agent's; 409 when the session is not current, and 409 with reason task_ended when the task has ended: its lines are refused and the agent drops them.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Session"
@@ -2379,6 +2379,11 @@
         "type": "object",
         "description": "A batch of log lines of a task; an empty one only says the agent is alive.",
         "properties": {
+          "first": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The number of the first line of the batch within the task, from 1. The master ignores the lines it already has (a batch sent again); a gap shows lines the agent dropped. 0 or absent: the next line."
+          },
           "lines": {
             "type": "array",
             "items": {

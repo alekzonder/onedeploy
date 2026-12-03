@@ -219,15 +219,15 @@ func TestLogBufferCutsLongLines(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.end()
-	batch, putBack := b.take(50)
+	batch, _, putBack := b.take(50)
 	if len(batch) != 3 || batch[0].Text != "first" || len(batch[1].Text) != maxLine || batch[2].Text != "last" || batch[0].Time.IsZero() {
 		t.Fatalf("batch: %d lines", len(batch))
 	}
-	if again, _ := b.take(50); len(again) != 0 {
+	if again, _, _ := b.take(50); len(again) != 0 {
 		t.Errorf("taken twice: %+v", again)
 	}
 	putBack()
-	if again, _ := b.take(50); len(again) != 3 || again[0].Text != "first" {
+	if again, _, _ := b.take(50); len(again) != 3 || again[0].Text != "first" {
 		t.Errorf("after putBack: %+v", again)
 	}
 }
@@ -237,20 +237,58 @@ func TestLogBufferKeepsTheNewestLines(t *testing.T) {
 	for i := range maxPending + 10 {
 		fmt.Fprintf(b, "line %d\n", i)
 	}
-	batch, putBack := b.take(50)
+	batch, _, putBack := b.take(50)
 	if len(batch) != 50 || !strings.HasPrefix(batch[0].Text, "10 earlier lines of the log were dropped") || batch[1].Text != "line 10" {
 		t.Fatalf("batch: %+v", batch[:2])
 	}
 	// The master could not be reached: more lines come meanwhile.
 	fmt.Fprintf(b, "line %d\n", maxPending+10)
 	putBack()
-	batch, _ = b.take(50)
+	batch, _, _ = b.take(50)
 	if !strings.HasPrefix(batch[0].Text, "11 earlier lines") || batch[1].Text != "line 11" {
 		t.Errorf("after putBack: %+v", batch[:2])
 	}
-	batch, _ = b.take(50)
+	batch, _, _ = b.take(50)
 	if batch[0].Text != "line 60" {
 		t.Errorf("third batch starts with %q", batch[0].Text)
+	}
+}
+
+// TestLogBufferNumbersTheLines: a batch says the number of its first line
+// within the task; the line that says how many were dropped takes the
+// number of the last dropped one.
+func TestLogBufferNumbersTheLines(t *testing.T) {
+	b := newLogBuffer()
+	for i := 1; i <= 3; i++ {
+		fmt.Fprintf(b, "line %d\n", i)
+	}
+	batch, first, putBack := b.take(2)
+	if first != 1 || len(batch) != 2 || batch[0].Text != "line 1" {
+		t.Fatalf("first batch %d %+v", first, batch)
+	}
+	putBack()
+	if batch, first, _ = b.take(2); first != 1 || batch[1].Text != "line 2" {
+		t.Fatalf("after putBack %d %+v", first, batch)
+	}
+	if batch, first, _ = b.take(50); first != 3 || len(batch) != 1 || batch[0].Text != "line 3" {
+		t.Fatalf("third %d %+v", first, batch)
+	}
+	for i := 4; i <= maxPending+13; i++ { // 10 more than fit: lines 4 to 13 are dropped
+		fmt.Fprintf(b, "line %d\n", i)
+	}
+	batch, first, putBack = b.take(50)
+	if first != 13 || !strings.HasPrefix(batch[0].Text, "10 earlier lines") || batch[1].Text != "line 14" {
+		t.Fatalf("after the drop %d %+v", first, batch[:2])
+	}
+	// More lines come and push out some while the batch is away: the batch
+	// is dropped too, and the count says so.
+	for i := maxPending + 14; i <= maxPending+73; i++ { // 60 lines: 11 more than fit
+		fmt.Fprintf(b, "line %d\n", i)
+	}
+	putBack()
+	batch, first, _ = b.take(50)
+	if first != 73 || !strings.HasPrefix(batch[0].Text, "70 earlier lines") || batch[1].Text != "line 74" {
+		t.Fatalf("after a putBack that came too late %d %+v", first, batch[:2])
 	}
 }
 

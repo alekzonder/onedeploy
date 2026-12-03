@@ -18,6 +18,7 @@ import (
 	"github.com/alekzonder/onedeploy/pkg/module"
 
 	"github.com/alekzonder/onedeploy/internal/api"
+	"github.com/alekzonder/onedeploy/internal/client"
 	"github.com/alekzonder/onedeploy/internal/modules"
 	"github.com/alekzonder/onedeploy/internal/names"
 	"github.com/alekzonder/onedeploy/internal/state"
@@ -297,17 +298,18 @@ func (a *Agent) request(pair api.Pair, service string, s *state.Service) (module
 }
 
 // logBuffer collects the module's stderr as lines, each with the time it
-// arrived, until they are sent.
+// arrived and its number within the task (from 1), until they are sent.
 type logBuffer struct {
 	mu      sync.Mutex
 	lines   []api.LogLine
+	first   int    // the number of lines[0]; the next number when empty
 	dropped int    // lines dropped because maxPending were waiting
 	partial []byte // the line being written
 	cut     bool   // the line being written was cut: the rest is skipped
 	full    chan struct{}
 }
 
-func newLogBuffer() *logBuffer { return &logBuffer{full: make(chan struct{}, 1)} }
+func newLogBuffer() *logBuffer { return &logBuffer{first: 1, full: make(chan struct{}, 1)} }
 
 func (b *logBuffer) Write(p []byte) (int, error) {
 	b.mu.Lock()
@@ -360,36 +362,56 @@ func (b *logBuffer) addLocked() {
 	}
 }
 
+// trimLocked drops the oldest lines beyond maxPending.
 func (b *logBuffer) trimLocked() {
 	if over := len(b.lines) - maxPending; over > 0 {
 		b.lines = slices.Clone(b.lines[over:])
+		b.first += over
 		b.dropped += over
 	}
 }
 
 // take removes up to max lines to send, preceded by a line that says how
-// many were dropped, if any were. putBack returns them when the sending
-// failed.
-func (b *logBuffer) take(max int) (batch []api.LogLine, putBack func()) {
+// many were dropped, if any were: that line takes the number of the last
+// line dropped. first is the number of the batch's first line. putBack
+// returns the lines when the sending failed; when lines were dropped
+// meanwhile (the buffer filled up), the batch is dropped too, being older,
+// and counted.
+func (b *logBuffer) take(max int) (batch []api.LogLine, first int, putBack func()) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	dropped := b.dropped
 	b.dropped = 0
+	first = b.first
 	if dropped > 0 {
 		batch = append(batch, api.LogLine{Time: time.Now().UTC(),
 			Text: fmt.Sprintf("%d earlier lines of the log were dropped: the master could not be reached", dropped)})
+		first--
 	}
 	k := min(len(b.lines), max-len(batch))
 	taken := slices.Clone(b.lines[:k])
 	b.lines = b.lines[k:]
+	b.first += k
+	after := b.first
 	batch = append(batch, taken...)
-	return batch, func() {
+	return batch, first, func() {
 		b.mu.Lock()
 		defer b.mu.Unlock()
+		if b.first != after { // lines after the batch were dropped
+			b.dropped += dropped + k
+			return
+		}
 		b.lines = append(taken, b.lines...)
+		b.first -= k
 		b.dropped += dropped
 		b.trimLocked()
 	}
+}
+
+// takeAll removes every line that waits, as take does.
+func (b *logBuffer) takeAll() ([]api.LogLine, int) {
+	batch, first, _ := b.take(maxPending + 1)
+	return batch, first
 }
 
 // streamLog sends the buffer's lines to the master until stop is called:
@@ -415,7 +437,7 @@ func (a *Agent) streamLog(ctx context.Context, id int64, buf *logBuffer) (stop f
 			case <-buf.full:
 				sent = a.flushLog(ctx, id, buf)
 			case <-alive.C:
-				sent = a.flushLog(ctx, id, buf) || a.postLog(ctx, id, nil) == nil
+				sent = a.flushLog(ctx, id, buf) || a.postLog(ctx, id, 0, nil) == nil
 				if !sent {
 					alive.Reset(a.heartbeat)
 				}
@@ -436,28 +458,66 @@ func (a *Agent) streamLog(ctx context.Context, id int64, buf *logBuffer) (stop f
 }
 
 // flushLog sends every waiting line, in batches; it reports whether a
-// batch was accepted. A failed batch stays in the buffer for the next try.
+// batch was accepted. A failed batch stays in the buffer for the next try;
+// one the master refuses because the task has ended is dropped.
 func (a *Agent) flushLog(ctx context.Context, id int64, buf *logBuffer) bool {
 	sent := false
 	for {
-		batch, putBack := buf.take(batchLines)
+		batch, first, putBack := buf.take(batchLines)
 		if len(batch) == 0 {
 			return sent
 		}
-		if err := a.postLog(ctx, id, batch); err != nil {
+		err := a.postLog(ctx, id, first, batch)
+		switch {
+		case taskEnded(err):
+			a.log.Debug("the task has ended on the master; its log lines are dropped", "task", id, "lines", len(batch))
+		case err != nil:
 			putBack()
 			a.log.Debug("cannot send the log of the task; it is kept for the next try", "task", id, "error", err)
 			return sent
+		default:
+			sent = true
 		}
-		sent = true
 	}
 }
 
-func (a *Agent) postLog(ctx context.Context, id int64, lines []api.LogLine) error {
+// taskEnded reports whether the master refused log lines because their
+// task has ended.
+func taskEnded(err error) bool {
+	var ce *client.Error
+	return errors.As(err, &ce) && ce.Status == 409 && ce.Reason == api.ReasonTaskEnded
+}
+
+func (a *Agent) postLog(ctx context.Context, id int64, first int, lines []api.LogLine) error {
 	if lines == nil {
 		lines = []api.LogLine{}
 	}
 	ctx, cancel := context.WithTimeout(ctx, logTimeout)
 	defer cancel()
-	return a.c.Do(ctx, "POST", fmt.Sprintf("/api/v1/agent/tasks/%d/log", id), api.LogBatch{Lines: lines}, nil)
+	return a.c.Do(ctx, "POST", fmt.Sprintf("/api/v1/agent/tasks/%d/log", id), api.LogBatch{First: first, Lines: lines}, nil)
+}
+
+// deliverLog sends the log lines kept with a stored result (those the
+// master could not take while the task ran), in batches, and then deletes
+// them. A refusal that sending again will not change drops them.
+func (a *Agent) deliverLog(ctx context.Context, id int64) error {
+	kept, err := a.local.readLog(id)
+	if err != nil || kept == nil {
+		if err != nil {
+			a.log.Error("an unreadable kept log is dropped", "task", id, "error", err)
+		}
+		return removeIfThere(a.local.logPath(id))
+	}
+	for i := 0; i < len(kept.Lines); i += batchLines {
+		batch := kept.Lines[i:min(i+batchLines, len(kept.Lines))]
+		err := a.postLog(ctx, id, kept.First+i, batch)
+		if taskEnded(err) || refusedForGood(err) {
+			a.log.Warn("the master refused the kept log of the task; it is dropped", "task", id, "error", err)
+			break
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return removeIfThere(a.local.logPath(id))
 }

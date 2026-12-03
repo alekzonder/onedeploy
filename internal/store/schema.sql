@@ -107,9 +107,11 @@ CREATE TABLE tasks (
 	deployment_id INTEGER,
 	created       TEXT NOT NULL,
 	sent          TEXT,
-	finished      TEXT
+	finished      TEXT,
+	log_next      INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX tasks_agent_status ON tasks(agent, status, id);
+CREATE INDEX tasks_deployment ON tasks(deployment_id, id);
 
 CREATE TABLE logs (
 	deployment_id INTEGER NOT NULL REFERENCES deployments(id) ON DELETE CASCADE,

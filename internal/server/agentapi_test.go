@@ -396,3 +396,46 @@ func TestStatusReplacesServices(t *testing.T) {
 		t.Fatalf("replaced: %+v", got)
 	}
 }
+
+// TestLogBatchesAreNumbered: a retried batch is not stored twice, and the
+// lines of a task that has ended are refused.
+func TestLogBatchesAreNumbered(t *testing.T) {
+	e := newEnv(t)
+	e.hello()
+	d := &api.Deployment{PlanID: 1, Product: "crafter", Environment: "testing", Status: "running", Stage: "release",
+		Started: e.clock.Now(), By: "alice"}
+	if _, err := e.st.AddDeployment(d); err != nil {
+		t.Fatal(err)
+	}
+	dt := checkTask
+	dt.Kind, dt.DeploymentID = "release", d.ID
+	r := e.run(dt)
+	task := e.poll()
+	path := fmt.Sprintf("/api/v1/agent/tasks/%d/", task.ID)
+	batch := api.LogBatch{First: 1, Lines: []api.LogLine{{Time: e.clock.Now(), Text: "one"}, {Time: e.clock.Now(), Text: "two"}}}
+	for range 2 {
+		if code, body := e.do("POST", path+"log", e.agent, batch); code != 200 {
+			t.Fatalf("log: %d %s", code, body)
+		}
+	}
+	if code, body := e.do("POST", path+"result", e.agent, api.TaskResult{OK: true}); code != 200 {
+		t.Fatalf("result: %d %s", code, body)
+	}
+	r.wait(t)
+	r.mu.Lock()
+	if len(r.lines) != 2 {
+		t.Errorf("onLog saw %+v", r.lines)
+	}
+	r.mu.Unlock()
+	if rows, _ := e.st.Log(d.ID, 0, 0); len(rows) != 2 {
+		t.Errorf("stored %+v", rows)
+	}
+	late := api.LogBatch{First: 3, Lines: []api.LogLine{{Time: e.clock.Now(), Text: "late"}}}
+	code, body := e.do("POST", path+"log", e.agent, late)
+	if got := errorOf(t, body); code != 409 || got.Reason != "task_ended" || got.Error != fmt.Sprintf("task %d has ended: its log is closed", task.ID) {
+		t.Errorf("late lines: %d %+v", code, got)
+	}
+	if rows, _ := e.st.Log(d.ID, 0, 0); len(rows) != 2 {
+		t.Errorf("stored after the end %+v", rows)
+	}
+}

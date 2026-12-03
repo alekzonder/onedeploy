@@ -1,6 +1,9 @@
 package store
 
 import (
+	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -15,6 +18,10 @@ type LogRow struct {
 	Text           string
 }
 
+// ErrTaskEnded is returned by AppendTaskLog for a task that has ended
+// (done or failed): its log is closed.
+var ErrTaskEnded = errors.New("the task has ended")
+
 // AppendLog stores lines of a deployment under the next seq numbers.
 func (s *Store) AppendLog(deploymentID int64, agent, service string, lines []api.LogLine) error {
 	if len(lines) == 0 {
@@ -26,18 +33,83 @@ func (s *Store) AppendLog(deploymentID int64, agent, service string, lines []api
 		return fmt.Errorf("%s: %w", what, err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := appendLogTx(tx, deploymentID, agent, service, lines); err != nil {
+		return fmt.Errorf("%s: %w", what, err)
+	}
+	return tx.Commit()
+}
+
+func appendLogTx(tx *sql.Tx, deploymentID int64, agent, service string, lines []api.LogLine) error {
 	var seq int
 	if err := tx.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM logs WHERE deployment_id = ?`, deploymentID).Scan(&seq); err != nil {
-		return fmt.Errorf("%s: %w", what, err)
+		return err
 	}
 	for _, l := range lines {
 		seq++
 		if _, err := tx.Exec(`INSERT INTO logs(deployment_id, seq, time, agent, service, text) VALUES (?, ?, ?, ?, ?, ?)`,
 			deploymentID, seq, formatTime(l.Time), agent, service, l.Text); err != nil {
-			return fmt.Errorf("%s: %w", what, err)
+			return err
 		}
 	}
-	return tx.Commit()
+	return nil
+}
+
+// AppendTaskLog takes a batch of log lines of a task whose first line has
+// the number first within the task (from 1; 0 is the next line). Lines the
+// master already has (numbers below the next one expected) are ignored, a
+// gap is accepted. The new lines of a task of a deployment are stored in
+// the deployment's log with the task's agent and service; they are
+// returned. A task that has ended is ErrTaskEnded, an unknown one
+// ErrNotFound.
+func (s *Store) AppendTaskLog(taskID int64, first int, lines []api.LogLine) ([]api.LogLine, error) {
+	what := fmt.Sprintf("store the log of task %d", taskID)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var (
+		agent, status, req string
+		dep                sql.NullInt64
+		next               int
+	)
+	err = tx.QueryRow(`SELECT agent, status, request, deployment_id, log_next FROM tasks WHERE id = ?`, taskID).
+		Scan(&agent, &status, &req, &dep, &next)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("task %d: %w", taskID, ErrNotFound)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	if status == TaskDone || status == TaskFailed {
+		return nil, fmt.Errorf("task %d: %w", taskID, ErrTaskEnded)
+	}
+	if first <= 0 {
+		first = next
+	}
+	fresh := lines
+	if skip := next - first; skip > 0 {
+		fresh = lines[min(skip, len(lines)):]
+	}
+	if len(fresh) == 0 {
+		return nil, nil
+	}
+	if dep.Valid {
+		var t api.Task
+		if err := json.Unmarshal([]byte(req), &t); err != nil {
+			return nil, fmt.Errorf("task %d: %w", taskID, err)
+		}
+		if err := appendLogTx(tx, dep.Int64, agent, t.Service, fresh); err != nil {
+			return nil, fmt.Errorf("%s: %w", what, err)
+		}
+	}
+	if _, err := tx.Exec(`UPDATE tasks SET log_next = ? WHERE id = ?`, first+len(lines), taskID); err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	return fresh, nil
 }
 
 // Log returns the lines of a deployment with seq > after, in order. A limit

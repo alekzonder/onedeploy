@@ -339,6 +339,13 @@ func (a *Agent) runTask(ctx context.Context, t api.Task) {
 	stop := a.streamLog(ctx, t.ID, buf)
 	res := boundResult(a.execute(ctx, t, buf))
 	stop()
+	if lines, first := buf.takeAll(); len(lines) > 0 {
+		// The master could not take them: they are kept with the result
+		// and sent before it.
+		if err := a.local.storeLog(t.ID, first, lines); err != nil {
+			log.Error("cannot keep the log lines the master did not take; they are lost", "lines", len(lines), "error", err)
+		}
+	}
 	if res.OK {
 		log.Info("task done", "changed", res.Changed)
 	} else {
@@ -397,7 +404,10 @@ func (a *Agent) deliverUnsent(ctx context.Context) error {
 	var keep []unsent
 	var errs []error
 	for _, u := range a.unsent {
-		err := a.deliver(ctx, u.id, u.res)
+		err := a.deliverLog(ctx, u.id)
+		if err == nil {
+			err = a.deliver(ctx, u.id, u.res)
+		}
 		switch {
 		case err == nil:
 			continue
@@ -417,8 +427,9 @@ func (a *Agent) deliverUnsent(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// deliverResults sends every stored result, oldest task first; a result
-// is deleted once the master took it, or said it does not know the task. A
+// deliverResults sends every stored result, oldest task first, after the
+// log lines kept with it; a result is deleted once the master took it, or
+// said it does not know the task. A
 // result the master refuses for good is moved aside to tasks/<id>.refused.
 // It stops at the first result that cannot be delivered now.
 func (a *Agent) deliverResults(ctx context.Context) error {
@@ -432,6 +443,9 @@ func (a *Agent) deliverResults(ctx context.Context) error {
 			a.log.Error("an unreadable result is dropped", "task", id, "error", err)
 			_ = removeIfThere(a.local.resultPath(id))
 			continue
+		}
+		if err := a.deliverLog(ctx, id); err != nil {
+			return err
 		}
 		err = a.deliver(ctx, id, res)
 		if refusedForGood(err) {

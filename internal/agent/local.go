@@ -24,6 +24,7 @@ import (
 //	services/<product>/<environment>/<service>.json   serviceFile
 //	tasks/<id>.running                                 a task runs (the task, JSON)
 //	tasks/<id>.json                                    a result not yet accepted
+//	tasks/<id>.log                                     log lines of it not yet sent
 //	tasks/<id>.refused                                 a result the master refused for good
 //	journal.log, journal.log.1                         the journal
 //	instance                                           the agent's instance id
@@ -149,9 +150,49 @@ func (l local) refusedPath(id int64) string {
 	return filepath.Join(l.tasksDir(), strconv.FormatInt(id, 10)+".refused")
 }
 
-// refuse moves a result the master will never take aside, for a person.
+// refuse moves a result the master will never take aside, for a person;
+// its kept log lines go.
 func (l local) refuse(id int64) error {
+	if err := removeIfThere(l.logPath(id)); err != nil {
+		return err
+	}
 	return os.Rename(l.resultPath(id), l.refusedPath(id))
+}
+
+func (l local) logPath(id int64) string {
+	return filepath.Join(l.tasksDir(), strconv.FormatInt(id, 10)+".log")
+}
+
+// keptLog is tasks/<id>.log: log lines of a task the master could not take
+// while the task ran, sent before its result.
+type keptLog struct {
+	First int           `json:"first"`
+	Lines []api.LogLine `json:"lines"`
+}
+
+// storeLog keeps the log lines of a task that could not be sent.
+func (l local) storeLog(id int64, first int, lines []api.LogLine) error {
+	data, err := json.Marshal(keptLog{First: first, Lines: lines})
+	if err != nil {
+		return err
+	}
+	return fsutil.WriteFileAtomic(l.logPath(id), data, 0o600)
+}
+
+// readLog reads the kept log lines of a task; nil, nil when there are none.
+func (l local) readLog(id int64) (*keptLog, error) {
+	data, err := os.ReadFile(l.logPath(id))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var k keptLog
+	if err := json.Unmarshal(data, &k); err != nil {
+		return nil, fmt.Errorf("%s: %w", l.logPath(id), err)
+	}
+	return &k, nil
 }
 
 // hasResult reports whether a result of the task is stored.

@@ -160,7 +160,8 @@ func (s *Server) ownTask(c *call) (int64, error) {
 }
 
 // taskLog takes a batch of log lines of a task; an empty batch only marks
-// the agent seen.
+// the agent seen. The lines of a task that has ended are refused (409,
+// reason task_ended): the agent drops them.
 func (s *Server) taskLog(c *call) (any, error) {
 	id, err := s.ownTask(c)
 	if err != nil {
@@ -170,7 +171,12 @@ func (s *Server) taskLog(c *call) (any, error) {
 	if err := c.decode(&b); err != nil {
 		return nil, err
 	}
-	return nil, s.queue.Log(id, b.Lines)
+	err = s.queue.Log(id, b.First, b.Lines)
+	if errors.Is(err, store.ErrTaskEnded) {
+		return nil, &httpError{status: http.StatusConflict, reason: api.ReasonTaskEnded,
+			message: fmt.Sprintf("task %d has ended: its log is closed", id)}
+	}
+	return nil, err
 }
 
 // taskResult takes the result of a task; a repeated delivery is answered

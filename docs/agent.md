@@ -192,6 +192,7 @@ master to know what it released:
 | `services/<product>/<environment>/<service>.json` | the module the service was set up with and the state that was last released with success: the agent's record, which `onedeploy status` compares with the desired state |
 | `tasks/<id>.running` | a task is running (a marker holding the task; a task found with it at a start was interrupted) |
 | `tasks/<id>.json` | the result of a task not yet accepted by the master |
+| `tasks/<id>.log` | log lines of that task the master could not take while it ran; sent before the result |
 | `tasks/<id>.refused` | a result the master refused for good, kept for a person to look at; `agent validate` counts them |
 | `journal.log`, `journal.log.1` | the journal, see below |
 | `instance` | the agent's instance id, a random hex string made at the first start (mode `0600`); it tells the master this host from another one that uses the same name and token |
@@ -201,6 +202,16 @@ delivered (the master is down, the network is gone) does not stop the agent
 from taking the next tasks; it is kept in `tasks/<id>.json` and sent again,
 also after a restart of the agent. A task the agent finds already carried
 out is not run twice: the stored result is delivered instead.
+
+The log lines of a task are sent while it runs, in batches that carry the
+number of their first line, so that the master ignores a batch it already
+has. Lines the master cannot take (it is down, the network is gone) are
+kept: at most the last 1000 of a task, older ones are dropped and replaced
+by one line, `<n> earlier lines of the log were dropped: the master could not
+be reached`; what is left when the task ends is kept in `tasks/<id>.log` and
+sent before the result. The master refuses lines of a task that has ended
+(409, reason `task_ended`), for example one it failed because the agent was
+offline; the agent drops them.
 
 Two limits keep a result deliverable: the error text of a module is cut at
 16 KiB, and a result whose JSON is larger than 1 MiB is replaced by a failed

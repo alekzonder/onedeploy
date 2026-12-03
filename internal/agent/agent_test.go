@@ -61,6 +61,7 @@ type master struct {
 	resetResults atomic.Bool  // while set, a result post loses its connection
 	resetStatus  atomic.Bool  // while set, a status post loses its connection
 	resetPolls   atomic.Bool  // while set, a poll loses its connection
+	resetLogs    atomic.Bool  // while set, a log post loses its connection
 
 	mu    sync.Mutex
 	calls []string // "METHOD path" of every call, in order
@@ -117,7 +118,8 @@ func (m *master) handler() http.Handler {
 		case r.URL.Path == "/api/v1/agent/hello":
 			m.hellos.Add(1)
 		case r.URL.Path == "/api/v1/agent/status" && m.resetStatus.Load(),
-			r.URL.Path == "/api/v1/agent/tasks" && m.resetPolls.Load():
+			r.URL.Path == "/api/v1/agent/tasks" && m.resetPolls.Load(),
+			strings.HasSuffix(r.URL.Path, "/log") && m.resetLogs.Load():
 			resetConnection(w)
 			return
 		case r.URL.Path == "/api/v1/agent/status" && m.statusStatus.Load() != 0:
@@ -927,4 +929,50 @@ func (l *lockedLog) String() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.b.String()
+}
+
+// TestAgentKeepsTheLogItCouldNotDeliver: the lines the master could not
+// take while the task ran are kept with the result and sent before it,
+// once.
+func TestAgentKeepsTheLogItCouldNotDeliver(t *testing.T) {
+	m := newMaster(t)
+	ta := startAgent(t, m, testConfig(t, t.TempDir()), func(a *Agent) { a.stopWait = 100 * time.Millisecond })
+	m.online()
+	m.resetLogs.Store(true)
+	id, err := m.s.Tasks().Add("web1", releaseTask("1", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	logFile := filepath.Join(ta.cfg.Paths.State, "tasks", fmt.Sprintf("%d.log", id))
+	waitFor(t, "the kept log", func() bool { _, err := os.Stat(logFile); return err == nil })
+	waitFor(t, "a try to deliver", func() bool { return m.results.Load() > 0 || len(m.callLog()) > 0 })
+	if res := m.result(id); res != nil {
+		t.Fatalf("the result came before the log: %+v", res)
+	}
+	m.resetLogs.Store(false)
+	waitFor(t, "the result", func() bool { return m.result(id) != nil })
+	rows, err := m.st.Log(1, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, r := range rows {
+		if r.Text == "fake: release web 1" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("the module's line is stored %d times: %+v", n, rows)
+	}
+	calls := m.callLog()
+	lastLog, result := -1, slices.Index(calls, fmt.Sprintf("POST /api/v1/agent/tasks/%d/result", id))
+	for i, c := range calls {
+		if c == fmt.Sprintf("POST /api/v1/agent/tasks/%d/log", id) && i < result {
+			lastLog = i
+		}
+	}
+	if lastLog < 0 || result < 0 {
+		t.Errorf("calls %q", calls)
+	}
+	waitFor(t, "the kept log is removed", func() bool { _, err := os.Stat(logFile); return os.IsNotExist(err) })
 }

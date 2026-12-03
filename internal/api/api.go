@@ -384,6 +384,11 @@ type HelloResult struct {
 // LogBatch is a batch of log lines of a task, sent by an agent. It may be
 // empty: it then only tells the master that the agent is alive.
 type LogBatch struct {
+	// First is the number of the first line of the batch within the task,
+	// from 1: the lines of a task are numbered in order, so that the master
+	// ignores the lines it already has (a batch sent again) and a gap shows
+	// lines the agent dropped. 0 is taken as the next line.
+	First int `json:"first,omitempty"`
 	// Lines are the lines, in order.
 	Lines []LogLine `json:"lines"`
 }
