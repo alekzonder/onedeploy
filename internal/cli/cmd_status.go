@@ -180,7 +180,7 @@ func automationLine(st api.EnvironmentStatus) string {
 		if a.TargetRelease > 0 {
 			at = fmt.Sprintf("release %d", a.TargetRelease)
 		}
-		return fmt.Sprintf("at %s; the hosts differ from revision %d — automation acts on a new release only: onedeploy plan %s %s",
+		return fmt.Sprintf("at %s; the hosts differ from revision %d; automation acts on a new release only: onedeploy plan %s %s",
 			at, st.Revision, st.Product, st.Environment)
 	}
 	return a.Outcome + ": " + automationText(a)

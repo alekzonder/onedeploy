@@ -184,7 +184,7 @@ drifted, a host added later, an agent offline), the line says that
 automation will not act on it:
 
 ```text
-  automation: at release 14; the hosts differ from revision 9 — automation acts on a new release only: onedeploy plan crafter testing
+  automation: at release 14; the hosts differ from revision 9; automation acts on a new release only: onedeploy plan crafter testing
 ```
 
 The API gives the same as `automation` in the [status of an

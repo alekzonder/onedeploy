@@ -61,7 +61,7 @@ func TestStatusShowsAutomation(t *testing.T) {
 		t.Errorf("without a release:\n%s", out.String())
 	}
 	for sync, want := range map[string]string{
-		"out of sync": "  automation: at release 14; the hosts differ from revision 9 — automation acts on a new release only: onedeploy plan crafter testing\n",
+		"out of sync": "  automation: at release 14; the hosts differ from revision 9; automation acts on a new release only: onedeploy plan crafter testing\n",
 		"synced":      "  automation: applied: release 14 is applied\n",
 	} {
 		out.Reset()

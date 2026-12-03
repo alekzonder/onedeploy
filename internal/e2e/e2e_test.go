@@ -17,6 +17,7 @@ import (
 
 	"github.com/alekzonder/onedeploy/internal/api"
 	"github.com/alekzonder/onedeploy/internal/cli"
+	"github.com/alekzonder/onedeploy/internal/fsutil"
 	"github.com/alekzonder/onedeploy/internal/testmods"
 )
 
@@ -696,11 +697,21 @@ func TestE2ERecordAndWhere(t *testing.T) {
 		t.Fatal(err)
 	}
 	old = bytes.Replace(old, []byte(`"version": "1"`), []byte(`"version": "0"`), 1)
-	if err := os.WriteFile(filepath.Join(svcDir, "worker.json"), old, 0o600); err != nil {
+	// Atomically, as the agent writes it: a report never reads half a file.
+	if err := fsutil.WriteFileAtomic(filepath.Join(svcDir, "worker.json"), old, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	before := w.hostFiles("a")
-	mustContain(t, "status with the records lost", w.waitStatus("released 0, desired 1"), "OUT OF SYNC", "not released")
+	// A report reads web.json, asks the module, then reads worker.json: one
+	// that read web.json before it was removed and worker.json after it
+	// was changed shows only the change of worker. Wait for a report that
+	// shows both, the first one the plan below may rely on.
+	var status string
+	w.waitFor("a report of both records", func() bool {
+		status = w.ok("status", "shop", "testing")
+		return strings.Contains(status, "released 0, desired 1") && strings.Contains(status, "not released")
+	})
+	mustContain(t, "status with the records lost", status, "OUT OF SYNC")
 	plan = w.ok("plan", "shop", "testing", "-f", file)
 	got := actionLines(plan)
 	if len(got) != 2 || !strings.HasPrefix(got[0], "~ web") || !strings.HasPrefix(got[1], "~ worker  0 (rev-1) -> 1 (rev-1)") {
@@ -878,18 +889,33 @@ func (w *world) passes(env, msg string) int {
 	return n
 }
 
-// waitPass runs act and waits until the master logged one more pass of
-// automation on env with msg, the pass that decided to do nothing; or
-// until env got a deployment act did not make, so that the caller's
-// assertion, not a timeout, reports a pass that did something.
+// waitPass runs act, then waits until automation has had a pass on env
+// that began after act returned and logged msg (it decided to do
+// nothing); or until env got a deployment act did not make, so that the
+// caller's assertion, not a timeout, reports a pass that did something.
+//
+// A line logged after act may come from a pass that was already running
+// (a trigger of before act, such as the end of a deployment); passes of a
+// pair run one at a time, so at most one such line exists. So after act
+// the master is triggered twice by a pin and an unpin of a service no
+// release has (they leave the target as it is), each waited for: the
+// second line is of a pass that began after act.
 func (w *world) waitPass(env, msg string, act func()) {
 	w.t.Helper()
-	before := w.passes(env, msg)
 	act()
+	before := w.passes(env, msg)
 	deployments := len(w.deploymentsOf(env))
-	w.waitFor(fmt.Sprintf("a pass of automation on %s: %s", env, msg), func() bool {
-		return w.passes(env, msg) > before || len(w.deploymentsOf(env)) > deployments
-	})
+	for i, args := range [][]string{{"pin", "shop", env, "absent", "1"}, {"unpin", "shop", env, "absent"}} {
+		w.ok(args...)
+		grew := false
+		w.waitFor(fmt.Sprintf("pass %d of automation on %s after %s: %s", i+1, env, args[0], msg), func() bool {
+			grew = len(w.deploymentsOf(env)) > deployments
+			return grew || w.passes(env, msg) > before+i
+		})
+		if grew {
+			return
+		}
+	}
 }
 
 const (
@@ -1017,6 +1043,12 @@ func (w *world) autoHold() {
 	if web, worker := w.versionOn("t", "web"), w.versionOn("t", "worker"); web != "2" || worker != "1" {
 		t.Errorf("after resume: web %s, worker %s", web, worker)
 	}
+	// Nothing ran on testing while it was on hold: the resume made the only
+	// deployment since the manual apply.
+	if list := w.deploymentsOf("testing"); len(list) != deployments+1 || countSource(list, "release 2") != 1 {
+		t.Errorf("testing has %d deployments, %d before the hold; %d of release 2", len(list), deployments,
+			countSource(list, "release 2"))
+	}
 	w.waitReadyPlan("production", "release 2")
 }
 
@@ -1035,13 +1067,15 @@ func (w *world) autoFailedRelease() {
 
 	// Automation gets more passes on testing, by means that leave its
 	// target as it is: the same release again (already known: the master
-	// takes it as no new release), a pin of a service no release has, its
-	// removal, a hold and a resume.
-	mustContain(t, "push 3 again", w.push(doc), "already known as release 3")
-	w.waitPass("testing", passFailedBefore, func() { w.ok("pin", "shop", "testing", "absent", "1") })
-	w.waitPass("testing", passFailedBefore, func() { w.ok("unpin", "shop", "testing", "absent") })
-	w.ok("hold", "shop", "testing")
-	w.waitPass("testing", passFailedBefore, func() { w.ok("resume", "shop", "testing", "--yes") })
+	// takes it as no new release and triggers nothing), a hold and a
+	// resume, and the pins and unpins of waitPass.
+	w.waitPass("testing", passFailedBefore, func() {
+		mustContain(t, "push 3 again", w.push(doc), "already known as release 3")
+	})
+	w.waitPass("testing", passFailedBefore, func() {
+		w.ok("hold", "shop", "testing")
+		w.ok("resume", "shop", "testing", "--yes")
+	})
 
 	list := w.deploymentsOf("testing")
 	if n := countSource(list, "release 3"); n != 1 || len(list) != deployments {
@@ -1094,5 +1128,9 @@ func (w *world) autoNextRelease() {
 	}
 	if n := len(w.deploymentsOf("production")); n != 1 {
 		t.Errorf("production has %d deployments, want 1", n)
+	}
+	// Release 3 was still never tried again, up to the end.
+	if n := countSource(w.deploymentsOf("testing"), "release 3"); n != 1 {
+		t.Errorf("release 3 has %d deployments on testing, want 1", n)
 	}
 }
