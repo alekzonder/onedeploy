@@ -15,7 +15,7 @@ import (
 )
 
 // DefaultTick is how often a waiting Run or Wait checks that its agent is
-// still online.
+// still online and that its task was not ended by another path.
 const DefaultTick = time.Second
 
 // Queue hands tasks to agents and their results to the callers that wait
@@ -26,9 +26,11 @@ type Queue struct {
 	now     func() time.Time
 	tick    time.Duration
 
-	mu      sync.Mutex
-	waiters map[int64][]*waiter        // by task id
-	pollers map[string][]chan struct{} // by agent name; closed when a task is queued
+	mu       sync.Mutex
+	started  time.Time                  // no LastSeen counts as older than this
+	waiters  map[int64][]*waiter        // by task id
+	pollers  map[string][]chan struct{} // by agent name; closed when a task is queued
+	logLocks map[int64]*logLock         // by task id: one batch at a time
 }
 
 type waiter struct {
@@ -36,18 +38,32 @@ type waiter struct {
 	result chan api.TaskResult // buffered, 1
 }
 
+type logLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
 // New returns a queue over the store. An agent is online when it was seen
-// within agentTimeout of now().
+// within agentTimeout of now(); the queue starts now().
 func New(st *store.Store, agentTimeout time.Duration, now func() time.Time) *Queue {
 	return &Queue{
-		st: st, timeout: agentTimeout, now: now, tick: DefaultTick,
-		waiters: map[int64][]*waiter{}, pollers: map[string][]chan struct{}{},
+		st: st, timeout: agentTimeout, now: now, tick: DefaultTick, started: now(),
+		waiters: map[int64][]*waiter{}, pollers: map[string][]chan struct{}{}, logLocks: map[int64]*logLock{},
 	}
 }
 
-// SetTick sets how often a waiting Run or Wait checks that the agent is
-// online; tests make it short. Call it before the queue is used.
+// SetTick sets how often a waiting Run or Wait checks its agent and its
+// task; tests make it short. Call it before the queue is used.
 func (q *Queue) SetTick(d time.Duration) { q.tick = d }
+
+// Start marks the moment the queue starts serving (Server.Run calls it): no
+// agent counts as offline until agent_timeout has passed since then, so
+// that a restart of the master does not make every agent offline.
+func (q *Queue) Start() {
+	q.mu.Lock()
+	q.started = q.now()
+	q.mu.Unlock()
+}
 
 // Now is the queue's clock.
 func (q *Queue) Now() time.Time { return q.now() }
@@ -56,9 +72,20 @@ func (q *Queue) Now() time.Time { return q.now() }
 // a third of agent_timeout. It also caps the wait of a poll.
 func (q *Queue) Heartbeat() time.Duration { return q.timeout / 3 }
 
-// Online reports whether the agent was seen within agent_timeout.
+// Online reports whether the agent was seen within agent_timeout. A
+// LastSeen before the queue started counts as the start. An agent never
+// seen is offline.
 func (q *Queue) Online(a api.Agent) bool {
-	return !a.LastSeen.IsZero() && q.now().Sub(a.LastSeen) <= q.timeout
+	if a.LastSeen.IsZero() {
+		return false
+	}
+	q.mu.Lock()
+	seen := a.LastSeen
+	if seen.Before(q.started) {
+		seen = q.started
+	}
+	q.mu.Unlock()
+	return q.now().Sub(seen) <= q.timeout
 }
 
 // Seen records that the agent contacted the master now. An unknown agent is
@@ -84,10 +111,17 @@ func (q *Queue) usable(agent string) (string, error) {
 }
 
 // Run queues a task for an agent and waits for its result. onLog, when not
-// nil, receives the task's log lines as they arrive. It returns an error,
-// and no task is queued, when the agent is unknown, disabled or offline; it
-// returns an error, and the task is marked failed, when the agent goes
-// offline while the task waits or ctx ends.
+// nil, receives the task's log lines as they arrive, from one goroutine at
+// a time, in the order they were taken.
+//
+// When the agent is unknown, disabled or offline, Run returns an error and
+// queues nothing. When the agent goes offline while the task waits, the task
+// is marked failed and Run returns an error. When ctx ends, Run returns an
+// error wrapping ctx.Err(); the task is marked failed, except a task of a
+// deployment whose ctx was merely cancelled (the master is stopping): it is
+// left as it is, so that a restarted master can Wait for it. A deadline
+// fails every task. When the task ends by another path (another waiter
+// failed it, the store expired it), Run returns that result.
 func (q *Queue) Run(ctx context.Context, agent string, t api.Task, onLog func([]api.LogLine)) (api.TaskResult, error) {
 	why, err := q.usable(agent)
 	if err != nil {
@@ -109,13 +143,14 @@ func (q *Queue) Run(ctx context.Context, agent string, t api.Task, onLog func([]
 	q.wakePollersLocked(agent)
 	q.mu.Unlock()
 	defer q.detach(id, w)
-	return q.await(ctx, id, agent, w)
+	return q.await(ctx, id, agent, t.DeploymentID, w)
 }
 
 // Wait waits for the result of a task queued earlier, for example before
 // the master restarted. A result already stored is returned at once.
-// Otherwise it fails like Run: the agent is unknown, disabled or offline
-// now, goes offline, or ctx ends; the task is then marked failed. An
+// Otherwise it ends like Run: when the agent is unknown, disabled or offline
+// now, the task is marked failed and Wait returns an error; then the same
+// rules as Run for going offline, the end of ctx and the other paths. An
 // unknown task is store.ErrNotFound.
 func (q *Queue) Wait(ctx context.Context, taskID int64, onLog func([]api.LogLine)) (api.TaskResult, error) {
 	w := &waiter{onLog: onLog, result: make(chan api.TaskResult, 1)}
@@ -133,9 +168,9 @@ func (q *Queue) Wait(ctx context.Context, taskID int64, onLog func([]api.LogLine
 		return api.TaskResult{}, err
 	}
 	if why != "" {
-		return q.fail(taskID, why)
+		return q.fail(taskID, why, errors.New(why))
 	}
-	return q.await(ctx, taskID, row.Agent, w)
+	return q.await(ctx, taskID, row.Agent, row.Task.DeploymentID, w)
 }
 
 func deref(r *api.TaskResult) api.TaskResult {
@@ -146,7 +181,7 @@ func deref(r *api.TaskResult) api.TaskResult {
 }
 
 // await waits for the result of a task the waiter is attached to.
-func (q *Queue) await(ctx context.Context, id int64, agent string, w *waiter) (api.TaskResult, error) {
+func (q *Queue) await(ctx context.Context, id int64, agent string, deploymentID int64, w *waiter) (api.TaskResult, error) {
 	ticker := time.NewTicker(q.tick)
 	defer ticker.Stop()
 	for {
@@ -154,43 +189,83 @@ func (q *Queue) await(ctx context.Context, id int64, agent string, w *waiter) (a
 		case r := <-w.result:
 			return r, nil
 		case <-ctx.Done():
-			return q.failWith(id, "the master stopped waiting for the task: "+ctx.Err().Error(),
-				fmt.Errorf("task %d: %w", id, ctx.Err()))
+			return q.contextEnded(ctx, id, deploymentID)
 		case <-ticker.C:
-			a, err := q.st.Agent(agent)
-			if errors.Is(err, store.ErrNotFound) {
-				return q.fail(id, fmt.Sprintf("agent %s was removed", agent))
-			}
-			if err != nil {
-				return api.TaskResult{}, err
-			}
-			if !q.Online(*a) {
-				return q.fail(id, fmt.Sprintf("agent %s went offline", agent))
+			if res, done, err := q.check(id, agent); done || err != nil {
+				return res, err
 			}
 		}
 	}
 }
 
-// fail marks the task failed with the reason and returns the reason as an
-// error. When the result arrived first, that result is returned instead.
-func (q *Queue) fail(id int64, reason string) (api.TaskResult, error) {
-	return q.failWith(id, reason, errors.New(reason))
+// contextEnded applies the rule for the end of a waiter's context.
+func (q *Queue) contextEnded(ctx context.Context, id, deploymentID int64) (api.TaskResult, error) {
+	cause := fmt.Errorf("task %d: %w", id, ctx.Err())
+	if deploymentID != 0 && errors.Is(ctx.Err(), context.Canceled) {
+		return api.TaskResult{}, cause // left for a restarted master
+	}
+	return q.fail(id, "the master stopped waiting for the task: "+ctx.Err().Error(), cause)
 }
 
-// failWith is fail returning failure as the error.
-func (q *Queue) failWith(id int64, reason string, failure error) (api.TaskResult, error) {
-	first, err := q.st.FinishTask(id, api.TaskResult{OK: false, Error: reason})
+// check is the tick of a waiter: a result stored by another path ends the
+// wait with it; an agent removed or gone offline fails the task.
+func (q *Queue) check(id int64, agent string) (api.TaskResult, bool, error) {
+	res, _, err := q.st.TaskResult(id)
+	if err != nil {
+		return api.TaskResult{}, true, err
+	}
+	if res != nil {
+		return *res, true, nil
+	}
+	a, err := q.st.Agent(agent)
+	if errors.Is(err, store.ErrNotFound) {
+		r, err := q.fail(id, fmt.Sprintf("agent %s was removed", agent), nil)
+		return r, true, err
+	}
+	if err != nil {
+		return api.TaskResult{}, true, err
+	}
+	if !q.Online(*a) {
+		r, err := q.fail(id, fmt.Sprintf("agent %s went offline", agent), nil)
+		return r, true, err
+	}
+	return api.TaskResult{}, false, nil
+}
+
+// fail ends the task as failed with the reason and returns failure (the
+// reason itself when failure is nil). When the task had already ended, its
+// stored result is returned instead, without an error.
+func (q *Queue) fail(id int64, reason string, failure error) (api.TaskResult, error) {
+	first, err := q.complete(id, api.TaskResult{OK: false, Error: reason})
 	if err != nil {
 		return api.TaskResult{}, err
 	}
 	if !first {
 		res, _, err := q.st.TaskResult(id)
-		if err != nil {
-			return api.TaskResult{}, err
-		}
-		return deref(res), nil
+		return deref(res), err
+	}
+	if failure == nil {
+		failure = errors.New(reason)
 	}
 	return api.TaskResult{}, failure
+}
+
+// complete is the one way a task ends in the queue: it stores the result
+// and, when this write came first, hands it to every waiter of the task.
+func (q *Queue) complete(id int64, r api.TaskResult) (bool, error) {
+	first, err := q.st.FinishTask(id, r)
+	if err != nil || !first {
+		return false, err
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for _, w := range q.waiters[id] {
+		select {
+		case w.result <- r:
+		default:
+		}
+	}
+	return true, nil
 }
 
 func (q *Queue) attach(id int64, w *waiter) {
@@ -225,11 +300,20 @@ func (q *Queue) wakePollersLocked(agent string) {
 
 // Next is the agent's long poll: it returns the agent's oldest queued task,
 // marked sent, or waits up to wait for one to be queued. It returns nil,
-// nil when none came, also when ctx ends.
+// nil when none came, also when ctx ends; a poll whose ctx has ended takes
+// no task.
+//
+// A task is sent once: a task marked sent that never reached the agent (the
+// answer was lost, the agent restarted) is not sent again, also not after
+// the agent's next hello; it ends by the timeout of its waiter (the step's
+// timeout) or when the agent goes offline.
 func (q *Queue) Next(ctx context.Context, agent string, wait time.Duration) (*api.Task, error) {
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	for {
+		if ctx.Err() != nil {
+			return nil, nil
+		}
 		// The poller is registered before the store is asked, so that a
 		// task queued in between wakes it.
 		ch := make(chan struct{})
@@ -270,11 +354,33 @@ func (q *Queue) dropPoller(agent string, ch chan struct{}) {
 	}
 }
 
+// lockLog takes the log lock of a task and returns its release.
+func (q *Queue) lockLog(id int64) func() {
+	q.mu.Lock()
+	l := q.logLocks[id]
+	if l == nil {
+		l = &logLock{}
+		q.logLocks[id] = l
+	}
+	l.refs++
+	q.mu.Unlock()
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		q.mu.Lock()
+		if l.refs--; l.refs == 0 {
+			delete(q.logLocks, id)
+		}
+		q.mu.Unlock()
+	}
+}
+
 // Log takes a batch of log lines of a task. The lines of a task of a
 // deployment are appended to the deployment's log in the store, with the
 // agent and service of the task, whether anybody waits or not; then they
-// are handed to the waiters' onLog. An empty batch does nothing. An
-// unknown task is store.ErrNotFound.
+// are handed to the waiters' onLog. The batches of one task are handled one
+// at a time, so onLog sees them in the order they were stored. An empty
+// batch does nothing. An unknown task is store.ErrNotFound.
 func (q *Queue) Log(taskID int64, lines []api.LogLine) error {
 	if len(lines) == 0 {
 		return nil
@@ -283,6 +389,8 @@ func (q *Queue) Log(taskID int64, lines []api.LogLine) error {
 	if err != nil {
 		return err
 	}
+	unlock := q.lockLog(taskID)
+	defer unlock()
 	if row.Task.DeploymentID != 0 {
 		if err := q.st.AppendLog(row.Task.DeploymentID, row.Agent, row.Task.Service, lines); err != nil {
 			return err
@@ -302,21 +410,10 @@ func (q *Queue) Log(taskID int64, lines []api.LogLine) error {
 	return nil
 }
 
-// Finish stores the result of a task and wakes its waiters. A second
-// delivery, or a result of a task already failed, changes nothing and is
-// not an error. An unknown task is store.ErrNotFound.
+// Finish stores the result of a task and wakes all its waiters. A second
+// delivery, or a result of a task already ended, changes nothing and is not
+// an error. An unknown task is store.ErrNotFound.
 func (q *Queue) Finish(taskID int64, r api.TaskResult) error {
-	first, err := q.st.FinishTask(taskID, r)
-	if err != nil || !first {
-		return err
-	}
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	for _, w := range q.waiters[taskID] {
-		select {
-		case w.result <- r:
-		default:
-		}
-	}
-	return nil
+	_, err := q.complete(taskID, r)
+	return err
 }

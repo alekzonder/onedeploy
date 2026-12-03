@@ -3,12 +3,22 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
+	"fmt"
 	"io"
 	"log/slog"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -16,6 +26,7 @@ import (
 	"time"
 
 	"github.com/alekzonder/onedeploy/internal/api"
+	"github.com/alekzonder/onedeploy/internal/client"
 	"github.com/alekzonder/onedeploy/internal/server/config"
 	"github.com/alekzonder/onedeploy/internal/server/tasks"
 	"github.com/alekzonder/onedeploy/internal/store"
@@ -311,6 +322,7 @@ func TestServerStartExpiresOrphanTasks(t *testing.T) {
 		t.Fatalf("orphan: %+v %q %v", res, status, err)
 	}
 
+	e.clock.Advance(time.Second) // the poll's start marks the agent seen at this time
 	polled := make(chan int, 1)
 	go func() {
 		req, _ := http.NewRequest("GET", base+"/api/v1/agent/tasks?wait=10s", nil)
@@ -323,7 +335,10 @@ func TestServerStartExpiresOrphanTasks(t *testing.T) {
 		_ = resp.Body.Close()
 		polled <- resp.StatusCode
 	}()
-	time.Sleep(100 * time.Millisecond) // the poll is in flight
+	waitFor(t, "the poll to start", func() bool {
+		a, err := e.st.Agent("web1")
+		return err == nil && a.LastSeen.Equal(e.clock.Now())
+	})
 	cancel()
 	select {
 	case code := <-polled:
@@ -335,6 +350,131 @@ func TestServerStartExpiresOrphanTasks(t *testing.T) {
 	}
 	if err := <-stopped; err != nil {
 		t.Errorf("Run: %v", err)
+	}
+}
+
+// waitFor polls cond until it holds, for up to 5 seconds.
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// start runs the server in a goroutine and returns its address, the
+// channel Run's result arrives on, and the cancel that stops it.
+func (e *env) start() (net.Addr, chan error, context.CancelFunc) {
+	e.t.Helper()
+	addr := make(chan net.Addr, 1)
+	e.s.onListen = func(a net.Addr) { addr <- a }
+	ctx, cancel := context.WithCancel(context.Background())
+	e.t.Cleanup(cancel)
+	stopped := make(chan error, 1)
+	go func() { stopped <- e.s.Run(ctx) }()
+	select {
+	case a := <-addr:
+		return a, stopped, cancel
+	case err := <-stopped:
+		e.t.Fatalf("Run: %v", err)
+	case <-time.After(5 * time.Second):
+		e.t.Fatal("the server did not listen")
+	}
+	return nil, nil, nil
+}
+
+// selfSigned writes a certificate for 127.0.0.1 and its key to dir.
+func selfSigned(t *testing.T, dir string) (certFile, keyFile string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "onedeploy test"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}, IsCA: true, BasicConstraintsValid: true,
+		KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certFile, keyFile = filepath.Join(dir, "server.crt"), filepath.Join(dir, "server.key")
+	if err := os.WriteFile(certFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return certFile, keyFile
+}
+
+func TestServerServesTLS(t *testing.T) {
+	cfg := testConfig()
+	certFile, keyFile := selfSigned(t, t.TempDir())
+	cfg.TLS = config.TLS{Cert: certFile, Key: keyFile}
+	e := newEnvWith(t, cfg)
+	addr, stopped, cancel := e.start()
+	c, err := client.New("https://"+addr.String(), e.user, certFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list []api.Release
+	if err := c.Do(context.Background(), "GET", "/api/v1/products/crafter/releases", nil, &list); err != nil {
+		t.Fatalf("over TLS: %v", err)
+	}
+	pemData, err := os.ReadFile(certFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := x509.NewCertPool()
+	pool.AppendCertsFromPEM(pemData)
+	conn, err := tls.Dial("tcp", addr.String(), &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS10, MaxVersion: tls.VersionTLS11})
+	if err == nil {
+		_ = conn.Close()
+		t.Fatal("a TLS 1.1 handshake succeeded")
+	}
+	cancel()
+	if err := <-stopped; err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+}
+
+// TestShutdownWaitsForHandlers: a client that trickles a body outlives the
+// graceful shutdown; Run closes it and returns only when no handler runs.
+func TestShutdownWaitsForHandlers(t *testing.T) {
+	e := newEnv(t)
+	e.s.shutdownWait = 50 * time.Millisecond
+	addr, stopped, cancel := e.start()
+	conn, err := net.Dial("tcp", addr.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	_, err = fmt.Fprintf(conn, "POST /api/v1/products/crafter/releases HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer %s\r\nContent-Length: 1000\r\n\r\nformat: 1\n", e.user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the handler to start", func() bool { return e.s.active.Load() == 1 })
+	cancel()
+	select {
+	case err := <-stopped:
+		if err == nil {
+			t.Error("Run reported a clean shutdown")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return")
+	}
+	if n := e.s.active.Load(); n != 0 {
+		t.Fatalf("%d handlers still run after Run returned", n)
 	}
 }
 

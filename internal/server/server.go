@@ -16,6 +16,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/alekzonder/onedeploy/internal/server/config"
@@ -26,8 +27,9 @@ import (
 // MaxBody is the largest request body the server reads.
 const MaxBody = 4 << 20
 
-// shutdownWait is how long Run waits for calls in flight when it stops.
-const shutdownWait = 30 * time.Second
+// defaultShutdownWait is how long Run waits for calls in flight when it
+// stops, before it closes their connections.
+const defaultShutdownWait = 30 * time.Second
 
 // Server is the HTTP API of the master.
 type Server struct {
@@ -39,7 +41,14 @@ type Server struct {
 
 	stopping chan struct{} // closed when Run stops: long polls end
 	stopOnce sync.Once
-	onListen func(net.Addr) // tests learn the address
+
+	// gate is held for reading by every handler; Run takes it for writing
+	// before it returns, so that no handler touches the store afterwards.
+	gate         sync.RWMutex
+	closed       bool         // under gate: Run returned, refuse calls
+	active       atomic.Int32 // handlers running
+	shutdownWait time.Duration
+	onListen     func(net.Addr) // tests learn the address
 }
 
 // route is one entry of the route table: the ServeMux pattern, the kinds of
@@ -71,8 +80,9 @@ type call struct {
 func New(cfg *config.Config, st *store.Store, log *slog.Logger) *Server {
 	s := &Server{
 		cfg: cfg, st: st, log: log,
-		queue:    tasks.New(st, cfg.AgentTimeout, func() time.Time { return time.Now().UTC() }),
-		stopping: make(chan struct{}),
+		queue:        tasks.New(st, cfg.AgentTimeout, func() time.Time { return time.Now().UTC() }),
+		stopping:     make(chan struct{}),
+		shutdownWait: defaultShutdownWait,
 	}
 	s.routes = s.routeTable()
 	return s
@@ -142,6 +152,12 @@ func noRoute(mux *http.ServeMux, r *http.Request) *httpError {
 func (s *Server) wrap(rt route) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
+		if !s.enter() {
+			writeError(w, &httpError{status: http.StatusServiceUnavailable, message: "the master is stopping"})
+			s.logRequest(r, http.StatusServiceUnavailable, start, "")
+			return
+		}
+		defer s.leave()
 		r.Body = http.MaxBytesReader(w, r.Body, MaxBody)
 		c := &call{w: w, r: r, status: http.StatusOK}
 		status := s.serve(rt, c)
@@ -151,6 +167,29 @@ func (s *Server) wrap(rt route) http.Handler {
 		}
 		s.logRequest(r, status, start, name)
 	})
+}
+
+// enter admits a handler unless Run has returned.
+func (s *Server) enter() bool {
+	s.gate.RLock()
+	if s.closed {
+		s.gate.RUnlock()
+		return false
+	}
+	s.active.Add(1)
+	return true
+}
+
+func (s *Server) leave() {
+	s.active.Add(-1)
+	s.gate.RUnlock()
+}
+
+// close waits for the handlers that run and refuses later ones.
+func (s *Server) close() {
+	s.gate.Lock()
+	s.closed = true
+	s.gate.Unlock()
 }
 
 func (s *Server) logRequest(r *http.Request, status int, start time.Time, token string) {
@@ -257,8 +296,12 @@ func (s *Server) stop() { s.stopOnce.Do(func() { close(s.stopping) }) }
 
 // Run fails the orphan tasks left by a previous run, listens on the
 // configured address (with TLS unless tls is off) and serves until ctx ends;
-// then it ends the long polls and waits for the calls in flight.
+// then it ends the long polls and waits for the calls in flight. Calls still
+// running after the shutdown wait have their connections closed; Run
+// returns only when no handler runs any more. The queue's start is the
+// start of Run: no agent is offline before agent_timeout has passed.
 func (s *Server) Run(ctx context.Context) error {
+	s.queue.Start()
 	if err := s.st.ExpireOrphanTasks("the master restarted"); err != nil {
 		return err
 	}
@@ -296,11 +339,16 @@ func (s *Server) Run(ctx context.Context) error {
 	case <-ctx.Done():
 	}
 	s.stop()
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownWait)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), s.shutdownWait)
 	defer cancel()
 	err = srv.Shutdown(shutdownCtx)
+	if err != nil {
+		err = fmt.Errorf("stop gracefully within %s: %w; closing the calls still in flight", s.shutdownWait, err)
+		_ = srv.Close()
+	}
 	if serveErr := <-served; !errors.Is(serveErr, http.ErrServerClosed) && err == nil {
 		err = serveErr
 	}
+	s.close()
 	return err
 }

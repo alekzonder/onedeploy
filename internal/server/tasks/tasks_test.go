@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -135,26 +136,246 @@ func TestRunFailsWhenAgentGoesOffline(t *testing.T) {
 	}
 }
 
+// TestRunEndsWithTheContext: a task of no deployment is failed on any end
+// of the context; a task of a deployment only on a deadline, not when the
+// context is merely cancelled (the master is stopping).
 func TestRunEndsWithTheContext(t *testing.T) {
-	q, st, _ := setup(t)
+	for _, c := range []struct {
+		name       string
+		deployment int64
+		deadline   bool
+		want       error
+		status     string
+	}{
+		{"check, cancelled", 0, false, context.Canceled, store.TaskFailed},
+		{"check, deadline", 0, true, context.DeadlineExceeded, store.TaskFailed},
+		{"deployment, cancelled", 7, false, context.Canceled, store.TaskSent},
+		{"deployment, deadline", 7, true, context.DeadlineExceeded, store.TaskFailed},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			q, st, _ := setup(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if c.deadline {
+				ctx, cancel = context.WithTimeout(context.Background(), 100*time.Millisecond)
+				defer cancel()
+			}
+			tk := task
+			tk.DeploymentID = c.deployment
+			done := make(chan error, 1)
+			go func() {
+				_, err := q.Run(ctx, "web1", tk, nil)
+				done <- err
+			}()
+			got := take(t, q, "web1")
+			if !c.deadline {
+				cancel()
+			}
+			select {
+			case err := <-done:
+				if !errors.Is(err, c.want) {
+					t.Fatalf("Run: %v", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("Run did not return")
+			}
+			if _, status, _ := st.TaskResult(got.ID); status != c.status {
+				t.Fatalf("status %q, want %q", status, c.status)
+			}
+		})
+	}
+}
+
+// TestDeploymentTaskIsFailedWhenTheAgentIsUnusable: the rows of the rule
+// that fail a task of a deployment.
+func TestDeploymentTaskIsFailedWhenTheAgentIsUnusable(t *testing.T) {
+	q, st, clock := setup(t)
+	dt := task
+	dt.DeploymentID = 7
+	done := runAsync(q, "web1", dt, nil)
+	got := take(t, q, "web1")
+	clock.Advance(timeout + time.Second)
+	if o := await(t, done); o.err == nil || o.err.Error() != "agent web1 went offline" {
+		t.Fatalf("went offline: %+v %v", o.res, o.err)
+	}
+	if _, status, _ := st.TaskResult(got.ID); status != store.TaskFailed {
+		t.Fatalf("went offline: status %q", status)
+	}
+	for _, agent := range []string{"ghost", "off"} {
+		if agent == "off" {
+			if err := st.UpsertAgent(api.Hello{Name: "off", Version: "1"}, clock.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.SetAgentDisabled("off", true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		id, err := st.AddTask(agent, dt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := q.Wait(context.Background(), id, nil); err == nil {
+			t.Fatalf("Wait for agent %s: no error", agent)
+		}
+		if _, status, _ := st.TaskResult(id); status != store.TaskFailed {
+			t.Fatalf("agent %s: status %q", agent, status)
+		}
+	}
+}
+
+// TestWaitAfterARestart: a deployment's task left by a master that stopped
+// is waited for by a new queue on the same store and gets the result.
+func TestWaitAfterARestart(t *testing.T) {
+	q, st, clock := setup(t)
+	dt := task
+	dt.DeploymentID = 7
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		_, err := q.Run(ctx, "web1", task, nil)
+		_, err := q.Run(ctx, "web1", dt, nil)
 		done <- err
 	}()
 	got := take(t, q, "web1")
-	cancel()
+	cancel() // the master stops
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run: %v", err)
+	}
+	clock.Advance(10 * timeout) // the master was down longer than agent_timeout
+	q2 := New(st, timeout, clock.Now)
+	q2.SetTick(5 * time.Millisecond)
+	waited := make(chan outcome, 1)
+	go func() {
+		res, err := q2.Wait(context.Background(), got.ID, nil)
+		waited <- outcome{res, err}
+	}()
+	time.Sleep(30 * time.Millisecond) // several ticks: Wait must not fail at once
 	select {
-	case err := <-done:
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("Run: %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("Run did not return")
+	case o := <-waited:
+		t.Fatalf("Wait returned before the result: %+v %v", o.res, o.err)
+	default:
+	}
+	if err := q2.Finish(got.ID, api.TaskResult{OK: true, ConfigHash: "h"}); err != nil {
+		t.Fatal(err)
+	}
+	if o := await(t, waited); o.err != nil || !o.res.OK || o.res.ConfigHash != "h" {
+		t.Fatalf("Wait: %+v %v", o.res, o.err)
+	}
+}
+
+// TestEveryWaiterIsWoken: when one waiter's context ends with a deadline,
+// the task fails and the other waiter returns that result at once.
+func TestEveryWaiterIsWoken(t *testing.T) {
+	q, st, _ := setup(t)
+	q.SetTick(time.Hour) // the second waiter learns only by being woken
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	first := make(chan error, 1)
+	go func() {
+		_, err := q.Run(ctx, "web1", task, nil)
+		first <- err
+	}()
+	got := take(t, q, "web1")
+	second := make(chan outcome, 1)
+	go func() {
+		res, err := q.Wait(context.Background(), got.ID, nil)
+		second <- outcome{res, err}
+	}()
+	if err := <-first; !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("first: %v", err)
+	}
+	o := await(t, second)
+	if o.err != nil || o.res.OK || !strings.Contains(o.res.Error, "deadline") {
+		t.Fatalf("second: %+v %v", o.res, o.err)
 	}
 	if _, status, _ := st.TaskResult(got.ID); status != store.TaskFailed {
 		t.Fatalf("status %q", status)
+	}
+}
+
+// TestWaiterSeesAStoreSideExpiry: a task failed in the store by another
+// path ends its waiter within a tick.
+func TestWaiterSeesAStoreSideExpiry(t *testing.T) {
+	q, st, _ := setup(t)
+	done := runAsync(q, "web1", task, nil)
+	take(t, q, "web1")
+	if err := st.ExpireTasks("web1", "expired by hand"); err != nil {
+		t.Fatal(err)
+	}
+	o := await(t, done)
+	if o.err != nil || o.res.OK || o.res.Error != "expired by hand" {
+		t.Fatalf("%+v %v", o.res, o.err)
+	}
+}
+
+// TestOnlineCountsFromTheStart: after a restart no agent is offline until
+// agent_timeout has passed since the queue started.
+func TestOnlineCountsFromTheStart(t *testing.T) {
+	_, st, clock := setup(t)
+	clock.Advance(time.Hour)
+	q := New(st, timeout, clock.Now)
+	old := api.Agent{Name: "web1", LastSeen: t0}
+	if !q.Online(old) {
+		t.Fatal("an agent seen before the start is offline right after it")
+	}
+	clock.Advance(timeout + time.Second)
+	if q.Online(old) {
+		t.Fatal("an agent that never came is online agent_timeout after the start")
+	}
+	clock.Advance(time.Hour)
+	q.Start() // Server.Run moves the start
+	if !q.Online(old) {
+		t.Fatal("Start did not move the start")
+	}
+}
+
+// TestNextChecksTheContext: a poll whose context ended takes no task.
+func TestNextChecksTheContext(t *testing.T) {
+	q, st, _ := setup(t)
+	id, err := st.AddTask("web1", task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if got, err := q.Next(ctx, "web1", time.Second); err != nil || got != nil {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if row, _ := st.Task(id); row.Status != store.TaskQueued {
+		t.Fatalf("status %q", row.Status)
+	}
+}
+
+// TestOnLogIsSerialized: concurrent batches of one task reach onLog one at
+// a time.
+func TestOnLogIsSerialized(t *testing.T) {
+	q, _, _ := setup(t)
+	var inside, overlaps, calls atomic.Int32
+	done := runAsync(q, "web1", task, func([]api.LogLine) {
+		if inside.Add(1) > 1 {
+			overlaps.Add(1)
+		}
+		time.Sleep(2 * time.Millisecond)
+		inside.Add(-1)
+		calls.Add(1)
+	})
+	got := take(t, q, "web1")
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := q.Log(got.ID, []api.LogLine{{Time: t0, Text: "x"}}); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if err := q.Finish(got.ID, api.TaskResult{OK: true}); err != nil {
+		t.Fatal(err)
+	}
+	await(t, done)
+	if calls.Load() != 8 || overlaps.Load() != 0 {
+		t.Fatalf("calls %d, overlaps %d", calls.Load(), overlaps.Load())
 	}
 }
 
