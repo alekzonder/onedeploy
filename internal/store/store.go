@@ -1,0 +1,105 @@
+// Package store is the SQLite database of the master: the schema and its
+// migrations, and the queries on top of it.
+package store
+
+import (
+	"database/sql"
+	_ "embed"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+
+	_ "modernc.org/sqlite" // pure Go driver, registered as "sqlite"
+)
+
+//go:embed schema.sql
+var schema1 string
+
+// migrations[i] brings the database to version i+1.
+var migrations = []string{schema1}
+
+// Store is an open database.
+type Store struct {
+	db *sql.DB
+}
+
+// Open opens the database at path and creates it, with mode 0600 and its
+// directory with mode 0700, when missing. It applies the migrations the file
+// lacks; a file written by a newer program is an error.
+func Open(path string) (*Store, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, fmt.Errorf("create the directory of the database: %w", err)
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDONLY, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("create the database %s: %w", path, err)
+	}
+	_ = f.Close()
+
+	q := url.Values{}
+	q.Add("_pragma", "journal_mode(WAL)")
+	q.Add("_pragma", "foreign_keys(1)")
+	q.Add("_pragma", "busy_timeout(5000)")
+	u := url.URL{Scheme: "file", Opaque: (&url.URL{Path: path}).EscapedPath(), RawQuery: q.Encode()}
+	db, err := sql.Open("sqlite", u.String())
+	if err != nil {
+		return nil, fmt.Errorf("open the database %s: %w", path, err)
+	}
+	// One connection: this program has a single writer at a time and the
+	// pragmas above are per connection; a single connection rules out
+	// SQLITE_BUSY between pooled connections.
+	db.SetMaxOpenConns(1)
+	s := &Store{db: db}
+	if err := s.migrate(); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("database %s: %w", path, err)
+	}
+	return s, nil
+}
+
+// Close closes the database.
+func (s *Store) Close() error { return s.db.Close() }
+
+func (s *Store) migrate() error {
+	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)`); err != nil {
+		return err
+	}
+	var cur int
+	err := s.db.QueryRow(`SELECT version FROM schema_version`).Scan(&cur)
+	if errors.Is(err, sql.ErrNoRows) {
+		cur = 0
+	} else if err != nil {
+		return err
+	}
+	if cur > len(migrations) {
+		return fmt.Errorf("the schema version is %d, this program knows up to %d: use a newer onedeploy", cur, len(migrations))
+	}
+	for v := cur + 1; v <= len(migrations); v++ {
+		if err := s.apply(v, cur == 0 && v == 1); err != nil {
+			return fmt.Errorf("migration %d: %w", v, err)
+		}
+	}
+	return nil
+}
+
+func (s *Store) apply(v int, first bool) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(migrations[v-1]); err != nil {
+		return err
+	}
+	if first {
+		_, err = tx.Exec(`INSERT INTO schema_version(version) VALUES (?)`, v)
+	} else {
+		_, err = tx.Exec(`UPDATE schema_version SET version = ?`, v)
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}

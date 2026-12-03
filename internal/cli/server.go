@@ -22,13 +22,14 @@ default /etc/onedeploy/server.yaml for root and
 $HOME/.config/onedeploy/server.yaml for anybody else.
 
 The subcommands of server are described as they arrive.`,
-		Example: "  onedeploy server validate\n  onedeploy server validate -c ./server.yaml",
+		Example: "  onedeploy server validate\n  onedeploy server validate -c ./server.yaml\n  onedeploy server token list",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return cmd.Help()
 		},
 	}
 	cmd.PersistentFlags().StringVarP(&configPath, "config", "c", config.DefaultPath(), "path of the master's configuration file")
 	cmd.AddCommand(a.serverValidateCmd(&configPath))
+	cmd.AddCommand(a.serverTokenCmd(&configPath))
 	return cmd
 }
 

@@ -1,6 +1,6 @@
 ---
 title: The master
-description: The master's configuration file, server.yaml, and onedeploy server validate.
+description: The master's configuration file, server.yaml, onedeploy server validate and the tokens.
 ---
 
 The master's other commands are described on this page as they arrive.
@@ -93,3 +93,68 @@ OK ./server.yaml
 
 On an invalid or unreadable file it prints the error on stderr and exits
 with `2`.
+
+## Tokens
+
+Every caller of the master presents a token. There are three kinds:
+
+| Kind | Name | Used by |
+|---|---|---|
+| `user` | the name of a person | the client commands of that person |
+| `agent` | the name of an agent | one agent; it may serve only the pairs `<product>/<environment>` given when the token is created |
+| `publisher` | a product of the configuration | the CI of that product, to publish releases |
+
+A token is `od_` followed by 40 hexadecimal characters. It is shown once,
+when it is created; the master stores only its SHA-256 hash, so a lost token
+cannot be shown again and must be replaced. The plain text and the hash never
+appear in listings, logs or the audit log.
+
+The master keeps its data in a SQLite database, `onedeploy.db` in
+`paths.data`. The file is created with mode `0600` in a directory with mode
+`0700`; it holds the token hashes and, later, everything else the master
+knows. The token commands open this file directly, so the master does not have
+to be running; they read the configuration with `-c` / `--config`.
+
+### onedeploy server token create
+
+```
+onedeploy server token create --kind user|agent|publisher --name <name> [--serve <product>/<environment>]... [-c <file>]
+```
+
+Prints the token alone on stdout, so a script can capture it, and a note on
+stderr that it is shown only once.
+
+- `--kind` and `--name` are required. A publisher's `--name` must be a
+  product of the configuration; other names follow the usual name rule.
+- `--serve` is required for an agent token and not allowed for the others. It
+  may be repeated and must name an environment of the configuration.
+- The name of a token is unique per kind among the tokens that are not
+  revoked.
+
+```
+onedeploy server token create --kind agent --name web-1 --serve crafter/testing
+```
+
+Usage errors exit with `2`.
+
+### onedeploy server token list
+
+```
+onedeploy server token list [--output text|json] [-c <file>]
+```
+
+Shows id, kind, name, the pairs of an agent token, the creation time and the
+revocation time (UTC, RFC 3339), revoked tokens included. With `--output json`
+it prints an array of objects with the keys `id`, `kind`, `name`, `pairs`
+(each with `product` and `environment`), `created` and `revoked` (`null` for a
+token in use).
+
+### onedeploy server token revoke
+
+```
+onedeploy server token revoke <id> [-c <file>]
+```
+
+Revokes the token at once. Revoking an agent token also deletes the agent of
+that name and the services it reported. An unknown or already revoked id is an
+error and exits with `1`.
