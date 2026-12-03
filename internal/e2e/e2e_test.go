@@ -111,6 +111,21 @@ type world struct {
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
+	w := newMaster(t, "info", "testing: { deploy: approve }")
+	// The master runs automation; these tests plan and apply by hand, so
+	// both environments are on hold from the start (automation is covered
+	// by TestE2EAutomation) and the plans name their source (--release
+	// latest), as a plan without a source is automation's.
+	for _, env := range []string{"testing", "production"} {
+		w.ok("hold", "shop", env, "--reason", "e2e plans by hand")
+	}
+	return w
+}
+
+// newMaster starts a master with the product shop: testing as given,
+// production with deploy approve after testing; logLevel is the master's.
+func newMaster(t *testing.T, logLevel, testing string) *world {
+	t.Helper()
 	mods, err := testmods.BuildFake()
 	if err != nil {
 		t.Fatal(err)
@@ -119,33 +134,26 @@ func newWorld(t *testing.T) *world {
 	// The client commands read no file of the person running the test.
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(w.dir, "xdg"))
 	t.Setenv("ONEDEPLOY_CA_FILE", "")
-	w.config = w.write("master/server.yaml", `listen: 127.0.0.1:0
+	w.config = w.write("master/server.yaml", fmt.Sprintf(`listen: 127.0.0.1:0
 tls: off
 paths:
   data: data
 log:
-  level: info
+  level: %s
 agent_timeout: 2s
 step_timeout: 30s
 check_timeout: 20s
 products:
   shop:
     environments:
-      testing: { deploy: approve }
+      %s
       production: { deploy: approve, after: testing }
-`)
+`, logLevel, testing))
 	w.user = w.token("--kind", "user", "--name", "alice")
 	w.pub = w.token("--kind", "publisher", "--name", "shop")
 	w.startMaster()
 	t.Setenv("ONEDEPLOY_SERVER", w.url)
 	t.Setenv("ONEDEPLOY_TOKEN", w.user)
-	// The master runs automation; these tests plan and apply by hand, so
-	// both environments are on hold from the start (automation is tested
-	// in internal/reconciler) and the plans name their source (--release
-	// latest), as a plan without a source is automation's.
-	for _, env := range []string{"testing", "production"} {
-		w.ok("hold", "shop", env, "--reason", "e2e plans by hand")
-	}
 	return w
 }
 
@@ -707,4 +715,384 @@ func TestE2ERecordAndWhere(t *testing.T) {
 		t.Errorf("the host changed:\nbefore %v\nafter  %v", before, after)
 	}
 	mustContain(t, "plan after the records", w.ok("plan", "shop", "testing", "-f", file), "nothing to change")
+}
+
+// TestE2EAutomation: the master plans and applies by itself. testing
+// deploys on its own (deploy: auto), production waits for an apply
+// (approve) and gets only what testing verified (after: testing).
+func TestE2EAutomation(t *testing.T) {
+	// debug: the master logs every pass that decides to do nothing, which
+	// is how the test knows automation had its turn before it asserts that
+	// nothing happened.
+	w := newMaster(t, "debug", "testing: { deploy: auto }")
+	w.startAgent("t", "shop/testing")
+	w.startAgent("p", "shop/production")
+	w.waitFor("agents t and p online", func() bool {
+		ag := w.listAgents()
+		return ag["t"].Online && ag["p"].Online
+	})
+	w.autoFirstRelease()
+	w.autoPins()
+	w.autoHold()
+	w.autoFailedRelease()
+	w.autoNextRelease()
+}
+
+// autoReleaseDoc is a release of shop with web and worker in testing and
+// production; webParams are extra params of web in testing only.
+func autoReleaseDoc(commit, web, worker, webParams string) string {
+	return fmt.Sprintf(`format: 1
+product: shop
+revision: %s
+subject: "release %s"
+created: 2026-12-03T10:00:00Z
+spec:
+  product: shop
+  defaults:
+    module: fake
+  services:
+    web:
+      environments:
+        testing:
+          params: { %s }
+        production: {}
+    worker:
+      environments:
+        testing: {}
+        production: {}
+artifacts:
+  web:    { module: fake, ref: shop/web,    version: "%s" }
+  worker: { module: fake, ref: shop/worker, version: "%s" }
+`, commit, web, webParams, web, worker)
+}
+
+// jsonOf runs a command with --output json and decodes its answer into v.
+func (w *world) jsonOf(v any, args ...string) {
+	w.t.Helper()
+	if err := json.Unmarshal([]byte(w.ok(append(args, "--output", "json")...)), v); err != nil {
+		w.t.Fatalf("%v: %v", args, err)
+	}
+}
+
+func (w *world) envStatus(env string) api.EnvironmentStatus {
+	w.t.Helper()
+	var st api.EnvironmentStatus
+	w.jsonOf(&st, "status", "shop", env)
+	return st
+}
+
+func (w *world) plansOf(env string) []api.Plan {
+	w.t.Helper()
+	var list []api.Plan
+	w.jsonOf(&list, "plans", "shop", env, "--limit", "1000")
+	return list
+}
+
+// deploymentsOf lists the deployments of an environment, newest first,
+// each with the source of its plan.
+func (w *world) deploymentsOf(env string) []deployment {
+	w.t.Helper()
+	var list []api.Deployment
+	w.jsonOf(&list, "deployments", "shop", env, "--limit", "1000")
+	sources := map[int64]string{}
+	for _, p := range w.plansOf(env) {
+		sources[p.ID] = p.Source
+	}
+	out := make([]deployment, 0, len(list))
+	for _, d := range list {
+		out = append(out, deployment{Deployment: d, Source: sources[d.PlanID]})
+	}
+	return out
+}
+
+// deployment is a deployment with the source of its plan.
+type deployment struct {
+	api.Deployment
+	Source string
+}
+
+// countSource counts the deployments whose plan has the source.
+func countSource(list []deployment, source string) int {
+	n := 0
+	for _, d := range list {
+		if d.Source == source {
+			n++
+		}
+	}
+	return n
+}
+
+// waitDeployment waits until the newest deployment of the environment has
+// the source and has ended, and returns it.
+func (w *world) waitDeployment(env, source string) deployment {
+	w.t.Helper()
+	var last deployment
+	w.waitFor(fmt.Sprintf("a finished deployment of %s on %s", source, env), func() bool {
+		list := w.deploymentsOf(env)
+		if len(list) == 0 {
+			return false
+		}
+		last = list[0]
+		return last.Source == source && last.Finished != nil
+	})
+	return last
+}
+
+// waitSynced waits until env is synced at the revision from source.
+func (w *world) waitSynced(env, source string) api.EnvironmentStatus {
+	w.t.Helper()
+	var st api.EnvironmentStatus
+	w.waitFor(fmt.Sprintf("%s synced at %s", env, source), func() bool {
+		st = w.envStatus(env)
+		return st.Source == source && st.Sync == "synced"
+	})
+	return st
+}
+
+// waitReadyPlan waits for a ready plan of automation of the source on
+// env and returns it.
+func (w *world) waitReadyPlan(env, source string) api.Plan {
+	w.t.Helper()
+	var plan api.Plan
+	w.waitFor(fmt.Sprintf("a ready plan of %s on %s", source, env), func() bool {
+		for _, p := range w.plansOf(env) {
+			if p.Source == source && p.Status == "ready" && p.Auto {
+				plan = p
+				return true
+			}
+		}
+		return false
+	})
+	return plan
+}
+
+// passes counts the passes of automation on env the master logged with
+// msg (at debug level).
+func (w *world) passes(env, msg string) int {
+	n := 0
+	for _, l := range strings.Split(w.master.log.String(), "\n") {
+		if strings.Contains(l, `msg="`+msg+`"`) && strings.Contains(l, " environment="+env) {
+			n++
+		}
+	}
+	return n
+}
+
+// waitPass runs act and waits until the master logged one more pass of
+// automation on env with msg, the pass that decided to do nothing; or
+// until env got a deployment act did not make, so that the caller's
+// assertion, not a timeout, reports a pass that did something.
+func (w *world) waitPass(env, msg string, act func()) {
+	w.t.Helper()
+	before := w.passes(env, msg)
+	act()
+	deployments := len(w.deploymentsOf(env))
+	w.waitFor(fmt.Sprintf("a pass of automation on %s: %s", env, msg), func() bool {
+		return w.passes(env, msg) > before || len(w.deploymentsOf(env)) > deployments
+	})
+}
+
+const (
+	passOnHold       = "automation: the environment is on hold"
+	passFailedBefore = "automation: the target failed to deploy; it is not tried again"
+)
+
+// autoFirstRelease: release 1 goes to testing with no command, production
+// gets a ready plan, and applying it sets no hold.
+func (w *world) autoFirstRelease() {
+	t := w.t
+	mustContain(t, "push 1", w.push(autoReleaseDoc(commit(1), "1", "1", "")), "release 1 of shop accepted")
+	st := w.waitSynced("testing", "release 1")
+	d := w.waitDeployment("testing", "release 1")
+	if d.By != "automation" || d.Status != "applied" || d.HoldSet != nil {
+		t.Errorf("deployment of release 1 on testing: by %s, %s, hold set %v", d.By, d.Status, d.HoldSet)
+	}
+	if st.Hold != nil || st.VerifiedRelease != 1 {
+		t.Errorf("testing after release 1: hold %v, verified release %d", st.Hold, st.VerifiedRelease)
+	}
+	if v := w.released("t", "testing", "web"); v == nil || v.Artifact.Version != "1" {
+		t.Errorf("web on t: %+v", v)
+	}
+
+	plan := w.waitReadyPlan("production", "release 1")
+	if plan.By != "automation" {
+		t.Errorf("the plan of production is by %s", plan.By)
+	}
+	mustContain(t, "plans of production", w.ok("plans", "shop", "production"),
+		fmt.Sprintf("%d ", plan.ID), "release 1", "ready", "automation")
+	if n := len(w.deploymentsOf("production")); n != 0 || w.released("p", "production", "web") != nil {
+		t.Fatalf("production was changed before an apply: %d deployments", n)
+	}
+	if a := w.envStatus("production").Automation; a == nil || a.Outcome != "waiting" || a.TargetRelease != 1 {
+		t.Errorf("automation of production: %+v", a)
+	}
+	code, out, errs := w.run("", "apply", fmt.Sprint(plan.ID), "--yes")
+	if code != 0 {
+		t.Fatalf("apply the plan of production: %d\n%s%s", code, out, errs)
+	}
+	if strings.Contains(out, "hold") {
+		t.Errorf("applying the plan of automation set hold:\n%s", out)
+	}
+	if st := w.waitSynced("production", "release 1"); st.Hold != nil {
+		t.Errorf("production is on hold after the apply: %+v", st.Hold)
+	}
+	if v := w.released("p", "production", "web"); v == nil || v.Artifact.Version != "1" {
+		t.Errorf("web on p: %+v", v)
+	}
+}
+
+// autoPins: a pin changes testing by itself; unpin brings it back.
+func (w *world) autoPins() {
+	t := w.t
+	before := len(w.deploymentsOf("testing"))
+	w.ok("pin", "shop", "testing", "web", "1-pinned")
+	w.waitFor("web pinned on t", func() bool { return w.versionOn("t", "web") == "1-pinned" })
+	w.waitSynced("testing", "release 1")
+	w.ok("unpin", "shop", "testing", "web")
+	w.waitFor("web back at release 1 on t", func() bool { return w.versionOn("t", "web") == "1" })
+	w.waitSynced("testing", "release 1")
+	list := w.deploymentsOf("testing")
+	if len(list) != before+2 {
+		t.Fatalf("pin and unpin made %d deployments, want 2", len(list)-before)
+	}
+	for _, d := range list[:2] {
+		if d.By != "automation" || d.Status != "applied" || d.HoldSet != nil {
+			t.Errorf("deployment %d of a pin: by %s, %s, hold set %v", d.ID, d.By, d.Status, d.HoldSet)
+		}
+	}
+}
+
+// autoHold: a manual plan applied by hand sets hold; a new release then
+// changes nothing on testing until resume.
+func (w *world) autoHold() {
+	t := w.t
+	doc := w.ok("state", "get", "shop", "testing")
+	if !strings.Contains(doc, "version: \"1\"\n      revision: rev-1\n") {
+		t.Fatalf("state get:\n%s", doc)
+	}
+	head, worker, _ := strings.Cut(doc, "  worker:\n")
+	worker = strings.Replace(worker, "version: \"1\"\n      revision: rev-1\n", "version: \"1-hotfix\"\n", 1)
+	file := w.write("hotfix.yaml", head+"  worker:\n"+worker)
+	w.waitPass("testing", passOnHold, func() {
+		code, out := w.apply(w.ok("plan", "shop", "testing", "-f", file))
+		if code != 0 {
+			t.Fatalf("apply the manual plan: %d\n%s", code, out)
+		}
+		mustContain(t, "manual apply", out, "the environment is now on hold (manual apply of plan ",
+			`run "onedeploy resume shop testing"`)
+	})
+	mustContain(t, "status on hold", w.ok("status", "shop", "testing"), "HOLD (by alice: manual apply of plan ")
+	deployments := len(w.deploymentsOf("testing"))
+
+	// Release 2 is accepted and automation has its pass on testing, which
+	// stops at the hold.
+	w.waitPass("testing", passOnHold, func() {
+		mustContain(t, "push 2", w.push(autoReleaseDoc(commit(2), "2", "1", "")), "release 2 of shop accepted")
+	})
+	var releases []api.Release
+	w.jsonOf(&releases, "releases", "shop")
+	if len(releases) == 0 || releases[0].Number != 2 {
+		t.Fatalf("releases: %+v", releases)
+	}
+	if n := len(w.deploymentsOf("testing")); n != deployments {
+		t.Errorf("testing on hold got %d new deployments", n-deployments)
+	}
+	if web, worker := w.versionOn("t", "web"), w.versionOn("t", "worker"); web != "1" || worker != "1-hotfix" {
+		t.Errorf("testing on hold changed: web %s, worker %s", web, worker)
+	}
+
+	code, out, errs := w.run("", "resume", "shop", "testing")
+	if code != 2 {
+		t.Errorf("resume without --yes and without a terminal: %d\n%s%s", code, out, errs)
+	}
+	if w.envStatus("testing").Hold == nil {
+		t.Fatal("resume without --yes cleared hold")
+	}
+	mustContain(t, "resume --yes", w.ok("resume", "shop", "testing", "--yes"), "automation of shop/testing resumed")
+	st := w.waitSynced("testing", "release 2")
+	d := w.waitDeployment("testing", "release 2")
+	if d.By != "automation" || d.Status != "applied" || st.Hold != nil || st.VerifiedRelease != 2 {
+		t.Errorf("release 2 after resume: by %s, %s, hold %v, verified %d", d.By, d.Status, st.Hold, st.VerifiedRelease)
+	}
+	if web, worker := w.versionOn("t", "web"), w.versionOn("t", "worker"); web != "2" || worker != "1" {
+		t.Errorf("after resume: web %s, worker %s", web, worker)
+	}
+	w.waitReadyPlan("production", "release 2")
+}
+
+// autoFailedRelease: release 3 fails on testing; automation does not try
+// it again and production gets no plan of it.
+func (w *world) autoFailedRelease() {
+	t := w.t
+	doc := autoReleaseDoc(commit(3), "3", "1", "fail: release")
+	w.waitPass("testing", passFailedBefore, func() {
+		mustContain(t, "push 3", w.push(doc), "release 3 of shop accepted")
+		if d := w.waitDeployment("testing", "release 3"); d.Status != "failed" || d.By != "automation" {
+			t.Fatalf("deployment of release 3: by %s, %s", d.By, d.Status)
+		}
+	})
+	deployments := len(w.deploymentsOf("testing"))
+
+	// Automation gets more passes on testing, by means that leave its
+	// target as it is: the same release again (already known: the master
+	// takes it as no new release), a pin of a service no release has, its
+	// removal, a hold and a resume.
+	mustContain(t, "push 3 again", w.push(doc), "already known as release 3")
+	w.waitPass("testing", passFailedBefore, func() { w.ok("pin", "shop", "testing", "absent", "1") })
+	w.waitPass("testing", passFailedBefore, func() { w.ok("unpin", "shop", "testing", "absent") })
+	w.ok("hold", "shop", "testing")
+	w.waitPass("testing", passFailedBefore, func() { w.ok("resume", "shop", "testing", "--yes") })
+
+	list := w.deploymentsOf("testing")
+	if n := countSource(list, "release 3"); n != 1 || len(list) != deployments {
+		t.Errorf("release 3 was deployed %d times; %d deployments, %d before", n, len(list), deployments)
+	}
+	if v := w.versionOn("t", "web"); v != "2" {
+		t.Errorf("web on t after the failed release: %s", v)
+	}
+	st := w.envStatus("testing")
+	if a := st.Automation; a == nil || a.Outcome != "deploy-failed" || a.TargetRelease != 3 || st.VerifiedRelease != 2 {
+		t.Errorf("testing after the failed release: automation %+v, verified %d", a, st.VerifiedRelease)
+	}
+	mustContain(t, "status of testing", w.ok("status", "shop", "testing"),
+		"automation: deploy-failed: release 3 failed on this environment; automation waits for a new release, a rollback or a retry")
+
+	// Production: its plan is still that of release 2, the verified one.
+	for _, p := range w.plansOf("production") {
+		if p.Source == "release 3" {
+			t.Errorf("production got plan %d of the failed release (%s)", p.ID, p.Status)
+		}
+	}
+	w.waitReadyPlan("production", "release 2")
+	if a := w.envStatus("production").Automation; a == nil || a.Outcome != "waiting" || a.TargetRelease != 2 {
+		t.Errorf("automation of production: %+v", a)
+	}
+}
+
+// autoNextRelease: release 4, which works, goes to testing by itself; the
+// plan of production moves to it, never to the failed release 3.
+func (w *world) autoNextRelease() {
+	t := w.t
+	mustContain(t, "push 4", w.push(autoReleaseDoc(commit(4), "4", "1", "")), "release 4 of shop accepted")
+	st := w.waitSynced("testing", "release 4")
+	if d := w.waitDeployment("testing", "release 4"); d.By != "automation" || d.Status != "applied" || st.VerifiedRelease != 4 {
+		t.Errorf("release 4 on testing: by %s, %s, verified %d", d.By, d.Status, st.VerifiedRelease)
+	}
+	if v := w.versionOn("t", "web"); v != "4" {
+		t.Errorf("web on t: %s", v)
+	}
+	plan := w.waitReadyPlan("production", "release 4")
+	for _, p := range w.plansOf("production") {
+		switch {
+		case p.Source == "release 3":
+			t.Errorf("production got plan %d of the failed release (%s)", p.ID, p.Status)
+		case p.Source == "release 2" && p.Status != "superseded":
+			t.Errorf("the plan of release 2 is %s, want superseded", p.Status)
+		case p.Status == "ready" && p.ID != plan.ID:
+			t.Errorf("plan %d (%s) is ready beside plan %d", p.ID, p.Source, plan.ID)
+		}
+	}
+	if n := len(w.deploymentsOf("production")); n != 1 {
+		t.Errorf("production has %d deployments, want 1", n)
+	}
 }
