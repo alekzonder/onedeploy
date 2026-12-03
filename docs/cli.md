@@ -176,9 +176,13 @@ onedeploy server validate
 ```
 
 Reads the configuration file (-c, default: the standard place for the
-current user) as a strict document and prints OK, the file, and the products
-with their environments. Unknown keys, a missing tls, a bad duration, a bad
-name, a wrong "after" are errors. The files named by tls are not opened.
+current user) as a strict document and prints OK, the file, the products
+with their environments and the secrets provider. Unknown keys, a missing
+tls, a bad duration, a bad name, a wrong "after", an unknown secrets
+provider or a token file of the provider that is missing or cannot be read
+are errors; a token file of the provider that its group or anybody can read
+is a warning. The files named by tls are not opened, and neither the
+provider nor any agent is contacted.
 
 Exit codes: 0 the configuration is valid, 2 it is not or cannot be read.
 
@@ -304,11 +308,14 @@ onedeploy agent validate
 Reads the agent's configuration file (-c, default: the standard place for
 the current user) as a strict document and the token file it names, then
 prints OK, the file, the name of the agent, the products and environments
-it serves, and every module found in the modules directory with its
-version. A file in the modules directory that is not a usable module is
-listed as a warning, and so are a token file that its group or anybody
-can read and the number of task results the master refused for good (kept as `<paths.state>/tasks/<id>.refused` for a person to
-look at). The master is not contacted and the token is never printed.
+it serves, its secrets provider, and every module found in the modules
+directory with its version. A token file of the secrets provider that is
+missing or cannot be read is an error. A file in the modules directory that
+is not a usable module is listed as a warning, and so are a token file (the
+agent's or the secrets provider's) that its group or anybody can read and
+the number of task results the master refused for good (kept as
+`<paths.state>/tasks/<id>.refused` for a person to look at). Neither the
+master nor the secrets provider is contacted and no token is ever printed.
 
 Exit codes: 0 the configuration is valid, 2 it is not or cannot be read.
 

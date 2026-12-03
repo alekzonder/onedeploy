@@ -103,7 +103,7 @@ when it is missing; `remove` of a `dir` that does not exist runs without a
 lock. A call that finds the lock taken does not wait and does nothing. It
 is an ordinary module failure: exit code 0, one line on stderr, and the
 answer
-`{"changed":false,"error":{"message":"another process is working on /var/lib/onedeploy/crafter/production/dev"}}`.
+`{"changed":false,"error":{"message":"another process is working on /var/lib/onedeploy-agent/services/crafter/production/dev"}}`.
 Any other failure to take the lock (the directory cannot be created, the
 lock file cannot be opened) is answered the same way with its own message;
 on a system without `flock` the SDK answers `locking the service directory
@@ -151,8 +151,8 @@ same fields:
     "digest": "sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec"
   },
   "params": { "port": 3000, "replicas": 2 },
-  "dir": "/var/lib/onedeploy/crafter/production/dev",
-  "secrets_dir": "/var/lib/onedeploy/crafter/production/dev/secrets",
+  "dir": "/var/lib/onedeploy-agent/services/crafter/production/dev",
+  "secrets_dir": "/var/lib/onedeploy-agent/services/crafter/production/dev.secrets",
   "secrets": { "db_password": 3 },
   "timeout_ms": 345000
 }
@@ -179,8 +179,11 @@ an answer is omitted when its zero value means "not said".
 #### Secret files
 
 The core writes each version of a secret once, as the file
-`<secrets_dir>/<name>/<version>`, before the call that names it, and never
-rewrites it. It removes a version only when no completed and no unfinished
+`<secrets_dir>/<name>/<version>`, before the `prepare` or `release` that
+names it, and never rewrites it. Every command about a service with secrets
+(`check`, `prepare`, `release`, `status`, `remove`) gets the same
+`secrets_dir` and the versions of the release it is about; only `prepare`
+and `release` can rely on the files being there. It removes a version only when no completed and no unfinished
 release of the service names it. A file is therefore immutable and carries
 its version in its path: `prepare` touches nothing that runs, a running
 instance never sees another version of a secret, and when a module falls
@@ -194,7 +197,7 @@ change the owner of a file-based secret). For example, version 3 of
 `db_password`:
 
 ```text
-/var/lib/onedeploy/crafter/production/dev/secrets/db_password/3
+/var/lib/onedeploy-agent/services/crafter/production/dev.secrets/db_password/3
 ```
 
 ### describe

@@ -82,7 +82,8 @@ func TestConfigDefaults(t *testing.T) {
 
 func TestConfigResolvesPaths(t *testing.T) {
 	p := writeConfig(t, minimalConfig+"paths: { state: st, modules: mods }\nlog: { dir: logs }\nca_file: ca.pem\n"+
-		"status_interval: 5s\npoll_wait: 10s\nlabels: { role: web }\nsecrets: { provider: openbao }\n")
+		"status_interval: 5s\npoll_wait: 10s\nlabels: { role: web }\n"+
+		"secrets: { provider: openbao, params: { addr: https://bao:8200, token_file: bao.token, ca_file: bao.pem } }\n")
 	c, err := LoadConfig(p)
 	if err != nil {
 		t.Fatal(err)
@@ -93,7 +94,8 @@ func TestConfigResolvesPaths(t *testing.T) {
 		t.Errorf("paths: %+v %+v %q", c.Paths, c.Log, c.CAFile)
 	}
 	if c.StatusInterval != 5*time.Second || c.PollWait != 10*time.Second || c.Labels["role"] != "web" ||
-		c.Secrets["provider"] != "openbao" {
+		c.Secrets.Provider != "openbao" || c.Secrets.Params["token_file"] != filepath.Join(dir, "bao.token") ||
+		c.Secrets.Params["ca_file"] != filepath.Join(dir, "bao.pem") || c.Secrets.Params["addr"] != "https://bao:8200" {
 		t.Errorf("config: %+v", c)
 	}
 }
@@ -120,6 +122,10 @@ func TestConfigRejects(t *testing.T) {
 		{"serves not a list", head + "serves: crafter\n", "line 4: wrong kind of value: a list is expected"},
 		{"two documents", minimalConfig + "---\nname: x\n", "more than one YAML document"},
 		{"empty", "", "empty"},
+		{"secrets: unknown key", minimalConfig + "secrets: { provider: openbao, interval: 60s }\n", `unknown key "interval"`},
+		{"secrets: unknown provider", minimalConfig + "secrets: { provider: vault }\n", `secrets.provider "vault": unknown provider`},
+		{"secrets: path", minimalConfig + "secrets: { provider: openbao, params: { addr: https://x, token_file: t, path: a } }\n", `secrets.params: unknown key "path"`},
+		{"secrets: no token file", minimalConfig + "secrets: { provider: openbao, params: { addr: https://x } }\n", "secrets.params: token_file is required"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := LoadConfig(writeConfig(t, tc.body))
@@ -189,5 +195,21 @@ func TestConfigWarnsAboutAReadableToken(t *testing.T) {
 	want := fmt.Sprintf("%s holds the token and can be read by others than its owner: chmod 600 %s", c.TokenFile, c.TokenFile)
 	if w := c.Warnings(); len(w) != 1 || w[0] != want {
 		t.Errorf("mode 0640: %q", w)
+	}
+}
+
+func TestConfigWarnsAboutAReadableProviderToken(t *testing.T) {
+	p := writeConfig(t, minimalConfig+"secrets: { provider: openbao, params: { addr: https://bao:8200, token_file: bao.token } }\n")
+	bao := filepath.Join(filepath.Dir(p), "bao.token")
+	if err := os.WriteFile(bao, []byte("s.bao\n"), 0o604); err != nil {
+		t.Fatal(err)
+	}
+	c, err := LoadConfig(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("%s holds the token and can be read by others than its owner: chmod 600 %s", bao, bao)
+	if w := c.Warnings(); len(w) != 1 || w[0] != want {
+		t.Errorf("warnings %q", w)
 	}
 }

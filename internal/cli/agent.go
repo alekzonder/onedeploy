@@ -15,6 +15,7 @@ import (
 	"github.com/alekzonder/onedeploy/internal/agent"
 	"github.com/alekzonder/onedeploy/internal/client"
 	"github.com/alekzonder/onedeploy/internal/modules"
+	"github.com/alekzonder/onedeploy/internal/secrets"
 )
 
 func (a *app) agentCmd() *cobra.Command {
@@ -62,8 +63,26 @@ func loadAgentConfig(path string) (*agent.Config, *client.Client, error) {
 	return cfg, c, nil
 }
 
+// agentSecrets builds the agent's secrets provider of the configuration,
+// reading its token; nil without a provider. Any error is a configuration
+// error.
+func agentSecrets(cfg *agent.Config, path string) (secrets.Reader, error) {
+	if cfg.Secrets.Provider == "" {
+		return nil, nil
+	}
+	o, err := secrets.NewOpenBao(cfg.Secrets.Params)
+	if err != nil {
+		return nil, &exitError{code: exitUsage, msg: fmt.Sprintf("%s: secrets: %v", path, err)}
+	}
+	return o, nil
+}
+
 func (a *app) runAgent(ctx context.Context, path string) error {
 	cfg, c, err := loadAgentConfig(path)
+	if err != nil {
+		return err
+	}
+	reader, err := agentSecrets(cfg, path)
 	if err != nil {
 		return err
 	}
@@ -73,11 +92,15 @@ func (a *app) runAgent(ctx context.Context, path string) error {
 	}
 	defer closeLog()
 	log.Info("the agent starts", "name", cfg.Name, "master", cfg.Master, "serves", pairsText(cfg),
-		"modules", cfg.Paths.Modules, "state", cfg.Paths.State)
+		"modules", cfg.Paths.Modules, "state", cfg.Paths.State, "secrets", secretsText(cfg.Secrets.Provider))
 	for _, w := range cfg.Warnings() {
 		log.Warn(w)
 	}
-	if err := agent.New(cfg, c, log).Run(ctx); err != nil {
+	ag := agent.New(cfg, c, log)
+	if reader != nil {
+		ag.WithSecrets(reader)
+	}
+	if err := ag.Run(ctx); err != nil {
 		log.Error("the agent failed", "error", err)
 		return &exitError{code: exitFailed, msg: err.Error()}
 	}
@@ -106,11 +129,14 @@ func (a *app) agentValidateCmd(configPath *string) *cobra.Command {
 		Long: `Reads the agent's configuration file (-c, default: the standard place for
 the current user) as a strict document and the token file it names, then
 prints OK, the file, the name of the agent, the products and environments
-it serves, and every module found in the modules directory with its
-version. A file in the modules directory that is not a usable module is
-listed as a warning, and so are a token file that its group or anybody
-can read and the number of task results the master refused for good (kept as <paths.state>/tasks/<id>.refused for a person to
-look at). The master is not contacted and the token is never printed.
+it serves, its secrets provider, and every module found in the modules
+directory with its version. A token file of the secrets provider that is
+missing or cannot be read is an error. A file in the modules directory that
+is not a usable module is listed as a warning, and so are a token file (the
+agent's or the secrets provider's) that its group or anybody can read and
+the number of task results the master refused for good (kept as
+<paths.state>/tasks/<id>.refused for a person to look at). Neither the
+master nor the secrets provider is contacted and no token is ever printed.
 
 Exit codes: 0 the configuration is valid, 2 it is not or cannot be read.`,
 		Example: "  onedeploy agent validate\n  onedeploy agent validate -c ./agent.yaml",
@@ -120,9 +146,12 @@ Exit codes: 0 the configuration is valid, 2 it is not or cannot be read.`,
 			if err != nil {
 				return err
 			}
+			if _, err := agentSecrets(cfg, *configPath); err != nil {
+				return err
+			}
 			fmt.Fprintf(a.stdout, "OK %s\n", *configPath)
-			fmt.Fprintf(a.stdout, "  name: %s\n  master: %s\n  serves: %s\n  modules: %s\n  state: %s\n",
-				cfg.Name, cfg.Master, pairsText(cfg), cfg.Paths.Modules, cfg.Paths.State)
+			fmt.Fprintf(a.stdout, "  name: %s\n  master: %s\n  serves: %s\n  modules: %s\n  state: %s\n  secrets: %s\n",
+				cfg.Name, cfg.Master, pairsText(cfg), cfg.Paths.Modules, cfg.Paths.State, secretsText(cfg.Secrets.Provider))
 			infos, errs := modules.List(cmd.Context(), cfg.Paths.Modules)
 			for _, i := range infos {
 				if err := i.CompatError(); err != nil {

@@ -3,6 +3,7 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"github.com/alekzonder/onedeploy/internal/configfile"
 	"github.com/alekzonder/onedeploy/internal/modules"
 	"github.com/alekzonder/onedeploy/internal/names"
+	"github.com/alekzonder/onedeploy/internal/secrets"
 )
 
 // Defaults of the keys that may be left out.
@@ -30,7 +32,7 @@ type Config struct {
 	Serves    []api.Pair        // serves
 	Labels    map[string]string // labels
 	Paths     Paths
-	Secrets   map[string]any // secrets: kept raw; read in stage 3
+	Secrets   Secrets // secrets: the provider the agent reads values from
 	Log       Log
 	// StatusInterval is how often the agent reports its services.
 	StatusInterval time.Duration
@@ -39,6 +41,17 @@ type Config struct {
 	PollWait time.Duration
 
 	token string
+}
+
+// Secrets is the secrets provider of the agent, which it reads the values
+// of the versions its tasks name from.
+type Secrets struct {
+	// Provider is openbao; empty when the file has no secrets section: then
+	// a task that needs a secret the host does not have fails.
+	Provider string
+	// Params are the provider's params, its relative paths resolved
+	// against the directory of the file.
+	Params map[string]any
 }
 
 // Paths are the directories of the agent; both are absolute.
@@ -66,10 +79,15 @@ type rawConfig struct {
 	Serves         []rawPair         `yaml:"serves"`
 	Labels         map[string]string `yaml:"labels"`
 	Paths          rawPaths          `yaml:"paths"`
-	Secrets        map[string]any    `yaml:"secrets"`
+	Secrets        *rawSecrets       `yaml:"secrets"`
 	Log            rawLog            `yaml:"log"`
 	StatusInterval string            `yaml:"status_interval"`
 	PollWait       string            `yaml:"poll_wait"`
+}
+
+type rawSecrets struct {
+	Provider string         `yaml:"provider"`
+	Params   map[string]any `yaml:"params"`
 }
 
 type rawPair struct {
@@ -120,7 +138,7 @@ func parse(data []byte, dir string) (*Config, error) {
 		return nil, err
 	}
 	c := &Config{
-		Name: raw.Name, Master: raw.Master, Labels: raw.Labels, Secrets: raw.Secrets,
+		Name: raw.Name, Master: raw.Master, Labels: raw.Labels,
 		Log: Log{Level: raw.Log.Level, Format: raw.Log.Format, Dir: configfile.Abs(dir, raw.Log.Dir)},
 	}
 	if err := c.checkIdentity(); err != nil {
@@ -130,6 +148,9 @@ func parse(data []byte, dir string) (*Config, error) {
 		return nil, err
 	}
 	if err := c.setDefaults(&raw, dir); err != nil {
+		return nil, err
+	}
+	if err := c.setSecrets(raw.Secrets, dir); err != nil {
 		return nil, err
 	}
 	if raw.TokenFile == "" {
@@ -214,12 +235,43 @@ func (c *Config) setDefaults(raw *rawConfig, dir string) error {
 	return nil
 }
 
+// setSecrets reads the secrets section: without one, there is no provider.
+func (c *Config) setSecrets(raw *rawSecrets, dir string) error {
+	if raw == nil {
+		return nil
+	}
+	if raw.Provider == "" {
+		return errors.New("secrets.provider is required")
+	}
+	if err := secrets.CheckProvider(raw.Provider); err != nil {
+		return fmt.Errorf("secrets.provider %q: %w", raw.Provider, err)
+	}
+	params := maps.Clone(raw.Params)
+	if params == nil {
+		params = map[string]any{}
+	}
+	if _, err := secrets.ParseOpenBaoParams(params); err != nil {
+		return fmt.Errorf("secrets.params: %w", err)
+	}
+	configfile.SecretsParams(dir, params)
+	c.Secrets = Secrets{Provider: raw.Provider, Params: params}
+	return nil
+}
+
 // Warnings are what is wrong with the configuration without making it
-// unusable: a token file that its group or anybody can read.
+// unusable: a token file (the agent's, the secrets provider's) that its
+// group or anybody can read.
 func (c *Config) Warnings() []string {
 	var out []string
-	if fi, err := os.Stat(c.TokenFile); err == nil && fi.Mode().Perm()&0o077 != 0 {
-		out = append(out, fmt.Sprintf("%s holds the token and can be read by others than its owner: chmod 600 %s", c.TokenFile, c.TokenFile))
+	files := []string{c.TokenFile}
+	if c.Secrets.Provider != "" {
+		tf, _ := c.Secrets.Params["token_file"].(string)
+		files = append(files, tf)
+	}
+	for _, f := range files {
+		if w := configfile.TokenFileWarning(f); w != "" {
+			out = append(out, w)
+		}
 	}
 	return out
 }

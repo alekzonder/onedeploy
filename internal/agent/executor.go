@@ -147,10 +147,6 @@ func (a *Agent) do(ctx context.Context, t api.Task, logw io.Writer) (api.TaskRes
 
 // withSpec runs check, prepare, release or status with the task's spec.
 func (a *Agent) withSpec(ctx context.Context, t api.Task, pair api.Pair, call modules.Call) (api.TaskResult, error) {
-	if len(t.Spec.Secrets) > 0 {
-		first := slices.Sorted(maps.Keys(t.Spec.Secrets))[0]
-		return api.TaskResult{}, fmt.Errorf("secret %s: this agent has no secrets provider", first)
-	}
 	f, err := a.local.readService(pair, t.Service)
 	if err != nil {
 		return api.TaskResult{}, err
@@ -167,6 +163,11 @@ func (a *Agent) withSpec(ctx context.Context, t api.Task, pair api.Pair, call mo
 	req, err := a.request(pair, t.Service, t.Spec)
 	if err != nil {
 		return api.TaskResult{}, err
+	}
+	if changes {
+		if err := a.deliverSecrets(ctx, t, a.local.secretsDir(pair, t.Service)); err != nil {
+			return api.TaskResult{}, err
+		}
 	}
 	switch t.Kind {
 	case "check":
@@ -213,16 +214,27 @@ func (a *Agent) release(ctx context.Context, t api.Task, pair api.Pair, f *servi
 		return res, moduleError(resp.Error)
 	}
 	res.ConfigHash = resp.ConfigHash
+	// The secrets of the release before stay while it is the previous
+	// one; a release of what was released already changes nothing.
+	switch {
+	case f.Released == nil:
+		f.PreviousSecrets = nil
+	case !f.Released.SameRelease(*t.Spec):
+		f.PreviousSecrets = f.Released.Secrets
+	}
 	f.Released = t.Spec
 	if err := a.local.writeService(pair, t.Service, f); err != nil {
 		return res, fmt.Errorf("the release succeeded but the agent could not record it: %w", err)
+	}
+	if err := pruneSecrets(a.local.secretsDir(pair, t.Service), f.Released.Secrets, f.PreviousSecrets); err != nil {
+		a.log.Warn("cannot remove the secret files no release needs", "service", t.Product+"/"+t.Environment+"/"+t.Service, "error", err)
 	}
 	return res, nil
 }
 
 // remove asks the module of <service>.json to remove the service, then
-// deletes the file and the directory. Without the file there is nothing to
-// ask: only the directory is deleted.
+// deletes the file, the directory and the secret files. Without the file
+// there is nothing to ask: only the directories are deleted.
 func (a *Agent) remove(ctx context.Context, t api.Task, pair api.Pair, call modules.Call) (api.TaskResult, error) {
 	dir := a.local.serviceDir(pair, t.Service)
 	f, err := a.local.readService(pair, t.Service)
@@ -232,6 +244,9 @@ func (a *Agent) remove(ctx context.Context, t api.Task, pair api.Pair, call modu
 	if f == nil {
 		_, statErr := os.Stat(dir)
 		if err := os.RemoveAll(dir); err != nil {
+			return api.TaskResult{}, err
+		}
+		if err := os.RemoveAll(a.local.secretsDir(pair, t.Service)); err != nil {
 			return api.TaskResult{}, err
 		}
 		return api.TaskResult{Changed: statErr == nil}, nil
@@ -259,6 +274,9 @@ func (a *Agent) remove(ctx context.Context, t api.Task, pair api.Pair, call modu
 	if err := os.RemoveAll(dir); err != nil {
 		return res, err
 	}
+	if err := os.RemoveAll(a.local.secretsDir(pair, t.Service)); err != nil {
+		return res, err
+	}
 	return res, removeIfThere(a.local.servicePath(pair, t.Service))
 }
 
@@ -279,7 +297,9 @@ func (a *Agent) loadModule(ctx context.Context, name string) (*modules.Info, err
 }
 
 // request is the module request about a service; without a spec it carries
-// only the names and the directory.
+// only the names and the directory. A spec with secrets gives every command
+// the same secrets directory and versions, so that a status is converged
+// exactly when the release of the same spec completed.
 func (a *Agent) request(pair api.Pair, service string, s *state.Service) (module.Request, error) {
 	req := module.Request{
 		Product: pair.Product, Environment: pair.Environment, Service: service,
@@ -287,6 +307,13 @@ func (a *Agent) request(pair api.Pair, service string, s *state.Service) (module
 	}
 	if s == nil {
 		return req, nil
+	}
+	if len(s.Secrets) > 0 {
+		if err := checkSecrets(s.Secrets); err != nil {
+			return req, err
+		}
+		req.SecretsDir = a.local.secretsDir(pair, service)
+		req.Secrets = maps.Clone(s.Secrets)
 	}
 	p, err := json.Marshal(s.Params)
 	if err != nil {

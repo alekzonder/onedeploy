@@ -2,6 +2,7 @@ package planner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"github.com/alekzonder/onedeploy/internal/api"
 	"github.com/alekzonder/onedeploy/internal/params"
 	"github.com/alekzonder/onedeploy/internal/schema"
+	"github.com/alekzonder/onedeploy/internal/secrets"
 	"github.com/alekzonder/onedeploy/internal/state"
 )
 
@@ -48,6 +50,7 @@ type build struct {
 	placed               map[string][]string // by service: agent names, sorted
 	runnable             map[string][]string // by agent: services to ask about, sorted
 	timeoutMS            int64
+	unresolved           map[string]bool // services whose secrets failed the check: not asked about
 
 	mu       sync.Mutex
 	details  map[string][]string // by check name
@@ -75,7 +78,8 @@ func (b *build) checks() []api.Check {
 // checkModules fills the state check with what can be seen without asking
 // the agents: the module of every placed service is installed and its
 // params pass the module's schema. It records which (agent, service) are
-// asked about: those that passed, on an online agent.
+// asked about: those that passed, on an online agent, unless the secrets
+// of the service failed their check.
 func (b *build) checkModules() {
 	byName := map[string]api.Agent{}
 	for _, a := range b.agents {
@@ -84,7 +88,7 @@ func (b *build) checkModules() {
 	for _, name := range slices.Sorted(maps.Keys(b.target.Services)) {
 		svc := b.target.Services[name]
 		for _, agent := range b.placed[name] {
-			if !b.moduleOK(byName[agent], name, svc) || !b.online[agent] {
+			if !b.moduleOK(byName[agent], name, svc) || !b.online[agent] || b.unresolved[name] {
 				continue
 			}
 			b.runnable[agent] = append(b.runnable[agent], name)
@@ -264,12 +268,61 @@ func (b *build) agree(first *agreement, service, what, agent, value string) {
 	}
 }
 
-// checkSecretsProvider fills the secrets check: no secrets provider exists
-// in this stage, so a service with secrets cannot be planned.
-func (b *build) checkSecretsProvider() {
-	for name, svc := range b.target.Services {
-		if len(svc.Secrets) > 0 {
-			b.detail(CheckSecrets, "service %s: secrets need a secrets provider, none is configured", name)
+// checkSecrets fills the secrets check and resolves the versions of the
+// target: a version 0, or every version when latest is set, becomes the
+// newest usable one; a given version must be usable. The provider is asked
+// for metadata only. A service whose secrets fail is not asked about (its
+// tasks would name versions that do not exist); without a provider every
+// service with secrets fails.
+func (b *build) checkSecrets(ctx context.Context, meta secrets.Meta, template string, latest bool) {
+	for _, name := range slices.Sorted(maps.Keys(b.target.Services)) {
+		svc := b.target.Services[name]
+		if len(svc.Secrets) == 0 {
+			continue
 		}
+		if meta == nil {
+			b.detail(CheckSecrets, "service %s: secrets need a secrets provider, none is configured", name)
+			b.unresolved[name] = true
+			continue
+		}
+		resolved := make(state.Secrets, len(svc.Secrets))
+		for _, secret := range slices.Sorted(maps.Keys(svc.Secrets)) {
+			path := secrets.Path(template, b.product, b.environment, name, secret)
+			v, ok := b.resolveSecret(ctx, meta, path, name, secret, svc.Secrets[secret], latest)
+			if !ok {
+				b.unresolved[name] = true
+			}
+			resolved[secret] = v
+		}
+		svc.Secrets = resolved
+		b.target.Services[name] = svc
 	}
+}
+
+// resolveSecret is the version of one secret the target gets, and whether
+// it passed; a failure is a detail of the secrets check.
+func (b *build) resolveSecret(ctx context.Context, meta secrets.Meta, path, service, secret string, version int, latest bool) (int, bool) {
+	fail := func(err error) (int, bool) {
+		if errors.Is(err, secrets.ErrNotFound) {
+			b.detail(CheckSecrets, "service %s: secret %s does not exist", service, secret)
+		} else {
+			b.detail(CheckSecrets, "service %s: secret %s cannot read: %v", service, secret, err)
+		}
+		return version, false
+	}
+	if version == 0 || latest {
+		n, err := meta.Latest(ctx, path)
+		if err != nil {
+			return fail(err)
+		}
+		return n, true
+	}
+	usable, err := meta.Usable(ctx, path, version)
+	if err != nil {
+		return fail(err)
+	}
+	if !usable {
+		b.detail(CheckSecrets, "service %s: secret %s version %d is deleted or destroyed", service, secret, version)
+	}
+	return version, usable
 }

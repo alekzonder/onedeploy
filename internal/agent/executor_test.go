@@ -15,7 +15,6 @@ import (
 
 	"github.com/alekzonder/onedeploy/internal/api"
 	"github.com/alekzonder/onedeploy/internal/params"
-	"github.com/alekzonder/onedeploy/internal/state"
 )
 
 func removeTask() api.Task {
@@ -128,21 +127,6 @@ func TestAgentRemoveWithoutServiceFile(t *testing.T) {
 	}
 	if r := m.run(removeTask(), nil); !r.OK || r.Changed {
 		t.Errorf("remove of nothing: %+v", r)
-	}
-}
-
-func TestAgentRefusesSecrets(t *testing.T) {
-	m := newMaster(t)
-	ta := startAgent(t, m, testConfig(t, t.TempDir()))
-	m.online()
-	task := releaseTask("1", nil)
-	task.Spec.Secrets = state.Secrets{"zz_key": 1, "db_password": 2}
-	r := m.run(task, nil)
-	if r.OK || r.Error != "secret db_password: this agent has no secrets provider" {
-		t.Errorf("result: %+v", r)
-	}
-	if _, err := os.Stat(filepath.Join(ta.serviceDir(), "calls")); !os.IsNotExist(err) {
-		t.Errorf("the module was called: %v", err)
 	}
 }
 

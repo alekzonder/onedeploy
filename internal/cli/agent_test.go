@@ -217,3 +217,29 @@ func TestAgentValidateWarnsAboutAReadableToken(t *testing.T) {
 		t.Errorf("code=%d out=%q", code, out)
 	}
 }
+
+func TestAgentValidateSecrets(t *testing.T) {
+	cfg := agentConfig(t, t.TempDir())
+	data, err := os.ReadFile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = append(data, "secrets: { provider: openbao, params: { addr: https://bao:8200, token_file: bao.token } }\n"...)
+	if err := os.WriteFile(cfg, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errs := run("agent", "validate", "-c", cfg)
+	if code != 2 || !strings.Contains(errs, "secrets: token_file: ") {
+		t.Errorf("missing token file: code=%d out=%q err=%q", code, out, errs)
+	}
+	bao := filepath.Join(filepath.Dir(cfg), "bao.token")
+	if err := os.WriteFile(bao, []byte("s.bao-token\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, _ = run("agent", "validate", "-c", cfg)
+	if code != 0 || !strings.Contains(out, "  secrets: openbao\n") ||
+		!strings.Contains(out, "warning: "+bao+" holds the token and can be read by others than its owner") ||
+		strings.Contains(out, "s.bao-token") {
+		t.Errorf("code=%d out=%q", code, out)
+	}
+}

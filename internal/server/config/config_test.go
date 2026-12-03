@@ -65,7 +65,6 @@ func TestRelativePathsAndRawKeys(t *testing.T) {
 paths: {data: data}
 log: {dir: logs}
 notify: {anything: [1, 2]}
-secrets: {x: y}
 products:
   p:
     release: {whatever: true}
@@ -80,7 +79,7 @@ products:
 		c.Paths.Data != filepath.Join(dir, "data") || c.Log.Dir != filepath.Join(dir, "logs") {
 		t.Errorf("paths: %+v", c)
 	}
-	if c.Notify == nil || c.Secrets == nil || c.Products["p"].Release == nil {
+	if c.Notify == nil || c.Products["p"].Release == nil {
 		t.Error("raw keys lost")
 	}
 }
@@ -172,5 +171,85 @@ func TestErrorsCarryTheLineOfTheFile(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestSecretsSection(t *testing.T) {
+	c, err := Load(write(t, "tls: off\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Secrets.Provider != "" || c.Secrets.Path != "onedeploy/{product}/{environment}/{service}/{name}" ||
+		c.Secrets.Interval != time.Minute {
+		t.Errorf("no section: %+v", c.Secrets)
+	}
+	p := write(t, `tls: off
+secrets:
+  provider: openbao
+  interval: 30s
+  params:
+    addr: https://bao.example.org:8200
+    token_file: openbao.token
+    mount: secret
+    ca_file: /etc/ssl/bao.pem
+    path: "apps/{product}/{environment}/{service}/{name}"
+`)
+	c, err = Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(p)
+	s := c.Secrets
+	if s.Provider != "openbao" || s.Interval != 30*time.Second || s.Path != "apps/{product}/{environment}/{service}/{name}" ||
+		s.Params["addr"] != "https://bao.example.org:8200" || s.Params["token_file"] != filepath.Join(dir, "openbao.token") ||
+		s.Params["mount"] != "secret" || s.Params["ca_file"] != "/etc/ssl/bao.pem" || s.Params["path"] != nil {
+		t.Errorf("section: %+v", s)
+	}
+}
+
+func TestSecretsSectionRejects(t *testing.T) {
+	const head = "tls: off\nsecrets:\n"
+	const params = "  params: { addr: https://x, token_file: t }\n"
+	for _, tc := range []struct{ name, body, want string }{
+		{"unknown key", head + "  provider: openbao\n" + params + "  colour: red\n", `line 5: unknown key "colour"`},
+		{"no provider", head + params, "secrets.provider is required"},
+		{"unknown provider", head + "  provider: vault\n" + params, `secrets.provider "vault": unknown provider`},
+		{"bad interval", head + "  provider: openbao\n  interval: soon\n" + params, `secrets.interval "soon"`},
+		{"unknown param", head + "  provider: openbao\n  params: { addr: https://x, token_file: t, colour: red }\n", `secrets.params: unknown key "colour"`},
+		{"no addr", head + "  provider: openbao\n  params: { token_file: t }\n", "secrets.params: addr is required"},
+		{"bad path", head + "  provider: openbao\n  params: { addr: https://x, token_file: t, path: \"a/{name}/{nope}\" }\n", `secrets.params: path`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Load(write(t, tc.body))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestSecretsTokenWarning(t *testing.T) {
+	dir := t.TempDir()
+	tok := filepath.Join(dir, "openbao.token")
+	if err := os.WriteFile(tok, []byte("t\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "server.yaml")
+	body := "tls: off\nsecrets:\n  provider: openbao\n  params: { addr: https://x, token_file: openbao.token }\n"
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := c.Warnings(); len(w) != 1 || !strings.Contains(w[0], tok) || !strings.Contains(w[0], "chmod 600") {
+		t.Errorf("warnings %q", w)
+	}
+	if err := os.Chmod(tok, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if w := c.Warnings(); len(w) != 0 {
+		t.Errorf("warnings %q", w)
 	}
 }

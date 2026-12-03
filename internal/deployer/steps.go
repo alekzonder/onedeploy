@@ -5,12 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/alekzonder/onedeploy/internal/api"
+	"github.com/alekzonder/onedeploy/internal/secrets"
 	"github.com/alekzonder/onedeploy/internal/state"
 	"github.com/alekzonder/onedeploy/internal/store"
 )
@@ -316,7 +318,20 @@ func (r *run) task(st api.Step) api.Task {
 			t.TimeoutMS = a.ReleaseTimeoutMS
 		}
 	}
+	if (st.Kind == "prepare" || st.Kind == "release") && t.Spec != nil {
+		t.Secrets = r.secretRefs(st.Service, t.Spec.Secrets)
+	}
 	return t
+}
+
+// secretRefs are the references of the secrets of a service, by name.
+func (r *run) secretRefs(service string, sec state.Secrets) []api.SecretRef {
+	var out []api.SecretRef
+	for _, name := range slices.Sorted(maps.Keys(sec)) {
+		out = append(out, api.SecretRef{Name: name, Version: sec[name],
+			Path: secrets.Path(r.d.secretsPath, r.dep.Product, r.dep.Environment, service, name)})
+	}
+	return out
 }
 
 // runStep carries step i out: a pending step is marked running and its

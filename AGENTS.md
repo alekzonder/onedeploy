@@ -53,6 +53,7 @@ Rules for anyone (human or AI agent) changing this repository.
 | `internal/server` | the master's HTTP API: routes, token auth, audit, the OpenAPI document |
 | `internal/server/config` | the master's config file `server.yaml` |
 | `internal/server/tasks` | the queue of the tasks the master hands to agents |
+| `internal/secrets` | the secrets provider (OpenBao KV v2): metadata for the master, values for the agent |
 | `internal/planner` | builds plans: source to target state, checks through the agents, actions |
 | `internal/deployer` | applies plans: deployments, their steps, resuming after a restart |
 | `internal/client` | the HTTP client of the master's API |

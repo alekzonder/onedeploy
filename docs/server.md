@@ -71,10 +71,38 @@ products:
 | `agent_timeout` | an agent silent this long is offline | `90s` |
 | `step_timeout` | one task of a deployment | `15m` |
 | `check_timeout` | the checks of one plan | `2m` |
-| `notify`, `secrets` | kept as written, not checked yet | none |
+| `notify` | kept as written, not checked yet | none |
+| `secrets.provider` | the secrets provider: `openbao`, the only one. Without a `secrets` section there is no provider, and a service with secrets cannot be planned | none |
+| `secrets.interval` | how often the versions of the secrets are looked at (read by the automation) | `60s` |
+| `secrets.params.addr` | the URL of OpenBao, `http://` or `https://` | required |
+| `secrets.params.token_file` | a file holding OpenBao's token on one line, relative to this file; the token may read metadata only (see [secrets](/secrets#the-masters-token)); keep it `0600` | required |
+| `secrets.params.mount` | the mount of the KV version 2 engine | `kv` |
+| `secrets.params.ca_file` | a PEM CA to trust for OpenBao's certificate (https only), relative to this file | the system's CAs |
+| `secrets.params.path` | the template of a secret's path, of `{product}`, `{environment}`, `{service}` and `{name}`; must contain `{name}` | `onedeploy/{product}/{environment}/{service}/{name}` |
 | `products` | the products, see below | none (may be empty) |
 
 Durations are Go duration strings (`90s`, `15m`) and must be positive.
+
+```yaml
+secrets:
+  provider: openbao
+  interval: 60s
+  params:
+    addr: https://openbao.example.org:8200
+    token_file: /etc/onedeploy/openbao.token   # metadata only
+    mount: kv
+    path: "onedeploy/{product}/{environment}/{service}/{name}"
+```
+
+An unknown key under `secrets` or `secrets.params`, or a provider other
+than `openbao`, is an error that names it. The master reads the token file
+when it starts; a token file that is missing or cannot be read keeps it
+from starting (exit `2`), and one that its group or anybody can read is a
+warning in its log (`<file> holds the token and can be read by others than
+its owner: chmod 600 <file>`). After OpenBao refuses the token (403), the
+master reads the file again, so a rotated token is picked up without a
+restart. The token never appears in a log or an error. See
+[secrets](/secrets).
 
 `tls` must be given as `off` or with `cert` and `key`; the files are not
 opened when the file is validated.
@@ -102,14 +130,21 @@ onedeploy server validate [-c <file>]
 ```
 
 Reads the file and prints `OK <file>` followed by the products and their
-environments:
+environments, the secrets provider (`none` without one) and, with one, the
+template of the secrets' paths:
 
 ```
 OK ./server.yaml
   product crafter: production, testing
+  secrets: openbao
+  secrets path: onedeploy/{product}/{environment}/{service}/{name}
 ```
 
-On an invalid or unreadable file it prints the error on stderr and exits
+A token file of the secrets provider that its group or anybody can read is
+listed as `  warning: ...`. OpenBao is not contacted.
+
+On an invalid or unreadable file, or a token file of the secrets provider
+that is missing or cannot be read, it prints the error on stderr and exits
 with `2`. It does not take the [lock](#one-master-per-database), so it works
 while the master runs.
 

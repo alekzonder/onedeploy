@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/alekzonder/onedeploy/internal/api"
+	"github.com/alekzonder/onedeploy/internal/secrets"
 	"github.com/alekzonder/onedeploy/internal/server/config"
 	"github.com/alekzonder/onedeploy/internal/state"
 	"github.com/alekzonder/onedeploy/internal/store"
@@ -84,12 +85,23 @@ type Planner struct {
 	run    TaskRunner
 	online func(api.Agent) bool
 	now    func() time.Time
+
+	meta        secrets.Meta // nil: no secrets provider
+	secretsPath string       // the template of a secret's path
 }
 
 // New returns a planner over the store and the configuration. online tells
 // whether an agent is online; now is the clock of the plans.
 func New(st *store.Store, cfg *config.Config, run TaskRunner, online func(api.Agent) bool, now func() time.Time) *Planner {
 	return &Planner{st: st, cfg: cfg, run: run, online: online, now: now}
+}
+
+// WithSecrets gives the planner the secrets provider, which it asks only
+// what versions exist, and the template of a secret's path (see
+// secrets.Path). Without one, a service with secrets cannot be planned.
+func (p *Planner) WithSecrets(meta secrets.Meta, template string) *Planner {
+	p.meta, p.secretsPath = meta, template
+	return p
 }
 
 // Build builds and stores a plan. plan == nil with no error means "nothing
@@ -112,6 +124,7 @@ func (p *Planner) Build(ctx context.Context, product, environment string, src So
 	if err != nil {
 		return nil, err
 	}
+	b.checkSecrets(ctx, p.meta, p.secretsPath, src.LatestSecrets)
 	b.checkModules()
 	b.checkPlacement()
 	silent := b.ask(ctx, p.run)
@@ -119,7 +132,6 @@ func (p *Planner) Build(ctx context.Context, product, environment string, src So
 		return nil, &NoAnswerError{Agents: silent, err: fmt.Errorf("build the plan of %s/%s: %w", product, environment, err)}
 	}
 	b.checkRevisions()
-	b.checkSecretsProvider()
 	reports, err := p.st.AgentServices(product, environment)
 	if err != nil {
 		return nil, err
@@ -161,7 +173,7 @@ func (p *Planner) newBuild(product, environment string, target *state.State) (*b
 		product: product, environment: environment, target: target,
 		agents: agents, online: online, placed: Place(target, agents),
 		runnable: map[string][]string{}, timeoutMS: p.cfg.CheckTimeout.Milliseconds(),
-		details: map[string][]string{}, answers: map[key]*answers{},
+		details: map[string][]string{}, answers: map[key]*answers{}, unresolved: map[string]bool{},
 	}, nil
 }
 

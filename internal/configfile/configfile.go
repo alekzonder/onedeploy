@@ -107,3 +107,22 @@ func LogDefaults(level, format *string) error {
 	}
 	return nil
 }
+
+// TokenFileWarning is the warning about a token file that its group or
+// anybody can read; "" when it cannot be read by others or is not there.
+func TokenFileWarning(path string) string {
+	if fi, err := os.Stat(path); err == nil && fi.Mode().Perm()&0o077 != 0 {
+		return fmt.Sprintf("%s holds the token and can be read by others than its owner: chmod 600 %s", path, path)
+	}
+	return ""
+}
+
+// SecretsParams resolves the paths among the params of a secrets provider
+// (token_file, ca_file) against dir, in place.
+func SecretsParams(dir string, params map[string]any) {
+	for _, k := range []string{"token_file", "ca_file"} {
+		if s, ok := params[k].(string); ok {
+			params[k] = Abs(dir, s)
+		}
+	}
+}

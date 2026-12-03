@@ -195,7 +195,7 @@ func TestOpenAPIAgentSchemasAllowUnknownFields(t *testing.T) {
 	if n != 5 {
 		t.Errorf("%d agent routes", n)
 	}
-	for _, name := range []string{"Hello", "HelloResult", "Pair", "ModuleDescription", "Task", "Service", "TaskResult",
+	for _, name := range []string{"Hello", "HelloResult", "Pair", "ModuleDescription", "Task", "SecretRef", "Service", "TaskResult",
 		"CheckResponse", "StatusResponse", "ModuleError", "StatusReport", "Error"} {
 		if !seen["#/components/schemas/"+name] {
 			t.Errorf("schema %s was not reached from the agent routes", name)
@@ -229,7 +229,7 @@ func TestOpenAPISchemasMatchTheTypes(t *testing.T) {
 	types := map[string]any{
 		"Plan": api.Plan{}, "Action": api.Action{}, "Check": api.Check{}, "Deployment": api.Deployment{},
 		"Step": api.Step{}, "Agent": api.Agent{}, "ServiceStatus": api.ServiceStatus{}, "AuditEntry": api.AuditEntry{},
-		"Task": api.Task{}, "TaskResult": api.TaskResult{},
+		"Task": api.Task{}, "TaskResult": api.TaskResult{}, "SecretRef": api.SecretRef{},
 		"Pair": api.Pair{}, "Hello": api.Hello{}, "HelloResult": api.HelloResult{}, "LogLine": api.LogLine{},
 		"LogBatch": api.LogBatch{}, "StatusReport": api.StatusReport{}, "DeploymentLogLine": api.DeploymentLogLine{},
 		"DeploymentLog": api.DeploymentLog{}, "Error": api.Error{}, "PushResult": api.PushResult{},

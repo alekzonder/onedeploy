@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/alekzonder/onedeploy/internal/secrets"
 	"github.com/alekzonder/onedeploy/internal/server"
 	"github.com/alekzonder/onedeploy/internal/server/config"
 	"github.com/alekzonder/onedeploy/internal/store"
@@ -72,6 +73,10 @@ func (a *app) runServer(ctx context.Context, path string) error {
 	if err != nil {
 		return &exitError{code: exitUsage, msg: err.Error()}
 	}
+	meta, err := masterSecrets(cfg)
+	if err != nil {
+		return &exitError{code: exitUsage, msg: fmt.Sprintf("%s: %v", path, err)}
+	}
 	log, closeLog, err := newLogger(logSetup{level: cfg.Log.Level, format: cfg.Log.Format, dir: cfg.Log.Dir,
 		file: "onedeploy-server.log", dirMode: 0o750}, a.stderr)
 	if err != nil {
@@ -89,14 +94,22 @@ func (a *app) runServer(ctx context.Context, path string) error {
 		envs += len(p.Environments)
 	}
 	log.Info("the master starts", "version", version.String(), "config", path, "database", db,
-		"listen", cfg.Listen, "tls", !cfg.TLS.Off, "products", len(cfg.Products), "environments", envs)
+		"listen", cfg.Listen, "tls", !cfg.TLS.Off, "products", len(cfg.Products), "environments", envs,
+		"secrets", secretsText(cfg.Secrets.Provider))
+	for _, w := range cfg.Warnings() {
+		log.Warn(w)
+	}
 	st, err := store.Open(db)
 	if err != nil {
 		log.Error("the master cannot start", "error", err)
 		return fail(err)
 	}
 	defer func() { _ = st.Close() }()
-	if err := server.New(cfg, st, log).Run(ctx); err != nil {
+	var opts []server.Option
+	if meta != nil {
+		opts = append(opts, server.WithSecrets(meta))
+	}
+	if err := server.New(cfg, st, log, opts...).Run(ctx); err != nil {
 		log.Error("the master failed", "error", err)
 		return fail(err)
 	}
@@ -113,9 +126,13 @@ func (a *app) serverValidateCmd(configPath *string) *cobra.Command {
 		Use:   "validate",
 		Short: "Check the configuration of the master",
 		Long: `Reads the configuration file (-c, default: the standard place for the
-current user) as a strict document and prints OK, the file, and the products
-with their environments. Unknown keys, a missing tls, a bad duration, a bad
-name, a wrong "after" are errors. The files named by tls are not opened.
+current user) as a strict document and prints OK, the file, the products
+with their environments and the secrets provider. Unknown keys, a missing
+tls, a bad duration, a bad name, a wrong "after", an unknown secrets
+provider or a token file of the provider that is missing or cannot be read
+are errors; a token file of the provider that its group or anybody can read
+is a warning. The files named by tls are not opened, and neither the
+provider nor any agent is contacted.
 
 Exit codes: 0 the configuration is valid, 2 it is not or cannot be read.`,
 		Example: "  onedeploy server validate\n  onedeploy server validate -c ./server.yaml",
@@ -125,12 +142,44 @@ Exit codes: 0 the configuration is valid, 2 it is not or cannot be read.`,
 			if err != nil {
 				return &exitError{code: exitUsage, msg: err.Error()}
 			}
+			if _, err := masterSecrets(c); err != nil {
+				return &exitError{code: exitUsage, msg: fmt.Sprintf("%s: %v", *configPath, err)}
+			}
 			fmt.Fprintf(a.stdout, "OK %s\n", *configPath)
 			for _, pn := range slices.Sorted(maps.Keys(c.Products)) {
 				envs := slices.Sorted(maps.Keys(c.Products[pn].Environments))
 				fmt.Fprintf(a.stdout, "  product %s: %s\n", pn, strings.Join(envs, ", "))
 			}
+			fmt.Fprintf(a.stdout, "  secrets: %s\n", secretsText(c.Secrets.Provider))
+			if c.Secrets.Provider != "" {
+				fmt.Fprintf(a.stdout, "  secrets path: %s\n", c.Secrets.Path)
+			}
+			for _, w := range c.Warnings() {
+				fmt.Fprintf(a.stdout, "  warning: %s\n", w)
+			}
 			return nil
 		},
 	}
+}
+
+// masterSecrets builds the master's secrets provider of the configuration,
+// reading its token: as secrets.Meta, which cannot read a value. nil
+// without a provider.
+func masterSecrets(cfg *config.Config) (secrets.Meta, error) {
+	if cfg.Secrets.Provider == "" {
+		return nil, nil
+	}
+	o, err := secrets.NewOpenBao(cfg.Secrets.Params)
+	if err != nil {
+		return nil, fmt.Errorf("secrets: %w", err)
+	}
+	return secrets.MetaOnly(o), nil
+}
+
+// secretsText names a secrets provider, "none" for none.
+func secretsText(provider string) string {
+	if provider == "" {
+		return "none"
+	}
+	return provider
 }

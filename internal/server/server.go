@@ -22,6 +22,7 @@ import (
 	"github.com/alekzonder/onedeploy/internal/api"
 	"github.com/alekzonder/onedeploy/internal/deployer"
 	"github.com/alekzonder/onedeploy/internal/planner"
+	"github.com/alekzonder/onedeploy/internal/secrets"
 	"github.com/alekzonder/onedeploy/internal/server/config"
 	"github.com/alekzonder/onedeploy/internal/server/tasks"
 	"github.com/alekzonder/onedeploy/internal/store"
@@ -58,6 +59,7 @@ type Server struct {
 	onListen     func(net.Addr) // tests learn the address
 
 	runner    planner.TaskRunner // runs the tasks of plans; nil: the queue
+	secrets   secrets.Meta       // the secrets provider; nil: none
 	planGrace time.Duration      // a plan may take check_timeout plus this
 
 	// lifetime is the server's own context: the deployer works under it.
@@ -77,6 +79,12 @@ type Option func(*Server)
 // task queue of the agents; for tests.
 func WithTaskRunner(r planner.TaskRunner) Option {
 	return func(s *Server) { s.runner = r }
+}
+
+// WithSecrets gives the planner the secrets provider, as the master holds
+// it: metadata only (see secrets.MetaOnly).
+func WithSecrets(m secrets.Meta) Option {
+	return func(s *Server) { s.secrets = m }
 }
 
 // WithDeployRunner makes the deployments run their tasks with r instead of
@@ -141,7 +149,8 @@ func New(cfg *config.Config, st *store.Store, log *slog.Logger, opts ...Option) 
 		stepTimeout = config.DefaultStepTimeout
 	}
 	s.lifetime, s.endLifetime = context.WithCancel(context.Background())
-	s.deployer = deployer.New(s.lifetime, st, deployRunner{s}, stepTimeout, func() time.Time { return s.queue.Now() }, log)
+	s.deployer = deployer.New(s.lifetime, st, deployRunner{s}, stepTimeout, func() time.Time { return s.queue.Now() }, log).
+		WithSecretsPath(secretsPath(cfg))
 	s.routes = s.routeTable()
 	return s
 }
@@ -166,7 +175,19 @@ func (s *Server) planner() *planner.Planner {
 	if s.runner != nil {
 		run = s.runner
 	}
-	return planner.New(s.st, s.cfg, run, s.queue.Online, s.queue.Now)
+	p := planner.New(s.st, s.cfg, run, s.queue.Online, s.queue.Now)
+	if s.secrets != nil {
+		p.WithSecrets(s.secrets, secretsPath(s.cfg))
+	}
+	return p
+}
+
+// secretsPath is the template of a secret's path of the configuration.
+func secretsPath(cfg *config.Config) string {
+	if cfg.Secrets.Path == "" {
+		return secrets.DefaultPath
+	}
+	return cfg.Secrets.Path
 }
 
 // routeTable is every route of the API.

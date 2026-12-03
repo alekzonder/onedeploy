@@ -18,6 +18,7 @@ import (
 	"github.com/alekzonder/onedeploy/internal/api"
 	"github.com/alekzonder/onedeploy/internal/client"
 	"github.com/alekzonder/onedeploy/internal/modules"
+	"github.com/alekzonder/onedeploy/internal/secrets"
 	"github.com/alekzonder/onedeploy/internal/version"
 )
 
@@ -39,6 +40,9 @@ type Agent struct {
 	c     *client.Client
 	log   *slog.Logger
 	local local
+	// secrets reads the values of secrets; nil when the agent has no
+	// provider.
+	secrets secrets.Reader
 
 	// backoffMin and backoffMax bound the wait before a hello or a call is
 	// tried again; the wait doubles from the one to the other.
@@ -88,6 +92,13 @@ func New(cfg *Config, c *client.Client, log *slog.Logger) *Agent {
 		backoffMin: time.Second, backoffMax: 30 * time.Second,
 		logFlush: time.Second, stopWait: 2 * time.Second,
 	}
+}
+
+// WithSecrets gives the agent the provider it reads the values of secrets
+// from. Call it before Run.
+func (a *Agent) WithSecrets(r secrets.Reader) *Agent {
+	a.secrets = r
+	return a
 }
 
 // Run says hello to the master (again whenever the master asks for it or

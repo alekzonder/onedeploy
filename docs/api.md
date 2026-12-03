@@ -93,7 +93,11 @@ Two routes wait for something to happen instead of being called in a loop.
   one answer. This is how `onedeploy apply` and `onedeploy logs -f` follow a
   deployment.
 - **`GET /api/v1/agent/tasks?wait=30s`** is how an agent waits for work: 200
-  with the next task, or 204 when none came within the wait. The wait is
+  with the next task, or 204 when none came within the wait. A `prepare` or
+  `release` of a service with secrets carries `secrets`: one reference per
+  secret of the spec, `{"name", "path", "version"}`, the place in the
+  secrets provider the agent reads it from (never a value; see
+  [secrets](/secrets)). The wait is
   capped at the heartbeat, a third of the master's `agent_timeout`, which the
   master returns in the answer to the hello.
 
@@ -140,8 +144,10 @@ The body names where the target comes from (see [the sources](/plan-and-apply#wh
 | `retry` | none |
 | `rollback` | `revision`: optional |
 
-`latest_secrets: true` asks for the latest versions of the secrets; no
-secrets provider exists yet, so a service with secrets cannot be planned.
+`latest_secrets: true` asks for the latest versions of the secrets instead
+of those the file or the revision names (see [secrets](/secrets#versions));
+without a secrets provider on the master, a service with secrets cannot be
+planned.
 The answer is 201 with the plan (`status` `ready` or `failed`, the
 `actions`, the `checks`, the `warnings` and the `target`), or 200 when
 there is nothing to change:

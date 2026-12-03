@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/alekzonder/onedeploy/internal/api"
+	"github.com/alekzonder/onedeploy/internal/secrets"
 	"github.com/alekzonder/onedeploy/internal/state"
 	"github.com/alekzonder/onedeploy/internal/store"
 )
@@ -106,6 +107,7 @@ type Deployer struct {
 	st          Store
 	run         Runner
 	stepTimeout time.Duration
+	secretsPath string        // the template of a secret's path in the provider
 	grace       time.Duration // a result is awaited TimeoutMS plus this
 	now         func() time.Time
 	log         *slog.Logger
@@ -130,11 +132,20 @@ type Deployer struct {
 // module named none; now is the clock of deployments and steps.
 func New(ctx context.Context, st Store, run Runner, stepTimeout time.Duration, now func() time.Time, log *slog.Logger) *Deployer {
 	d := &Deployer{
-		ctx: ctx, st: st, run: run, stepTimeout: stepTimeout, grace: defaultGrace, now: now, log: log,
+		ctx: ctx, st: st, run: run, stepTimeout: stepTimeout, secretsPath: secrets.DefaultPath,
+		grace: defaultGrace, now: now, log: log,
 		retryMin: time.Second, retryMax: 30 * time.Second,
 		done: map[int64]chan struct{}{}, active: map[int64]bool{},
 	}
 	d.sleep = d.timerSleep
+	return d
+}
+
+// WithSecretsPath sets the template the prepare and release tasks build
+// the path of each secret from (see secrets.Path); secrets.DefaultPath
+// until it is called. Call it before the deployer starts anything.
+func (d *Deployer) WithSecretsPath(template string) *Deployer {
+	d.secretsPath = template
 	return d
 }
 

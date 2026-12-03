@@ -22,6 +22,8 @@ import (
 //
 //	services/<product>/<environment>/<service>/       the module's dir
 //	services/<product>/<environment>/<service>.json   serviceFile
+//	services/<product>/<environment>/<service>.secrets/<name>/<version>
+//	                                                   the value of a secret (0444)
 //	tasks/<id>.running                                 a task runs (the task, JSON)
 //	tasks/<id>.json                                    a result not yet accepted
 //	tasks/<id>.log                                     log lines of it not yet sent
@@ -30,10 +32,13 @@ import (
 //	instance                                           the agent's instance id
 
 // serviceFile is <service>.json: which module the service was set up with
-// and what was released with success last.
+// and what was released with success last. PreviousSecrets are the secrets
+// of the release that completed before Released: the version files of the
+// secrets that neither names are removed.
 type serviceFile struct {
-	Module   string         `json:"module"`
-	Released *state.Service `json:"released"`
+	Module          string         `json:"module"`
+	Released        *state.Service `json:"released"`
+	PreviousSecrets state.Secrets  `json:"previous_secrets,omitempty"`
 }
 
 // local is the local state below one directory.
@@ -49,6 +54,12 @@ func (l local) pairDir(p api.Pair) string {
 // checked.
 func (l local) serviceDir(p api.Pair, service string) string {
 	return filepath.Join(l.pairDir(p), service)
+}
+
+// secretsDir holds the secret files of a service, beside its directory:
+// <secretsDir>/<name>/<version>.
+func (l local) secretsDir(p api.Pair, service string) string {
+	return l.serviceDir(p, service) + ".secrets"
 }
 
 func (l local) servicePath(p api.Pair, service string) string {

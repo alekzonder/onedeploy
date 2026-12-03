@@ -50,6 +50,15 @@ When the target is exactly what the environment already has and every host
 already runs it, no plan is made: `nothing to change: crafter/testing is at
 revision 3` (exit `0`).
 
+The versions of the secrets: a release names none, so a plan of a release
+takes the latest version of every secret. A state file, a revision (and so
+a rollback) and a retry keep the versions they name; `--latest-secrets`
+(`latest_secrets` in the API) takes the latest instead. A secret without a
+version, or with version `0`, in a state file always takes the latest. The
+target records the versions it took, and a new version of a secret is an
+`update` of the service with the field `secrets`. See
+[secrets](/secrets#versions).
+
 ## How a plan is made
 
 The master takes the agents that serve the environment and are not
@@ -114,7 +123,7 @@ A plan lists four checks; a plan is **ready** only when all four pass, and
 | `state` | every placed service's module is installed on its agent and its params pass the module's schema; the status of every placed service could be learned |
 | `placement` | every service has at least one agent; every agent of the environment is online (`agent b is offline (last seen 2026-12-03T10:05:16Z)`; `service web: no agent matches where {role: web}`) |
 | `artifact` | every agent's module found the artifact (`service web on web-1: the artifact registry.example.org/crafter/web:15 does not exist`); the commit the artifact is built from is the one the target names; all agents agree on its commit and digest |
-| `secrets` | in this version: a service with `secrets` cannot be planned, `service web: secrets need a secrets provider, none is configured` |
+| `secrets` | every secret of every service exists in the secrets provider in the version the target takes; the master reads only the metadata of a secret, never its value (`service web: secret db_password does not exist`, `service web: secret db_password version 3 is deleted or destroyed`, `service web: secret db_password cannot read: <error>`). Without a secrets provider on the master a service with `secrets` cannot be planned: `service web: secrets need a secrets provider, none is configured`. The agents are not asked about a service whose secrets failed |
 
 When the target names no commit for an artifact, the plan fills in the one
 the agents found, so the revision records it.
@@ -421,8 +430,6 @@ planned and applied by a person:
   registry or a ping, the failure policy (the keys `deploy` and `after` are
   checked and shown, nothing more);
 - pins of a service to a version, and holding an environment;
-- secrets: a secrets provider on the master and secret values on the
-  agents, `--latest-secrets`;
 - notifications through onenotify, and events when an agent goes offline or
   comes back;
 - retention of old logs, plans and deployments.

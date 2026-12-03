@@ -14,6 +14,7 @@ import (
 
 	"github.com/alekzonder/onedeploy/internal/configfile"
 	"github.com/alekzonder/onedeploy/internal/names"
+	"github.com/alekzonder/onedeploy/internal/secrets"
 )
 
 // Defaults of the keys that may be left out.
@@ -22,6 +23,9 @@ const (
 	DefaultAgentTimeout = 90 * time.Second
 	DefaultStepTimeout  = 15 * time.Minute
 	DefaultCheckTimeout = 2 * time.Minute
+	// DefaultSecretsInterval is how often the versions of the secrets are
+	// looked at, when secrets.interval is not given.
+	DefaultSecretsInterval = 60 * time.Second
 )
 
 // Deploy modes of an environment.
@@ -40,8 +44,24 @@ type Config struct {
 	StepTimeout  time.Duration
 	CheckTimeout time.Duration
 	Notify       map[string]any // kept raw; read in stage 3
-	Secrets      map[string]any // kept raw; read in stage 3
+	Secrets      Secrets
 	Products     map[string]Product
+}
+
+// Secrets is the secrets provider of the master, which it asks for the
+// versions of secrets only (metadata), never for a value.
+type Secrets struct {
+	// Provider is openbao; empty when the file has no secrets section:
+	// then a service with secrets cannot be planned.
+	Provider string
+	// Interval is how often the versions of the secrets are looked at.
+	Interval time.Duration
+	// Params are the provider's params without path, its relative paths
+	// resolved against the directory of the file.
+	Params map[string]any
+	// Path is the template of a secret's path (params.path), by default
+	// secrets.DefaultPath.
+	Path string
 }
 
 // Paths are the directories of the master.
@@ -115,7 +135,7 @@ type rawConfig struct {
 	StepTimeout  string         `yaml:"step_timeout"`
 	CheckTimeout string         `yaml:"check_timeout"`
 	Notify       map[string]any `yaml:"notify"`
-	Secrets      map[string]any `yaml:"secrets"`
+	Secrets      *rawSecrets    `yaml:"secrets"`
 	Products     map[string]struct {
 		Release      map[string]any `yaml:"release"`
 		Environments map[string]struct {
@@ -123,6 +143,12 @@ type rawConfig struct {
 			After  string `yaml:"after"`
 		} `yaml:"environments"`
 	} `yaml:"products"`
+}
+
+type rawSecrets struct {
+	Provider string         `yaml:"provider"`
+	Interval string         `yaml:"interval"`
+	Params   map[string]any `yaml:"params"`
 }
 
 type rawPaths struct {
@@ -160,11 +186,10 @@ func parse(data []byte, dir string) (*Config, error) {
 		return nil, err
 	}
 	c := &Config{
-		Listen:  raw.Listen,
-		Paths:   Paths{Data: raw.Paths.Data},
-		Log:     raw.Log,
-		Notify:  raw.Notify,
-		Secrets: raw.Secrets,
+		Listen: raw.Listen,
+		Paths:  Paths{Data: raw.Paths.Data},
+		Log:    raw.Log,
+		Notify: raw.Notify,
 	}
 	if raw.TLS == nil {
 		return nil, errors.New("tls must be given as off or with cert and key")
@@ -174,6 +199,9 @@ func parse(data []byte, dir string) (*Config, error) {
 		return nil, err
 	}
 	c.resolvePaths(dir)
+	if err := c.setSecrets(raw.Secrets, dir); err != nil {
+		return nil, err
+	}
 	if err := c.setProducts(&raw); err != nil {
 		return nil, err
 	}
@@ -215,6 +243,60 @@ func (c *Config) resolvePaths(dir string) {
 	c.TLS.Key = abs(c.TLS.Key)
 	c.Paths.Data = abs(c.Paths.Data)
 	c.Log.Dir = abs(c.Log.Dir)
+}
+
+// setSecrets reads the secrets section: without one, there is no provider.
+func (c *Config) setSecrets(raw *rawSecrets, dir string) error {
+	c.Secrets = Secrets{Interval: DefaultSecretsInterval, Path: secrets.DefaultPath}
+	if raw == nil {
+		return nil
+	}
+	if raw.Provider == "" {
+		return errors.New("secrets.provider is required")
+	}
+	if err := secrets.CheckProvider(raw.Provider); err != nil {
+		return fmt.Errorf("secrets.provider %q: %w", raw.Provider, err)
+	}
+	interval, err := configfile.Duration("secrets.interval", raw.Interval, DefaultSecretsInterval)
+	if err != nil {
+		return err
+	}
+	params := maps.Clone(raw.Params)
+	if params == nil {
+		params = map[string]any{}
+	}
+	path := secrets.DefaultPath
+	if v, ok := params["path"]; ok {
+		s, ok := v.(string)
+		if !ok {
+			return errors.New("secrets.params: path must be a string")
+		}
+		if err := secrets.CheckPath(s); err != nil {
+			return fmt.Errorf("secrets.params: path %w", err)
+		}
+		path = s
+		delete(params, "path")
+	}
+	if _, err := secrets.ParseOpenBaoParams(params); err != nil {
+		return fmt.Errorf("secrets.params: %w", err)
+	}
+	configfile.SecretsParams(dir, params)
+	c.Secrets = Secrets{Provider: raw.Provider, Interval: interval, Params: params, Path: path}
+	return nil
+}
+
+// Warnings are what is wrong with the configuration without making it
+// unusable: a token file of the secrets provider that its group or anybody
+// can read.
+func (c *Config) Warnings() []string {
+	if c.Secrets.Provider == "" {
+		return nil
+	}
+	tf, _ := c.Secrets.Params["token_file"].(string)
+	if w := configfile.TokenFileWarning(tf); w != "" {
+		return []string{w}
+	}
+	return nil
 }
 
 func (c *Config) setProducts(raw *rawConfig) error {

@@ -60,6 +60,7 @@ Every directory `cmd/onedeploy-<name>` is built as a module.
 | `internal/server` | the master's HTTP API: routes, tokens, the audit log, the OpenAPI document |
 | `internal/server/config` | the master's `server.yaml` |
 | `internal/server/tasks` | the queue of tasks the master hands to agents |
+| `internal/secrets` | the secrets provider, OpenBao KV v2: versions for the master, values for the agent |
 | `internal/planner` | making plans: placement, checks, actions |
 | `internal/deployer` | applying plans: deployments, their steps, resuming after a restart |
 | `internal/client` | the client of the HTTP API, used by the commands |

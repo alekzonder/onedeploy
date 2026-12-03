@@ -45,10 +45,13 @@ time=2026-12-03T09:58:07.104Z level=INFO msg="registered with the master" master
 The token is never logged or printed.
 
 `onedeploy agent validate` checks the configuration without contacting the
-master: it prints the name, the master, what the agent serves, the paths and
-every module of the modules directory with its version, and warns about a
-file there that is not a usable module and about results the master refused
-(see [the state directory](#the-state-directory)).
+master: it prints the name, the master, what the agent serves, the paths, the
+secrets provider (`none` without one) and every module of the modules
+directory with its version, and warns about a file there that is not a
+usable module, about a token file (the agent's or the secrets provider's)
+that others can read and about results the master refused (see [the state
+directory](#the-state-directory)). It reads the token file of the secrets
+provider but does not contact the provider.
 
 ```console
 $ onedeploy agent validate -c /etc/onedeploy/agent.yaml
@@ -58,6 +61,7 @@ OK /etc/onedeploy/agent.yaml
   serves: crafter/testing
   modules: /usr/lib/onedeploy/modules
   state: /var/lib/onedeploy-agent
+  secrets: openbao
   module docker 0.2.0
 ```
 
@@ -110,7 +114,17 @@ poll_wait: 30s                             # the longest wait of one poll for ta
 | `log.format` | `text` or `json` | `text` |
 | `status_interval` | how often the agent reports its services | `30s` |
 | `poll_wait` | the longest wait of one poll for tasks; the master's heartbeat caps it | `30s` |
-| `secrets` | kept as written, not used yet | none |
+| `secrets.provider` | the secrets provider the agent reads the values of secrets from: `openbao`, the only one. Without it, a task that needs a secret file the host does not have fails with `secret <name>: this agent has no secrets provider` | none |
+| `secrets.params.addr` | the URL of OpenBao, `http://` or `https://` | required |
+| `secrets.params.token_file` | a file holding OpenBao's token on one line; the token reads the values (see [secrets](/secrets#the-agents-token)); keep it `0600`: when its group or anybody can read it, the agent logs a warning at its start and `agent validate` prints it | required |
+| `secrets.params.mount` | the mount of the KV version 2 engine | `kv` |
+| `secrets.params.ca_file` | a PEM CA to trust for OpenBao's certificate (https only) | the system's CAs |
+
+The agent has no `secrets.interval` and no `secrets.params.path`: the
+master sends the path of every secret with the task. A token file of the
+provider that is missing or cannot be read is a configuration error (exit
+`2`) of `onedeploy agent` and `onedeploy agent validate`. Where the files
+land and when they are removed: [secrets](/secrets#on-the-host).
 
 The token is made on the master's host:
 
@@ -212,7 +226,8 @@ master to know what it released:
 | Path | What it is |
 |---|---|
 | `services/<product>/<environment>/<service>/` | the module's directory of the service (the `dir` of the protocol): the docker module keeps its compose files, `state.json` and a `.lock` there |
-| `services/<product>/<environment>/<service>.json` | the module the service was set up with and the state that was last released with success: the agent's record, which `onedeploy status` compares with the desired state |
+| `services/<product>/<environment>/<service>.json` | the module the service was set up with and the state that was last released with success: the agent's record, which `onedeploy status` compares with the desired state; `previous_secrets` are the secret versions of the release that completed before it |
+| `services/<product>/<environment>/<service>.secrets/<name>/<version>` | the value of one version of a secret (the `secrets_dir` of the protocol): directories `0700`, files `0444`, written once and never rewritten; see [secrets](/secrets#on-the-host) |
 | `tasks/<id>.running` | a task is running (a marker holding the task; a task found with it at a start was interrupted) |
 | `tasks/<id>.json` | the result of a task not yet accepted by the master |
 | `tasks/<id>.log` | log lines of that task the master could not take while it ran; sent before the result |

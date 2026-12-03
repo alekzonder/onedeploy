@@ -99,7 +99,7 @@ func TestServerValidateCommand(t *testing.T) {
 		return code, out.String(), errb.String()
 	}
 	code, out, errs := run("server", "validate", "-c", good)
-	if want := "OK " + good + "\n  product p: a, b\n"; code != 0 || out != want || errs != "" {
+	if want := "OK " + good + "\n  product p: a, b\n  secrets: none\n"; code != 0 || out != want || errs != "" {
 		t.Errorf("good: code=%d out=%q err=%q", code, out, errs)
 	}
 	code, out, errs = run("server", "validate", "--config", bad)
@@ -119,5 +119,36 @@ func TestServerValidateCommand(t *testing.T) {
 	code, out, errs = run("server", "-c", filepath.Join(dir, "missing.yaml"))
 	if code != 2 || out != "" || !strings.Contains(errs, "missing.yaml") {
 		t.Errorf("server without its configuration: code=%d out=%q err=%q", code, out, errs)
+	}
+}
+
+func TestServerValidateSecrets(t *testing.T) {
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "server.yaml")
+	body := "tls: off\nsecrets:\n  provider: openbao\n  params: { addr: https://bao.example.org:8200, token_file: openbao.token }\n"
+	if err := os.WriteFile(cfg, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run := func() (int, string, string) {
+		var out, errb bytes.Buffer
+		code := Execute([]string{"server", "validate", "-c", cfg}, strings.NewReader(""), &out, &errb)
+		return code, out.String(), errb.String()
+	}
+	code, out, errs := run()
+	if code != 2 || out != "" || !strings.Contains(errs, "secrets: token_file: ") || !strings.Contains(errs, "openbao.token") {
+		t.Errorf("missing token file: code=%d out=%q err=%q", code, out, errs)
+	}
+	tok := filepath.Join(dir, "openbao.token")
+	if err := os.WriteFile(tok, []byte("s.the-secret-token\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errs = run()
+	want := "OK " + cfg + "\n  secrets: openbao\n  secrets path: onedeploy/{product}/{environment}/{service}/{name}\n" +
+		"  warning: " + tok + " holds the token and can be read by others than its owner: chmod 600 " + tok + "\n"
+	if code != 0 || out != want || errs != "" {
+		t.Errorf("readable token file: code=%d out=%q err=%q", code, out, errs)
+	}
+	if strings.Contains(out+errs, "the-secret-token") {
+		t.Error("the token is printed")
 	}
 }

@@ -72,6 +72,21 @@ type Task struct {
 	// DeploymentID is the deployment the task belongs to; 0 for a task of a
 	// plan check.
 	DeploymentID int64 `json:"deployment_id,omitempty"`
+	// Secrets are, for prepare and release, where the agent reads each
+	// secret of the spec from: one reference per secret, by name. Absent
+	// for the other kinds and for a service without secrets.
+	Secrets []SecretRef `json:"secrets,omitempty"`
+}
+
+// SecretRef names one version of a secret in the secrets provider. It
+// never carries the value.
+type SecretRef struct {
+	// Name is the name of the secret in the service's spec.
+	Name string `json:"name"`
+	// Path is the path of the secret in the provider.
+	Path string `json:"path"`
+	// Version is the version to read, 1 or more.
+	Version int `json:"version"`
 }
 
 // TaskResult is what an agent reports for a task.

@@ -8,6 +8,7 @@ export default defineMeta({
     "history",
     "server",
     "agent",
+    "secrets",
     "cli",
     "api",
     "product-file",

@@ -3095,6 +3095,13 @@
             "type": "integer",
             "format": "int64",
             "description": "The deployment of the task; absent for the tasks of plans."
+          },
+          "secrets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SecretRef"
+            },
+            "description": "For prepare and release of a service with secrets: where the agent reads each secret of the spec from, one reference per secret. Absent otherwise. Never a value."
           }
         },
         "required": [
@@ -3104,6 +3111,30 @@
           "environment",
           "service",
           "timeout_ms"
+        ]
+      },
+      "SecretRef": {
+        "type": "object",
+        "description": "One version of a secret in the secrets provider; never its value.",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The name of the secret in the service's spec."
+          },
+          "path": {
+            "type": "string",
+            "description": "The path of the secret in the provider."
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The version to read."
+          }
+        },
+        "required": [
+          "name",
+          "path",
+          "version"
         ]
       },
       "TaskResult": {

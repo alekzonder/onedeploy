@@ -1216,3 +1216,34 @@ func TestStartAfterTheEndRefuses(t *testing.T) {
 		t.Errorf("plan %s", s)
 	}
 }
+
+func TestTasksCarryTheSecretRefs(t *testing.T) {
+	f := newFixture(t)
+	f.d.WithSecretsPath("apps/{product}/{environment}/{service}/{name}")
+	a := create("a", "api", "1")
+	a.To.Secrets = state.Secrets{"db_password": 3, "api_key": 1}
+	dep, err := f.d.Start(f.plan(0, a, create("a", "web", "1")), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.finish(f.d, dep.ID)
+	want := []api.SecretRef{
+		{Name: "api_key", Path: "apps/crafter/testing/api/api_key", Version: 1},
+		{Name: "db_password", Path: "apps/crafter/testing/api/db_password", Version: 3},
+	}
+	n := 0
+	for _, x := range f.run.added() {
+		switch {
+		case x.task.Service == "web" && x.task.Secrets != nil:
+			t.Errorf("%s of web carries %v", x.task.Kind, x.task.Secrets)
+		case x.task.Service == "api":
+			n++
+			if !slices.Equal(x.task.Secrets, want) {
+				t.Errorf("%s of api carries %v", x.task.Kind, x.task.Secrets)
+			}
+		}
+	}
+	if n != 2 {
+		t.Errorf("%d tasks of api", n)
+	}
+}

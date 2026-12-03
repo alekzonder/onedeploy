@@ -13,14 +13,18 @@
 // Every call is appended as "<command> <service> <version>" to <dir>/calls,
 // and "fake: <command> <service> <version>" is written to stderr first.
 //
-// "release" stores the request's artifact and params (params as canonical
-// JSON, null as {}) in <dir>/released, as {"artifact": ..., "params": ...},
+// "prepare" and "release" fail when a secret of the request has no file
+// <secrets_dir>/<name>/<version>, as the docker module does.
+//
+// "release" stores the request's artifact, params (canonical JSON, null as
+// {}) and secrets (name -> version) in <dir>/released, as {"artifact": ...,
+// "params": ..., "secrets": ...},
 // and answers config_hash "fake-<version>"; a scripted failure of release
 // answers changed: true and serves: "previous" (it changed nothing, but a
 // module omits serves when nothing changed). "remove" deletes <dir>/released. "status"
 // answers present when a release is stored, the version and revision of the
 // stored release, wanted 1 and serving 1, and converged exactly when the
-// request's artifact and params equal the stored ones. A file <dir>/broken
+// request's artifact, params and secrets equal the stored ones. A file <dir>/broken
 // (a test creates it) makes status answer serving 0 and converged false.
 package main
 
@@ -29,9 +33,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"time"
 
 	"github.com/alekzonder/onedeploy/pkg/module"
@@ -107,6 +114,7 @@ func begin(cmd string, req module.Request, log io.Writer) (p params, failure *mo
 type stored struct {
 	Artifact module.Artifact `json:"artifact"`
 	Params   json.RawMessage `json:"params"`
+	Secrets  map[string]int  `json:"secrets,omitempty"`
 }
 
 // asStored is the request as release keeps it: params in canonical JSON.
@@ -117,7 +125,18 @@ func asStored(req module.Request) (stored, error) {
 			return stored{}, err
 		}
 	}
-	return stored{Artifact: req.Artifact, Params: paramsmap.Canonical(p)}, nil
+	return stored{Artifact: req.Artifact, Params: paramsmap.Canonical(p), Secrets: req.Secrets}, nil
+}
+
+// secretFiles fails unless every secret of the request has its file.
+func secretFiles(req module.Request) *module.Error {
+	for _, name := range slices.Sorted(maps.Keys(req.Secrets)) {
+		fi, err := os.Stat(filepath.Join(req.SecretsDir, name, strconv.Itoa(req.Secrets[name])))
+		if err != nil || !fi.Mode().IsRegular() {
+			return module.Errorf("secret %s version %d: file is missing", name, req.Secrets[name])
+		}
+	}
+	return nil
 }
 
 // released reads <dir>/released; nil when nothing is stored.
@@ -151,12 +170,15 @@ func prepare(_ context.Context, req module.Request, log io.Writer) module.Respon
 	if _, fail := begin("prepare", req, log); fail != nil {
 		return module.Response{Error: fail}
 	}
-	return module.Response{}
+	return module.Response{Error: secretFiles(req)}
 }
 
 func release(_ context.Context, req module.Request, log io.Writer) module.Response {
 	if _, fail := begin("release", req, log); fail != nil {
 		return module.Response{Changed: true, Error: fail, Serves: module.ServesPrevious}
+	}
+	if fail := secretFiles(req); fail != nil {
+		return module.Response{Error: fail}
 	}
 	want, err := asStored(req)
 	if err != nil {
@@ -212,7 +234,8 @@ func status(_ context.Context, req module.Request, log io.Writer) module.StatusR
 	converged := false
 	if req.Artifact.Version != "" {
 		want, err := asStored(req)
-		converged = err == nil && !broken && want.Artifact == cur.Artifact && string(want.Params) == string(cur.Params)
+		converged = err == nil && !broken && want.Artifact == cur.Artifact && string(want.Params) == string(cur.Params) &&
+			maps.Equal(want.Secrets, cur.Secrets)
 	}
 	return module.StatusResponse{
 		Present:    true,
