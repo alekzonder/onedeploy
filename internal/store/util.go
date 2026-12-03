@@ -10,8 +10,8 @@ import (
 // ErrNotFound is returned when a row named by the caller does not exist.
 var ErrNotFound = errors.New("not found")
 
-// ErrBusy is returned by AddDeployment when the pair already has a running
-// deployment.
+// ErrBusy is returned by AddDeployment and StartDeployment when the pair
+// already has a running deployment.
 var ErrBusy = errors.New("a deployment of this pair is already running")
 
 func formatTime(t time.Time) string { return t.UTC().Truncate(time.Second).Format(timeFormat) }

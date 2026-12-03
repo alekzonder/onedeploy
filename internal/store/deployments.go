@@ -2,10 +2,13 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
+
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 
 	"github.com/alekzonder/onedeploy/internal/api"
 )
@@ -23,15 +26,173 @@ func (s *Store) AddDeployment(d *api.Deployment) (int64, error) {
 		return 0, fmt.Errorf("%s: %w", what, err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	id, err := insertDeployment(tx, d)
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", what, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("%s: %w", what, err)
+	}
+	d.ID = id
+	return id, nil
+}
+
+// isUnique reports whether the driver said a unique constraint failed.
+func isUnique(err error) bool {
+	var se *sqlite.Error
+	return errors.As(err, &se) && se.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE
+}
+
+// ErrBaseChanged is returned by StartDeployment when the desired revision
+// of the pair is no longer the one the plan was made against; the plan was
+// made stale.
+var ErrBaseChanged = errors.New("the desired revision changed since the plan was made")
+
+// StartDeployment starts applying the plan d.PlanID, in one transaction:
+// the plan must be ready (else a *PlanStatusError), the pair's desired
+// revision must be the plan's base revision, 0 when there is none (else
+// the plan is made stale and ErrBaseChanged is returned), no deployment of
+// the pair may run (ErrBusy); then the deployment is stored with its
+// steps and the plan becomes applying. It sets d.ID, d.Product and
+// d.Environment from the plan. An unknown plan is ErrNotFound.
+func (s *Store) StartDeployment(d *api.Deployment) (int64, error) {
+	what := fmt.Sprintf("start a deployment of plan %d", d.PlanID)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", what, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var (
+		status string
+		base   int
+	)
+	err = tx.QueryRow(`SELECT product, environment, status, base_revision FROM plans WHERE id = ?`, d.PlanID).
+		Scan(&d.Product, &d.Environment, &status, &base)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, fmt.Errorf("plan %d: %w", d.PlanID, ErrNotFound)
+	}
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", what, err)
+	}
+	if status != "ready" {
+		return 0, &PlanStatusError{ID: d.PlanID, Status: status}
+	}
+	var desired int
+	err = tx.QueryRow(`SELECT desired_revision FROM environments WHERE product = ? AND environment = ?`, d.Product, d.Environment).Scan(&desired)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, fmt.Errorf("%s: %w", what, err)
+	}
+	if desired != base {
+		if err := movePlan(tx, d.PlanID, "ready", "stale", 0); err != nil {
+			return 0, err
+		}
+		if err := tx.Commit(); err != nil {
+			return 0, fmt.Errorf("%s: %w", what, err)
+		}
+		return 0, fmt.Errorf("plan %d: %w", d.PlanID, ErrBaseChanged)
+	}
+	id, err := insertDeployment(tx, d)
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", what, err)
+	}
+	if err := movePlan(tx, d.PlanID, "ready", "applying", id); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("%s: %w", what, err)
+	}
+	d.ID = id
+	return id, nil
+}
+
+// FinishDeployment stores the end of a deployment (status, stage,
+// revision, finished, error) and moves its plan from applying to
+// planStatus, in one transaction. A plan that is no longer applying is
+// left as it is. An unknown deployment is ErrNotFound.
+func (s *Store) FinishDeployment(d *api.Deployment, planStatus string) error {
+	what := fmt.Sprintf("finish deployment %d", d.ID)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("%s: %w", what, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.Exec(`UPDATE deployments SET status = ?, stage = ?, revision = ?, finished = ?, error = ? WHERE id = ?`,
+		d.Status, d.Stage, d.Revision, formatTimePtr(d.Finished), d.Error, d.ID)
+	if err != nil {
+		return fmt.Errorf("%s: %w", what, err)
+	}
+	if err := affected(res, fmt.Sprintf("deployment %d", d.ID)); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE plans SET status = ? WHERE id = (SELECT plan_id FROM deployments WHERE id = ?) AND status = 'applying'`,
+		planStatus, d.ID); err != nil {
+		return fmt.Errorf("%s: %w", what, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("%s: %w", what, err)
+	}
+	return nil
+}
+
+// DeploymentTasks lists the tasks of a deployment, oldest first.
+func (s *Store) DeploymentTasks(deploymentID int64) ([]TaskRow, error) {
+	rows, err := s.db.Query(`SELECT id, agent, status, request FROM tasks WHERE deployment_id = ? ORDER BY id`, deploymentID)
+	if err != nil {
+		return nil, fmt.Errorf("list the tasks of deployment %d: %w", deploymentID, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []TaskRow
+	for rows.Next() {
+		var (
+			row TaskRow
+			req string
+		)
+		if err := rows.Scan(&row.ID, &row.Agent, &row.Status, &req); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(req), &row.Task); err != nil {
+			return nil, fmt.Errorf("task %d: %w", row.ID, err)
+		}
+		row.Task.ID = row.ID
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+// StepTasks returns the tasks the steps of a deployment hold, by seq;
+// steps without a task are absent.
+func (s *Store) StepTasks(deploymentID int64) (map[int]int64, error) {
+	rows, err := s.db.Query(`SELECT seq, task_id FROM steps WHERE deployment_id = ? AND task_id IS NOT NULL`, deploymentID)
+	if err != nil {
+		return nil, fmt.Errorf("read the tasks of the steps of deployment %d: %w", deploymentID, err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[int]int64{}
+	for rows.Next() {
+		var (
+			seq  int
+			task int64
+		)
+		if err := rows.Scan(&seq, &task); err != nil {
+			return nil, err
+		}
+		out[seq] = task
+	}
+	return out, rows.Err()
+}
+
+// insertDeployment stores a deployment and its steps; ErrBusy when the
+// pair has a running deployment.
+func insertDeployment(tx *sql.Tx, d *api.Deployment) (int64, error) {
 	res, err := tx.Exec(`INSERT INTO deployments(plan_id, product, environment, status, stage, revision, started, finished, by_name, error)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		d.PlanID, d.Product, d.Environment, d.Status, d.Stage, d.Revision, formatTime(d.Started),
 		formatTimePtr(d.Finished), d.By, d.Error)
+	if isUnique(err) {
+		return 0, ErrBusy
+	}
 	if err != nil {
-		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
-			return 0, fmt.Errorf("%s: %w", what, ErrBusy)
-		}
-		return 0, fmt.Errorf("%s: %w", what, err)
+		return 0, err
 	}
 	id, err := res.LastInsertId()
 	if err != nil {
@@ -39,13 +200,9 @@ func (s *Store) AddDeployment(d *api.Deployment) (int64, error) {
 	}
 	for _, st := range d.Steps {
 		if err := upsertStep(tx, id, st, 0); err != nil {
-			return 0, fmt.Errorf("%s: %w", what, err)
+			return 0, err
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("%s: %w", what, err)
-	}
-	d.ID = id
 	return id, nil
 }
 

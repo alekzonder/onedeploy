@@ -121,14 +121,55 @@ func (s *Store) Plans(product, environment string, limit int) ([]api.Plan, error
 	return out, rows.Err()
 }
 
-// SetPlanStatus sets the status of a plan and its deployment (0: none). An
-// unknown id is ErrNotFound.
-func (s *Store) SetPlanStatus(id int64, status string, deploymentID int64) error {
-	res, err := s.db.Exec(`UPDATE plans SET status = ?, deployment_id = ? WHERE id = ?`, status, nullInt64(deploymentID), id)
+// ErrPlanStatus is returned, wrapped in a *PlanStatusError, when a plan is
+// not in the status a change of status starts from.
+var ErrPlanStatus = errors.New("the plan is not in the expected status")
+
+// PlanStatusError says which status a plan was in when a change of status
+// needed another one.
+type PlanStatusError struct {
+	ID     int64
+	Status string
+}
+
+func (e *PlanStatusError) Error() string { return fmt.Sprintf("plan %d is %s", e.ID, e.Status) }
+
+// Unwrap returns ErrPlanStatus.
+func (e *PlanStatusError) Unwrap() error { return ErrPlanStatus }
+
+// MovePlan moves a plan from the status from to the status to, and sets
+// its deployment unless deploymentID is 0 (the stored one is kept). A plan
+// in another status is a *PlanStatusError and is not changed; an unknown
+// id is ErrNotFound.
+func (s *Store) MovePlan(id int64, from, to string, deploymentID int64) error {
+	tx, err := s.db.Begin()
 	if err != nil {
 		return fmt.Errorf("update plan %d: %w", id, err)
 	}
-	return affected(res, fmt.Sprintf("plan %d", id))
+	defer func() { _ = tx.Rollback() }()
+	if err := movePlan(tx, id, from, to, deploymentID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func movePlan(tx *sql.Tx, id int64, from, to string, deploymentID int64) error {
+	var cur string
+	err := tx.QueryRow(`SELECT status FROM plans WHERE id = ?`, id).Scan(&cur)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("plan %d: %w", id, ErrNotFound)
+	}
+	if err != nil {
+		return fmt.Errorf("read plan %d: %w", id, err)
+	}
+	if cur != from {
+		return &PlanStatusError{ID: id, Status: cur}
+	}
+	if _, err := tx.Exec(`UPDATE plans SET status = ?, deployment_id = COALESCE(?, deployment_id) WHERE id = ?`,
+		to, nullInt64(deploymentID), id); err != nil {
+		return fmt.Errorf("update plan %d: %w", id, err)
+	}
+	return nil
 }
 
 // StalePlans makes every ready plan of the pair, except one, stale.

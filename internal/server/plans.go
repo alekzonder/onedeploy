@@ -175,10 +175,12 @@ func (s *Server) cancelPlan(c *call) (any, error) {
 		return nil, err
 	}
 	c.pair = &api.Pair{Product: p.Product, Environment: p.Environment}
-	if p.Status != planner.StatusReady {
-		return nil, errorf(http.StatusConflict, "plan %d is %s: only a ready plan can be cancelled", p.ID, p.Status)
+	err = s.st.MovePlan(p.ID, planner.StatusReady, "cancelled", 0)
+	var pse *store.PlanStatusError
+	if errors.As(err, &pse) {
+		return nil, errorf(http.StatusConflict, "plan %d is %s: only a ready plan can be cancelled", p.ID, pse.Status)
 	}
-	if err := s.st.SetPlanStatus(p.ID, "cancelled", p.DeploymentID); err != nil {
+	if err != nil {
 		return nil, err
 	}
 	p.Status = "cancelled"

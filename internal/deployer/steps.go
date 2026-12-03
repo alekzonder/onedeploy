@@ -1,0 +1,426 @@
+package deployer
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/alekzonder/onedeploy/internal/api"
+	"github.com/alekzonder/onedeploy/internal/state"
+	"github.com/alekzonder/onedeploy/internal/store"
+)
+
+// lostTask is the error of a step whose task the store no longer knows.
+const lostTask = "the task was lost in a restart"
+
+// buildSteps lists the steps of a plan, seq from 1: stage prepare, a
+// prepare per agent and service to create or update; then stage release,
+// agent by agent (by name): the releases of the services to create or
+// update, by name, then the removes, by name.
+func buildSteps(p *api.Plan) []api.Step {
+	acts := slices.Clone(p.Actions)
+	slices.SortStableFunc(acts, func(x, y api.Action) int {
+		return cmp.Or(cmp.Compare(x.Agent, y.Agent), cmp.Compare(x.Service, y.Service))
+	})
+	var steps []api.Step
+	add := func(stage, kind string, a api.Action) {
+		steps = append(steps, api.Step{Seq: len(steps) + 1, Stage: stage, Agent: a.Agent, Service: a.Service, Kind: kind, Status: stepPending})
+	}
+	released := func(a api.Action) bool { return a.Action == state.Create || a.Action == state.Update }
+	for _, a := range acts {
+		if released(a) {
+			add(stagePrepare, "prepare", a)
+		}
+	}
+	for i := 0; i < len(acts); {
+		j := i
+		for j < len(acts) && acts[j].Agent == acts[i].Agent {
+			j++
+		}
+		for _, a := range acts[i:j] {
+			if released(a) {
+				add(stageRelease, "release", a)
+			}
+		}
+		for _, a := range acts[i:j] {
+			if a.Action == state.Remove {
+				add(stageRelease, "remove", a)
+			}
+		}
+		i = j
+	}
+	return steps
+}
+
+// outcome is how a step ended for the run.
+type outcome int
+
+const (
+	stepOK      outcome = iota
+	stepFail            // the step failed: the deployment fails
+	interrupted         // the lifetime ended or the store failed: change nothing more
+)
+
+// run is one deployment being carried out.
+type run struct {
+	d       *Deployer
+	dep     *api.Deployment
+	plan    *api.Plan
+	actions map[[2]string]api.Action // by agent, service
+}
+
+func newRun(d *Deployer, dep *api.Deployment, p *api.Plan) *run {
+	r := &run{d: d, dep: dep, plan: p, actions: map[[2]string]api.Action{}}
+	for _, a := range p.Actions {
+		r.actions[[2]string{a.Agent, a.Service}] = a
+	}
+	return r
+}
+
+// execute carries the deployment out from where it stands; it reports
+// whether the deployment finished (false: interrupted, it stays running).
+func (r *run) execute() bool {
+	if r.dep.Stage != stageRelease {
+		failed, ok := r.prepare()
+		if !ok {
+			return false
+		}
+		if failed != nil {
+			return r.end(stagePrepare, failed)
+		}
+		if !r.record() {
+			return false
+		}
+	}
+	failed, ok := r.release()
+	if !ok {
+		return false
+	}
+	return r.end(stageRelease, failed)
+}
+
+// prepare runs the prepare steps: every agent at once, an agent's own one
+// after another. After a failure no prepare step starts; those running are
+// waited for. It returns the first failed step (by seq), and false when
+// interrupted.
+func (r *run) prepare() (*api.Step, bool) {
+	byAgent := map[string][]int{}
+	for i, st := range r.dep.Steps {
+		if st.Stage == stagePrepare {
+			byAgent[st.Agent] = append(byAgent[st.Agent], i)
+		}
+	}
+	var (
+		failed, stopped atomic.Bool
+		wg              sync.WaitGroup
+	)
+	for _, idxs := range byAgent {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for _, i := range idxs {
+				st := r.dep.Steps[i]
+				switch {
+				case st.Status == stepFailed:
+					failed.Store(true)
+					return
+				case st.Status == stepDone || st.Status == stepSkipped:
+					continue
+				case st.Status == stepPending && failed.Load():
+					return
+				}
+				switch r.runStep(i) {
+				case stepFail:
+					failed.Store(true)
+					return
+				case interrupted:
+					stopped.Store(true)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if stopped.Load() {
+		return nil, false
+	}
+	return r.firstFailed(stagePrepare), true
+}
+
+// release runs the release steps one after another until one fails.
+func (r *run) release() (*api.Step, bool) {
+	for i, st := range r.dep.Steps {
+		if st.Stage != stageRelease {
+			continue
+		}
+		switch st.Status {
+		case stepDone, stepSkipped:
+			continue
+		case stepFailed:
+			return &r.dep.Steps[i], true
+		}
+		switch r.runStep(i) {
+		case stepFail:
+			return &r.dep.Steps[i], true
+		case interrupted:
+			return nil, false
+		}
+	}
+	return nil, true
+}
+
+func (r *run) firstFailed(stage string) *api.Step {
+	for i, st := range r.dep.Steps {
+		if st.Stage == stage && st.Status == stepFailed {
+			return &r.dep.Steps[i]
+		}
+	}
+	return nil
+}
+
+// record makes the target the desired revision, unless it already is
+// (a retry, or a deployment resumed after it recorded it), and moves the
+// deployment to the release stage.
+func (r *run) record() bool {
+	p := r.plan
+	if p.Target == nil {
+		r.d.log.Error("the plan has no target", "deployment", r.dep.ID, "plan", p.ID)
+		return false
+	}
+	desired, err := r.d.st.Desired(p.Product, p.Environment)
+	if err != nil {
+		return r.storeFailed(err)
+	}
+	if desired != nil && desired.ContentHash == p.Target.ContentHash() {
+		r.dep.Revision = desired.Number
+	} else {
+		row, err := r.d.st.AddRevision(p.Target, p.Source, r.dep.By, r.dep.ID)
+		if err != nil {
+			return r.storeFailed(err)
+		}
+		r.dep.Revision = row.Number
+		if err := r.d.st.StalePlans(p.Product, p.Environment, p.ID); err != nil {
+			return r.storeFailed(err)
+		}
+	}
+	r.dep.Stage = stageRelease
+	if err := r.d.st.UpdateDeployment(r.dep); err != nil {
+		return r.storeFailed(err)
+	}
+	return true
+}
+
+// end skips the steps that did not run, writes the closing line and stores
+// the end of the deployment and of its plan.
+func (r *run) end(stage string, failed *api.Step) bool {
+	for i, st := range r.dep.Steps {
+		if st.Status == stepPending {
+			st.Status = stepSkipped
+			if !r.save(i, st, 0) {
+				return false
+			}
+		}
+	}
+	now := r.d.now().UTC()
+	r.dep.Stage, r.dep.Finished = stage, &now
+	r.dep.Status, r.dep.Error = statusApplied, ""
+	text := fmt.Sprintf("deployment %d applied", r.dep.ID)
+	if failed != nil {
+		r.dep.Status, r.dep.Error = statusFailed, failed.Error
+		if stage == stagePrepare {
+			r.dep.Revision = 0
+		}
+		text = fmt.Sprintf("deployment %d failed in %s: %s", r.dep.ID, stage, failed.Error)
+	}
+	if err := r.d.st.AppendLog(r.dep.ID, "", "", []api.LogLine{{Time: now, Text: text}}); err != nil {
+		return r.storeFailed(err)
+	}
+	if err := r.d.st.FinishDeployment(r.dep, r.dep.Status); err != nil {
+		return r.storeFailed(err)
+	}
+	r.d.log.Info("deployment finished", "deployment", r.dep.ID, "status", r.dep.Status, "stage", stage, "error", r.dep.Error)
+	return true
+}
+
+// storeFailed logs an error of the store; the deployment is left as it is
+// (a restarted master resumes it).
+func (r *run) storeFailed(err error) bool {
+	r.d.log.Error("the deployment stopped: the store failed", "deployment", r.dep.ID, "error", err)
+	return false
+}
+
+// save stores step i as st, with its task when taskID is not 0.
+func (r *run) save(i int, st api.Step, taskID int64) bool {
+	if err := r.d.st.SetStep(r.dep.ID, st, taskID); err != nil {
+		return r.storeFailed(err)
+	}
+	r.dep.Steps[i] = st
+	return true
+}
+
+// line writes a line of a step to the deployment's log.
+func (r *run) line(st api.Step, what string) bool {
+	text := fmt.Sprintf("step %d %s %s on %s: %s", st.Seq, st.Kind, st.Service, st.Agent, what)
+	if err := r.d.st.AppendLog(r.dep.ID, st.Agent, st.Service, []api.LogLine{{Time: r.d.now().UTC(), Text: text}}); err != nil {
+		return r.storeFailed(err)
+	}
+	return true
+}
+
+// task is the task of a step.
+func (r *run) task(st api.Step) api.Task {
+	a := r.actions[[2]string{st.Agent, st.Service}]
+	t := api.Task{Kind: st.Kind, Product: r.dep.Product, Environment: r.dep.Environment, Service: st.Service,
+		Spec: a.To, TimeoutMS: r.d.stepTimeout.Milliseconds(), DeploymentID: r.dep.ID}
+	switch st.Kind {
+	case "remove":
+		t.Spec = a.From
+	case "release":
+		if a.ReleaseTimeoutMS > 0 {
+			t.TimeoutMS = a.ReleaseTimeoutMS
+		}
+	}
+	return t
+}
+
+// runStep carries step i out: a pending step is marked running and its
+// task queued; a running one (after a restart) waits for its task. Then
+// the result is stored.
+func (r *run) runStep(i int) outcome {
+	if r.d.ctx.Err() != nil {
+		return interrupted
+	}
+	st := r.dep.Steps[i]
+	var taskID int64
+	if st.Status == stepRunning {
+		id, lost, err := r.resumedTask(st)
+		switch {
+		case err != nil:
+			r.storeFailed(err)
+			return interrupted
+		case lost:
+			return r.fail(i, lostTask, "")
+		}
+		taskID = id
+		if taskID != 0 && !r.save(i, st, taskID) {
+			return interrupted
+		}
+	} else {
+		now := r.d.now().UTC()
+		st.Status, st.Started = stepRunning, &now
+		if !r.save(i, st, 0) || !r.line(st, "started") {
+			return interrupted
+		}
+	}
+	t := r.task(st)
+	if taskID == 0 {
+		id, err := r.d.run.Add(st.Agent, t)
+		if err != nil {
+			return r.fail(i, err.Error(), "")
+		}
+		taskID = id
+		if !r.save(i, st, taskID) {
+			return interrupted
+		}
+	}
+	return r.await(i, st, t, taskID)
+}
+
+// await waits for the result of the step's task and stores it.
+func (r *run) await(i int, st api.Step, t api.Task, taskID int64) outcome {
+	limit := time.Duration(t.TimeoutMS)*time.Millisecond + r.d.grace
+	ctx, cancel := context.WithTimeout(r.d.ctx, limit)
+	res, err := r.d.run.Wait(ctx, taskID, nil)
+	cancel()
+	switch {
+	case err != nil && r.d.ctx.Err() != nil:
+		return interrupted
+	case errors.Is(err, context.DeadlineExceeded):
+		return r.fail(i, fmt.Sprintf("no result from agent %s within %s", st.Agent, limit), "")
+	case errors.Is(err, store.ErrNotFound):
+		return r.fail(i, lostTask, "")
+	case err != nil:
+		return r.fail(i, err.Error(), "")
+	case !res.OK:
+		msg := res.Error
+		if msg == "" {
+			msg = "the task failed"
+		}
+		serves := ""
+		if st.Kind == "release" {
+			serves = res.Serves
+		}
+		return r.fail(i, msg, serves)
+	}
+	now := r.d.now().UTC()
+	st = r.dep.Steps[i]
+	st.Status, st.Finished = stepDone, &now
+	if !r.save(i, st, 0) || !r.line(st, "done") {
+		return interrupted
+	}
+	return stepOK
+}
+
+// fail ends step i as failed.
+func (r *run) fail(i int, msg, serves string) outcome {
+	now := r.d.now().UTC()
+	st := r.dep.Steps[i]
+	st.Status, st.Error, st.Serves, st.Finished = stepFailed, msg, serves, &now
+	if st.Started == nil {
+		st.Started = &now
+	}
+	if !r.save(i, st, 0) || !r.line(st, "failed: "+msg) {
+		return interrupted
+	}
+	return stepFail
+}
+
+// resumedTask finds the task of a step found running after a restart: the
+// one stored with it (lost when the store no longer knows it as queued,
+// sent or finished), else the newest task of the deployment for the same
+// agent, kind and service that no other step holds (the master stopped
+// between queuing it and storing its id); 0 when there is none: the task
+// is queued anew.
+func (r *run) resumedTask(st api.Step) (id int64, lost bool, err error) {
+	id, err = r.d.st.StepTask(r.dep.ID, st.Seq)
+	if err != nil {
+		return 0, false, err
+	}
+	if id != 0 {
+		res, status, err := r.d.st.TaskResult(id)
+		if errors.Is(err, store.ErrNotFound) {
+			return 0, true, nil
+		}
+		if err != nil {
+			return 0, false, err
+		}
+		if res == nil && status != store.TaskQueued && status != store.TaskSent {
+			return 0, true, nil
+		}
+		return id, false, nil
+	}
+	tasks, err := r.d.st.DeploymentTasks(r.dep.ID)
+	if err != nil {
+		return 0, false, err
+	}
+	held, err := r.d.st.StepTasks(r.dep.ID)
+	if err != nil {
+		return 0, false, err
+	}
+	taken := map[int64]bool{}
+	for _, t := range held {
+		taken[t] = true
+	}
+	for j := len(tasks) - 1; j >= 0; j-- {
+		t := tasks[j]
+		if t.Agent == st.Agent && t.Task.Kind == st.Kind && t.Task.Service == st.Service && !taken[t.ID] {
+			return t.ID, false, nil
+		}
+	}
+	return 0, false, nil
+}

@@ -101,13 +101,4 @@ func TestStalePlans(t *testing.T) {
 			t.Errorf("plan %d: %q want %q", id, p.Status, st)
 		}
 	}
-	if err := s.SetPlanStatus(b, "applying", 9); err != nil {
-		t.Fatal(err)
-	}
-	if p, _ := s.Plan(b); p.Status != "applying" || p.DeploymentID != 9 {
-		t.Errorf("%+v", p)
-	}
-	if err := s.SetPlanStatus(999, "x", 0); err == nil {
-		t.Error("unknown plan must fail")
-	}
 }

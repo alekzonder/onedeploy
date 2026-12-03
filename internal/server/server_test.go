@@ -100,6 +100,7 @@ func newEnvWith(t *testing.T, cfg *config.Config) *env {
 	e.s.queue.SetTick(5 * time.Millisecond)
 	e.ts = httptest.NewServer(e.s.Handler())
 	t.Cleanup(e.ts.Close)
+	t.Cleanup(e.s.Close) // first: the deployer stops before the store closes
 	e.user = e.token(store.KindUser, "alice", nil)
 	e.publisher = e.token(store.KindPublisher, "crafter", nil)
 	e.agent = e.token(store.KindAgent, "web1", []api.Pair{{Product: "crafter", Environment: "testing"}})

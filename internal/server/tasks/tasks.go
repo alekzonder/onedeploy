@@ -115,35 +115,56 @@ func (q *Queue) usable(agent string) (string, error) {
 // a time, in the order they were taken.
 //
 // When the agent is unknown, disabled or offline, Run returns an error and
-// queues nothing. When the agent goes offline while the task waits, the task
-// is marked failed and Run returns an error. When ctx ends, Run returns an
-// error wrapping ctx.Err(); the task is marked failed, except a task of a
-// deployment whose ctx was merely cancelled (the master is stopping): it is
-// left as it is, so that a restarted master can Wait for it. A deadline
-// fails every task. When the task ends by another path (another waiter
-// failed it, the store expired it), Run returns that result.
+// queues nothing. When the agent goes offline or is disabled while the
+// task waits, the task is marked failed and Run returns an error. When ctx
+// ends, Run returns an error wrapping ctx.Err(); the task is marked
+// failed, except a task of a deployment whose ctx was merely cancelled
+// (the master is stopping): it is left as it is, so that a restarted
+// master can Wait for it. A deadline fails every task. When the task ends
+// by another path (another waiter failed it, the store expired it), Run
+// returns that result.
 func (q *Queue) Run(ctx context.Context, agent string, t api.Task, onLog func([]api.LogLine)) (api.TaskResult, error) {
-	why, err := q.usable(agent)
+	w := &waiter{onLog: onLog, result: make(chan api.TaskResult, 1)}
+	id, err := q.add(agent, t, w)
 	if err != nil {
 		return api.TaskResult{}, err
 	}
-	if why != "" {
-		return api.TaskResult{}, errors.New(why)
+	defer q.detach(id, w)
+	return q.await(ctx, id, agent, t.DeploymentID, w)
+}
+
+// Add queues a task for an agent without waiting for it and returns its
+// id; Wait gets its result. When the agent is unknown, disabled or
+// offline, Add returns an error and queues nothing. The lines the agent
+// sends before a Wait attaches reach no onLog; those of a task of a
+// deployment are stored all the same (see Log).
+func (q *Queue) Add(agent string, t api.Task) (int64, error) {
+	return q.add(agent, t, nil)
+}
+
+// add checks the agent, queues the task, attaches w (when not nil) and
+// wakes the agent's pollers.
+func (q *Queue) add(agent string, t api.Task, w *waiter) (int64, error) {
+	why, err := q.usable(agent)
+	if err != nil {
+		return 0, err
 	}
-	w := &waiter{onLog: onLog, result: make(chan api.TaskResult, 1)}
+	if why != "" {
+		return 0, errors.New(why)
+	}
 	// The waiter is attached before an agent can post a log line of the
 	// task: Log takes the same lock.
 	q.mu.Lock()
+	defer q.mu.Unlock()
 	id, err := q.st.AddTask(agent, t)
 	if err != nil {
-		q.mu.Unlock()
-		return api.TaskResult{}, err
+		return 0, err
 	}
-	q.waiters[id] = append(q.waiters[id], w)
+	if w != nil {
+		q.waiters[id] = append(q.waiters[id], w)
+	}
 	q.wakePollersLocked(agent)
-	q.mu.Unlock()
-	defer q.detach(id, w)
-	return q.await(ctx, id, agent, t.DeploymentID, w)
+	return id, nil
 }
 
 // Wait waits for the result of a task queued earlier, for example before
@@ -208,7 +229,7 @@ func (q *Queue) contextEnded(ctx context.Context, id, deploymentID int64) (api.T
 }
 
 // check is the tick of a waiter: a result stored by another path ends the
-// wait with it; an agent removed or gone offline fails the task.
+// wait with it; an agent removed, disabled or gone offline fails the task.
 func (q *Queue) check(id int64, agent string) (api.TaskResult, bool, error) {
 	res, _, err := q.st.TaskResult(id)
 	if err != nil {
@@ -224,6 +245,10 @@ func (q *Queue) check(id int64, agent string) (api.TaskResult, bool, error) {
 	}
 	if err != nil {
 		return api.TaskResult{}, true, err
+	}
+	if a.Disabled {
+		r, err := q.fail(id, fmt.Sprintf("agent %s is disabled", agent), nil)
+		return r, true, err
 	}
 	if !q.Online(*a) {
 		r, err := q.fail(id, fmt.Sprintf("agent %s went offline", agent), nil)

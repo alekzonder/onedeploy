@@ -244,6 +244,31 @@ type Deployment struct {
 	Steps []Step `json:"steps,omitempty"`
 }
 
+// DeploymentLogLine is one stored line of the log of a deployment.
+type DeploymentLogLine struct {
+	// Seq is the number of the line in the deployment's log, from 1.
+	Seq int `json:"seq"`
+	// Time is when the line was written.
+	Time time.Time `json:"time"`
+	// Agent is the agent the line is about; empty for a line of the
+	// deployment as a whole.
+	Agent string `json:"agent"`
+	// Service is the service the line is about; empty for a line of the
+	// deployment as a whole.
+	Service string `json:"service"`
+	// Text is the line, without the line break.
+	Text string `json:"text"`
+}
+
+// DeploymentLog is a part of the log of a deployment.
+type DeploymentLog struct {
+	// Lines are the lines after the one asked for, in order.
+	Lines []DeploymentLogLine `json:"lines"`
+	// Finished is true when the deployment no longer runs and Lines hold
+	// every line after the one asked for: the log is complete.
+	Finished bool `json:"finished"`
+}
+
 // AuditEntry is one line of the audit log: a mutating call.
 type AuditEntry struct {
 	// Time is when the call was made.

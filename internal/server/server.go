@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/alekzonder/onedeploy/internal/api"
+	"github.com/alekzonder/onedeploy/internal/deployer"
 	"github.com/alekzonder/onedeploy/internal/planner"
 	"github.com/alekzonder/onedeploy/internal/server/config"
 	"github.com/alekzonder/onedeploy/internal/server/tasks"
@@ -58,6 +59,15 @@ type Server struct {
 
 	runner    planner.TaskRunner // runs the tasks of plans; nil: the queue
 	planGrace time.Duration      // a plan may take check_timeout plus this
+
+	// lifetime is the server's own context: the deployer works under it.
+	// Close ends it.
+	lifetime     context.Context
+	endLifetime  context.CancelFunc
+	deployer     *deployer.Deployer
+	deployRunner deployer.Runner // runs the tasks of deployments; nil: the queue
+	logPoll      time.Duration   // how often a long poll of a log looks
+	closeOnce    sync.Once
 }
 
 // Option changes a server made by New.
@@ -67,6 +77,12 @@ type Option func(*Server)
 // task queue of the agents; for tests.
 func WithTaskRunner(r planner.TaskRunner) Option {
 	return func(s *Server) { s.runner = r }
+}
+
+// WithDeployRunner makes the deployments run their tasks with r instead of
+// the task queue of the agents; for tests.
+func WithDeployRunner(r deployer.Runner) Option {
+	return func(s *Server) { s.deployRunner = r }
 }
 
 // route is one entry of the route table: the ServeMux pattern, the kinds of
@@ -102,7 +118,10 @@ type rawAnswer struct {
 	body        []byte
 }
 
-// New returns a server over the store; it does not listen until Run.
+// New returns a server over the store; it does not listen until Run. Its
+// deployer can apply plans as soon as New returns (also when the server is
+// used only through Handler): Close stops it, and must be called before the
+// store is closed (Run calls it when it returns).
 func New(cfg *config.Config, st *store.Store, log *slog.Logger, opts ...Option) *Server {
 	s := &Server{
 		cfg: cfg, st: st, log: log,
@@ -110,12 +129,31 @@ func New(cfg *config.Config, st *store.Store, log *slog.Logger, opts ...Option) 
 		stopping:     make(chan struct{}),
 		shutdownWait: defaultShutdownWait,
 		planGrace:    defaultPlanGrace,
+		logPoll:      defaultLogPoll,
 	}
 	for _, o := range opts {
 		o(s)
 	}
+	stepTimeout := cfg.StepTimeout
+	if stepTimeout <= 0 {
+		stepTimeout = config.DefaultStepTimeout
+	}
+	s.lifetime, s.endLifetime = context.WithCancel(context.Background())
+	s.deployer = deployer.New(s.lifetime, st, deployRunner{s}, stepTimeout, func() time.Time { return s.queue.Now() }, log)
 	s.routes = s.routeTable()
 	return s
+}
+
+// Close ends the long polls and the deployer's lifetime and waits until
+// the deployer's goroutines returned. A deployment that runs stays
+// running: a restarted master continues it. Close may be called more than
+// once.
+func (s *Server) Close() {
+	s.closeOnce.Do(func() {
+		s.stop()
+		s.endLifetime()
+		s.deployer.Wait()
+	})
 }
 
 // planner builds the planner of a call from the server's parts: the task
@@ -146,6 +184,10 @@ func (s *Server) routeTable() []route {
 		{"GET /api/v1/plans", user, "", s.listPlans},
 		{"GET /api/v1/plans/{id}", user, "", s.getPlan},
 		{"POST /api/v1/plans/{id}/cancel", user, "plan.cancel", s.cancelPlan},
+		{"POST /api/v1/plans/{id}/apply", user, "plan.apply", s.applyPlan},
+		{"GET /api/v1/deployments", user, "", s.listDeployments},
+		{"GET /api/v1/deployments/{id}", user, "", s.getDeployment},
+		{"GET /api/v1/deployments/{id}/log", user, "", s.deploymentLog},
 		{"GET /api/v1/products/{product}/environments/{environment}/state", user, "", s.getState},
 		{"GET /api/v1/products/{product}/environments/{environment}/revisions", user, "", s.listRevisions},
 		{"GET /api/v1/status", user, "", s.listStatus},
@@ -353,12 +395,15 @@ func (c *call) decode(v any) error {
 func (s *Server) stop() { s.stopOnce.Do(func() { close(s.stopping) }) }
 
 // Run fails the orphan tasks left by a previous run, listens on the
-// configured address (with TLS unless tls is off) and serves until ctx ends;
-// then it ends the long polls and waits for the calls in flight. Calls still
-// running after the shutdown wait have their connections closed; Run
-// returns only when no handler runs any more. The queue's start is the
-// start of Run: no agent is offline before agent_timeout has passed.
+// configured address (with TLS unless tls is off), resumes the deployments
+// a previous run left running and serves until ctx ends; then it ends the
+// long polls, waits for the calls in flight and stops the deployer (Close).
+// Calls still running after the shutdown wait have their connections
+// closed; Run returns only when no handler and no deployment goroutine
+// runs any more. The queue's start is the start of Run: no agent is
+// offline before agent_timeout has passed.
 func (s *Server) Run(ctx context.Context) error {
+	defer s.Close()
 	s.queue.Start()
 	if err := s.st.ExpireOrphanTasks("the master restarted"); err != nil {
 		return err
@@ -378,6 +423,10 @@ func (s *Server) Run(ctx context.Context) error {
 	ln, err := net.Listen("tcp", s.cfg.Listen)
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", s.cfg.Listen, err)
+	}
+	if err := s.deployer.Resume(); err != nil {
+		_ = ln.Close()
+		return err
 	}
 	served := make(chan error, 1)
 	go func() {
@@ -407,6 +456,7 @@ func (s *Server) Run(ctx context.Context) error {
 	if serveErr := <-served; !errors.Is(serveErr, http.ErrServerClosed) && err == nil {
 		err = serveErr
 	}
+	s.Close()
 	s.close()
 	return err
 }

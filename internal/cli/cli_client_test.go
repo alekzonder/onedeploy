@@ -36,6 +36,60 @@ type cliRunner struct {
 	// warnings and checkError (agent/service) go into the check answer.
 	warnings   map[string][]string
 	checkError map[string]string
+
+	// The tasks of deployments: queued in st; a task's result is what
+	// results says (kind agent/service), else OK; logs (kind
+	// agent/service) are appended to the deployment's log at Add, as an
+	// agent would send them; while hold is set, Wait waits for it to be
+	// closed; waiting is told when a Wait begins.
+	st      *store.Store
+	results map[string]api.TaskResult
+	logs    map[string][]string
+	hold    chan struct{}
+	waiting chan struct{}
+}
+
+func (r *cliRunner) Add(agent string, t api.Task) (int64, error) {
+	id, err := r.st.AddTask(agent, t)
+	if err != nil {
+		return 0, err
+	}
+	r.mu.Lock()
+	lines := r.logs[t.Kind+" "+agent+"/"+t.Service]
+	r.mu.Unlock()
+	for _, l := range lines {
+		if err := r.st.AppendLog(t.DeploymentID, agent, t.Service, []api.LogLine{{Time: time.Now().UTC(), Text: l}}); err != nil {
+			return 0, err
+		}
+	}
+	return id, nil
+}
+
+func (r *cliRunner) Wait(ctx context.Context, id int64, _ func([]api.LogLine)) (api.TaskResult, error) {
+	row, err := r.st.Task(id)
+	if err != nil {
+		return api.TaskResult{}, err
+	}
+	r.mu.Lock()
+	res, ok := r.results[row.Task.Kind+" "+row.Agent+"/"+row.Task.Service]
+	hold := r.hold
+	r.mu.Unlock()
+	select {
+	case r.waiting <- struct{}{}:
+	default:
+	}
+	if hold != nil {
+		select {
+		case <-hold:
+		case <-ctx.Done():
+			return api.TaskResult{}, fmt.Errorf("task %d: %w", id, ctx.Err())
+		}
+	}
+	if !ok {
+		res = api.TaskResult{OK: true}
+	}
+	_, err = r.st.FinishTask(id, res)
+	return res, err
 }
 
 func (r *cliRunner) Run(_ context.Context, agent string, t api.Task, _ func([]api.LogLine)) (api.TaskResult, error) {
@@ -86,10 +140,12 @@ func newCLIEnv(t *testing.T) *cliEnv {
 			}},
 		},
 	}
-	run := &cliRunner{status: map[string]module.StatusResponse{}, downtime: map[string]bool{}, missing: map[string]bool{}}
-	s := server.New(cfg, st, slog.New(slog.NewTextHandler(io.Discard, nil)), server.WithTaskRunner(run))
+	run := &cliRunner{status: map[string]module.StatusResponse{}, downtime: map[string]bool{}, missing: map[string]bool{},
+		st: st, results: map[string]api.TaskResult{}, logs: map[string][]string{}, waiting: make(chan struct{}, 100)}
+	s := server.New(cfg, st, slog.New(slog.NewTextHandler(io.Discard, nil)), server.WithTaskRunner(run), server.WithDeployRunner(run))
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
+	t.Cleanup(s.Close)
 	tok, _, err := st.CreateToken(store.KindUser, "alice", nil)
 	if err != nil {
 		t.Fatal(err)

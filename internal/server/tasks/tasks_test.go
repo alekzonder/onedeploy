@@ -522,3 +522,61 @@ func TestOnline(t *testing.T) {
 		t.Errorf("heartbeat %s", q.Heartbeat())
 	}
 }
+
+// TestAddQueuesWithoutWaiting: Add returns the id of a queued task at once
+// and wakes a poller; Wait then gets the result. An unusable agent gets
+// nothing.
+func TestAddQueuesWithoutWaiting(t *testing.T) {
+	q, st, _ := setup(t)
+	polled := make(chan *api.Task, 1)
+	go func() {
+		got, _ := q.Next(context.Background(), "web1", 2*time.Second)
+		polled <- got
+	}()
+	dt := task
+	dt.DeploymentID = 7
+	id, err := q.Add("web1", dt)
+	if err != nil || id == 0 {
+		t.Fatalf("Add: %d %v", id, err)
+	}
+	if got := <-polled; got == nil || got.ID != id {
+		t.Fatalf("polled %+v", got)
+	}
+	if err := q.Finish(id, api.TaskResult{OK: true, ConfigHash: "h"}); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := q.Wait(context.Background(), id, nil); err != nil || res.ConfigHash != "h" {
+		t.Fatalf("Wait: %+v %v", res, err)
+	}
+	if _, err := q.Add("ghost", task); err == nil || err.Error() != "agent ghost is unknown" {
+		t.Errorf("unknown agent: %v", err)
+	}
+	if err := st.SetAgentDisabled("web1", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.Add("web1", task); err == nil || err.Error() != "agent web1 is disabled" {
+		t.Errorf("disabled agent: %v", err)
+	}
+	if got, _ := st.NextTask("web1"); got != nil {
+		t.Errorf("a task was queued for a disabled agent: %+v", got)
+	}
+}
+
+// TestTaskFailsWhenItsAgentIsDisabled: a task waiting for an agent that an
+// operator disables fails like one whose agent went offline.
+func TestTaskFailsWhenItsAgentIsDisabled(t *testing.T) {
+	q, st, _ := setup(t)
+	done := runAsync(q, "web1", task, nil)
+	got := take(t, q, "web1")
+	if err := st.SetAgentDisabled("web1", true); err != nil {
+		t.Fatal(err)
+	}
+	o := await(t, done)
+	if o.err == nil || o.err.Error() != "agent web1 is disabled" {
+		t.Fatalf("Run: %+v %v", o.res, o.err)
+	}
+	res, status, err := st.TaskResult(got.ID)
+	if err != nil || status != store.TaskFailed || res.Error != "agent web1 is disabled" {
+		t.Fatalf("stored: %+v %q %v", res, status, err)
+	}
+}
