@@ -50,6 +50,9 @@ func TestLoadExampleConfig(t *testing.T) {
 	if !filepath.IsAbs(c.Paths.State) || !filepath.IsAbs(c.Paths.Modules) {
 		t.Errorf("paths: %+v", c.Paths)
 	}
+	if s := c.Secrets; s.Provider != "openbao" || s.Params["addr"] != "https://openbao.example.org:8200" || s.Params["mount"] != "kv" {
+		t.Errorf("secrets: %+v", s)
+	}
 }
 
 func TestConfigDefaults(t *testing.T) {

@@ -14,18 +14,43 @@ every environment and its history, behind an HTTP API. An **agent**
 `docker` module replaces containers without downtime. The product describes
 itself in a `.onedeploy.yaml` file in its repository.
 
-Documentation: <https://alekzonder.github.io/onedeploy>
+## What it does
+
+- **Releases from the registry.** The build system publishes a release as a
+  tiny image with `/release.yaml`; the master reads `<ref>:latest` on a
+  timer or when pinged (`onedeploy release check`). `onedeploy release
+  push` takes a document directly.
+- **Automation.** For every environment the master works out the target
+  (the latest release, or for an environment with `after` the last release
+  verified there, with its pins and the latest secret versions) and builds
+  the plan: `deploy: auto` applies it, `deploy: approve` waits for
+  `onedeploy apply`. A failed deployment is never retried by itself; `hold`
+  turns automation off for an environment, `pin` keeps a service at a
+  version, and `status` says why automation does what it does.
+- **Plans before changes.** Every plan is checked through the agents
+  (params, placement, the artifact, the secrets) before anything is
+  touched; deployments are recorded as revisions, with `history`,
+  `rollback` and `retry`.
+- **Secrets from OpenBao.** The master reads only which versions exist; the
+  agent reads exactly the version of its task and writes it to a file the
+  service mounts. A new version is deployed by automation like a release.
+  Values never appear in logs, plans, states or notifications.
+- **Notifications through onenotify**: a plan ready or failed, a
+  deployment applied or failed, a release rejected, an agent offline or
+  back.
+
+Documentation: <https://alekzonder.github.io/onedeploy> — start with
+[Getting started](https://alekzonder.github.io/onedeploy/getting-started),
+then [automation](https://alekzonder.github.io/onedeploy/automation),
+[secrets](https://alekzonder.github.io/onedeploy/secrets) and
+[configuration](https://alekzonder.github.io/onedeploy/configuration).
 
 ## Status
 
-Under construction. Every change is planned and applied by a person today.
-
-| Works today | Not yet |
-|---|---|
-| the master: store, HTTP API, tokens, audit log, releases, plans with checks, deployments, revisions, rollback, retry, pins and hold | releases taken from the registry, `deploy: auto` and `after` |
-| the agent: tasks, status reports, its own state and journal | the failure policy |
-| the client commands (`release push`, `plan`, `apply`, `rollback`, `retry`, `status`, `history`, ...) and `validate`, `module list` | secrets from OpenBao |
-| the module protocol, the SDK `pkg/module`, the `docker` module with a rolling update | notifications through onenotify |
+Not released yet: every part above works and is tested, the docker module
+on a real docker, the whole on the local demo. Stage 3 (automation,
+secrets, registry intake, notifications) is the last stage of the first
+version.
 
 ## Install
 
@@ -40,31 +65,35 @@ Once a release exists, `install.sh` installs it:
 
 ## Quick start
 
-To see a master, an agent and the docker module deploy, update and roll
-back a small web service on your local docker, in one command, from a
-clone:
+To see all of it on your local docker in one command, from a clone:
 
     make demo
 
+In a few minutes it runs a master, two agents (testing and production)
+and the docker module; publishes releases to a registry of its own, which
+automation deploys to testing by itself while production waits for an
+apply; rotates a secret; shows pin, hold, a rejected release, a plan that
+fails its checks and a rollback; and checks every step, the notifications
+and that no log holds the secret.
+
 It needs Go, Docker with the `docker compose` plugin, `curl`, `sha1sum`,
-`pgrep`, and either a statically linked `busybox` in `PATH` (Debian and
-Ubuntu: `busybox-static`) or the image `busybox:1.37` already present. No
-image has to be present and nothing is pulled: the registry is a process of
-the demo, and the base image is built from the host's busybox. It creates
-and removes only docker objects named `onedeploy-demo*`, by their exact
-names.
+`sha256sum`, `pgrep`, and either a statically linked `busybox` in `PATH`
+(Debian and Ubuntu: `busybox-static`) or the image `busybox:1.37` already
+present. No image has to be present and nothing is pulled from outside:
+the registry and the secrets provider are processes of the demo (OpenBao
+itself when its image is present), and the base image is built from the
+host's busybox. It creates and removes only docker objects named
+`onedeploy-demo*`, by their exact names.
 
 [Getting started](https://alekzonder.github.io/onedeploy/getting-started)
-does the same by hand, step by step: the master's `server.yaml`, the
-tokens, the agent's `agent.yaml`, a release, plan, apply, status and
-rollback.
+does the same by hand, step by step.
 
 ## Development
 
     make check   # gofmt, go vet, golangci-lint, tests with the race detector
     make build   # binaries into dist/
     make e2e     # rollout test of the docker module on a real docker (not in CI)
-    make demo    # master, agent and docker module on the local docker (not in CI)
+    make demo    # master, agents, automation and the docker module on the local docker (not in CI)
     make docs-build
 
 See [Development](https://alekzonder.github.io/onedeploy/development) and

@@ -32,6 +32,17 @@ func TestLoadExample(t *testing.T) {
 	if e := c.Products["crafter"].Environments["production"]; e.Deploy != "approve" || e.After != "testing" {
 		t.Errorf("production: %+v", e)
 	}
+	// The sections of automation: notifications, secrets, the release image.
+	if n := c.Notify; !n.Enabled || n.Command != "onenotify" || len(n.Tags) != 1 || len(n.On) != 7 {
+		t.Errorf("notify: %+v", n)
+	}
+	if s := c.Secrets; s.Provider != "openbao" || s.Interval != time.Minute || s.Params["addr"] != "https://openbao.example.org:8200" ||
+		s.Params["token_file"] != "/etc/onedeploy/openbao.token" {
+		t.Errorf("secrets: %+v", s)
+	}
+	if r := c.Products["crafter"].Release; r.Ref != "registry.example.org/crafter/onedeploy-release" || r.Interval != 30*time.Second {
+		t.Errorf("release: %+v", r)
+	}
 }
 
 func TestDefaults(t *testing.T) {

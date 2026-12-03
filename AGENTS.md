@@ -48,25 +48,27 @@ Rules for anyone (human or AI agent) changing this repository.
 | `internal/state` | the state document, deriving and diffing |
 | `internal/schema` | JSON Schema validation |
 | `internal/modules` | module discovery and process execution |
-| `internal/testmods` | module executables for tests, including a fake one; `registry`: the test registry `onedeploy-test-registry` of `make demo` and `make e2e` (not a release asset) |
+| `internal/testmods` | module executables for tests, including a fake one; `registry`: the test registry `onedeploy-test-registry` of `make demo` and `make e2e`; `openbao`: the KV v2 stand-in `onedeploy-test-openbao` of `make demo`; `fakeonenotify`: an onenotify that records its calls (none of them a release asset) |
 | `internal/configfile` | what the config files of the master and the agent share: strict decoding, durations, paths |
 | `internal/api` | JSON types of the HTTP API, shared by the master, the agent and the client |
 | `internal/store` | the master's SQLite database: schema, migrations, queries |
 | `internal/server` | the master's HTTP API: routes, token auth, audit, the OpenAPI document |
 | `internal/server/config` | the master's config file `server.yaml` |
 | `internal/server/tasks` | the queue of the tasks the master hands to agents |
-| `internal/secrets` | the secrets provider (OpenBao KV v2): metadata for the master, values for the agent |
+| `internal/secrets` | the secrets provider (OpenBao KV v2): metadata for the master, values for the agent; `baotest`: a KV v2 mount in memory for tests and the stand-in |
+| `internal/reconciler` | automation: the eligible release, the plans and deployments of automation, the failure policy, the events |
+| `internal/notify` | notifications: their texts and the sender through `onenotify send` |
 | `internal/planner` | builds plans: source to target state, checks through the agents, actions |
 | `internal/deployer` | applies plans: deployments, their steps, resuming after a restart |
 | `internal/client` | the HTTP client of the master's API |
 | `internal/agent` | the agent: registration, long poll, running tasks with modules, its state |
-| `internal/e2e` | end-to-end test: master, agents and commands in one process, fake module |
+| `internal/e2e` | end-to-end test: master, agents and commands in one process, fake module; automation, the registry watcher and secrets with fakes |
 | `internal/cli` | cobra commands |
 | `internal/installsh` | tests of `install.sh` |
 | `docs/` | user documentation (Blume site); `docs/superpowers/`: the design and the plans |
 | `install.sh`, `scripts/`, `.github/workflows/` | installer, helper scripts, CI |
-| `scripts/local-demo.sh` | `make demo`: master, agent and docker module on the local docker; creates and removes only `onedeploy-demo*` objects, by exact name, never prune |
-| `examples/systemd/` | systemd units of the master and the agent |
+| `scripts/local-demo.sh` | `make demo`: master with automation, two agents and the docker module on the local docker, releases from the test registry, secrets, notifications; creates and removes only `onedeploy-demo*` objects, by exact name, never prune |
+| `examples/` | one document of each kind and the config files, loaded by the tests; `examples/systemd/`: systemd units of the master and the agent |
 
 ## Design rules that must hold
 

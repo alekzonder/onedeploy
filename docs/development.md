@@ -60,14 +60,17 @@ Every directory `cmd/onedeploy-<name>` is built as a module.
 | `internal/server` | the master's HTTP API: routes, tokens, the audit log, the OpenAPI document |
 | `internal/server/config` | the master's `server.yaml` |
 | `internal/server/tasks` | the queue of tasks the master hands to agents |
-| `internal/secrets` | the secrets provider, OpenBao KV v2: versions for the master, values for the agent |
+| `internal/secrets` | the secrets provider, OpenBao KV v2: versions for the master, values for the agent; `baotest`: a KV v2 mount in memory for the tests and [the OpenBao stand-in](#the-openbao-stand-in) |
+| `internal/registry` | the minimal client of a docker registry: the digest of a tag, one file of an image; `registrytest`: a fake registry for tests |
+| `internal/intake` | taking releases in: pushed ones and the watcher of `release.ref` |
+| `internal/notify` | the texts of the notifications and their sender, `onenotify send` |
 | `internal/planner` | making plans: placement, checks, actions |
 | `internal/deployer` | applying plans: deployments, their steps, resuming after a restart |
 | `internal/reconciler` | automation: the eligible release, the plans and deployments of automation, the failure policy, the events |
 | `internal/client` | the client of the HTTP API, used by the commands |
 | `internal/agent` | the agent: hello, long polls, tasks, its state and journal |
 | `internal/e2e` | the end-to-end test of the master, agents and the commands |
-| `internal/testmods` | module executables for tests, including a fake one; `registry`: [the test registry](#the-test-registry) |
+| `internal/testmods` | module executables for tests, including a fake one; `registry`: [the test registry](#the-test-registry); `openbao`: [the OpenBao stand-in](#the-openbao-stand-in); `fakeonenotify`: an onenotify that records its calls |
 | `internal/cli` | the commands |
 | `internal/installsh` | tests of `install.sh` |
 | `docs/` | user documentation, built into the site by Blume; `docs/superpowers/` holds the design and the plans and is not published |
@@ -119,7 +122,13 @@ ports the system picks, each with its own state directory, and with the
 fake module instead of docker. It pushes releases, plans, applies, makes a
 manual change, fails a release on purpose, rolls back, takes an agent
 offline and disables it, and checks the plans, the files on the hosts, the
-status, the history, the audit log and the agent's journal. It waits on
+status, the history, the audit log and the agent's journal. Further tests
+there run automation (`TestE2EAutomation`), take a release from a fake
+registry (`TestE2EReleaseFromRegistry`) and follow a secret from a fake
+OpenBao (`internal/secrets/baotest`) to its file on the host through two
+rotations, with notifications to the fake onenotify, and search every log,
+answer of the API, state, notification and file of the master and the
+agent for the values (`TestE2ESecrets`). It waits on
 conditions, never on fixed sleeps, and stops every master and agent it
 started. It is part of `make test` and needs nothing but Go.
 
@@ -148,7 +157,8 @@ What it needs:
   `busybox-static`), or the image `busybox:1.37` already present. No image
   has to be present and nothing is pulled, see [the base
   image](#the-base-image). When docker or both are missing, the tests skip
-  with a message that names both ways; they log which base they use.
+  with a message that names both ways; they log which base they use. A
+  base image that should build and does not is a failure, not a skip.
 
 What it creates, all of it named `onedeploy-e2e…` (nothing else on the host is
 touched): a network `onedeploy-e2e-<hex>` per test, the compose projects
@@ -176,11 +186,15 @@ httpd) are built with `--pull=false` on a base chosen by one rule:
 2. else an image built `FROM scratch` (`cmd/onedeploy-docker/testdata/base/Dockerfile`)
    from the `busybox` found in `PATH`, copied to `/bin/busybox` with its
    applets as links in `/bin`: `onedeploy-e2e-base:local` for the tests,
-   `onedeploy-demo-base:local` for the demo. That busybox must be statically
-   linked; after the build `docker run --rm --pull=never <image> /bin/busybox
-   true` checks it;
+   `onedeploy-demo-base:local` for the demo. That busybox must be BusyBox
+   (`busybox --list` works) with the applets the images use, and statically
+   linked: both are checked before the build (the tests read the ELF
+   header; the demo learns it from the build, whose failure it reports
+   with the static-linking rule), and after the build `docker run --rm
+   --pull=never <image> /bin/busybox true` checks it again;
 3. else the demo fails before it creates anything and the tests skip, with
-   a message that names both ways.
+   a message that names both ways. A build of the base that fails for
+   another reason fails the tests and the demo.
 
 Both say which base they use (`base image: busybox:1.37`, or `base image:
 built from /usr/bin/busybox (BusyBox v1.36.1 …)`). A base they built is
@@ -209,7 +223,8 @@ onedeploy-test-registry --dir <dir> [--listen 127.0.0.1:0] [--addr-file <path>]
 - `--addr-file` receives the address listened on (`127.0.0.1:<port>`) once
   it accepts connections, written atomically: a script waits for the file.
 - It logs one line per request to stderr (method, path, status, bytes) and
-  ends on SIGTERM or SIGINT.
+  ends on SIGTERM or SIGINT. Uploads a run left unfinished are removed
+  when it starts; idle connections are closed after 2 minutes.
 
 It serves what a docker client and the product's registry client
 (`internal/registry`) ask: `GET /v2/`; `HEAD`/`GET` of blobs (with ranges);
@@ -226,45 +241,90 @@ the tag schema, as it does with other registries. Its tests replay what
 Docker 29 sends for a push and a pull and read the result with
 `internal/registry`; they use no docker.
 
+## The OpenBao stand-in
+
+`internal/testmods/openbao` is `onedeploy-test-openbao`, a stand-in for
+OpenBao that `make demo` runs when the image `openbao/openbao` is not
+present (nothing is pulled): one KV version 2 mount in memory
+(`internal/secrets/baotest`, the same code the tests use) on a loopback
+address, plain HTTP, that accepts one token and answers any other with 403.
+It is a test helper: not a release asset, not installed by `install.sh`.
+
+```sh
+onedeploy-test-openbao --token-file <file> [--listen 127.0.0.1:0] [--mount kv] [--addr-file <path>]
+```
+
+It serves what the secrets provider asks (`GET /v1/<mount>/metadata/<path>`,
+`GET /v1/<mount>/data/<path>?version=<n>`) and the write of a new version,
+`POST /v1/<mount>/data/<path>` with `{"data":{"value":"..."}}`, so the
+demo writes a secret with the same `curl` that works against a real
+OpenBao. A read of data without a version is refused: the agent always
+names one. It logs the method, the path and the status of every request,
+never a body or a header, and ends on SIGTERM or SIGINT. `--listen` must be
+a loopback address; `--addr-file` receives the address once it accepts
+connections.
+
 ## The local demo
 
 `make demo` runs `scripts/local-demo.sh` (after `shellcheck`, when it is
-installed): a real master, a real agent and the docker module against the
-local docker, as a person would run them. What it does is described in
-[Getting started](/getting-started#the-local-demo). It is not run in CI and
-not by `make check`. It needs Go, Docker with the `docker compose` plugin
-as above, `curl`, `sha1sum`, `pgrep` and `ps`, and [a base
+installed): a real master with automation, two real agents and the docker
+module against the local docker, as a person would run them. What it does
+is described in [Getting started](/getting-started#the-local-demo). It is
+not run in CI and not by `make check`; it takes about three minutes. It
+needs Go, Docker with the `docker compose` plugin as above, `curl`,
+`sha1sum`, `sha256sum`, `pgrep`, `ps`, `find` and `awk`, and [a base
 image](#the-base-image): a static `busybox` in `PATH` or `busybox:1.37`
 present; it checks for all of them before it starts. No image has to be
-present and nothing is pulled; the registry is [the test
-registry](#the-test-registry), a process of the demo.
+present and nothing is pulled from outside: the registry is [the test
+registry](#the-test-registry), a process of the demo, from which the docker
+module pulls the demo's own images. The secrets provider is OpenBao's dev
+server when the image `openbao/openbao` is present (it is never pulled),
+else [the OpenBao stand-in](#the-openbao-stand-in), and the demo says which.
+The OpenBao branch has not been run on the machine the demo was written on
+(the image was not there); the stand-in branch is the one tested.
+Notifications go to the fake onenotify,
+`internal/testmods/fakeonenotify/onenotify`, which records every call in
+the demo's directory.
 
 Rules the script keeps, and a change to it must keep:
 
-- Every docker object it creates is named `onedeploy-demo*`: the project
-  `onedeploy-demo_testing_web` with its containers and network, the images
-  `127.0.0.1:<port>/onedeploy-demo/app:<n>`, and the base image
-  `onedeploy-demo-base:local` when it builds one. (The container and the
-  volume `onedeploy-demo-registry` of earlier versions of the demo are still
-  removed when a run left them.)
+- Every docker object it creates is named `onedeploy-demo*`: the projects
+  `onedeploy-demo_testing_web` and `onedeploy-demo_production_web` with
+  their containers and networks, the images
+  `127.0.0.1:<port>/onedeploy-demo/app:<n>` and
+  `127.0.0.1:<port>/onedeploy-demo/release:r<n>` and `:latest` (every
+  release image has its own tag, so that moving `latest` leaves no image
+  without a name), the base image `onedeploy-demo-base:local` when it builds
+  one, and the container `onedeploy-demo-openbao` when OpenBao's image is
+  present. (The container and the volume `onedeploy-demo-registry` of
+  earlier versions of the demo are still removed when a run left them.)
 - It removes only those: containers and networks listed with an anchored
   filter (`name=^onedeploy-demo`) and checked again against the prefix, then
   removed one by one by exact name; the volume and the images by their exact
   names. Never by label alone, never `docker ... prune`, never `rm` with a
-  list that could be empty or wider. `busybox:1.37` is never removed, and
-  nothing is pulled: `docker build --pull=false`, `docker run
-  --pull=never`.
+  list that could be empty or wider. `busybox:1.37` and `openbao/openbao`
+  are never removed, and nothing is pulled: `docker build --pull=false`,
+  `docker run --pull=never`.
 - Ports are free loopback ports (`127.0.0.1:0`).
+- The values of the secret are random per run and never printed, nor put on
+  a command line (they go to `curl` and `grep` through files): the demo
+  compares sha256 sums, and at the end searches the logs of the master, the
+  agents, the registry and the stand-in, the recorded notifications, the
+  master's database, the agents' files (but the secret files) and its own
+  output for them.
 - Its files live in a `mktemp -d` directory. A trap on `EXIT`, `INT` and
   `TERM` cleans up, and ignores `INT` and `TERM` while it does, so a second
-  Ctrl-C does not stop it half way. It stops the master, the agent and the
-  registry by pid: SIGTERM, then after 20 seconds SIGKILL, sent only to a
-  pid that is still the script's own child running the demo's `onedeploy`
-  or `onedeploy-test-registry`. Then it removes the docker objects and the
-  directory. It fails when a process of the demo still runs, or when a
-  container, a network, the old volume or an image named as above is left. Leftovers of an earlier run are removed at
-  the start.
-- `set -euo pipefail`, and every step checks what it expects.
+  Ctrl-C does not stop it half way. It stops the agents, the master, the
+  registry and the stand-in by pid: SIGTERM, then after 20 seconds SIGKILL,
+  sent only to a pid that is still the script's own child running the
+  demo's `onedeploy`, `onedeploy-test-registry` or `onedeploy-test-openbao`.
+  Then it removes the docker objects and the directory. It fails when a
+  process of the demo still runs, or when a container, a network, the old
+  volume or an image named as above is left. Leftovers of an earlier run
+  are removed at the start.
+- `set -euo pipefail`, waits with bounds instead of sleeps, and every step
+  checks what it expects; a failed check ends the demo with `local-demo:
+  FAILED: <what>`, and the clean-up still runs.
 
 ## Rules the design rests on
 

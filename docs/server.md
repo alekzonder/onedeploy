@@ -48,8 +48,25 @@ agent_timeout: 90s    # an agent that was silent this long is offline
 step_timeout: 15m     # one task of a deployment
 check_timeout: 2m     # the checks of one plan
 
+notify:               # notifications through onenotify (docs: notifications)
+  enabled: true
+  command: onenotify
+  config: /etc/onenotify/config.yaml
+  tags: [deploy]
+
+secrets:              # the values of secrets live in OpenBao (docs: secrets)
+  provider: openbao
+  interval: 60s       # how often new versions are looked for
+  params:
+    addr: https://openbao.example.org:8200
+    token_file: /etc/onedeploy/openbao.token   # this token reads metadata only
+    mount: kv
+
 products:
   crafter:
+    release:          # the master reads <ref>:latest (docs: release document)
+      ref: registry.example.org/crafter/onedeploy-release
+      interval: 30s
     environments:
       testing:
         deploy: auto
@@ -59,6 +76,9 @@ products:
 ```
 
 ## Keys
+
+All keys of both configuration files are also on one page,
+[configuration](/configuration).
 
 | Key | Meaning | Default |
 |---|---|---|

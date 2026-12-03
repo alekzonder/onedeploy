@@ -21,3 +21,10 @@ log:
 
 status_interval: 30s                       # how often the services are reported
 poll_wait: 30s                             # the longest wait of one poll for tasks
+
+secrets:                                   # the values of the secrets of this host's services
+  provider: openbao
+  params:
+    addr: https://openbao.example.org:8200
+    token_file: /etc/onedeploy/openbao-agent.token
+    mount: kv

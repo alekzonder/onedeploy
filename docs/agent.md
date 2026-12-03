@@ -97,6 +97,13 @@ log:
 
 status_interval: 30s                       # how often the services are reported
 poll_wait: 30s                             # the longest wait of one poll for tasks
+
+secrets:                                   # the values of the secrets of this host's services
+  provider: openbao
+  params:
+    addr: https://openbao.example.org:8200
+    token_file: /etc/onedeploy/openbao-agent.token
+    mount: kv
 ```
 
 | Key | Meaning | Default |
@@ -163,7 +170,8 @@ Do not copy the state directory either. An agent that restarts within a
 heartbeat of its last call replaces a session the master still counts as
 live: the master logs `the session of agent web-1 was replaced while it was
 live` at WARN, once, which is harmless. An ordinary reconnect of a running
-agent sends its session along and is not logged. When the WARN repeats, two
+agent sends its session along and is logged only at DEBUG (`the agent says
+hello again`). When the WARN repeats, two
 processes share one state directory (one instance) and keep replacing each
 other's session.
 

@@ -1,6 +1,6 @@
 ---
 title: Getting started
-description: Install onedeploy, validate documents, drive the docker module by hand, then run a master and an agent and deploy, update and roll back a service; the local demo.
+description: Install onedeploy, validate documents, drive the docker module by hand, run a master and an agent and deploy, update and roll back a service, then let automation release from a registry with notifications and a secret; the local demo.
 ---
 
 This page installs onedeploy and validates the example documents. Then it
@@ -11,10 +11,12 @@ goes two ways:
   an agent;
 - [with a master and an agent](#a-master-and-an-agent): the way onedeploy is
   meant to run, here on one machine: push a release, plan, apply, change it
-  and roll it back.
+  and roll it back; then [from zero to an automatic
+  release](#from-zero-to-an-automatic-release): releases from a registry,
+  automation, notifications and a secret.
 
-[The local demo](#the-local-demo) does the second one in a single command,
-with a registry of its own.
+[The local demo](#the-local-demo) does all of it in a single command, with
+a registry of its own.
 
 ## Install
 
@@ -679,44 +681,234 @@ Then stop the agent and the master (`kill %1 %2`, or Ctrl-C in their
 terminals): both stop gracefully on SIGTERM and SIGINT. Remove `$TOUR` when
 you are done.
 
+## From zero to an automatic release
+
+The tour above plans and applies by hand. This part makes the master do it
+by itself: releases come from a docker registry, `testing` deploys on its
+own (`deploy: auto`), `production` waits for you (`deploy: approve`, `after:
+testing`), the service reads a secret from [OpenBao](/secrets), and every
+step is told through [onenotify](/notifications). Start from the `$TOUR` of
+the tour, with the master and the agent stopped. The two containers below
+are a registry and OpenBao's dev server for this machine only (docker pulls
+their images; use your own registry and OpenBao when you have them):
+
+```sh
+cd $TOUR
+docker run -d --name tour-registry -p 127.0.0.1:5000:5000 registry:2
+docker run -d --name tour-openbao -p 127.0.0.1:8200:8200 \
+  -e BAO_DEV_ROOT_TOKEN_ID=tour-root openbao/openbao server -dev
+echo tour-root > openbao.token && chmod 600 openbao.token
+```
+
+OpenBao's dev server mounts a KV version 2 engine at `secret/`. Write the
+first version of the secret the service will read, at the path the master
+builds (`onedeploy/<product>/<environment>/<service>/<name>`), for both
+environments:
+
+```sh
+for env in testing production; do
+  curl -sf -H "X-Vault-Token: tour-root" -d '{"data":{"value":"s3cr3t-1"}}' \
+    http://127.0.0.1:8200/v1/secret/data/onedeploy/onedeploy-tour/$env/web/db_password
+done
+```
+
+The master gets the release image, the two environments, notifications and
+the secrets provider. With [onenotify](https://github.com/alekzonder/onenotify)
+installed and configured, notifications reach your channels; without it
+leave `notify` out (the events are in the master's log either way). The
+root token of a dev server serves the master and the agent alike here; on
+a real OpenBao each gets a token of its own (see [secrets](/secrets#the-masters-token)):
+
+```sh
+cat > master/server.yaml <<'EOF'
+listen: 127.0.0.1:8443
+tls: off
+paths:
+  data: data
+products:
+  onedeploy-tour:
+    release:
+      ref: 127.0.0.1:5000/onedeploy-tour/release
+      interval: 30s
+    environments:
+      testing: { deploy: auto }
+      production: { deploy: approve, after: testing }
+notify:
+  enabled: true
+  command: onenotify
+secrets:
+  provider: openbao
+  interval: 60s
+  params:
+    addr: http://127.0.0.1:8200
+    token_file: ../openbao.token
+    mount: secret
+EOF
+onedeploy server validate -c master/server.yaml
+onedeploy server -c master/server.yaml 2> master/server.log &
+```
+
+The agent serves both environments here (on real hosts each environment
+has agents of its own) and reads the values of the secrets. Its token must
+allow the new environment, so make a new one:
+
+```sh
+onedeploy server token create -c master/server.yaml --kind agent --name web-2 \
+  --serve onedeploy-tour/testing --serve onedeploy-tour/production > agent/agent.token
+cat > agent/agent.yaml <<EOF
+name: web-2
+master: http://127.0.0.1:8443
+token_file: agent.token
+serves:
+  - { product: onedeploy-tour, environment: testing }
+  - { product: onedeploy-tour, environment: production }
+labels: { role: web }
+paths:
+  modules: ${ONEDEPLOY_MODULES:-/usr/lib/onedeploy/modules}
+  state: state-2
+secrets:
+  provider: openbao
+  params:
+    addr: http://127.0.0.1:8200
+    token_file: ../openbao.token
+    mount: secret
+EOF
+onedeploy agent -c agent/agent.yaml 2> agent/agent.log &
+onedeploy status onedeploy-tour production
+```
+
+```text
+onedeploy-tour/production  approve  no revision yet  EMPTY
+  automation: waiting; no release has been verified on testing yet
+  web-2  online
+    no services
+```
+
+A release is published as a tiny image with the file `/release.yaml` (see
+[how a release reaches the master](/release-document#how-a-release-reaches-the-master)).
+Take `release-1.yaml` of the tour, put `production` beside `testing` and
+let `web` read the secret:
+
+```sh
+mkdir -p release
+sed -e 's/^        testing: {}$/        testing: {}\n        production: {}/' \
+    -e 's/^      where: { role: web }$/      where: { role: web }\n      secrets: [db_password]/' \
+    release-1.yaml > release/release.yaml
+onedeploy validate --kind release release/release.yaml
+printf 'FROM scratch\nCOPY release.yaml /release.yaml\n' > release/Dockerfile
+docker build -t 127.0.0.1:5000/onedeploy-tour/release:latest release
+docker push 127.0.0.1:5000/onedeploy-tour/release:latest
+onedeploy release check onedeploy-tour      # the master looks now, not in 30s
+```
+
+The master reads the image, accepts the release and, without a command of
+yours, plans and applies it on `testing`. The plan took the latest version
+of the secret, which the agent wrote to a file the container gets as
+`/run/secrets/db_password`:
+
+```console
+$ onedeploy status onedeploy-tour testing
+onedeploy-tour/testing  auto  revision 1 (release 1), verified release 1  SYNCED
+  automation: applied: release 1 is applied
+  web-2  online
+    web  1.37  1.37  2/2
+$ onedeploy state get onedeploy-tour testing | grep -A1 secrets:
+    secrets:
+      db_password: 1
+$ onedeploy plans onedeploy-tour production
+ID  CREATED              PRODUCT         ENVIRONMENT  SOURCE     STATUS  BY
+2   2026-12-03 10:20:11  onedeploy-tour  production   release 1  ready   automation
+```
+
+`production` got release 1 only because it worked on `testing`, and waits
+for you: `onedeploy apply 2`. Meanwhile onenotify was handed `PLAN
+onedeploy-tour/testing` (ending `applying now`), `APPLIED
+onedeploy-tour/testing` and `PLAN onedeploy-tour/production` with the line
+`apply: onedeploy apply 2`; after your apply, `APPLIED
+onedeploy-tour/production`.
+
+A new version of the secret is a new target too: within `secrets.interval`
+the master sees it and `testing` is deployed again by itself (`secrets:
+db_password 1 -> 2` in the notification), while `production` keeps its
+version: its secret has a path of its own.
+
+```sh
+curl -sf -H "X-Vault-Token: tour-root" -d '{"data":{"value":"s3cr3t-2"}}' \
+  http://127.0.0.1:8200/v1/secret/data/onedeploy/onedeploy-tour/testing/web/db_password
+```
+
+From here on, every image pushed as `latest` is a release: testing takes it,
+production waits for an apply. `onedeploy hold` stops automation on an
+environment and `onedeploy resume` gives it back; `onedeploy pin` keeps a
+service at a version: see [automation](/automation). Clean up as in the
+tour, then `docker rm -f tour-registry tour-openbao`.
+
 ## The local demo
 
-`make demo` in a clone of the repository does the same in one go, with a
-check after every step, against the docker of your machine:
+`make demo` in a clone of the repository runs all of the above in one go,
+with a check after every step, against the docker of your machine, in a
+few minutes:
 
 ```sh
 make demo
 ```
 
-It builds onedeploy, the docker module and the test registry, starts that
-registry as a process on a free loopback port, builds two versions of a
-small busybox web service and pushes them there, writes `server.yaml` (`tls: off`), makes the tokens,
-starts `onedeploy server` and one `onedeploy agent`, puts the environment on
-hold (the demo plans by hand, not [automation](/automation)), then pushes
-release 1, plans and applies it (two replicas, rolling), pushes release 2 and applies
-it, rolls back, and prints `status`, `docker ps`, `history`, `deployments`,
-`audit` and `agent history`. After each deployment it asks every container
-over HTTP which version it serves. It fails with a message when a step does
-not give what it should, and it cleans up after itself, also when it fails
-or is interrupted.
+It builds onedeploy, the docker module, the test registry and the OpenBao
+stand-in; starts the registry and the secrets provider (OpenBao's dev
+server when the image `openbao/openbao` is present, else the stand-in; it
+says which); builds three versions of a small busybox web service and
+pushes them; writes a random secret for each environment (never shown);
+starts a master with automation, notifications to a recording fake
+onenotify and the secrets provider, and two agents, `demo-testing` and
+`demo-production`, each with its own state directory. Then:
 
-What it needs: Docker with the `docker compose` plugin (as above), Go, and
-either a statically linked `busybox` in `PATH` (Debian and Ubuntu:
-`busybox-static`) or the image `busybox:1.37` already present. No image has
-to be present and nothing is pulled: the service is built on `busybox:1.37`
-when that image is there, else on a base image `onedeploy-demo-base:local`
-that the demo builds `FROM scratch` from the host's busybox. It says which
-base it uses, and stops before it creates anything when it has neither.
+1. the status before any release: `automation: waiting; ...` says why
+   nothing happens;
+2. release 1 and release 2, each published as a release image and taken by
+   the master's watcher: testing is planned and applied by automation alone,
+   production gets a ready plan that the demo applies; both serve the
+   version, with the secret's file in the container (compared by sha256);
+3. a new version of the secret of testing: the secrets tick deploys it by
+   itself; the agent keeps the files of this and the previous release;
+4. a pin of production to version 1 (the plan says so), then unpin;
+5. hold on production: release 3 reaches testing only, and the file of the
+   oldest version of the secret is gone; `resume --yes`, and the plan of
+   release 3 appears and is applied;
+6. a release whose document is invalid: rejected and notified once,
+   nothing planned; a release whose image does not exist: the plan fails
+   its checks, notified once, both environments keep serving;
+7. a rollback of testing: the previous version serves, testing is on hold
+   and `status` says why;
+8. `history`, `deployments` and `status` of both environments, the titles of
+   every notification, and a search of every log, the notifications, the
+   database and its own output for the values of the secret.
+
+After each stage it prints the titles of the notifications sent and checks
+that the expected ones arrived. It fails with `local-demo: FAILED: <what>`
+when a step does not give what it should, and it cleans up after itself,
+also when it fails or is interrupted.
+
+What it needs: Docker with the `docker compose` plugin (as above), Go,
+`curl`, and either a statically linked `busybox` in `PATH` (Debian and
+Ubuntu: `busybox-static`) or the image `busybox:1.37` already present. No
+image has to be present and nothing is pulled from outside: the service is
+built on `busybox:1.37` when that image is there, else on a base image
+`onedeploy-demo-base:local` that the demo builds `FROM scratch` from the
+host's busybox. It says which base it uses, and stops before it creates
+anything when it has neither.
 
 What it touches: every docker object it makes is named `onedeploy-demo*`
-(the containers `onedeploy-demo_testing_web-app-N`, the network
-`onedeploy-demo_testing_web_default`, the images
-`127.0.0.1:<port>/onedeploy-demo/app:1` and `:2`, and the base image
-`onedeploy-demo-base:local` when it built one), and it removes only objects
+(the containers `onedeploy-demo_testing_web-app-N` and
+`onedeploy-demo_production_web-app-N` with their networks, the images
+`127.0.0.1:<port>/onedeploy-demo/app:<n>` and
+`127.0.0.1:<port>/onedeploy-demo/release:r<n>` and `:latest`, the base image
+`onedeploy-demo-base:local` when it built one, and the container
+`onedeploy-demo-openbao` when it runs OpenBao), and it removes only objects
 named that way, by their exact names, never with `docker ... prune`;
-`busybox:1.37` is never removed. It removes what an earlier interrupted run
-left behind the same way, including the container and the volume
-`onedeploy-demo-registry` of earlier versions of the demo. Everything else,
-the registry's content included, lives in a temporary directory that is
-deleted at the end, and the master, the agent and the registry it started
-are stopped.
+`busybox:1.37` and `openbao/openbao` are never removed. It removes what an
+earlier interrupted run left behind the same way, including the container
+and the volume `onedeploy-demo-registry` of earlier versions of the demo.
+Everything else, the registry's content included, lives in a temporary
+directory that is deleted at the end, and the master, the agents, the
+registry and the stand-in it started are stopped. See [the local
+demo](/development#the-local-demo) for the rules the script keeps.

@@ -1,0 +1,99 @@
+---
+title: Configuration
+description: Every key of server.yaml and agent.yaml with its type, its default and what it does, on one page.
+---
+
+This page lists every key of the two configuration files, the master's
+`server.yaml` and the agent's `agent.yaml`. The pages of [the
+master](/server#the-configuration-file) and [the agent](/agent#configuration)
+explain them with examples; complete files are `examples/server.yaml` and
+`examples/agent.yaml` of the repository.
+
+Rules shared by both files:
+
+- An unknown key is an error that names the key and its line; a file with
+  more than one YAML document is an error.
+- Relative paths are taken from the directory of the file.
+- Durations are Go durations (`30s`, `15m`, `1h`) and must be positive;
+  `log.max_age` also takes days (`90d`) and `0`.
+- `<product>` and `<environment>` stand for names, which follow the [name
+  rules](/product-file#names).
+- Files that hold a token or a password are read when the program starts;
+  keep them `0600`, else the start and `validate` warn.
+
+A test of the repository walks the keys of both files and fails when one
+is missing here.
+
+## server.yaml
+
+The master, `onedeploy server`. Default place: `/etc/onedeploy/server.yaml`
+for root, `$HOME/.config/onedeploy/server.yaml` for anybody else; `-c`
+names another. `onedeploy server validate` checks it.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `listen` | `host:port` | `127.0.0.1:8443` | The address the master listens on; port `0` lets the system pick one (the log names it). |
+| `tls` | `off`, or a mapping | required | `off` serves plain HTTP (loopback, tests, a network you trust); else `cert` and `key`, both required. |
+| `tls.cert` | path | none | The PEM certificate of the master. |
+| `tls.key` | path | none | Its PEM private key. |
+| `paths.data` | path | `/var/lib/onedeploy` for root, else `$HOME/.local/state/onedeploy` | The directory of the database `onedeploy.db` and its lock. |
+| `log.level` | `debug`, `info`, `warn`, `error` | `info` | What the master logs; `debug` adds a line per request. |
+| `log.dir` | path | empty: stderr only | Also log to `<log.dir>/onedeploy-server.log`. |
+| `log.format` | `text`, `json` | `text` | The format of the log lines. |
+| `log.max_age` | duration or days, or `0` | `90d` | How long the logs of deployments and tasks are kept after they ended; `0` keeps them; see [retention](/server#retention). |
+| `agent_timeout` | duration | `90s` | An agent silent this long is offline; the heartbeat is a third of it. |
+| `step_timeout` | duration | `15m` | The longest one task of a deployment may take. |
+| `check_timeout` | duration | `2m` | The longest the checks of one plan may take. |
+| `notify.enabled` | boolean | `false` | Send [notifications](/notifications) through onenotify. |
+| `notify.command` | name or path | `onenotify` | onenotify: a name looked up in `PATH`, or a path; not found while enabled is a warning. |
+| `notify.config` | path | onenotify's default | onenotify's configuration file (`--config`). |
+| `notify.channels` | list of strings | every enabled channel | The channels to send to (`--channel`). |
+| `notify.tags` | list of strings | none | Tags of every message (`--tag`). |
+| `notify.on` | list of kinds | all seven | The kinds to send: `release-rejected`, `plan-ready`, `plan-failed`, `apply-succeeded`, `apply-failed`, `agent-offline`, `agent-online`. |
+| `secrets.provider` | `openbao` | none: no provider | The [secrets](/secrets) provider; without the section a service with secrets cannot be planned. |
+| `secrets.interval` | duration | `60s` | How often the master looks at the latest versions of the secrets the desired revisions name, and reconciles an environment whose secret has a new version. |
+| `secrets.params.addr` | URL | required | OpenBao, `https://` (`http://` to another host is a warning). |
+| `secrets.params.token_file` | path | required | The master's OpenBao token, on one line; it may read metadata only. |
+| `secrets.params.mount` | string | `kv` | The mount of the KV version 2 engine. |
+| `secrets.params.ca_file` | path | the system's CAs | A PEM CA of OpenBao's certificate. |
+| `secrets.params.path` | template | `onedeploy/{product}/{environment}/{service}/{name}` | The path of a secret in OpenBao; must contain `{name}`. |
+| `products` | mapping | none | The products the master serves; only these can be planned, have agents and take releases. |
+| `products.<product>.release.ref` | `host[:port]/path` | none: only `release push` | The release image in a docker registry, without a scheme, a tag or a digest; the master reads `<ref>:latest`, see [how a release reaches the master](/release-document#how-a-release-reaches-the-master). |
+| `products.<product>.release.interval` | duration, at least `5s` | `30s` | How often the master looks at `<ref>:latest`. |
+| `products.<product>.release.username` | string | none | The user of the registry; together with `password_file`. |
+| `products.<product>.release.password_file` | path | none | The registry's password, on one line. |
+| `products.<product>.release.ca_file` | path | the system's CAs | A PEM CA of the registry's certificate (https only). |
+| `products.<product>.environments.<environment>.deploy` | `auto`, `approve` | `approve` | Whether [automation](/automation#auto-and-approve) applies its plans or leaves them for `onedeploy apply`. |
+| `products.<product>.environments.<environment>.after` | environment | none | The environment gets only releases [verified](/automation#after-and-the-verified-release) on this one; no cycles. |
+
+## agent.yaml
+
+The agent, `onedeploy agent`, one per host. Default place:
+`/etc/onedeploy/agent.yaml` for root, `$HOME/.config/onedeploy/agent.yaml`
+for anybody else; `-c` names another. `onedeploy agent validate` checks it.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `name` | name | required | The name of the agent, the one its token was made with. |
+| `master` | URL | required | The master, `http://` or `https://`. |
+| `token_file` | path | required | The agent's token, on one line. |
+| `ca_file` | path | the system's CAs | A PEM CA of the master's certificate. |
+| `serves` | list | required | The environments of this host; at least one, none repeated; each must be allowed by the token. |
+| `serves[].product` | name | required | The product of one entry. |
+| `serves[].environment` | name | required | Its environment. |
+| `labels` | mapping of strings | none | What services select hosts by (`where`). |
+| `paths.modules` | path | `$ONEDEPLOY_MODULES`, else `/usr/lib/onedeploy/modules` | The modules directory. |
+| `paths.state` | path | `/var/lib/onedeploy-agent` for root, else `$HOME/.local/state/onedeploy-agent` | The agent's own files: its records, the secret files, the journal. |
+| `secrets.provider` | `openbao` | none: no provider | Where the agent reads the values of secrets; without it a task that needs a secret file the host does not have fails. |
+| `secrets.params.addr` | URL | required | OpenBao, `https://` (`http://` to another host is a warning). |
+| `secrets.params.token_file` | path | required | The agent's OpenBao token, on one line; it reads values. |
+| `secrets.params.mount` | string | `kv` | The mount of the KV version 2 engine. |
+| `secrets.params.ca_file` | path | the system's CAs | A PEM CA of OpenBao's certificate. |
+| `log.level` | `debug`, `info`, `warn`, `error` | `info` | What the agent logs. |
+| `log.dir` | path | empty: stderr only | Also log to `<log.dir>/onedeploy-agent.log`. |
+| `log.format` | `text`, `json` | `text` | The format of the log lines. |
+| `status_interval` | duration | `30s` | How often the agent reports its services. |
+| `poll_wait` | duration | `30s` | The longest wait of one poll for tasks; the master's heartbeat caps it. |
+
+The agent has no `secrets.interval` and no `secrets.params.path`: the master
+sends the path of every secret with the task.
