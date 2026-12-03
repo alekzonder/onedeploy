@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,30 @@ import (
 
 	"github.com/alekzonder/onedeploy/internal/testmods"
 )
+
+// fakeModules is the directory of the fake module, built on first use; it
+// lives below a temporary directory that TestMain removes.
+var fakeModules string
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if fakeModules != "" {
+		if err := os.RemoveAll(filepath.Dir(fakeModules)); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+	}
+	os.Exit(code)
+}
+
+func fakeModulesDir(t *testing.T) string {
+	t.Helper()
+	dir, err := testmods.BuildFake()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeModules = dir
+	return dir
+}
 
 func TestVersionCommand(t *testing.T) {
 	var out, errb bytes.Buffer
@@ -30,10 +55,7 @@ func TestUnknownCommandIsUsageError(t *testing.T) {
 }
 
 func TestModuleListCommand(t *testing.T) {
-	dir, err := testmods.BuildFake()
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := fakeModulesDir(t)
 	var out, errb bytes.Buffer
 	code := Execute([]string{"module", "list", "--modules", dir}, strings.NewReader(""), &out, &errb)
 	if code != 0 || errb.Len() != 0 {

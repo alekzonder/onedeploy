@@ -8,10 +8,10 @@ GOLANGCI := $(CURDIR)/bin/golangci-lint
 
 export CGO_ENABLED ?= 0
 
-.PHONY: help build test fmt fmt-check vet lint check release-assets e2e clean
+.PHONY: help build test fmt fmt-check vet lint check release-assets e2e docs-build docs clean
 
 help: ## Show this help
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
+	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
 
 build: ## Build onedeploy and bundled modules into dist/
 	go build -ldflags '$(LDFLAGS)' -o dist/onedeploy ./cmd/onedeploy
@@ -55,6 +55,15 @@ release-assets: ## Cross-build release assets and checksums into dist/release/
 
 e2e: ## Rollout test on a real docker: TestE2ERollout (/rolling, /unhealthy), TestE2EResume, TestE2ERecreate
 	go test -tags e2e -count=1 ./cmd/onedeploy-docker/ -run E2E -v
+
+docs-build: ## Check links and build the documentation site into docs/dist/
+	scripts/docs-check-links-test.sh
+	scripts/docs-check-links.sh
+	@if [ ! -d docs/node_modules ]; then cd docs && npm ci; fi
+	cd docs && npm run doctor && npm run build
+
+docs: ## Build the documentation site and publish it to branch docs
+	scripts/publish-docs.sh
 
 clean: ## Remove build output
 	rm -rf dist

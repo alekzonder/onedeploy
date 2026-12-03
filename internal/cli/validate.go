@@ -1,0 +1,233 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+
+	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
+
+	"github.com/alekzonder/onedeploy/internal/modules"
+	"github.com/alekzonder/onedeploy/internal/release"
+	"github.com/alekzonder/onedeploy/internal/schema"
+	"github.com/alekzonder/onedeploy/internal/spec"
+	"github.com/alekzonder/onedeploy/internal/state"
+)
+
+// The kinds of documents validate knows.
+const (
+	kindSpec    = "spec"
+	kindRelease = "release"
+	kindState   = "state"
+)
+
+func (a *app) validateCmd() *cobra.Command {
+	var kind, modulesDir string
+	cmd := &cobra.Command{
+		Use:   "validate <file>...",
+		Short: "Check .onedeploy.yaml, release and state documents",
+		Long: `Reads each file as the strict document it is and reports OK or FAIL for it.
+The kind is taken from --kind, else guessed from the top-level keys: format
+and artifacts make a release, format and environment make a state, anything
+else is a product file (.onedeploy.yaml).
+
+Without --modules only the document itself is checked. With --modules every
+service's params are also checked against the params schema of its module in
+that directory: for a product file in every environment, for a release in its
+embedded product file, for a state in each service.
+
+Exit codes: 0 every file is valid, 1 some file is not, 2 bad arguments.`,
+		Example: "  onedeploy validate .onedeploy.yaml\n" +
+			"  onedeploy validate release.yaml state.yaml --modules /usr/lib/onedeploy/modules",
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				return errors.New("validate needs at least one file")
+			}
+			switch kind {
+			case "", kindSpec, kindRelease, kindState:
+				return nil
+			}
+			return fmt.Errorf("invalid --kind %q: must be spec, release or state", kind)
+		},
+		RunE: func(cmd *cobra.Command, files []string) error {
+			v := &validator{ctx: cmd.Context(), dir: modulesDir, check: cmd.Flags().Changed("modules"),
+				loaded: map[string]*loadedModule{}}
+			failed := 0
+			for _, file := range files {
+				k, err := v.file(file, kind)
+				if err != nil {
+					failed++
+					fmt.Fprintf(a.stdout, "FAIL  %s\n%s\n", file, indent(err.Error()))
+					continue
+				}
+				if v.check {
+					k += ", params checked"
+				}
+				fmt.Fprintf(a.stdout, "OK  %s  (%s)\n", file, k)
+			}
+			if failed > 0 {
+				fmt.Fprintf(a.stderr, "onedeploy: %d of %d files failed\n", failed, len(files))
+				return &exitError{code: exitFailed}
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&kind, "kind", "", "kind of the documents: spec, release or state (default: guessed per file)")
+	cmd.Flags().StringVar(&modulesDir, "modules", defaultModulesDir(), "directory with the modules; when given, params are checked against their schemas")
+	return cmd
+}
+
+func indent(s string) string {
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	for i, l := range lines {
+		lines[i] = "    " + l
+	}
+	return strings.Join(lines, "\n")
+}
+
+// loadedModule is a module looked up once per run.
+type loadedModule struct {
+	info *modules.Info
+	err  error
+}
+
+type validator struct {
+	ctx    context.Context
+	dir    string
+	check  bool // check params against module schemas
+	loaded map[string]*loadedModule
+}
+
+// file validates one file and returns the kind it was validated as.
+func (v *validator) file(path, kind string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	if kind == "" {
+		kind = guessKind(data)
+	}
+	switch kind {
+	case kindRelease:
+		rel, err := release.Parse(data)
+		if err != nil {
+			return kind, err
+		}
+		return kind, v.spec(rel.Spec)
+	case kindState:
+		st, err := state.Parse(data)
+		if err != nil {
+			return kind, err
+		}
+		return kind, v.state(st)
+	default:
+		f, err := spec.Parse(data)
+		if err != nil {
+			return kindSpec, err
+		}
+		return kindSpec, v.spec(f)
+	}
+}
+
+// guessKind looks at the top-level keys of a document.
+func guessKind(data []byte) string {
+	var top map[string]any
+	if yaml.Unmarshal(data, &top) != nil {
+		return kindSpec
+	}
+	_, format := top["format"]
+	_, artifacts := top["artifacts"]
+	_, environment := top["environment"]
+	switch {
+	case format && artifacts:
+		return kindRelease
+	case format && environment:
+		return kindState
+	}
+	return kindSpec
+}
+
+// spec checks the params of every service in every environment.
+func (v *validator) spec(f *spec.File) error {
+	if !v.check {
+		return nil
+	}
+	envs := map[string]bool{}
+	for _, s := range f.Services {
+		for name := range s.Environments {
+			envs[name] = true
+		}
+	}
+	var problems []string
+	for _, env := range sortedNames(envs) {
+		resolved, err := f.Resolve(env)
+		if err != nil {
+			return err
+		}
+		for _, name := range sortedNames(resolved) {
+			r := resolved[name]
+			if err := v.params(r.Module, r.Params); err != nil {
+				problems = append(problems, fmt.Sprintf("environment %q, service %q: %v", env, name, err))
+			}
+		}
+	}
+	return joinProblems(problems)
+}
+
+// state checks the params of each service.
+func (v *validator) state(st *state.State) error {
+	if !v.check {
+		return nil
+	}
+	var problems []string
+	for _, name := range sortedNames(st.Services) {
+		svc := st.Services[name]
+		if err := v.params(svc.Module, svc.Params); err != nil {
+			problems = append(problems, fmt.Sprintf("service %q: %v", name, err))
+		}
+	}
+	return joinProblems(problems)
+}
+
+func joinProblems(problems []string) error {
+	if len(problems) == 0 {
+		return nil
+	}
+	return errors.New(strings.Join(problems, "\n"))
+}
+
+// params checks params against the schema of the module.
+func (v *validator) params(module string, params map[string]any) error {
+	m, ok := v.loaded[module]
+	if !ok {
+		m = &loadedModule{}
+		m.info, m.err = modules.Load(v.ctx, v.dir, module)
+		if errors.Is(m.err, modules.ErrNotInstalled) {
+			m.err = fmt.Errorf("module %q is not installed (looked for %s%s in %s)", module, modules.Prefix, module, v.dir)
+		}
+		v.loaded[module] = m
+	}
+	if m.err != nil {
+		return m.err
+	}
+	if params == nil {
+		params = map[string]any{}
+	}
+	if err := schema.Validate(m.info.ParamsSchema, params); err != nil {
+		return fmt.Errorf("module %q: %w", module, err)
+	}
+	return nil
+}
+
+func sortedNames[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}

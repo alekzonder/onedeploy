@@ -104,6 +104,7 @@ func (a *app) rootCmd() *cobra.Command {
 		return fmt.Errorf("%w\nSee '%s --help'", err, cmd.CommandPath())
 	})
 	root.AddCommand(a.versionCmd())
+	root.AddCommand(a.validateCmd())
 	root.AddCommand(a.moduleCmd())
 	return root
 }

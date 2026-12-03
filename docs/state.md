@@ -1,0 +1,198 @@
+---
+title: The state document
+description: The complete description of what should run in one environment of one product - keys, rules, deriving it from a release and comparing two states.
+---
+
+A state is the full, self-contained description of what should run in one
+environment of one product: for every service the module, the exact
+artifact, the secrets with their versions, the labels of hosts and the
+params. It holds no reference to a release, so it can be read, kept,
+compared and applied on its own.
+
+Check a state with `onedeploy validate state.yaml`. The kind is guessed when
+the file has the top-level keys `format` and `environment`.
+
+## A complete example
+
+This is `examples/state.yaml`:
+
+```yaml
+# The desired state of one environment of one product.
+format: 1
+product: crafter
+environment: testing
+revision: 41                  # on export: the revision number; on submit: the revision it was exported from
+source: release 118           # release N | manual | rollback to N
+services:
+  dev:
+    module: docker
+    artifact:
+      ref: registry.example.internal/crafter/dev
+      version: "14"
+      revision: 9f8e7d6c5b4a39281706f5e4d3c2b1a098765432   # may be omitted on submit
+    where: { role: web }
+    secrets: { db_password: 3 }                             # name: version in the secret store
+    params:
+      port: 3000
+      networks: [crafter]
+      replicas: 1
+      env: { BASE_URL: "https://test.crafter.example" }
+      volumes: ["/srv/crafter/data/dev:/data:ro"]
+      labels:
+        crafter.route.hosts: "test.crafter.example"
+        crafter.route.path: /dev
+  probe:
+    module: docker
+    artifact:
+      ref: registry.example.internal/crafter/probe
+      version: "5"
+    params:
+      port: 3000
+      networks: [crafter]
+  redis:
+    module: docker
+    artifact:
+      ref: redis
+      version: "7.4"
+    params:
+      port: 3000
+      networks: [crafter]
+      rollout: { strategy: recreate }
+```
+
+## Keys
+
+### Top level
+
+| Key | Type | Required | Meaning |
+|---|---|---|---|
+| `format` | integer | yes | Only `1` is accepted: `unsupported state format 2`. |
+| `product` | string | yes | The product, see the [name rules](/product-file#names). |
+| `environment` | string | yes | The environment, following the same rules. |
+| `revision` | integer | no | The number of the revision of the state in the store. Stage 2 gives revisions their meaning; here it is carried. |
+| `source` | string | no | Where the state came from: `release N`, `manual` or `rollback to N`. Free text for people. |
+| `services` | mapping name to service | no | May be empty: an environment in which nothing runs. |
+
+### Services
+
+| Key | Type | Required | Meaning |
+|---|---|---|---|
+| `module` | string | yes | The module that deploys the service. |
+| `artifact` | mapping | yes | What runs: `ref` and `version` are required. |
+| `artifact.ref` | string | yes | Where the artifact is (for docker the image name without a tag). |
+| `artifact.version` | string, quoted | yes | Its version. An unquoted `14` or `7.4` is an error. |
+| `artifact.revision` | string | no | The commit the artifact was built from. Informational: it does not count when states are compared. |
+| `where` | mapping string to string | no | Labels a host must have. |
+| `secrets` | list or mapping | no | The secrets the service needs, see below. |
+| `params` | mapping | no | Params of the module, already merged for this environment. |
+
+`secrets` is written either as a list of names (every version is then `0`)
+or as a mapping name to version (`null` also means `0`):
+
+```yaml
+secrets: [db_password, api_key]            # the same as { db_password: 0, api_key: 0 }
+secrets: { db_password: 3, api_key: ~ }    # api_key: 0
+```
+
+The version is a non-negative integer, the version of the secret in the
+secret store; `0` means "the latest one when the plan is made" (stage 2).
+A state never contains a secret **value**, only names and versions. When
+onedeploy writes a state (`State.YAML`) it prints secrets as a mapping and
+sorts the keys.
+
+## Rules and errors
+
+| Rule | Error |
+|---|---|
+| The file is empty | `state is empty` |
+| A key is unknown | `state: yaml: unmarshal errors: line 5: field ... not found in type ...` |
+| `format` is not 1 | `unsupported state format 2` |
+| `revision` is not an integer | `state: yaml: unmarshal errors: line 5: cannot unmarshal !!str `x` into int` |
+| A name breaks the [name rules](/product-file#names) | `state: environment name "Testing": must match ...` |
+| A service lacks module, artifact ref or version | `state: service "probe" needs module, artifact.ref and artifact.version` |
+| `artifact` has a key other than `ref`, `version`, `revision` | `state: line 9: artifact: unknown key "digest"` |
+| `artifact.version` is not a quoted string | `state: line 12: artifact version must be a quoted string, got "14"` |
+| A secret name breaks the rules | `state: service "dev": secret name "Db": must match ^[a-z][a-z0-9_]*$` |
+| A secret version is not a non-negative integer | `state: line 15: version of secret "db_password" must be a non-negative integer` |
+| `.inf` or `.nan` in params | `state: service "probe": params.port: .inf and .nan are not allowed` |
+
+## Deriving a state from a release
+
+The state of an environment E is derived from a release (`state.Derive`):
+
+1. Take the services of the release's `spec` that are in E and not disabled
+   there, and merge their `defaults`, `params`, `secrets` and `where` as
+   described in [the product file](/product-file#how-environments-are-merged).
+2. The artifact of a service is the artifact of its build (`build`, by
+   default the name of the service) from the release's `artifacts`: `ref`,
+   `version` and `revision` as they are. A service with its own `artifact`
+   uses that one, without a revision.
+3. Apply the pins: a pin is a version for one service, and it replaces the
+   `version` of the artifact (the `ref` stays) and clears its `revision`,
+   because the pinned version was not built from that commit. A pin for a
+   service that is not in E does nothing.
+4. Every secret of the service becomes `name: 0`: the versions are filled in
+   when a plan is made.
+5. `source` is `release N`, where N is the number the release has in the
+   store; `revision` is left unset.
+
+Deriving fails, naming the service, when the release has no artifact of the
+service's build (`service dev: the release has no artifact of build "dev"`),
+and when the module of the service differs from the module of that artifact
+(`service dev: module docker, but the artifact of build "dev" is of module command`).
+
+Pins, numbers of releases and the store are stage 2 and 3 matters; stage 1
+has the function and its tests, but no command that calls it.
+
+For `examples/release.yaml`, environment `production`, with the pin
+`dev: "12"`:
+
+```yaml
+format: 1
+product: crafter
+environment: production
+source: release 118
+services:
+  dev:
+    module: docker
+    artifact:
+      ref: registry.example.internal/crafter/dev
+      version: "12"
+    secrets:
+      db_password: 0
+    params:
+      env:
+        BASE_URL: https://crafter.example
+      networks:
+        - crafter
+      port: 3000
+      replicas: 2
+```
+
+`probe` and `redis` are not there: they are only in `testing`.
+
+## Comparing two states
+
+`state.Diff(from, to)` compares the services of two states. It returns one
+change per service, sorted by name, with an action:
+
+| Action | When | One-line summary |
+|---|---|---|
+| `create` | the service is only in `to` | `+ probe  5` |
+| `remove` | the service is only in `from` | `- probe  5` |
+| `update` | the service is in both and differs | `~ dev  14 (9f8e7d6) -> 12, params.env, params.replicas` |
+| `none` | the service is in both and is the same | `= dev  14 (9f8e7d6)` |
+
+An `update` lists what changed, sorted: `module`, `version` (the `ref` or the
+`version` of the artifact), `secrets` (a name added, removed or with another
+version), `where`, and `params.<key>` for every top-level key of `params` that
+differs. In the summary, a version is shown with the first seven characters
+of its commit when the artifact has one, and a changed secret is spelled
+out (`secrets: db_password 3 -> 4`, `secrets: +api_key`).
+
+What counts as "the same": module, artifact `ref` and `version`, `where`,
+secrets with their versions and params. It does not count: the `revision` of
+the artifact, the `revision` and `source` of the state, the order of keys or
+of the services, and how a number is written (`3` and `3.0` are equal).
+`State.ContentHash` is the sha256 of the services under the same rule, so two
+states with equal content have equal hashes.
