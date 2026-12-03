@@ -2568,7 +2568,7 @@
               "retry",
               "rollback"
             ],
-            "description": "Where the target comes from; empty is latest. rollback without revision: the newest revision before the desired one that a deployment applied and whose content differs from it (none: 409 nothing to roll back to)."
+            "description": "Where the target comes from; empty is latest. rollback without revision: the newest revision that a deployment applied and whose content differs from the desired one, older than the desired revision or, when the desired revision is itself a rollback to M, older than M; so repeated rollbacks walk back one applied state per call (none: 409 nothing to roll back to)."
           },
           "release": {
             "type": "integer",

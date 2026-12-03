@@ -235,3 +235,63 @@ func TestRollbackNothing(t *testing.T) {
 		t.Errorf("audit %+v %v", entries, err)
 	}
 }
+
+// rollbackApplied asks for a default rollback, checks its source and
+// version, applies it and checks the revision it recorded.
+func (e *env) rollbackApplied(run *fakeDeployRunner, source, version string, revision int) {
+	e.t.Helper()
+	p := e.rollbackPlan(0)
+	if p.Source != source || devVersion(p) != version {
+		e.t.Fatalf("rollback: source %q, version %q; want %q, %q", p.Source, devVersion(p), source, version)
+	}
+	if d := e.applyPlanOf(run, p.ID); d.Status != "applied" || d.Revision != revision {
+		e.t.Fatalf("rollback to %s: %+v", version, d)
+	}
+}
+
+// Every default rollback goes one applied state further back, until there
+// is none; a number goes anywhere, forward too.
+func TestRollbackWalksBack(t *testing.T) {
+	e := newEnv(t)
+	e.withRunner()
+	run := e.withDeployRunner()
+	e.register("web1", crafterTesting)
+	e.deploy(run, "A", false)
+	e.deploy(run, "B", false)
+	e.deploy(run, "C", false)
+
+	e.rollbackApplied(run, "rollback to 2", "B", 4)
+	e.rollbackApplied(run, "rollback to 1", "A", 5)
+	code, body := e.rollback(0)
+	if code != 409 || errorOf(t, body).Error != "nothing to roll back to" {
+		t.Errorf("third rollback: %d %s", code, body)
+	}
+	p := e.rollbackPlan(3)
+	if p.Source != "rollback to 3" || devVersion(p) != "C" {
+		t.Errorf("rollback to 3: source %q, version %q", p.Source, devVersion(p))
+	}
+}
+
+// An ordinary apply after rollbacks starts the walk again from itself. The
+// rule looks at the source of the desired revision only, one level: the
+// rollback to revision 5, itself a rollback to 1, walks on below 5.
+func TestRollbackWalkStartsAgainAfterAnApply(t *testing.T) {
+	e := newEnv(t)
+	e.withRunner()
+	run := e.withDeployRunner()
+	e.register("web1", crafterTesting)
+	e.deploy(run, "A", false)
+	e.deploy(run, "B", false)
+	e.deploy(run, "C", false)
+	e.rollbackApplied(run, "rollback to 2", "B", 4)
+	e.rollbackApplied(run, "rollback to 1", "A", 5)
+	if d := e.deploy(run, "D", false); d.Revision != 6 {
+		t.Fatalf("the apply of D: %+v", d)
+	}
+
+	e.rollbackApplied(run, "rollback to 5", "A", 7)
+	e.rollbackApplied(run, "rollback to 4", "B", 8)
+	e.rollbackApplied(run, "rollback to 3", "C", 9)
+	// Below 3: B (2) and A (1) differ from C and were applied.
+	e.rollbackApplied(run, "rollback to 2", "B", 10)
+}

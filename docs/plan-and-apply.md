@@ -260,13 +260,34 @@ A rollback plans the content of a past revision, shows the plan, asks, applies
 it and follows it, like `apply`. The result is a **new** revision with the
 source `rollback to N`: the history stays linear and nothing is erased.
 
-Without `--to` the master picks the newest revision before the desired one
-whose deployment **applied** and whose content **differs** from the desired
-one. Revisions whose deployment failed or still runs, and revisions no
-deployment recorded, are skipped. So after a failed apply the rollback goes
-to the last state that worked, and a second rollback goes one working state
-further back. When there is none: `nothing to roll back to` (exit `1`). With
-`--to N` any revision can be named, also one that failed.
+Without `--to` the master picks the newest revision whose deployment
+**applied** and whose content **differs** from the desired one, among the
+revisions older than a starting point. The starting point is the desired
+revision; when the desired revision is itself a rollback (source `rollback
+to M`), it is `M`. Revisions whose deployment failed or still runs, and
+revisions no deployment recorded, are skipped.
+
+So repeated `rollback` walks back through the states that were applied, one
+per call, until there is nothing left (`nothing to roll back to`, exit `1`).
+With revisions 1 = A, 2 = B, 3 = C, all applied:
+
+| Call | Picks | New revision |
+|---|---|---|
+| `rollback` | 2 | 4 = B, `rollback to 2` |
+| `rollback` | 1 (below 2) | 5 = A, `rollback to 1` |
+| `rollback` | nothing below 1 | none: `nothing to roll back to` |
+| `rollback --to 3` | 3 | 6 = C, `rollback to 3` |
+
+After a failed apply the first rollback goes to the last state that worked
+(1, 2 applied, 3 failed: `rollback` gives `rollback to 2`, the next one
+`rollback to 1`). Any other new revision, from a release or a state file,
+starts the walk again from itself: after the table, a release recorded as
+7 = D makes `rollback` pick 6 (8 = C, `rollback to 6`). Only the source of
+the desired revision counts, one level: 6 was itself `rollback to 3`, but
+the next `rollback` walks on below 6, to 5 (9 = A), not below 3.
+
+`--to N`, with the numbers of `onedeploy history`, goes anywhere: back,
+forward again, or to a revision whose deployment failed.
 
 ## Retry
 

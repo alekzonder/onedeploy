@@ -137,12 +137,17 @@ func (s *Server) createPlan(c *call) (any, error) {
 }
 
 // rollbackTarget is the revision a rollback without a number goes to: the
-// newest revision below the desired one that a deployment recorded and
-// applied, and whose content differs from the desired one. A revision
-// whose deployment failed or still runs, or that no deployment recorded,
-// is skipped; so a rollback after a failed apply goes to the last state
-// that worked, and a second rollback one working state further back. None
-// is 409.
+// newest revision below a starting point that a deployment recorded and
+// applied, and whose content differs from the desired one. The starting
+// point is the desired revision, except when the desired revision was
+// itself recorded from another one (its source is "rollback to N"): then
+// it is N, so repeated rollbacks walk back through the applied states one
+// per call instead of going forward again. Only the desired revision's own
+// source counts, one level: when N was itself a rollback, the walk goes on
+// below N. Any other revision (a release, a manual change) starts the walk
+// again from itself. A revision whose deployment failed or still runs, or
+// that no deployment recorded, is skipped, so a rollback after a failed
+// apply goes to the last state that worked. None is 409.
 func (s *Server) rollbackTarget(pair api.Pair) (int, error) {
 	nothing := errorf(http.StatusConflict, "nothing to roll back to")
 	desired, err := s.st.Desired(pair.Product, pair.Environment)
@@ -156,8 +161,12 @@ func (s *Server) rollbackTarget(pair api.Pair) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	below := desired.Number
+	if n, ok := planner.RollbackOf(desired.Source); ok && n < below {
+		below = n
+	}
 	for _, r := range revs {
-		if r.Number >= desired.Number || r.DeploymentID == 0 || r.ContentHash == desired.ContentHash {
+		if r.Number >= below || r.DeploymentID == 0 || r.ContentHash == desired.ContentHash {
 			continue
 		}
 		d, err := s.st.Deployment(r.DeploymentID)

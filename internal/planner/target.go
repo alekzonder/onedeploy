@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/alekzonder/onedeploy/internal/release"
@@ -141,7 +142,30 @@ func (p *Planner) fromRevision(product, environment string, number int) (*target
 	if row == nil {
 		return nil, notFound("revision %d of %s/%s does not exist", number, product, environment)
 	}
-	return &target{state: row.State, source: fmt.Sprintf("rollback to %d", number)}, nil
+	return &target{state: row.State, source: RollbackSource(number)}, nil
+}
+
+// rollbackPrefix starts the source of a revision planned from another one.
+const rollbackPrefix = "rollback to "
+
+// RollbackSource is the source of a target taken from revision number:
+// "rollback to <number>".
+func RollbackSource(number int) string {
+	return rollbackPrefix + strconv.Itoa(number)
+}
+
+// RollbackOf is the revision a source written by RollbackSource names; ok
+// is false for any other source.
+func RollbackOf(source string) (number int, ok bool) {
+	rest, found := strings.CutPrefix(source, rollbackPrefix)
+	if !found {
+		return 0, false
+	}
+	n, err := strconv.Atoi(rest)
+	if err != nil || n < 1 || strconv.Itoa(n) != rest {
+		return 0, false
+	}
+	return n, true
 }
 
 func (p *Planner) fromFile(product, environment string, doc []byte, desired *store.RevisionRow) (*target, error) {

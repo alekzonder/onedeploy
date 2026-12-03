@@ -600,13 +600,16 @@ the deployment, as "onedeploy apply" does. The result is a new revision
 with the source "rollback to N": the history stays linear. The versions of
 the secrets are those of revision N.
 
-Without --to the master picks N: the newest revision before the desired one
-that a deployment applied with success and whose content differs from the
-desired one. A revision whose deployment failed or still runs, or that no
-deployment recorded, is skipped: after a failed apply the rollback goes to
-the last state that worked, and a second rollback goes one working state
-further back. When there is none, the command fails with "nothing to roll
-back to". With --to N any revision of the environment can be named.
+Without --to the master picks N: the newest revision that a deployment
+applied with success, whose content differs from the desired one, and that
+is older than the desired revision, or, when the desired revision is itself
+a "rollback to M", older than M. A revision whose deployment failed or still
+runs, or that no deployment recorded, is skipped. So after a failed apply
+the rollback goes to the last state that worked, and each further rollback
+goes one applied state further back, until there is none: then the command
+fails with "nothing to roll back to". Any other new revision (a release, a
+manual change) starts the walk again from itself. With --to N any revision
+of the environment can be named, also a newer one.
 
 When the target is what the environment already has, no plan is made and
 the command prints "nothing to change". A plan that failed its checks is

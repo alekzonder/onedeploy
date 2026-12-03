@@ -47,6 +47,10 @@ func TestCLIRollback(t *testing.T) {
 	if code != 0 || !strings.HasPrefix(out, "revision 3  ") || !strings.Contains(out, "  rollback to 1  by alice  deployment 3 applied\n") {
 		t.Errorf("history:\n%s", out)
 	}
+	// A second rollback walks on below revision 1, not forward to 2.
+	if code, _, errs := e.exec("", "rollback", "crafter", "testing", "--yes"); code != 1 || errs != "onedeploy: nothing to roll back to\n" {
+		t.Errorf("second rollback: %d %q", code, errs)
+	}
 
 	// --to the revision the environment already has in content.
 	e.report("host-a", map[string]state.Service{"dev": serviceOf(t, devAt14, "dev")})
