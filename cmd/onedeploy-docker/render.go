@@ -1,0 +1,231 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/alekzonder/onedeploy/pkg/module"
+)
+
+const (
+	labelPrefix   = "io.onedeploy."
+	envFileName   = "app.env"
+	secretsTarget = "/run/secrets/"
+)
+
+var envKeyRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// rendered is the files of one service's compose project.
+type rendered struct {
+	Compose string // compose.yaml text
+	Env     string // app.env text
+	Hash    string // config hash, 16 hex characters
+}
+
+// project is the compose project name of the service.
+func project(req module.Request) string {
+	return req.Product + "-" + req.Environment + "-" + req.Service
+}
+
+func render(req module.Request, p Params) (rendered, error) {
+	if err := p.validateExtra(); err != nil {
+		return rendered{}, fmt.Errorf("invalid params: %w", err)
+	}
+	env, err := renderEnv(p.Env, req.Secrets)
+	if err != nil {
+		return rendered{}, err
+	}
+	// The revision belongs to the image version and may be unknown at one
+	// time and known at another; it must not recreate containers.
+	forHash, err := composeText(req, p, "", "")
+	if err != nil {
+		return rendered{}, err
+	}
+	sum := sha256.New()
+	sum.Write([]byte(forHash))
+	sum.Write([]byte{0})
+	sum.Write([]byte(env))
+	sum.Write([]byte{0})
+	for _, name := range sortedKeys(req.Secrets) {
+		fmt.Fprintf(sum, "%s=%d\n", name, req.Secrets[name])
+	}
+	hash := hex.EncodeToString(sum.Sum(nil))[:16]
+	compose, err := composeText(req, p, req.Artifact.Revision, hash)
+	if err != nil {
+		return rendered{}, err
+	}
+	return rendered{Compose: compose, Env: env, Hash: hash}, nil
+}
+
+func renderEnv(env map[string]any, secrets map[string]int) (string, error) {
+	lines := map[string]string{}
+	for k, v := range env {
+		if !envKeyRe.MatchString(k) {
+			return "", fmt.Errorf("env.%s: invalid variable name", k)
+		}
+		s, err := envValue(v)
+		if err != nil {
+			return "", fmt.Errorf("env.%s: %w", k, err)
+		}
+		lines[k] = s
+	}
+	for name := range secrets {
+		key := strings.ToUpper(name) + "_FILE"
+		if _, dup := lines[key]; dup {
+			return "", fmt.Errorf("env.%s: conflicts with the variable of secret %s", key, name)
+		}
+		lines[key] = secretsTarget + name
+	}
+	var b strings.Builder
+	for _, k := range sortedKeys(lines) {
+		b.WriteString(k + "=" + lines[k] + "\n")
+	}
+	return b.String(), nil
+}
+
+func envValue(v any) (string, error) {
+	var s string
+	switch x := v.(type) {
+	case string:
+		s = x
+	case bool:
+		s = strconv.FormatBool(x)
+	case float64:
+		s = strconv.FormatFloat(x, 'f', -1, 64)
+	case int:
+		s = strconv.Itoa(x)
+	case int64:
+		s = strconv.FormatInt(x, 10)
+	default:
+		return "", fmt.Errorf("must be a string, number or boolean")
+	}
+	if strings.ContainsAny(s, "\r\n") {
+		return "", fmt.Errorf("value must not contain a newline")
+	}
+	return s, nil
+}
+
+func composeText(req module.Request, p Params, revision, hash string) (string, error) {
+	labels := map[string]string{}
+	for k, v := range p.Labels {
+		labels[k] = v
+	}
+	labels[labelPrefix+"product"] = req.Product
+	labels[labelPrefix+"environment"] = req.Environment
+	labels[labelPrefix+"service"] = req.Service
+	labels[labelPrefix+"version"] = req.Artifact.Version
+	labels[labelPrefix+"revision"] = revision
+	labels[labelPrefix+"config-hash"] = hash
+	if p.Port != 0 {
+		labels[labelPrefix+"port"] = strconv.Itoa(p.Port)
+	}
+
+	app := map[string]any{
+		"image":             req.Artifact.Ref + ":" + req.Artifact.Version,
+		"restart":           "unless-stopped",
+		"env_file":          []any{map[string]any{"path": "./" + envFileName, "format": "raw"}},
+		"stop_grace_period": dur(p.StopGrace),
+		"labels":            labels,
+	}
+	if h := p.Healthcheck; h != nil {
+		hc := map[string]any{
+			"test":     h.Test,
+			"interval": dur(h.Interval),
+			"timeout":  dur(h.Timeout),
+			"retries":  h.Retries,
+		}
+		if h.StartPeriod > 0 {
+			hc["start_period"] = dur(h.StartPeriod)
+			hc["start_interval"] = "1s"
+		}
+		app["healthcheck"] = hc
+	}
+	if len(p.Volumes) > 0 {
+		app["volumes"] = p.Volumes
+	}
+	doc := map[string]any{}
+	if len(p.Networks) > 0 {
+		nets := map[string]any{}
+		svcNets := map[string]any{}
+		for _, n := range p.Networks {
+			nets[n] = map[string]any{"external": true}
+			svcNets[n] = map[string]any{"aliases": []any{req.Service}}
+		}
+		doc["networks"] = nets
+		app["networks"] = svcNets
+	}
+	if len(req.Secrets) > 0 {
+		names := sortedKeys(req.Secrets)
+		top := map[string]any{}
+		for _, n := range names {
+			top[n] = map[string]any{"file": filepath.Join(req.SecretsDir, n)}
+		}
+		doc["secrets"] = top
+		app["secrets"] = names
+	}
+	for k, v := range p.Extra {
+		app[k] = v
+	}
+	doc["services"] = map[string]any{"app": app}
+
+	out, err := yaml.Marshal(escape(doc))
+	if err != nil {
+		return "", fmt.Errorf("render compose: %w", err)
+	}
+	return string(out), nil
+}
+
+// dur writes a duration as a Go duration string.
+func dur(d duration) string { return time.Duration(d).String() }
+
+// escape doubles every $ in every string value: compose interpolates them.
+func escape(v any) any {
+	switch x := v.(type) {
+	case string:
+		return strings.ReplaceAll(x, "$", "$$")
+	case []string:
+		out := make([]any, len(x))
+		for i, s := range x {
+			out[i] = escape(s)
+		}
+		return out
+	case map[string]string:
+		out := make(map[string]any, len(x))
+		for k, s := range x {
+			out[k] = escape(s)
+		}
+		return out
+	case []any:
+		out := make([]any, len(x))
+		for i, e := range x {
+			out[i] = escape(e)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, e := range x {
+			out[k] = escape(e)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}

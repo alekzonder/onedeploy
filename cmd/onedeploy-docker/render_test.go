@@ -1,0 +1,180 @@
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/alekzonder/onedeploy/pkg/module"
+)
+
+var update = flag.Bool("update", false, "rewrite golden files")
+
+func testRequest() module.Request {
+	return module.Request{
+		Product:     "crafter",
+		Environment: "testing",
+		Service:     "dev",
+		Artifact:    module.Artifact{Ref: "registry.example/crafter/dev", Version: "1.4.0", Revision: "abc123"},
+		Dir:         "/var/lib/onedeploy/crafter/testing/dev",
+		SecretsDir:  "/var/lib/onedeploy/crafter/testing/dev/secrets",
+		Secrets:     map[string]int{"db_password": 3, "api_key": 1},
+	}
+}
+
+func mustParams(t *testing.T, raw string) Params {
+	t.Helper()
+	p, err := decodeParams(json.RawMessage(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+const fullParams = `{
+  "port": 3000,
+  "replicas": 2,
+  "env": {"BASE_URL": "https://test.crafter.example", "WORKERS": 4, "DEBUG": false},
+  "volumes": ["/srv/crafter/data/dev:/data:ro"],
+  "networks": ["crafter", "edge"],
+  "labels": {"crafter.route.path": "/dev"},
+  "healthcheck": {"test": ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/health"], "interval": "5s", "timeout": "3s", "retries": 3, "start_period": "20s"},
+  "stop_grace": "15s",
+  "extra": {"cap_drop": ["ALL"], "read_only": true}
+}`
+
+func golden(t *testing.T, name, got string) {
+	t.Helper()
+	path := filepath.Join("testdata", name)
+	if *update {
+		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(want) != got {
+		t.Errorf("%s differs from the golden file; run with -update\n--- got ---\n%s", name, got)
+	}
+}
+
+func TestRenderGolden(t *testing.T) {
+	r, err := render(testRequest(), mustParams(t, fullParams))
+	if err != nil {
+		t.Fatal(err)
+	}
+	golden(t, "golden-compose.yaml", r.Compose)
+	golden(t, "golden-app.env", r.Env)
+	for _, bad := range []string{"container_name", "ports:"} {
+		if strings.Contains(r.Compose, bad) {
+			t.Errorf("compose contains %s", bad)
+		}
+	}
+	if len(r.Hash) != 16 {
+		t.Errorf("hash %q", r.Hash)
+	}
+}
+
+func TestRenderEnvScalars(t *testing.T) {
+	req := testRequest()
+	req.Secrets = nil
+	r, err := render(req, mustParams(t, `{"env": {"A": 114716117, "B": true, "C": "x y"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Env != "A=114716117\nB=true\nC=x y\n" {
+		t.Errorf("env:\n%s", r.Env)
+	}
+}
+
+func TestRenderEscapesDollar(t *testing.T) {
+	r, err := render(testRequest(), mustParams(t, `{"labels": {"x": "a$b"}, "env": {"PW": "p$ss#1 \"q\""}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.Compose, "a$$b") {
+		t.Errorf("compose:\n%s", r.Compose)
+	}
+	if !strings.Contains(r.Env, "PW=p$ss#1 \"q\"\n") {
+		t.Errorf("env:\n%s", r.Env)
+	}
+}
+
+func TestRenderRejectsBadEnv(t *testing.T) {
+	_, err := render(testRequest(), mustParams(t, `{"env": {"KEY": "a\nb"}}`))
+	if err == nil || !strings.Contains(err.Error(), "env.KEY") {
+		t.Errorf("newline: %v", err)
+	}
+	_, err = render(testRequest(), mustParams(t, `{"env": {"1BAD": "a"}}`))
+	if err == nil || !strings.Contains(err.Error(), "env.1BAD") {
+		t.Errorf("name: %v", err)
+	}
+	_, err = render(testRequest(), mustParams(t, `{"env": {"API_KEY_FILE": "a"}}`))
+	if err == nil || !strings.Contains(err.Error(), "API_KEY_FILE") {
+		t.Errorf("collision: %v", err)
+	}
+}
+
+func TestRenderSecrets(t *testing.T) {
+	req := testRequest()
+	r, err := render(req, mustParams(t, `{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.Env, "DB_PASSWORD_FILE=/run/secrets/db_password\n") {
+		t.Errorf("env:\n%s", r.Env)
+	}
+	if !strings.Contains(r.Compose, "file: "+req.SecretsDir+"/db_password") {
+		t.Errorf("compose:\n%s", r.Compose)
+	}
+}
+
+func TestHashStability(t *testing.T) {
+	base := func() (module.Request, Params) { return testRequest(), mustParams(t, fullParams) }
+	hash := func(req module.Request, p Params) string {
+		r, err := render(req, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.Hash
+	}
+	req, p := base()
+	h := hash(req, p)
+	if h != hash(base()) {
+		t.Error("hash is not stable")
+	}
+	p2 := mustParams(t, strings.Replace(fullParams, `"replicas": 2`, `"replicas": 5`, 1))
+	if hash(req, p2) != h {
+		t.Error("replicas changed the hash")
+	}
+	req2 := req
+	req2.Artifact.Revision = "other"
+	if hash(req2, p) != h {
+		t.Error("revision changed the hash")
+	}
+	p3 := mustParams(t, strings.Replace(fullParams, "https://test.crafter.example", "https://x.ru", 1))
+	if hash(req, p3) == h {
+		t.Error("env did not change the hash")
+	}
+	req3 := req
+	req3.Artifact.Version = "1.5.0"
+	if hash(req3, p) == h {
+		t.Error("version did not change the hash")
+	}
+	req4 := req
+	req4.Secrets = map[string]int{"db_password": 4, "api_key": 1}
+	if hash(req4, p) == h {
+		t.Error("secret version did not change the hash")
+	}
+}
+
+func TestProjectName(t *testing.T) {
+	if got := project(testRequest()); got != "crafter-testing-dev" {
+		t.Errorf("project %q", got)
+	}
+}

@@ -1,0 +1,53 @@
+networks:
+    crafter:
+        external: true
+    edge:
+        external: true
+secrets:
+    api_key:
+        file: /var/lib/onedeploy/crafter/testing/dev/secrets/api_key
+    db_password:
+        file: /var/lib/onedeploy/crafter/testing/dev/secrets/db_password
+services:
+    app:
+        cap_drop:
+            - ALL
+        env_file:
+            - format: raw
+              path: ./app.env
+        healthcheck:
+            interval: 5s
+            retries: 3
+            start_interval: 1s
+            start_period: 20s
+            test:
+                - CMD
+                - wget
+                - -qO-
+                - http://127.0.0.1:3000/health
+            timeout: 3s
+        image: registry.example/crafter/dev:1.4.0
+        labels:
+            crafter.route.path: /dev
+            io.onedeploy.config-hash: 15bcda152b0b64ce
+            io.onedeploy.environment: testing
+            io.onedeploy.port: "3000"
+            io.onedeploy.product: crafter
+            io.onedeploy.revision: abc123
+            io.onedeploy.service: dev
+            io.onedeploy.version: 1.4.0
+        networks:
+            crafter:
+                aliases:
+                    - dev
+            edge:
+                aliases:
+                    - dev
+        read_only: true
+        restart: unless-stopped
+        secrets:
+            - api_key
+            - db_password
+        stop_grace_period: 15s
+        volumes:
+            - /srv/crafter/data/dev:/data:ro
