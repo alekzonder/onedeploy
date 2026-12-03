@@ -142,12 +142,28 @@ func callIndex(t *testing.T, calls []string, call string) int {
 	return i
 }
 
-func noNextFiles(t *testing.T, dir string) {
+// wantCompleted asserts that state.json has req as the completed version
+// and no release in progress, and that its files are there.
+func wantCompleted(t *testing.T, req module.Request) {
 	t.Helper()
-	for _, name := range []string{"compose.next.yaml"} {
-		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
-			t.Errorf("%s is left: %v", name, err)
-		}
+	st, err := readState(req.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := rendered1(t, req)
+	want := stateRef{Hash: r.Hash, Compose: r.ComposeFile, Replicas: mustParams(t, string(req.Params)).Replicas, Version: req.Artifact.Version}
+	if st.Completed == nil || *st.Completed != want || st.Target != nil {
+		t.Fatalf("state %+v %+v, want completed %+v", st.Completed, st.Target, want)
+	}
+	if readFile(t, filepath.Join(req.Dir, r.ComposeFile)) != r.Compose || readFile(t, filepath.Join(req.Dir, r.EnvFile)) != r.Env {
+		t.Fatal("the files of the completed version")
+	}
+}
+
+func gone(t *testing.T, path string) {
+	t.Helper()
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("%s is still there: %v", path, err)
 	}
 }
 
@@ -159,11 +175,7 @@ func TestReleaseFirst(t *testing.T) {
 	if got := serving(f, project1); len(got) != 2 || got[0].version() != "1" || got[1].version() != "1" {
 		t.Fatalf("containers %q", f.names(project1))
 	}
-	r := rendered1(t, req)
-	if readFile(t, filepath.Join(req.Dir, "compose.yaml")) != r.Compose || readFile(t, filepath.Join(req.Dir, r.EnvFile)) != r.Env {
-		t.Fatal("compose.yaml and its env file are those of the release")
-	}
-	noNextFiles(t, req.Dir)
+	wantCompleted(t, req)
 	if !strings.Contains(log, "compose up "+project1+" with 2 containers") {
 		t.Fatalf("log %q", log)
 	}
@@ -182,7 +194,7 @@ func TestReleaseNoChange(t *testing.T) {
 			t.Fatalf("calls %q", f.calls)
 		}
 	}
-	noNextFiles(t, req.Dir)
+	wantCompleted(t, req)
 }
 
 func TestReleaseRolling(t *testing.T) {
@@ -206,10 +218,8 @@ func TestReleaseRolling(t *testing.T) {
 	if got := serving(f, project1); len(got) != 2 || strings.Join(versions(f), ",") != "2,2" {
 		t.Fatalf("containers %q versions %q", f.names(project1), versions(f))
 	}
-	if readFile(t, filepath.Join(v1.Dir, "compose.prev.yaml")) != rendered1(t, v1).Compose ||
-		readFile(t, filepath.Join(v1.Dir, "compose.yaml")) != rendered1(t, v2).Compose {
-		t.Fatal("compose.yaml is v2's, compose.prev.yaml v1's")
-	}
+	wantCompleted(t, v2)
+	gone(t, filepath.Join(v1.Dir, rendered1(t, v1).ComposeFile))
 	if !strings.Contains(log, "drain "+project1+"-app-1\n") {
 		t.Fatalf("log %q", log)
 	}
@@ -233,10 +243,7 @@ func TestReleaseRollingUnhealthyKeepsOld(t *testing.T) {
 	if got := serving(f, project1); len(got) != 2 || strings.Join(versions(f), ",") != "1,1" {
 		t.Fatalf("containers %q versions %q", f.names(project1), versions(f))
 	}
-	if readFile(t, filepath.Join(v1.Dir, "compose.yaml")) != rendered1(t, v1).Compose {
-		t.Fatal("compose.yaml is v1's again")
-	}
-	noNextFiles(t, v1.Dir)
+	wantCompleted(t, v1)
 }
 
 func TestReleaseNewContainerExits(t *testing.T) {
@@ -279,9 +286,7 @@ func TestReleaseResumesInterruptedRollout(t *testing.T) {
 	if got := f.names(project1); strings.Join(got, ",") != project1+"-app-3,"+project1+"-app-4" {
 		t.Fatalf("containers %q", got)
 	}
-	if readFile(t, filepath.Join(v1.Dir, "compose.yaml")) != rendered1(t, v2).Compose {
-		t.Fatal("compose.yaml is v2's")
-	}
+	wantCompleted(t, v2)
 }
 
 func TestReleaseResumesInterruptedScaleDown(t *testing.T) {
@@ -404,9 +409,7 @@ func TestReleaseRecreateFailureRestoresPrevious(t *testing.T) {
 			t.Fatalf("%+v", c)
 		}
 	}
-	if readFile(t, filepath.Join(v1.Dir, "compose.yaml")) != rendered1(t, v1).Compose {
-		t.Fatal("compose.yaml is v1's again")
-	}
+	wantCompleted(t, v1)
 }
 
 func TestReleaseFailsOnMissingSecretFileBeforeTouching(t *testing.T) {
@@ -533,11 +536,11 @@ func TestRemoveAfterRelease(t *testing.T) {
 	v1 := shopRequest(t, "1", rollingParams)
 	mustOK(t, first(doRelease(t, f, v1)), true)
 	mustOK(t, first(doRelease(t, f, withVersion(v1, "2"))), true)
-	// A release interrupted before it promoted its files leaves *.next.
-	if err := (&releaser{req: withVersion(v1, "3"), r: rendered1(t, withVersion(v1, "3"))}).writeNext(); err != nil {
+	// A release interrupted at once leaves its files.
+	if err := (&releaser{req: withVersion(v1, "3"), r: rendered1(t, withVersion(v1, "3"))}).writeFiles(); err != nil {
 		t.Fatal(err)
 	}
-	if entries, _ := os.ReadDir(v1.Dir); len(entries) != 4 { // compose, prev, next and one env file
+	if entries, _ := os.ReadDir(v1.Dir); len(entries) != 4 { // state.json, compose of 2 and 3, one env file
 		t.Fatalf("files %v", entries)
 	}
 	if resp := remove(context.Background(), f, v1, io.Discard); resp.Error != nil || !resp.Changed {
@@ -558,10 +561,7 @@ func TestReleaseFailureRestoresTheFilesOfTheRunningVersion(t *testing.T) {
 	if resp, _ := doRelease(t, f, withVersion(v1, "2")); resp.Error == nil { // the same env as v1
 		t.Fatal("v2 never becomes healthy")
 	}
-	r := rendered1(t, v1)
-	if readFile(t, filepath.Join(v1.Dir, "compose.yaml")) != r.Compose || readFile(t, filepath.Join(v1.Dir, r.EnvFile)) != r.Env {
-		t.Fatal("the files are those of v1, which runs")
-	}
+	wantCompleted(t, v1)
 }
 
 // cancelWhen cancels the returned context at the first change of f after
@@ -603,10 +603,7 @@ func wantV1Back(t *testing.T, f *fakeEngine, v1 module.Request) {
 	if got := serving(f, project1); len(got) != 2 || strings.Join(versions(f), ",") != "1,1" {
 		t.Fatalf("containers %q versions %q", f.names(project1), versions(f))
 	}
-	r := rendered1(t, v1)
-	if readFile(t, filepath.Join(v1.Dir, "compose.yaml")) != r.Compose || readFile(t, filepath.Join(v1.Dir, r.EnvFile)) != r.Env {
-		t.Fatal("the files are v1's")
-	}
+	wantCompleted(t, v1)
 }
 
 func TestReleaseRecreateInterruptedAfterTheOldAreGone(t *testing.T) {
@@ -752,37 +749,39 @@ func TestReleaseScaleDownKeepsByNumberAndHealth(t *testing.T) {
 	}
 }
 
-func TestReleasePrevIsAPairThatServed(t *testing.T) {
+func TestReleaseOnTopOfAnInterruptedOne(t *testing.T) {
 	f := newFakeEngine()
 	v1 := shopRequest(t, "1", rollingParams)
 	mustOK(t, first(doRelease(t, f, v1)), true)
 	stray := filepath.Join(v1.Dir, "app.000000000000.env")
 	touch(t, stray, "X=1\n")
 
-	// v2 is interrupted before it serves; v3 on top of it keeps v1 as prev.
+	// v2 is interrupted before it serves; v3 on top of it fails.
 	f.healthyAfter[apiRef+":2"] = 100
 	if resp, _ := doReleaseCtx(t, cancelWhen(f, func() bool { return count(f, "2") > 0 }), f, withVersion(v1, "2")); resp.Error == nil {
 		t.Fatal("the cancelled call succeeded")
 	}
 	f.observe = nil
+	if st, _ := readState(v1.Dir); st.Target == nil || st.Target.Hash != rendered1(t, withVersion(v1, "2")).Hash {
+		t.Fatalf("the interrupted target is recorded: %+v", st.Target)
+	}
 	f.neverHealthy[apiRef+":3"] = true
 	if resp, _ := doRelease(t, f, withVersion(v1, "3")); resp.Error == nil || !strings.HasSuffix(resp.Error.Message, keepsServing) {
 		t.Fatalf("%+v", resp.Error)
 	}
-	if readFile(t, filepath.Join(v1.Dir, "compose.prev.yaml")) != rendered1(t, v1).Compose {
-		t.Fatal("compose.prev.yaml is v1's")
-	}
-	if readFile(t, filepath.Join(v1.Dir, "compose.yaml")) != rendered1(t, v1).Compose {
-		t.Fatal("compose.yaml is v1's again")
+	wantCompleted(t, v1)
+	if strings.Join(versions(f), ",") != "1,1" {
+		t.Fatalf("what never served of v2 goes too: %q", versions(f))
 	}
 
-	// A successful release deletes the env files no compose file names.
+	// A successful release deletes the files no version needs.
 	mustOK(t, first(doRelease(t, f, withVersion(v1, "4"))), true)
-	if _, err := os.Stat(stray); !os.IsNotExist(err) {
-		t.Fatalf("the stray env file is kept: %v", err)
+	gone(t, stray)
+	for _, v := range []string{"1", "2", "3"} {
+		gone(t, filepath.Join(v1.Dir, rendered1(t, withVersion(v1, v)).ComposeFile))
 	}
 	if _, err := os.Stat(filepath.Join(v1.Dir, rendered1(t, v1).EnvFile)); err != nil {
-		t.Fatal(err)
+		t.Fatal("v4 has the env file of v1")
 	}
 }
 
@@ -835,5 +834,376 @@ func TestReleaseStopsABatchAtOnce(t *testing.T) {
 	mustOK(t, first(doRelease(t, f, withVersion(v1, "2"))), true)
 	if f.maxStops != 2 {
 		t.Fatalf("%d stops at once", f.maxStops)
+	}
+}
+
+// interrupt runs a release that arm makes cancel itself, and expects it
+// to fail.
+func interrupt(t *testing.T, f *fakeEngine, req module.Request, arm func(f *fakeEngine, cancel func())) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	observe := f.observe
+	arm(f, cancel)
+	resp, _ := doReleaseCtx(t, ctx, f, req)
+	f.observe, f.beforeUp = observe, nil
+	if resp.Error == nil {
+		t.Fatal("the interrupted call succeeded")
+	}
+	t.Logf("interrupted: %s", resp.Error.Message)
+}
+
+// on calls fn after every change of f, after the observer the test set.
+func on(f *fakeEngine, fn func()) {
+	observe := f.observe
+	f.observe = func() {
+		if observe != nil {
+			observe()
+		}
+		fn()
+	}
+}
+
+func servingOf(f *fakeEngine, version string) int {
+	n := 0
+	for _, c := range serving(f, project1) {
+		if c.version() == version {
+			n++
+		}
+	}
+	return n
+}
+
+func anyContainer(f *fakeEngine, cond func(c *fakeContainer) bool) bool {
+	for _, c := range f.containers {
+		if cond(c) {
+			return true
+		}
+	}
+	return false
+}
+
+// fakeKillPoints are the points of a release of version 2 at which a call is
+// killed.
+var fakeKillPoints = map[string]func(f *fakeEngine, cancel func()){
+	"after the target is recorded, before up": func(f *fakeEngine, cancel func()) { f.beforeUp = cancel },
+	"after up": func(f *fakeEngine, cancel func()) {
+		on(f, func() {
+			if count(f, "2") > 0 {
+				cancel()
+			}
+		})
+	},
+	"in settle": func(f *fakeEngine, cancel func()) {
+		n := 0
+		on(f, func() {
+			if servingOf(f, "2") == 2 {
+				if n++; n == 3 {
+					cancel()
+				}
+			}
+		})
+	},
+	"in the drain wait": func(f *fakeEngine, cancel func()) {
+		on(f, func() {
+			if anyContainer(f, func(c *fakeContainer) bool { return c.drained }) {
+				cancel()
+			}
+		})
+	},
+	"between stop and rm": func(f *fakeEngine, cancel func()) {
+		on(f, func() {
+			if anyContainer(f, func(c *fakeContainer) bool { return c.State == "exited" }) {
+				cancel()
+			}
+		})
+	},
+}
+
+func TestReleaseConvergesAfterEveryKillPoint(t *testing.T) {
+	for _, params := range []string{rollingParams, recreateParams} {
+		recreate := params == recreateParams
+		for name, arm := range fakeKillPoints {
+			if recreate && name == "in settle" {
+				continue // recreate does not settle
+			}
+			t.Run(map[bool]string{false: "rolling", true: "recreate"}[recreate]+" "+name, func(t *testing.T) {
+				f := newFakeEngine()
+				v1 := shopRequest(t, "1", params)
+				mustOK(t, first(doRelease(t, f, v1)), true)
+				if !recreate {
+					keepServing(t, f, 2)
+				}
+				v2 := withVersion(v1, "2")
+				interrupt(t, f, v2, arm)
+				resp, _ := doRelease(t, f, v2)
+				mustOK(t, resp, resp.Changed)
+				if servingOf(f, "2") != 2 || strings.Join(versions(f), ",") != "2,2" {
+					t.Fatalf("versions %q", versions(f))
+				}
+				wantCompleted(t, v2)
+			})
+		}
+	}
+}
+
+func TestReleaseConvergesAfterAKilledFirstOrRescale(t *testing.T) {
+	three := strings.Replace(rollingParams, `"replicas": 2`, `"replicas": 3`, 1)
+	for _, tc := range []struct {
+		name, from, to string
+		arm            func(f *fakeEngine, cancel func())
+	}{
+		{"first, before up", "", rollingParams, func(f *fakeEngine, cancel func()) { f.beforeUp = cancel }},
+		{"first, after up", "", rollingParams, func(f *fakeEngine, cancel func()) {
+			on(f, func() {
+				if len(f.containers) > 0 {
+					cancel()
+				}
+			})
+		}},
+		{"scale up, after up", rollingParams, three, func(f *fakeEngine, cancel func()) {
+			on(f, func() {
+				if len(f.containers) == 3 {
+					cancel()
+				}
+			})
+		}},
+		{"scale down, in the drain wait", three, rollingParams, fakeKillPoints["in the drain wait"]},
+		{"scale down, between stop and rm", three, rollingParams, fakeKillPoints["between stop and rm"]},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeEngine()
+			req := shopRequest(t, "1", rollingParams)
+			if tc.from != "" {
+				mustOK(t, first(doRelease(t, f, withParams(req, tc.from))), true)
+			}
+			to := withParams(req, tc.to)
+			interrupt(t, f, to, tc.arm)
+			resp, _ := doRelease(t, f, to)
+			mustOK(t, resp, resp.Changed)
+			want := mustParams(t, tc.to).Replicas
+			if servingOf(f, "1") != want || len(f.containers) != want {
+				t.Fatalf("containers %q", f.names(project1))
+			}
+			wantCompleted(t, to)
+		})
+	}
+}
+
+// Killed before the final write of state.json: the next call only
+// records what is done.
+func TestReleaseConvergesWhenKilledBeforeTheFinalStateWrite(t *testing.T) {
+	f := newFakeEngine()
+	v1 := shopRequest(t, "1", rollingParams)
+	mustOK(t, first(doRelease(t, f, v1)), true)
+	before, _ := readState(v1.Dir)
+	v2 := withVersion(v1, "2")
+	mustOK(t, first(doRelease(t, f, v2)), true)
+	r2 := rendered1(t, v2)
+	before.Target = &stateRef{Hash: r2.Hash, Compose: r2.ComposeFile}
+	before.Drained = []string{"id0001", "id0002"}
+	if err := writeState(v1.Dir, before, nil); err != nil {
+		t.Fatal(err)
+	}
+	f.calls = nil
+	resp, _ := doRelease(t, f, v2)
+	mustOK(t, resp, false)
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, "up ") || strings.HasPrefix(c, "stop ") || strings.HasPrefix(c, "rm ") {
+			t.Fatalf("calls %q", f.calls)
+		}
+	}
+	wantCompleted(t, v2)
+	if st, _ := readState(v1.Dir); len(st.Drained) != 0 {
+		t.Fatalf("drained %q", st.Drained)
+	}
+}
+
+func stateBytes(t *testing.T, dir string) string {
+	t.Helper()
+	return readFile(t, filepath.Join(dir, stateFile))
+}
+
+func ids(f *fakeEngine) string {
+	var out []string
+	for _, c := range f.containers {
+		out = append(out, c.ID)
+	}
+	return strings.Join(out, ",")
+}
+
+// N1a: a release of the completed version never brings another one.
+func TestReleaseRepairOfTheCompletedVersionNeverDowngrades(t *testing.T) {
+	f := newFakeEngine()
+	v1 := shopRequest(t, "1", rollingParams)
+	mustOK(t, first(doRelease(t, f, v1)), true)
+	v2 := withVersion(v1, "2")
+	mustOK(t, first(doRelease(t, f, v2)), true)
+	for _, c := range f.containers {
+		c.Health = "unhealthy"
+	}
+	f.neverHealthy[apiRef+":2"] = true
+	before, state := ids(f), stateBytes(t, v1.Dir)
+
+	resp, _ := doRelease(t, f, v2)
+	if resp.Error == nil || !strings.HasSuffix(resp.Error.Message, "; the service is degraded: 0 of 2 instances serve") {
+		t.Fatalf("%+v", resp.Error)
+	}
+	if ids(f) != before || count(f, "1") != 0 || stateBytes(t, v1.Dir) != state {
+		t.Fatalf("the containers of v2 stay, only those of the call go: %q %q", f.names(project1), versions(f))
+	}
+}
+
+// N1b: a partly healthy target of an interrupted recreate does not stay:
+// the completed version comes back with its replicas.
+func TestReleaseRecreatePartlyHealthyTargetStartsTheCompleted(t *testing.T) {
+	f := newFakeEngine()
+	v1 := shopRequest(t, "1", strings.Replace(recreateParams, `"replicas": 2`, `"replicas": 3`, 1))
+	mustOK(t, first(doRelease(t, f, v1)), true)
+	v2 := withParams(withVersion(v1, "2"), recreateParams)
+	f.neverHealthy[apiRef+":2"] = true
+	interrupt(t, f, v2, fakeKillPoints["after up"])
+	if count(f, "2") != 2 {
+		t.Fatalf("versions %q", versions(f))
+	}
+	f.containers[0].Health = "healthy" // one of the target came up
+
+	resp, _ := doRelease(t, f, v2)
+	if resp.Error == nil || !strings.HasSuffix(resp.Error.Message, "; the previous version was started again") {
+		t.Fatalf("%+v", resp.Error)
+	}
+	if servingOf(f, "1") != 3 || len(f.containers) != 3 {
+		t.Fatalf("versions %q", versions(f))
+	}
+	wantCompleted(t, v1)
+}
+
+// N2: a completed version that is not healthy for a moment is not
+// replaced by an older one.
+func TestReleaseFailureNeverGoesBehindTheCompletedVersion(t *testing.T) {
+	setup := func(t *testing.T) (*fakeEngine, module.Request, module.Request) {
+		f := newFakeEngine()
+		v0 := shopRequest(t, "0", rollingParams)
+		mustOK(t, first(doRelease(t, f, v0)), true)
+		v1 := withVersion(v0, "1")
+		mustOK(t, first(doRelease(t, f, v1)), true)
+		f.neverHealthy[apiRef+":2"] = true
+		return f, v1, withVersion(v0, "2")
+	}
+	t.Run("v1 recovers", func(t *testing.T) {
+		f, v1, v2 := setup(t)
+		for _, c := range f.containers {
+			c.Health, c.age = "starting", 0
+		}
+		f.healthyAfter[apiRef+":1"] = 5
+		before := ids(f)
+		resp, _ := doRelease(t, f, v2)
+		if resp.Error == nil || !strings.HasSuffix(resp.Error.Message, keepsServing) {
+			t.Fatalf("%+v", resp.Error)
+		}
+		if ids(f) != before || servingOf(f, "1") != 2 {
+			t.Fatalf("v1 is not touched: %q", versions(f))
+		}
+		wantCompleted(t, v1)
+	})
+	t.Run("v1 does not recover", func(t *testing.T) {
+		f, v1, v2 := setup(t)
+		for _, c := range f.containers {
+			c.Health = "unhealthy"
+		}
+		resp, _ := doRelease(t, f, v2)
+		if resp.Error == nil || !strings.HasSuffix(resp.Error.Message, "; the previous version was started again") {
+			t.Fatalf("%+v", resp.Error)
+		}
+		if servingOf(f, "1") != 2 || len(f.containers) != 2 {
+			t.Fatalf("v1 again, never v0: %q", versions(f))
+		}
+		wantCompleted(t, v1)
+	})
+}
+
+// N3: containers drained by a killed call do not serve, whatever docker
+// says of their health; the target that serves is not removed for them.
+func TestReleaseDrainedByAKilledCallDoNotServe(t *testing.T) {
+	f := newFakeEngine()
+	f.drainKeepsHealth = true
+	v1 := shopRequest(t, "1", rollingParams)
+	mustOK(t, first(doRelease(t, f, v1)), true)
+	v2 := withVersion(v1, "2")
+	interrupt(t, f, v2, fakeKillPoints["in the drain wait"])
+	if servingOf(f, "1") != 2 {
+		t.Fatal("docker still says v1 is healthy")
+	}
+	var targetIDs []string
+	for _, c := range f.containers {
+		if c.version() == "2" {
+			targetIDs = append(targetIDs, c.ID)
+		}
+	}
+	f.stopErr[project1+"-app-1"] = errors.New("docker stop failed: in the fake")
+
+	resp, _ := doRelease(t, f, v2)
+	if resp.Error == nil || resp.Error.Message != "docker stop failed: in the fake" {
+		t.Fatalf("%+v", resp.Error)
+	}
+	if servingOf(f, "2") != 2 || !strings.HasSuffix(ids(f), strings.Join(targetIDs, ",")) {
+		t.Fatalf("v2 stays: %q", versions(f))
+	}
+}
+
+// N4: an old container without a healthcheck serves from its start.
+func TestReleaseOldWithoutHealthcheckServesAtOnce(t *testing.T) {
+	f := newFakeEngine()
+	v1 := shopRequest(t, "1", `{"replicas": 2, "rollout": {"settle": "5s"}}`)
+	mustOK(t, first(doRelease(t, f, v1)), true)
+	for _, c := range f.containers {
+		c.StartedAt = f.now // the host rebooted
+	}
+	before := ids(f)
+	f.exits[apiRef+":2"] = true
+	resp, _ := doRelease(t, f, withVersion(v1, "2"))
+	if resp.Error == nil || !strings.HasSuffix(resp.Error.Message, keepsServing) {
+		t.Fatalf("%+v", resp.Error)
+	}
+	if ids(f) != before {
+		t.Fatalf("v1 is not touched: %q", versions(f))
+	}
+}
+
+func TestReleaseFallbackStopsWhenARemovalFails(t *testing.T) {
+	f := newFakeEngine()
+	v1 := shopRequest(t, "1", rollingParams)
+	mustOK(t, first(doRelease(t, f, v1)), true)
+	for _, c := range f.containers {
+		c.Health = "unhealthy"
+	}
+	f.neverHealthy[apiRef+":2"] = true
+	f.removeErr[project1+"-app-1"] = errors.New("docker rm failed: in the fake")
+	f.calls = nil
+	resp, _ := doRelease(t, f, withVersion(v1, "2"))
+	if resp.Error == nil || !strings.Contains(resp.Error.Message, "cannot remove the containers to start the previous version: docker rm failed: in the fake") {
+		t.Fatalf("%+v", resp.Error)
+	}
+	ups := 0
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, "up ") {
+			ups++
+		}
+	}
+	if ups != 1 {
+		t.Fatalf("no compose up of the previous version: %q", f.calls)
+	}
+}
+
+func TestReleaseFailsOnAnUnreadableState(t *testing.T) {
+	f := newFakeEngine()
+	req := shopRequest(t, "1", rollingParams)
+	touch(t, filepath.Join(req.Dir, stateFile), "{")
+	resp, _ := doRelease(t, f, req)
+	if resp.Error == nil || !strings.Contains(resp.Error.Message, filepath.Join(req.Dir, stateFile)) {
+		t.Fatalf("%+v", resp.Error)
+	}
+	if len(f.calls) != 0 || f.reads != 0 {
+		t.Fatalf("calls %q reads %d", f.calls, f.reads)
 	}
 }

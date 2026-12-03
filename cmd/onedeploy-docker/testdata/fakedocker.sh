@@ -10,6 +10,7 @@
 #   registry-denied     the registry refuses to answer: the login expired
 #   registry-down       nothing that needs the registry works
 #   fail-<command>      the command fails (fail-stop, fail-compose, ...)
+# "docker pgid" is not docker's: it prints the process group of the fake.
 D="$FAKE_DOCKER_DIR"
 mkdir -p "$D/remote"
 echo "$*" >> "$D/calls.log"
@@ -225,6 +226,7 @@ EOF
     ;;
   esac
   ;;
+pgid) ps -o pgid= -p $$ ;;
 compose) fail compose; echo " Container shop_prod_api-app-1 Started" >&2 ;;
 exec) fail exec ;;
 stop) fail stop; echo "$4" ;;

@@ -6,8 +6,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -297,5 +299,18 @@ func TestDockerCLIInspectWithoutBuildxNoTag(t *testing.T) {
 	}
 	if img.Digest == "" {
 		t.Fatalf("%+v", img)
+	}
+}
+
+// A docker command stays in the module's process group, so that killing
+// the module's group kills it too.
+func TestDockerCLIStaysInTheProcessGroup(t *testing.T) {
+	fakeDocker(t)
+	out, _, err := dockerCLI{bin: "docker"}.run(context.Background(), "", nil, "pgid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.TrimSpace(out), strconv.Itoa(syscall.Getpgrp()); got != want {
+		t.Fatalf("process group %s, want %s", got, want)
 	}
 }

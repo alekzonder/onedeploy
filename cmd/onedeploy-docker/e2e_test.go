@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -772,12 +773,12 @@ func TestE2ERollout(t *testing.T) {
 		}
 		tr.check(t)
 		s.wantStatus(t, "2", 2)
-		compose, err := os.ReadFile(filepath.Join(s.dir, composeFile))
+		st, err := readState(s.dir)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(compose), e2eRef+":2") {
-			t.Errorf("compose.yaml is not that of version 2:\n%s", compose)
+		if st.Completed == nil || st.Completed.Version != "2" || st.Target != nil {
+			t.Errorf("state.json: completed %+v, target %+v; want version 2 completed and no target", st.Completed, st.Target)
 		}
 	})
 	tr.stop()
@@ -873,11 +874,14 @@ func TestE2EResume(t *testing.T) {
 				if !errors.Is(err, modules.ErrInterrupted) {
 					t.Fatalf("the killed call returned %v, want %v", err, modules.ErrInterrupted)
 				}
-				// A docker command the module ran may outlive it for a moment.
-				waitFor(t, 15*time.Second, "every container runs", func() bool {
-					cs := mustSnapshot(t, s)
-					return countCtr(cs, "", func(c ctr) bool { return c.State != "running" }) == 0
-				})
+				// The docker commands the module ran die with it: nothing
+				// changes the containers after the kill.
+				killed := idsOf(mustSnapshot(t, s))
+				for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(250 * time.Millisecond) {
+					if now := idsOf(mustSnapshot(t, s)); now != killed {
+						t.Fatalf("the containers changed after the kill: %s, then %s", killed, now)
+					}
+				}
 				kp.after(t, mustSnapshot(t, s))
 				s.mustRelease(t, "4")
 			})
@@ -934,4 +938,14 @@ func TestE2ERecreate(t *testing.T) {
 		t.Errorf("%d containers of the project at a time, want at most 1", most)
 	}
 	s.wantStatus(t, "2", 1)
+}
+
+// idsOf is the sorted ids of the containers.
+func idsOf(cs []ctr) string {
+	ids := make([]string, 0, len(cs))
+	for _, c := range cs {
+		ids = append(ids, c.ID)
+	}
+	sort.Strings(ids)
+	return strings.Join(ids, " ")
 }

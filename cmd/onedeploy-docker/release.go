@@ -7,13 +7,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
 	"time"
-
-	"gopkg.in/yaml.v3"
 
 	"github.com/alekzonder/onedeploy/internal/fsutil"
 	"github.com/alekzonder/onedeploy/pkg/module"
@@ -22,23 +19,7 @@ import (
 const (
 	pollInterval = time.Second
 	keepsServing = "; the previous version keeps serving"
-
-	composeNext = "compose.next.yaml"
-	composePrev = "compose.prev.yaml"
 )
-
-// envFileRe finds the env files the module writes; envFileNameRe is the
-// whole name of one.
-var (
-	envFileRe     = regexp.MustCompile(`app\.[0-9a-f]{12}\.env`)
-	envFileNameRe = regexp.MustCompile(`^app\.[0-9a-f]{12}\.env$`)
-)
-
-// The files of a service: compose.yaml names the current pair (it names
-// its env file, which is content-addressed); compose.next.yaml is the
-// target while a release runs; compose.prev.yaml is a pair that served
-// before, to go back to. Only renames of compose files change which pair
-// is current, so a kill at any point leaves a pair that can be told.
 
 // clock is the time of a release.
 type clock interface {
@@ -70,26 +51,27 @@ type releaser struct {
 	log   io.Writer
 	clock clock
 
-	name     string   // compose project
-	r        rendered // the target
-	initial  []container
-	changed  bool
-	promoted bool            // this call replaced compose.yaml
-	created  map[string]bool // containers this call created
-	drained  map[string]bool // containers this call drained
-	// switched is set once all of the target are healthy and the old
-	// containers are being drained: from then on the target serves.
+	name    string   // compose project
+	r       rendered // the target
+	st      modState
+	changed bool
+	// same is set when the target is the version that completed last: a
+	// re-release, a rescale or a repair.
+	same    bool
+	created map[string]bool // containers this call created
+	// switched is set once all of the target are healthy and the other
+	// containers are being removed: from then on the target serves.
 	switched bool
 }
 
 // release replaces the containers of the service by containers of the
 // request without a moment in which fewer than the wanted number of healthy
 // containers serve (strategy rolling). A call that was interrupted is
-// simply made again: it goes on from where the containers are.
+// simply made again: state.json and the containers say where it stopped.
 func release(ctx context.Context, e engine, req module.Request, p Params, log io.Writer, clk clock) module.Response {
 	rel := &releaser{
 		ctx: ctx, e: e, req: req, p: p, log: &lockedWriter{w: log}, clock: clk,
-		name: project(req), created: map[string]bool{}, drained: map[string]bool{},
+		name: project(req), created: map[string]bool{},
 	}
 	if err := rel.run(); err != nil {
 		return module.Response{Changed: rel.changed, Error: module.Errorf("%v", err)}
@@ -106,6 +88,9 @@ func (rel *releaser) run() error {
 		return err
 	}
 	rel.r = r
+	if rel.st, err = readState(rel.req.Dir); err != nil {
+		return err
+	}
 	cs, err := rel.e.Containers(rel.ctx, rel.name)
 	if err != nil {
 		return err
@@ -113,32 +98,29 @@ func (rel *releaser) run() error {
 	if cs, err = rel.removeLeftovers(cs); err != nil {
 		return err
 	}
-	rel.initial = cs
-	var old, cur []container
+	var other, target []container
 	for _, c := range cs {
 		if c.hash() == r.Hash {
-			cur = append(cur, c)
+			target = append(target, c)
 		} else {
-			old = append(old, c)
+			other = append(other, c)
 		}
 	}
-	if err := rel.writeNext(); err != nil {
+	if err := rel.writeFiles(); err != nil {
 		return err
 	}
-	if err := rel.promote(); err != nil {
+	if err := rel.markTarget(); err != nil {
 		return err
 	}
-	if len(old) > 0 && rel.p.Rollout.Strategy == "recreate" {
-		err = rel.recreate(old, cur)
+	if len(other) > 0 && rel.p.Rollout.Strategy == "recreate" {
+		err = rel.recreate(other, target)
 	} else {
-		err = rel.converge(old, cur)
+		err = rel.converge(other, target)
 	}
 	if err != nil {
 		return rel.recover(err)
 	}
-	rel.pruneImages()
-	rel.pruneEnvFiles()
-	return nil
+	return rel.complete()
 }
 
 // removeLeftovers removes the containers that do not run: they are left by
@@ -163,108 +145,80 @@ func (rel *releaser) removeLeftovers(cs []container) ([]container, error) {
 
 func (rel *releaser) path(name string) string { return filepath.Join(rel.req.Dir, name) }
 
-// writeNext writes the env file of the target (its name is its content)
-// and compose.next.yaml; those of an interrupted call are overwritten.
-func (rel *releaser) writeNext() error {
+// writeFiles writes the env file and the compose file of the target;
+// their names are their content, so writing them again changes nothing.
+func (rel *releaser) writeFiles() error {
 	if err := os.MkdirAll(rel.req.Dir, 0o755); err != nil {
 		return err
 	}
 	if err := fsutil.WriteFileAtomic(rel.path(rel.r.EnvFile), []byte(rel.r.Env), 0o644); err != nil {
 		return err
 	}
-	return fsutil.WriteFileAtomic(rel.path(composeNext), []byte(rel.r.Compose), 0o644)
+	return fsutil.WriteFileAtomic(rel.path(rel.r.ComposeFile), []byte(rel.r.Compose), 0o644)
 }
 
-// composeHash is the config hash a compose file of the module sets.
-func composeHash(text []byte) string {
-	var doc struct {
-		Services struct {
-			App struct {
-				Labels map[string]string `yaml:"labels"`
-			} `yaml:"app"`
-		} `yaml:"services"`
-	}
-	if yaml.Unmarshal(text, &doc) != nil {
-		return ""
-	}
-	return doc.Services.App.Labels[labelPrefix+"config-hash"]
-}
-
-// promote makes compose.next.yaml the current compose.yaml with one
-// rename. The current one becomes compose.prev.yaml only when a container
-// of it serves: a pair that never served (an interrupted target) is no
-// version to go back to.
-func (rel *releaser) promote() error {
-	cur, err := os.ReadFile(rel.path(composeFile))
-	switch {
-	case err == nil && string(cur) == rel.r.Compose:
-		return removeIfExists(rel.path(composeNext))
-	case err == nil && rel.serves(composeHash(cur)):
-		if err := fsutil.WriteFileAtomic(rel.path(composePrev), cur, 0o644); err != nil {
-			return err
+// saveState writes state.json; drained containers that are gone are
+// dropped.
+func (rel *releaser) saveState() error {
+	var exist map[string]bool
+	if cs, err := rel.e.Containers(rel.ctx, rel.name); err == nil {
+		exist = map[string]bool{}
+		for _, c := range cs {
+			exist[c.ID] = true
 		}
-	case err != nil && !errors.Is(err, os.ErrNotExist):
+	}
+	return writeState(rel.req.Dir, rel.st, exist)
+}
+
+// markTarget records the release in progress before its first compose up;
+// a release of the completed version has none.
+func (rel *releaser) markTarget() error {
+	rel.same = rel.st.Completed != nil && rel.st.Completed.Hash == rel.r.Hash
+	var want *stateRef
+	if !rel.same {
+		want = &stateRef{Hash: rel.r.Hash, Compose: rel.r.ComposeFile}
+	}
+	if (want == nil) == (rel.st.Target == nil) && (want == nil || *want == *rel.st.Target) {
+		return nil
+	}
+	rel.st.Target = want
+	return rel.saveState()
+}
+
+// complete records the target as completed, then deletes what no longer
+// belongs to the service.
+func (rel *releaser) complete() error {
+	rel.st.Completed = &stateRef{
+		Hash: rel.r.Hash, Compose: rel.r.ComposeFile, Replicas: rel.p.Replicas, Version: rel.req.Artifact.Version,
+	}
+	rel.st.Target, rel.st.Drained = nil, []string{}
+	if err := rel.saveState(); err != nil {
 		return err
 	}
-	fmt.Fprintf(rel.log, "promote %s to %s\n", composeNext, composeFile)
-	if err := os.Rename(rel.path(composeNext), rel.path(composeFile)); err != nil {
-		return err
-	}
-	rel.changed, rel.promoted = true, true
+	rel.pruneFiles()
+	rel.pruneImages()
 	return nil
 }
 
-// serves reports whether a container of the config hash served when the
-// call began.
-func (rel *releaser) serves(hash string) bool {
-	for _, c := range rel.initial {
-		if hash != "" && c.hash() == hash && rel.healthy(c) {
-			return true
-		}
-	}
-	return false
+// serves reports whether a proxy sends the container traffic: it runs, is
+// not drained and is healthy or has no healthcheck.
+func (rel *releaser) serves(c container) bool {
+	return c.State == "running" && !rel.st.drained(c.ID) && (c.Health == "healthy" || c.Health == "none")
 }
 
-// previous is the text of compose.prev.yaml when it is another config
-// than the target.
-func (rel *releaser) previous() ([]byte, bool) {
-	prev, err := os.ReadFile(rel.path(composePrev))
-	if err != nil || composeHash(prev) == rel.r.Hash {
-		return nil, false
+// ready reports whether a container a call waits for is healthy; one
+// without a healthcheck must have run for rollout.settle.
+func (rel *releaser) ready(c container) bool {
+	if !rel.serves(c) {
+		return false
 	}
-	return prev, true
+	return c.Health != "none" || rel.clock.Now().Sub(c.StartedAt) >= time.Duration(rel.p.Rollout.Settle)
 }
 
-// restore makes compose.prev.yaml the current file again; without one, a
-// compose.yaml this call created is removed.
-func (rel *releaser) restore() {
-	prev, err := os.ReadFile(rel.path(composePrev))
-	switch {
-	case err == nil:
-		fmt.Fprintf(rel.log, "restore %s from %s\n", composeFile, composePrev)
-		err = fsutil.WriteFileAtomic(rel.path(composeFile), prev, 0o644)
-	case errors.Is(err, os.ErrNotExist) && rel.promoted:
-		fmt.Fprintf(rel.log, "delete %s\n", composeFile)
-		err = removeIfExists(rel.path(composeFile))
-	case errors.Is(err, os.ErrNotExist):
-		err = nil
-	}
-	if err != nil {
-		fmt.Fprintf(rel.log, "restore %s: %v\n", composeFile, err)
-	}
-}
-
-func removeIfExists(path string) error {
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return nil
-}
-
-// up runs compose up with scale containers and returns those it created.
-// A scale below the containers that exist would make compose remove some,
-// so it is refused.
-func (rel *releaser) up(scale int) ([]container, error) {
+// up runs compose up of file with scale containers and returns those it
+// created. A scale below the containers that exist would make compose
+// remove some, so it is refused.
+func (rel *releaser) up(file string, scale int) ([]container, error) {
 	before, err := rel.e.Containers(rel.ctx, rel.name)
 	if err != nil {
 		return nil, err
@@ -273,8 +227,8 @@ func (rel *releaser) up(scale int) ([]container, error) {
 		return nil, fmt.Errorf("compose up with %d containers would remove some of the %d there", scale, len(before))
 	}
 	rel.changed = true
-	fmt.Fprintf(rel.log, "compose up %s with %d containers\n", rel.name, scale)
-	upErr := rel.e.ComposeUp(rel.ctx, rel.req.Dir, rel.name, composeFile, scale, rel.log)
+	fmt.Fprintf(rel.log, "compose up %s with %d containers of %s\n", rel.name, scale, file)
+	upErr := rel.e.ComposeUp(rel.ctx, rel.req.Dir, rel.name, file, scale, rel.log)
 	after, err := rel.e.Containers(rel.ctx, rel.name)
 	if err != nil {
 		return nil, errors.Join(upErr, err)
@@ -293,19 +247,7 @@ func (rel *releaser) up(scale int) ([]container, error) {
 	return created, upErr
 }
 
-// healthy reports whether a proxy sends the container traffic; one
-// without a healthcheck must have run for rollout.settle.
-func (rel *releaser) healthy(c container) bool {
-	if c.State != "running" {
-		return false
-	}
-	if c.Health == "none" {
-		return rel.clock.Now().Sub(c.StartedAt) >= time.Duration(rel.p.Rollout.Settle)
-	}
-	return c.Health == "healthy"
-}
-
-// waitHealthy waits up to rollout.timeout until all of want are healthy. A
+// waitHealthy waits up to rollout.timeout until all of want are ready. A
 // container that stops or restarts fails the wait at once.
 func (rel *releaser) waitHealthy(want []container) error {
 	timeout := time.Duration(rel.p.Rollout.Timeout)
@@ -334,7 +276,7 @@ func (rel *releaser) waitHealthy(want []container) error {
 	}
 }
 
-// pending is the names of the containers of want that are not healthy yet.
+// pending is the names of the containers of want that are not ready yet.
 func (rel *releaser) pending(want, cs []container) ([]string, error) {
 	byID := map[string]container{}
 	for _, c := range cs {
@@ -350,44 +292,41 @@ func (rel *releaser) pending(want, cs []container) ([]string, error) {
 			return nil, fmt.Errorf("container %s stopped: its state is %s", c.Name, c.State)
 		case c.State == "restarting" || c.Restarts > w.Restarts:
 			return nil, fmt.Errorf("container %s restarted: its state is %s", c.Name, c.State)
-		case !rel.healthy(c):
+		case !rel.ready(c):
 			pending = append(pending, c.Name)
 		}
 	}
 	return pending, nil
 }
 
-// mayServe reports whether a proxy may send the container traffic, so
-// that it must be drained before it stops.
-func mayServe(c container) bool {
-	return c.State == "running" && (c.Health == "healthy" || c.Health == "none")
-}
-
-// drainAndRemove runs drain.command in every container that may serve,
-// waits drain.wait once, then stops and removes all of them at once.
+// drainAndRemove records the containers as drained, runs drain.command in
+// those that serve, waits drain.wait once, then stops and removes all of
+// them at once.
 func (rel *releaser) drainAndRemove(cs []container) error {
 	if len(cs) == 0 {
 		return nil
 	}
 	rel.changed = true
-	if command := rel.p.Drain.Command; command != "" {
-		drained := 0
-		for _, c := range cs {
-			if !mayServe(c) {
-				continue
-			}
-			drained++
-			rel.drained[c.ID] = true
+	var serving []container
+	for _, c := range cs {
+		if rel.serves(c) {
+			serving = append(serving, c)
+		}
+		rel.st.addDrained(c.ID)
+	}
+	if err := rel.saveState(); err != nil {
+		return err
+	}
+	if command := rel.p.Drain.Command; command != "" && len(serving) > 0 {
+		for _, c := range serving {
 			fmt.Fprintf(rel.log, "drain %s\n", c.Name)
 			if err := rel.e.Exec(rel.ctx, c.ID, command); err != nil {
 				fmt.Fprintf(rel.log, "drain %s: %v\n", c.Name, err)
 			}
 		}
-		if drained > 0 {
-			fmt.Fprintf(rel.log, "wait %s for the drain\n", rel.p.Drain.Wait)
-			if err := rel.clock.Sleep(rel.ctx, time.Duration(rel.p.Drain.Wait)); err != nil {
-				return fmt.Errorf("stopped while draining: %w", err)
-			}
+		fmt.Fprintf(rel.log, "wait %s for the drain\n", rel.p.Drain.Wait)
+		if err := rel.clock.Sleep(rel.ctx, time.Duration(rel.p.Drain.Wait)); err != nil {
+			return fmt.Errorf("stopped while draining: %w", err)
 		}
 	}
 	errs := make([]error, len(cs))
@@ -408,14 +347,33 @@ func (rel *releaser) drainAndRemove(cs []container) error {
 	return errors.Join(errs...)
 }
 
+// removeAll removes containers: one that serves is drained and stopped
+// with its grace, the others are removed at once.
+func (rel *releaser) removeAll(cs []container) error {
+	var serving []container
+	var errs []error
+	for _, c := range cs {
+		if rel.serves(c) {
+			serving = append(serving, c)
+			continue
+		}
+		rel.changed = true
+		fmt.Fprintf(rel.log, "remove %s\n", c.Name)
+		if err := rel.e.Remove(rel.ctx, c.ID); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(append(errs, rel.drainAndRemove(serving))...)
+}
+
 // splitKeep keeps n containers: those that serve first, then the oldest
 // by compose's number and creation; the rest is surplus.
 func (rel *releaser) splitKeep(cs []container, n int) (keep, surplus []container) {
 	sorted := append([]container(nil), cs...)
 	sort.SliceStable(sorted, func(i, j int) bool {
 		a, b := sorted[i], sorted[j]
-		if ha, hb := rel.healthy(a), rel.healthy(b); ha != hb {
-			return ha
+		if sa, sb := rel.serves(a), rel.serves(b); sa != sb {
+			return sa
 		}
 		if a.Number != b.Number {
 			return a.Number < b.Number
@@ -427,13 +385,13 @@ func (rel *releaser) splitKeep(cs []container, n int) (keep, surplus []container
 }
 
 // converge makes replicas healthy containers of the target, then drains
-// and removes the old ones and the surplus. An unhealthy container of the
-// target (drained or broken) is not counted: it is replaced and removed.
-func (rel *releaser) converge(old, cur []container) error {
+// and removes the other ones and the surplus. A container of the target
+// that is unhealthy or drained is not counted: it is replaced and removed.
+func (rel *releaser) converge(other, target []container) error {
 	replicas := rel.p.Replicas
 	var candidates, broken []container
-	for _, c := range cur {
-		if c.Health == "unhealthy" {
+	for _, c := range target {
+		if c.Health == "unhealthy" || rel.st.drained(c.ID) {
 			broken = append(broken, c)
 		} else {
 			candidates = append(candidates, c)
@@ -441,7 +399,7 @@ func (rel *releaser) converge(old, cur []container) error {
 	}
 	pool := candidates
 	if need := replicas - len(candidates); need > 0 {
-		created, err := rel.up(len(old) + len(cur) + need)
+		created, err := rel.up(rel.r.ComposeFile, len(other)+len(target)+need)
 		if err != nil {
 			return err
 		}
@@ -454,34 +412,27 @@ func (rel *releaser) converge(old, cur []container) error {
 	if err := rel.waitHealthy(keep); err != nil {
 		return err
 	}
-	if len(old) > 0 {
+	if len(other) > 0 {
 		fmt.Fprintf(rel.log, "settle %s\n", rel.p.Rollout.Settle)
 		if err := rel.clock.Sleep(rel.ctx, time.Duration(rel.p.Rollout.Settle)); err != nil {
 			return fmt.Errorf("stopped while settling: %w", err)
 		}
 	}
 	rel.switched = true
-	return rel.drainAndRemove(append(append(old, broken...), surplus...))
+	return rel.drainAndRemove(append(append(other, broken...), surplus...))
 }
 
-// recreate removes the old containers before it starts the target.
-func (rel *releaser) recreate(old, cur []container) error {
-	if err := rel.drainAndRemove(old); err != nil {
+// recreate removes the other containers before it starts the target.
+func (rel *releaser) recreate(other, target []container) error {
+	if err := rel.drainAndRemove(other); err != nil {
 		return err
 	}
-	return rel.converge(nil, cur)
+	return rel.converge(nil, target)
 }
 
-// recover leaves the service in the best state it can after err:
-//   - old containers serve: every container of the target goes and the
-//     previous files come back;
-//   - the target serves (it served before the call, or the old ones are
-//     drained already): it stays, what of it does not serve goes;
-//   - nothing serves and compose.prev.yaml is another config: everything
-//     goes and the previous version is started again;
-//   - else (a first release): the target's containers go.
-//
-// A cancelled call has no time for that and leaves it to the next one.
+// recover leaves the service in the best state it can after err. A
+// cancelled call has no time for that and leaves it to the next one,
+// which finds the target in state.json.
 func (rel *releaser) recover(err error) error {
 	if rel.ctx.Err() != nil {
 		return fmt.Errorf("%w%s", err, rel.describe())
@@ -490,70 +441,103 @@ func (rel *releaser) recover(err error) error {
 	if e != nil {
 		return fmt.Errorf("%w; cannot see the containers: %w", err, e)
 	}
-	var target, kept, discard []container
-	oldServing := false
+	var target, servingTarget, created, stale []container
+	otherServing, completedServing := false, false
 	for _, c := range cs {
+		completed := rel.st.Completed != nil && c.hash() == rel.st.Completed.Hash
 		switch {
 		case c.hash() != rel.r.Hash:
-			oldServing = oldServing || (rel.healthy(c) && !rel.drained[c.ID])
-		case rel.healthy(c) && (rel.switched || !rel.created[c.ID]):
+			otherServing = otherServing || rel.serves(c)
+			completedServing = completedServing || (completed && rel.serves(c))
+			if !completed {
+				stale = append(stale, c) // of an interrupted release before
+			}
+		case rel.serves(c):
+			servingTarget = append(servingTarget, c)
 			target = append(target, c)
-			kept = append(kept, c)
 		default:
 			target = append(target, c)
-			discard = append(discard, c)
+		}
+		if rel.created[c.ID] && c.hash() == rel.r.Hash {
+			created = append(created, c)
 		}
 	}
-	prev, hasPrev := rel.previous()
 	switch {
-	case oldServing:
+	case rel.same:
+		// Never another version in place of the completed one.
+		rel.discard(created)
+	case rel.switched:
+		// The target served in full: serving containers are never removed
+		// in favour of ones that do not serve.
+		rel.discard(subtract(target, servingTarget))
+	case otherServing:
+		// What is not the completed version goes, once that one serves:
+		// never two versions next to it.
+		if completedServing {
+			target = append(target, stale...)
+		}
 		rel.discard(target)
-		rel.restore()
-	case len(kept) > 0:
-		rel.discard(discard)
-	case hasPrev:
-		return rel.startPrevious(err, cs, prev)
+		rel.dropTarget()
+	case rel.st.Completed != nil && rel.exists(rel.st.Completed.Compose):
+		return rel.startCompleted(err, cs)
 	default:
 		rel.discard(target)
-		if rel.promoted {
-			rel.restore()
-		}
+		rel.dropTarget()
 	}
 	return fmt.Errorf("%w%s", err, rel.describe())
 }
 
-// startPrevious removes every container of the project (none serves) and
-// starts the version of compose.prev.yaml.
-func (rel *releaser) startPrevious(err error, cs []container, prev []byte) error {
-	rel.discard(cs)
-	fmt.Fprintf(rel.log, "restore %s from %s\n", composeFile, composePrev)
-	if e := fsutil.WriteFileAtomic(rel.path(composeFile), prev, 0o644); e != nil {
-		return fmt.Errorf("%w; cannot restore the previous version: %w", err, e)
+func (rel *releaser) exists(name string) bool {
+	_, err := os.Stat(rel.path(name))
+	return err == nil
+}
+
+func subtract(cs, minus []container) []container {
+	drop := map[string]bool{}
+	for _, c := range minus {
+		drop[c.ID] = true
 	}
-	if _, e := rel.up(rel.p.Replicas); e != nil {
+	var out []container
+	for _, c := range cs {
+		if !drop[c.ID] {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// dropTarget records that no release is in progress any more.
+func (rel *releaser) dropTarget() {
+	rel.st.Target = nil
+	if err := rel.saveState(); err != nil {
+		fmt.Fprintf(rel.log, "write %s: %v\n", stateFile, err)
+	}
+}
+
+// discard removes containers after a failure; errors are logged.
+func (rel *releaser) discard(cs []container) {
+	if err := rel.removeAll(cs); err != nil {
+		fmt.Fprintf(rel.log, "remove the containers: %v\n", err)
+	}
+}
+
+// startCompleted removes every container of the project (none serves) and
+// starts the completed version with its replicas.
+func (rel *releaser) startCompleted(err error, cs []container) error {
+	if e := rel.removeAll(cs); e != nil {
+		return fmt.Errorf("%w; cannot remove the containers to start the previous version: %w", err, e)
+	}
+	c := rel.st.Completed
+	fmt.Fprintf(rel.log, "start the previous version %s again\n", c.Version)
+	created, e := rel.up(c.Compose, max(c.Replicas, 1))
+	if e == nil {
+		e = rel.waitHealthy(created)
+	}
+	rel.dropTarget()
+	if e != nil {
 		return fmt.Errorf("%w; starting the previous version failed: %w", err, e)
 	}
 	return fmt.Errorf("%w; the previous version was started again", err)
-}
-
-// discard removes containers after a failure: one that may serve is
-// drained and stopped with its grace, the others are removed at once.
-func (rel *releaser) discard(cs []container) {
-	var serving []container
-	for _, c := range cs {
-		if mayServe(c) {
-			serving = append(serving, c)
-			continue
-		}
-		rel.changed = true
-		fmt.Fprintf(rel.log, "remove %s\n", c.Name)
-		if err := rel.e.Remove(rel.ctx, c.ID); err != nil {
-			fmt.Fprintf(rel.log, "remove %s: %v\n", c.Name, err)
-		}
-	}
-	if err := rel.drainAndRemove(serving); err != nil {
-		fmt.Fprintf(rel.log, "remove the containers: %v\n", err)
-	}
 }
 
 // describe says what serves after a failure, read with a few seconds of
@@ -567,10 +551,10 @@ func (rel *releaser) describe() string {
 	}
 	serving := 0
 	for _, c := range cs {
-		if !rel.healthy(c) {
+		if !rel.serves(c) {
 			continue
 		}
-		if c.hash() != rel.r.Hash && !rel.drained[c.ID] {
+		if c.hash() != rel.r.Hash {
 			return keepsServing
 		}
 		serving++
@@ -602,13 +586,23 @@ func (rel *releaser) pruneImages() {
 	}
 }
 
-// pruneEnvFiles deletes the env files no compose file names.
-func (rel *releaser) pruneEnvFiles() {
-	named := map[string]bool{}
-	for _, f := range []string{composeFile, composeNext, composePrev} {
-		text, _ := os.ReadFile(rel.path(f))
-		for _, name := range envFileRe.FindAllString(string(text), -1) {
-			named[name] = true
+// pruneFiles deletes the compose and env files that neither the completed
+// version nor a container of the project needs.
+func (rel *releaser) pruneFiles() {
+	cs, err := rel.e.Containers(rel.ctx, rel.name)
+	if err != nil {
+		return
+	}
+	keep := map[string]bool{rel.st.Completed.Compose: true}
+	for _, c := range cs {
+		if c.hash() != "" {
+			keep[composeFileName(c.hash())] = true
+		}
+	}
+	for name := range keep {
+		text, _ := os.ReadFile(rel.path(name))
+		for _, env := range envRefRe.FindAllString(string(text), -1) {
+			keep[env] = true
 		}
 	}
 	entries, err := os.ReadDir(rel.req.Dir)
@@ -617,7 +611,7 @@ func (rel *releaser) pruneEnvFiles() {
 	}
 	for _, e := range entries {
 		name := e.Name()
-		if !envFileNameRe.MatchString(name) || named[name] {
+		if keep[name] || (!composeNameRe.MatchString(name) && !envNameRe.MatchString(name)) {
 			continue
 		}
 		fmt.Fprintf(rel.log, "delete %s\n", name)

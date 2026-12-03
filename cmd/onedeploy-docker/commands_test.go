@@ -200,7 +200,8 @@ func TestRemoveIsIdempotent(t *testing.T) {
 	other := shopRequest(t, "14", withHealthcheck)
 	other.Service = "web"
 	seed(t, f, other, 1)
-	files := []string{"compose.yaml", "compose.next.yaml", "compose.prev.yaml", "app.0123456789ab.env", "app.env", "app.env.next", "app.env.prev"}
+	files := []string{"state.json", "compose.0123456789ab.yaml", "app.0123456789ab.env",
+		"compose.yaml", "compose.next.yaml", "compose.prev.yaml", "app.env", "app.env.next", "app.env.prev"}
 	for _, name := range files {
 		touch(t, filepath.Join(req.Dir, name), "x")
 	}

@@ -48,8 +48,14 @@ type fakeEngine struct {
 	local map[string][]string
 
 	pullErr, inspectErr, composeUpErr, execErr error
-	// stopErr fails Stop of the container of that name.
-	stopErr map[string]error
+	// stopErr and removeErr fail Stop and Remove of the container of that name.
+	stopErr, removeErr map[string]error
+	// drainKeepsHealth makes the drain command leave the health as it is,
+	// as on a real docker until the next healthcheck fails.
+	drainKeepsHealth bool
+	// beforeUp, when set, is called as ComposeUp begins, before it looks
+	// at its context.
+	beforeUp func()
 	// upShort is how many containers fewer than asked ComposeUp creates.
 	upShort int
 	// stopBarrier, when set, holds every Stop until that many are in
@@ -82,6 +88,7 @@ func newFakeEngine() *fakeEngine {
 		inspect:      map[string]remoteImage{},
 		local:        map[string][]string{},
 		stopErr:      map[string]error{},
+		removeErr:    map[string]error{},
 		now:          time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC),
 	}
 }
@@ -164,6 +171,9 @@ type composeApp struct {
 }
 
 func (f *fakeEngine) ComposeUp(ctx context.Context, dir, project, file string, scale int, _ io.Writer) error {
+	if f.beforeUp != nil {
+		f.beforeUp()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -294,7 +304,9 @@ func (f *fakeEngine) Exec(ctx context.Context, id, command string) error {
 	}
 	if strings.Contains(command, "/tmp/drain") {
 		c.drained = true
-		c.Health = "unhealthy"
+		if !f.drainKeepsHealth {
+			c.Health = "unhealthy"
+		}
 	}
 	return nil
 }
@@ -342,6 +354,9 @@ func (f *fakeEngine) Remove(ctx context.Context, id string) error {
 		return err
 	}
 	f.record("rm %s", c.Name)
+	if err := f.removeErr[c.Name]; err != nil {
+		return err
+	}
 	f.drop(c)
 	f.changed()
 	return nil

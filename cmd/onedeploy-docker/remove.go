@@ -12,21 +12,40 @@ import (
 	"github.com/alekzonder/onedeploy/pkg/module"
 )
 
-const composeFile = "compose.yaml"
+// moduleFiles is the files of the module in dir: state.json, the
+// compose and env files of every version and the files of earlier
+// versions of the module.
+func moduleFiles(dir string) []string {
+	files := append([]string{stateFile}, legacyFiles...)
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if composeNameRe.MatchString(e.Name()) || envNameRe.MatchString(e.Name()) {
+			files = append(files, e.Name())
+		}
+	}
+	return files
+}
 
-// moduleFiles are the files the module keeps in the service's directory.
-// app.env* are the files of an earlier version of the module; the env
-// files of now are app.<hash>.env.
-var moduleFiles = []string{composeFile, composeNext, composePrev, "app.env", "app.env.next", "app.env.prev"}
+// composeDownFile is a compose file of the service to run compose down
+// with: any will do, the project is the same.
+func composeDownFile(dir string) string {
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if composeNameRe.MatchString(e.Name()) || e.Name() == "compose.yaml" {
+			return e.Name()
+		}
+	}
+	return ""
+}
 
 // remove takes the service off the host: its containers and its files.
 func remove(ctx context.Context, e engine, req module.Request, log io.Writer) module.Response {
 	changed := false
 	name := project(req)
-	if _, err := os.Stat(filepath.Join(req.Dir, composeFile)); err == nil {
+	if file := composeDownFile(req.Dir); file != "" {
 		changed = true
 		fmt.Fprintf(log, "compose down %s\n", name)
-		if err := e.ComposeDown(ctx, req.Dir, name, composeFile, log); err != nil {
+		if err := e.ComposeDown(ctx, req.Dir, name, file, log); err != nil {
 			return module.Response{Changed: changed, Error: module.Errorf("%v", err)}
 		}
 	}
@@ -49,14 +68,7 @@ func remove(ctx context.Context, e engine, req module.Request, log io.Writer) mo
 			return module.Response{Changed: changed, Error: module.Errorf("%v", err)}
 		}
 	}
-	files := append([]string(nil), moduleFiles...)
-	if entries, err := os.ReadDir(req.Dir); err == nil {
-		for _, e := range entries {
-			if envFileNameRe.MatchString(e.Name()) {
-				files = append(files, e.Name())
-			}
-		}
-	}
+	files := moduleFiles(req.Dir)
 	for _, f := range files {
 		err := os.Remove(filepath.Join(req.Dir, f))
 		switch {

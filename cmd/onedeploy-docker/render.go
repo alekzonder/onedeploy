@@ -29,10 +29,12 @@ type rendered struct {
 	Compose string // compose.yaml text
 	Env     string // the text of the env file
 	// EnvFile is the name of the env file in the service's directory,
-	// app.<12 hex of the sha256 of Env>.env: compose.yaml names it, so
-	// compose.yaml alone says which pair is current.
+	// app.<12 hex of the sha256 of Env>.env; the compose text names it.
 	EnvFile string
-	Hash    string // config hash, 16 hex characters
+	// ComposeFile is the name of the compose file in the service's
+	// directory, compose.<12 hex of Hash>.yaml.
+	ComposeFile string
+	Hash        string // config hash, 16 hex characters
 }
 
 // envFileName is the content-addressed name of an env file.
@@ -74,7 +76,7 @@ func render(req module.Request, p Params) (rendered, error) {
 	if err != nil {
 		return rendered{}, err
 	}
-	return rendered{Compose: compose, Env: env, EnvFile: envFile, Hash: hash}, nil
+	return rendered{Compose: compose, Env: env, EnvFile: envFile, ComposeFile: composeFileName(hash), Hash: hash}, nil
 }
 
 func renderEnv(env map[string]json.RawMessage, secrets map[string]int) (string, error) {

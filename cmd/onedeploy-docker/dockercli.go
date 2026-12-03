@@ -37,8 +37,10 @@ func (d dockerCLI) run(ctx context.Context, dir string, log io.Writer, args ...s
 		cmd.Stdout = io.MultiWriter(&stdout, lw)
 		cmd.Stderr = io.MultiWriter(&stderr, lw)
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	// docker stays in the module's process group: when the module is
+	// killed, so is the command it runs. When ctx ends, the command gets
+	// SIGTERM and, a second later, SIGKILL.
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = time.Second
 	err := cmd.Run()
 	if ctx.Err() != nil {
