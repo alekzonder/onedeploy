@@ -20,7 +20,14 @@ const unhealthyAfter = 3
 // fakeEngine is a small in-memory docker: containers belong to compose
 // projects, ComposeUp reads the compose file it is given, and tick advances
 // time and health. Every call that changes or asks the outside world is
-// recorded in calls, one line each.
+// recorded in calls, one line each, also a call on an unknown container.
+// Containers only reads and is polled every second while a release waits,
+// so it is counted in reads instead of being recorded.
+//
+// ComposeUp behaves like "docker compose up -d --no-recreate --scale
+// app=N": it starts the stopped containers of the project, creates the
+// missing ones and removes the newest surplus ones when N is lower than
+// what exists.
 type fakeEngine struct {
 	// healthyAfter is how many ticks a starting container of the image needs
 	// to become healthy; 1 when unset.
@@ -37,6 +44,9 @@ type fakeEngine struct {
 	pullErr, inspectErr, composeUpErr, execErr error
 
 	calls []string
+	reads int // Containers calls
+	// observe, when set, is called after every tick and every change.
+	observe func()
 
 	containers []*fakeContainer
 	next       map[string]int // the next container number of a project
@@ -46,9 +56,10 @@ type fakeEngine struct {
 
 type fakeContainer struct {
 	container
-	project string
-	age     int // ticks since creation
-	drained bool
+	project     string
+	age         int // ticks since creation
+	drained     bool
+	healthcheck bool
 }
 
 func newFakeEngine() *fakeEngine {
@@ -84,6 +95,13 @@ func (f *fakeEngine) tick() {
 			c.Health = "healthy"
 		}
 	}
+	f.changed()
+}
+
+func (f *fakeEngine) changed() {
+	if f.observe != nil {
+		f.observe()
+	}
 }
 
 func (f *fakeEngine) find(id string) (*fakeContainer, error) {
@@ -96,6 +114,7 @@ func (f *fakeEngine) find(id string) (*fakeContainer, error) {
 }
 
 func (f *fakeEngine) Containers(_ context.Context, project string) ([]container, error) {
+	f.reads++
 	var out []container
 	for _, c := range f.containers {
 		if c.project == project {
@@ -120,6 +139,7 @@ type composeApp struct {
 
 func (f *fakeEngine) ComposeUp(_ context.Context, dir, project, file string, scale int, _ io.Writer) error {
 	f.record("up %s %d", project, scale)
+	defer f.changed()
 	if f.composeUpErr != nil {
 		return f.composeUpErr
 	}
@@ -136,13 +156,23 @@ func (f *fakeEngine) ComposeUp(_ context.Context, dir, project, file string, sca
 	}
 	app := doc.Services.App
 	unescape := strings.NewReplacer("$$", "$")
-	have := 0
+	var have []*fakeContainer
 	for _, c := range f.containers {
 		if c.project == project {
-			have++
+			have = append(have, c)
 		}
 	}
-	for ; have < scale; have++ {
+	for i := len(have) - 1; i >= scale; i-- { // the newest surplus ones
+		f.record("up removes %s", have[i].Name)
+		f.drop(have[i])
+	}
+	for _, c := range have[:min(scale, len(have))] {
+		if c.State != "running" {
+			f.record("up starts %s", c.Name)
+			f.start(c)
+		}
+	}
+	for n := len(have); n < scale; n++ {
 		f.next[project]++
 		f.ids++
 		labels := map[string]string{"com.docker.compose.project": project, "com.docker.compose.service": "app"}
@@ -158,20 +188,41 @@ func (f *fakeEngine) ComposeUp(_ context.Context, dir, project, file string, sca
 			Health:    "none",
 			StartedAt: f.now,
 		}}
-		if app.Healthcheck != nil {
-			c.Health = "starting"
-		}
-		if f.exits[c.Image] {
-			c.State = "exited"
-		}
-		f.now = f.now.Add(time.Millisecond)
+		c.healthcheck = app.Healthcheck != nil
+		f.start(c)
 		f.containers = append(f.containers, c)
 	}
 	return nil
 }
 
+// start runs the container anew; a drained one stays drained, as the
+// drain file stays in its file system.
+func (f *fakeEngine) start(c *fakeContainer) {
+	c.State, c.Health, c.age, c.StartedAt = "running", "none", 0, f.now
+	if c.healthcheck {
+		c.Health = "starting"
+		if c.drained {
+			c.Health = "unhealthy"
+		}
+	}
+	if f.exits[c.Image] {
+		c.State = "exited"
+	}
+	f.now = f.now.Add(time.Millisecond)
+}
+
+func (f *fakeEngine) drop(c *fakeContainer) {
+	for i, x := range f.containers {
+		if x == c {
+			f.containers = append(f.containers[:i], f.containers[i+1:]...)
+			return
+		}
+	}
+}
+
 func (f *fakeEngine) ComposeDown(_ context.Context, _, project, _ string, _ io.Writer) error {
 	f.record("down %s", project)
+	defer f.changed()
 	kept := f.containers[:0]
 	for _, c := range f.containers {
 		if c.project != project {
@@ -185,9 +236,11 @@ func (f *fakeEngine) ComposeDown(_ context.Context, _, project, _ string, _ io.W
 func (f *fakeEngine) Exec(_ context.Context, id, command string) error {
 	c, err := f.find(id)
 	if err != nil {
+		f.record("exec %s %s", id, command)
 		return err
 	}
 	f.record("exec %s %s", c.Name, command)
+	defer f.changed()
 	if f.execErr != nil {
 		return f.execErr
 	}
@@ -201,28 +254,27 @@ func (f *fakeEngine) Exec(_ context.Context, id, command string) error {
 	return nil
 }
 
-func (f *fakeEngine) Stop(_ context.Context, id string, _ time.Duration) error {
+func (f *fakeEngine) Stop(_ context.Context, id string, grace time.Duration) error {
 	c, err := f.find(id)
 	if err != nil {
+		f.record("stop %s %g", id, grace.Seconds())
 		return err
 	}
-	f.record("stop %s", c.Name)
+	f.record("stop %s %g", c.Name, grace.Seconds())
 	c.State = "exited"
+	f.changed()
 	return nil
 }
 
 func (f *fakeEngine) Remove(_ context.Context, id string) error {
 	c, err := f.find(id)
 	if err != nil {
+		f.record("rm %s", id)
 		return err
 	}
 	f.record("rm %s", c.Name)
-	for i, x := range f.containers {
-		if x == c {
-			f.containers = append(f.containers[:i], f.containers[i+1:]...)
-			break
-		}
-	}
+	f.drop(c)
+	f.changed()
 	return nil
 }
 
@@ -250,7 +302,7 @@ func (f *fakeEngine) LocalImages(_ context.Context, ref string) ([]string, error
 
 func (f *fakeEngine) RemoveImage(_ context.Context, image string) error {
 	f.record("rmi %s", image)
-	ref := image[:strings.LastIndex(image, ":")]
+	ref := repository(image)
 	kept := f.local[ref][:0]
 	for _, im := range f.local[ref] {
 		if im != image {

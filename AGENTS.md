@@ -54,7 +54,7 @@ Rules for anyone (human or AI agent) changing this repository.
 ## Design rules that must hold
 
 - Names of products, environments and services match
-  `^[a-z0-9][a-z0-9_-]*$` and are at most 40 characters; secret names match
+  `^[a-z0-9][a-z0-9-]*$` and are at most 40 characters; secret names match
   `^[a-z][a-z0-9_]*$`.
 - Files a program keeps are written atomically (temp file + rename), with
   `internal/fsutil.WriteFileAtomic`.

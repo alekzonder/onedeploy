@@ -9,8 +9,6 @@ import (
 	"github.com/alekzonder/onedeploy/pkg/module"
 )
 
-var errNotImplemented = module.Errorf("not implemented")
-
 func main() {
 	docker := dockerCLI{bin: "docker"}
 	module.Main(module.Module{
@@ -27,8 +25,12 @@ func main() {
 		Prepare: func(ctx context.Context, req module.Request, log io.Writer) module.Response {
 			return prepare(ctx, docker, req, log)
 		},
-		Release: func(context.Context, module.Request, io.Writer) module.Response {
-			return module.Response{Error: errNotImplemented}
+		Release: func(ctx context.Context, req module.Request, log io.Writer) module.Response {
+			p, err := decodeParams(req.Params)
+			if err != nil {
+				return module.Response{Error: module.Errorf("%v", err)}
+			}
+			return release(ctx, docker, req, p, log, realClock{})
 		},
 		Remove: func(ctx context.Context, req module.Request, log io.Writer) module.Response {
 			return remove(ctx, docker, req, log)

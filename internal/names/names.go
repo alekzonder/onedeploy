@@ -9,7 +9,7 @@ import (
 const maxLen = 40
 
 var (
-	nameRe   = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+	nameRe   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 	secretRe = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 )
 

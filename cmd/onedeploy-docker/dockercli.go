@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -30,8 +31,11 @@ func (d dockerCLI) run(ctx context.Context, dir string, log io.Writer, args ...s
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if log != nil {
-		cmd.Stdout = io.MultiWriter(&stdout, log)
-		cmd.Stderr = io.MultiWriter(&stderr, log)
+		// Two goroutines copy stdout and stderr; one lock keeps their
+		// writes into the log apart.
+		lw := &lockedWriter{w: log}
+		cmd.Stdout = io.MultiWriter(&stdout, lw)
+		cmd.Stderr = io.MultiWriter(&stderr, lw)
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
@@ -41,6 +45,26 @@ func (d dockerCLI) run(ctx context.Context, dir string, log io.Writer, args ...s
 		err = fmt.Errorf("stopped: %w", ctx.Err())
 	}
 	return stdout.String(), stderr.String(), err
+}
+
+// lockedWriter lets several goroutines write into one writer.
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
+}
+
+// repository is the image name without its tag.
+func repository(image string) string {
+	if i := strings.LastIndex(image, ":"); i > strings.LastIndex(image, "/") {
+		return image[:i]
+	}
+	return image
 }
 
 // failure words an error of a docker command in one line.
@@ -269,7 +293,7 @@ func (d dockerCLI) inspectPulled(ctx context.Context, image string) (remoteImage
 		return remoteImage{}, fmt.Errorf("cannot read docker image inspect: %w", err)
 	}
 	img := remoteImage{Labels: doc.Config.Labels}
-	repo := image[:strings.LastIndex(image, ":")]
+	repo := repository(image)
 	for _, rd := range doc.RepoDigests {
 		name, digest, ok := strings.Cut(rd, "@")
 		if ok && (name == repo || img.Digest == "") {

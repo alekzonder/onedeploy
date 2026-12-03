@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/alekzonder/onedeploy/pkg/module"
 )
@@ -177,12 +178,12 @@ func TestStatusReportsNewest(t *testing.T) {
 		t.Fatalf("instances %+v", resp.Instances)
 	}
 	newest := resp.Instances[1] // sorted by name: app-1, app-10, app-2, ...
-	if newest.Name != "shop-prod-api-app-10" || newest.Version != "14" || newest.Health != "none" ||
+	if newest.Name != "shop_prod_api-app-10" || newest.Version != "14" || newest.Health != "none" ||
 		newest.State != "running" || newest.ConfigHash != resp.ConfigHash || newest.ID == "" || newest.StartedAt.IsZero() {
 		t.Fatalf("%+v", newest)
 	}
 	first := resp.Instances[0]
-	if first.Name != "shop-prod-api-app-1" || first.Version != "13" || first.Health != "healthy" || first.ConfigHash == resp.ConfigHash {
+	if first.Name != "shop_prod_api-app-1" || first.Version != "13" || first.Health != "healthy" || first.ConfigHash == resp.ConfigHash {
 		t.Fatalf("%+v", first)
 	}
 	for i := 1; i < len(resp.Instances); i++ {
@@ -199,7 +200,7 @@ func TestRemoveIsIdempotent(t *testing.T) {
 	other := shopRequest(t, "14", withHealthcheck)
 	other.Service = "web"
 	seed(t, f, other, 1)
-	files := []string{"compose.yaml", "app.env", "compose.prev.yaml", "app.env.prev"}
+	files := []string{"compose.yaml", "app.env", "compose.next.yaml", "app.env.next", "compose.prev.yaml", "app.env.prev"}
 	for _, name := range files {
 		touch(t, filepath.Join(req.Dir, name), "x")
 	}
@@ -210,7 +211,7 @@ func TestRemoveIsIdempotent(t *testing.T) {
 	if resp.Error != nil || !resp.Changed {
 		t.Fatalf("%+v %+v", resp, resp.Error)
 	}
-	if f.calls[0] != "down shop-prod-api" || len(f.names("shop-prod-api")) != 0 || len(f.names("shop-prod-web")) != 1 {
+	if f.calls[0] != "down shop_prod_api" || len(f.names("shop_prod_api")) != 0 || len(f.names("shop_prod_web")) != 1 {
 		t.Fatalf("calls %q", f.calls)
 	}
 	for _, name := range files {
@@ -243,7 +244,7 @@ func TestRemoveStopsContainersWithoutComposeFile(t *testing.T) {
 	if resp.Error != nil || !resp.Changed {
 		t.Fatalf("%+v %+v", resp, resp.Error)
 	}
-	want := "stop shop-prod-api-app-1;rm shop-prod-api-app-1;stop shop-prod-api-app-2;rm shop-prod-api-app-2"
+	want := "stop shop_prod_api-app-1 10;rm shop_prod_api-app-1;stop shop_prod_api-app-2 10;rm shop_prod_api-app-2"
 	if strings.Join(f.calls, ";") != want {
 		t.Fatalf("calls %q", f.calls)
 	}
@@ -260,19 +261,19 @@ func TestFakeEngineModel(t *testing.T) {
 	dir := t.TempDir()
 	touch(t, filepath.Join(dir, "compose.yaml"), r.Compose)
 	f.neverHealthy[apiRef+":2"] = true
-	if err := f.ComposeUp(ctx, dir, "shop-prod-api", "compose.yaml", 3, io.Discard); err != nil {
+	if err := f.ComposeUp(ctx, dir, "shop_prod_api", "compose.yaml", 3, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	cs, _ := f.Containers(ctx, "shop-prod-api")
+	cs, _ := f.Containers(ctx, "shop_prod_api")
 	if len(cs) != 3 || cs[0].version() != "1" || cs[1].version() != "1" || cs[0].Health != "healthy" ||
-		cs[2].Name != "shop-prod-api-app-3" || cs[2].version() != "2" || cs[2].hash() != r.Hash ||
+		cs[2].Name != "shop_prod_api-app-3" || cs[2].version() != "2" || cs[2].hash() != r.Hash ||
 		cs[2].Image != apiRef+":2" || cs[2].Health != "starting" || !cs[2].StartedAt.After(cs[1].StartedAt) {
 		t.Fatalf("no recreate, one new of v2: %+v", cs)
 	}
 	for i := 0; i < unhealthyAfter; i++ {
 		f.tick()
 	}
-	cs, _ = f.Containers(ctx, "shop-prod-api")
+	cs, _ = f.Containers(ctx, "shop_prod_api")
 	if cs[2].Health != "unhealthy" {
 		t.Fatalf("never healthy: %+v", cs[2])
 	}
@@ -280,13 +281,44 @@ func TestFakeEngineModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.exits[apiRef+":2"] = true
-	_ = f.ComposeUp(ctx, dir, "shop-prod-api", "compose.yaml", 4, io.Discard)
-	cs, _ = f.Containers(ctx, "shop-prod-api")
+	_ = f.ComposeUp(ctx, dir, "shop_prod_api", "compose.yaml", 4, io.Discard)
+	cs, _ = f.Containers(ctx, "shop_prod_api")
 	if cs[0].Health != "unhealthy" || cs[3].State != "exited" {
 		t.Fatalf("drained and exited: %+v", cs)
 	}
-	want := "up shop-prod-api 3;exec shop-prod-api-app-1 touch /tmp/drain;up shop-prod-api 4"
+	want := "up shop_prod_api 3;exec shop_prod_api-app-1 touch /tmp/drain;up shop_prod_api 4"
 	if strings.Join(f.calls, ";") != want {
 		t.Fatalf("calls %q", f.calls)
+	}
+}
+
+func TestFakeEngineComposeUpLikeCompose(t *testing.T) {
+	f := newFakeEngine()
+	ctx := context.Background()
+	v1 := shopRequest(t, "1", withHealthcheck)
+	seed(t, f, v1, 3)
+	p, _ := decodeParams(v1.Params)
+	r, _ := render(v1, p)
+	dir := t.TempDir()
+	touch(t, filepath.Join(dir, "compose.yaml"), r.Compose)
+	cs, _ := f.Containers(ctx, "shop_prod_api")
+	if err := f.Stop(ctx, cs[0].ID, 1500*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.ComposeUp(ctx, dir, "shop_prod_api", "compose.yaml", 2, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	cs, _ = f.Containers(ctx, "shop_prod_api")
+	if len(cs) != 2 || cs[0].Name != "shop_prod_api-app-1" || cs[0].State != "running" || cs[0].Health != "starting" ||
+		cs[1].Name != "shop_prod_api-app-2" {
+		t.Fatalf("a lower scale removes the newest, a stopped one is started: %+v", cs)
+	}
+	if f.Remove(ctx, "nope") == nil || f.Exec(ctx, "nope", "true") == nil || f.Stop(ctx, "nope", time.Second) == nil {
+		t.Fatal("unknown ids fail")
+	}
+	want := "stop shop_prod_api-app-1 1.5;up shop_prod_api 2;up removes shop_prod_api-app-3;up starts shop_prod_api-app-1;" +
+		"rm nope;exec nope true;stop nope 1"
+	if strings.Join(f.calls, ";") != want || f.reads != 2 {
+		t.Fatalf("calls %q reads %d", f.calls, f.reads)
 	}
 }

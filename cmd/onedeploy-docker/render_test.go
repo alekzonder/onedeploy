@@ -174,8 +174,14 @@ func TestHashStability(t *testing.T) {
 }
 
 func TestProjectName(t *testing.T) {
-	if got := project(testRequest()); got != "crafter-testing-dev" {
+	if got := project(testRequest()); got != "crafter_testing_dev" {
 		t.Errorf("project %q", got)
+	}
+	// Names have no underscore, so different services never share a project.
+	a := module.Request{Product: "a-b", Environment: "c", Service: "d"}
+	b := module.Request{Product: "a", Environment: "b-c", Service: "d"}
+	if project(a) == project(b) {
+		t.Errorf("%q and %q share a project", project(a), project(b))
 	}
 }
 

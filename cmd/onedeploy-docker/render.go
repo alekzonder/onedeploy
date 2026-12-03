@@ -34,7 +34,7 @@ type rendered struct {
 
 // project is the compose project name of the service.
 func project(req module.Request) string {
-	return req.Product + "-" + req.Environment + "-" + req.Service
+	return req.Product + "_" + req.Environment + "_" + req.Service
 }
 
 func render(req module.Request, p Params) (rendered, error) {

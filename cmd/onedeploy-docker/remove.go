@@ -15,11 +15,7 @@ import (
 const composeFile = "compose.yaml"
 
 // moduleFiles are the files the module keeps in the service's directory.
-var moduleFiles = []string{
-	composeFile, envFileName,
-	"compose.next.yaml", envFileName + ".next",
-	"compose.prev.yaml", envFileName + ".prev",
-}
+var moduleFiles = []string{composeFile, envFileName, composeNext, envNext, composePrev, envPrev}
 
 // remove takes the service off the host: its containers and its files.
 func remove(ctx context.Context, e engine, req module.Request, log io.Writer) module.Response {

@@ -3,7 +3,7 @@
 # buildx 0.38 and compose 5.6. $FAKE_DOCKER_DIR holds its world:
 #   calls.log           every command line it was called with
 #   remote/<ref>        the tag exists in the registry ("/" and ":" as "_")
-#   containers          the compose project shop-prod-api has two containers
+#   containers          the compose project shop_prod_api has two containers
 #   images              the output of "docker image ls"
 # and knobs, files whose presence changes its behaviour:
 #   no-buildx           "docker buildx" is not installed
@@ -52,7 +52,7 @@ inspect)
     {
         "Id": "6aa378993c8747ff88dc114885e0151cf0183dc826d3e244c55a6e2b6aa926e8",
         "Created": "2026-12-03T03:56:42.329137159Z",
-        "Name": "/shop-prod-api-app-1",
+        "Name": "/shop_prod_api-app-1",
         "RestartCount": 2,
         "State": {
             "Status": "running",
@@ -87,7 +87,7 @@ inspect)
                 "com.docker.compose.depends_on": "",
                 "com.docker.compose.image": "sha256:66a6306db78bf2dbf3487f293aa8d6990d8e506fdffab9cc43fe422becf886e4",
                 "com.docker.compose.oneoff": "False",
-                "com.docker.compose.project": "shop-prod-api",
+                "com.docker.compose.project": "shop_prod_api",
                 "com.docker.compose.project.config_files": "/var/lib/onedeploy/shop/prod/api/compose.yaml",
                 "com.docker.compose.project.working_dir": "/var/lib/onedeploy/shop/prod/api",
                 "com.docker.compose.service": "app",
@@ -101,7 +101,7 @@ inspect)
     {
         "Id": "2aa43c6948e2a2bbd4c9db630a85374d7279748440e979950c439834527cb51f",
         "Created": "2026-12-03T03:50:12.32862609Z",
-        "Name": "/shop-prod-api-app-2",
+        "Name": "/shop_prod_api-app-2",
         "RestartCount": 0,
         "State": {
             "Status": "exited",
@@ -120,7 +120,7 @@ inspect)
             "Image": "registry.example.com/shop/api:13",
             "Labels": {
                 "com.docker.compose.container-number": "2",
-                "com.docker.compose.project": "shop-prod-api",
+                "com.docker.compose.project": "shop_prod_api",
                 "com.docker.compose.service": "app",
                 "io.onedeploy.config-hash": "fedcba9876543210",
                 "io.onedeploy.revision": "1a2b3c4d",
@@ -225,7 +225,7 @@ EOF
     ;;
   esac
   ;;
-compose) fail compose; echo " Container shop-prod-api-app-1 Started" >&2 ;;
+compose) fail compose; echo " Container shop_prod_api-app-1 Started" >&2 ;;
 exec) fail exec ;;
 stop) fail stop; echo "$4" ;;
 rm) fail rm; echo "$3" ;;

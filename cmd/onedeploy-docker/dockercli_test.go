@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -62,7 +63,7 @@ func dockerCalls(t *testing.T, world string) []string {
 func TestDockerCLIContainers(t *testing.T) {
 	world := fakeDocker(t)
 	d := dockerCLI{bin: "docker"}
-	cs, err := d.Containers(context.Background(), "shop-prod-api")
+	cs, err := d.Containers(context.Background(), "shop_prod_api")
 	if err != nil || len(cs) != 0 {
 		t.Fatalf("no containers: %v %+v", err, cs)
 	}
@@ -71,23 +72,23 @@ func TestDockerCLIContainers(t *testing.T) {
 	}
 
 	touch(t, filepath.Join(world, "containers"), "")
-	cs, err = d.Containers(context.Background(), "shop-prod-api")
+	cs, err = d.Containers(context.Background(), "shop_prod_api")
 	if err != nil || len(cs) != 2 {
 		t.Fatalf("%v %+v", err, cs)
 	}
 	calls := dockerCalls(t, world)
-	if calls[1] != "ps -a -q --filter label=com.docker.compose.project=shop-prod-api" ||
+	if calls[1] != "ps -a -q --filter label=com.docker.compose.project=shop_prod_api" ||
 		calls[2] != "inspect 6aa378993c87 2aa43c6948e2" {
 		t.Fatalf("calls %q", calls)
 	}
 	a, b := cs[0], cs[1]
 	started, _ := time.Parse(time.RFC3339Nano, "2026-12-03T03:56:42.480193699Z")
-	if a.ID != "6aa378993c8747ff88dc114885e0151cf0183dc826d3e244c55a6e2b6aa926e8" || a.Name != "shop-prod-api-app-1" ||
+	if a.ID != "6aa378993c8747ff88dc114885e0151cf0183dc826d3e244c55a6e2b6aa926e8" || a.Name != "shop_prod_api-app-1" ||
 		a.Image != apiRef+":14" || a.State != "running" || a.Health != "healthy" || !a.StartedAt.Equal(started) ||
 		a.Restarts != 2 || a.version() != "14" || a.hash() != "0123456789abcdef" || a.Labels["io.onedeploy.revision"] != "9f8e7d6c" {
 		t.Fatalf("first: %+v", a)
 	}
-	if b.Name != "shop-prod-api-app-2" || b.State != "exited" || b.Health != "none" || b.version() != "13" {
+	if b.Name != "shop_prod_api-app-2" || b.State != "exited" || b.Health != "none" || b.version() != "13" {
 		t.Fatalf("second: %+v", b)
 	}
 }
@@ -165,8 +166,8 @@ func TestDockerCLICommands(t *testing.T) {
 	var log bytes.Buffer
 	dir := t.TempDir()
 	steps := []error{
-		d.ComposeUp(ctx, dir, "shop-prod-api", "compose.yaml", 3, &log),
-		d.ComposeDown(ctx, dir, "shop-prod-api", "compose.yaml", &log),
+		d.ComposeUp(ctx, dir, "shop_prod_api", "compose.yaml", 3, &log),
+		d.ComposeDown(ctx, dir, "shop_prod_api", "compose.yaml", &log),
 		d.Exec(ctx, "6aa378993c87", "touch /tmp/drain"),
 		d.Stop(ctx, "6aa378993c87", 1500*time.Millisecond),
 		d.Remove(ctx, "6aa378993c87"),
@@ -178,8 +179,8 @@ func TestDockerCLICommands(t *testing.T) {
 		}
 	}
 	want := []string{
-		"compose -p shop-prod-api -f compose.yaml up -d --no-recreate --no-deps --scale app=3",
-		"compose -p shop-prod-api -f compose.yaml down --remove-orphans",
+		"compose -p shop_prod_api -f compose.yaml up -d --no-recreate --no-deps --scale app=3",
+		"compose -p shop_prod_api -f compose.yaml down --remove-orphans",
 		"exec 6aa378993c87 sh -c touch /tmp/drain",
 		"stop -t 2 6aa378993c87",
 		"rm -f 6aa378993c87",
@@ -188,7 +189,7 @@ func TestDockerCLICommands(t *testing.T) {
 	if got := dockerCalls(t, world); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("calls:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if !strings.Contains(log.String(), "Container shop-prod-api-app-1 Started") {
+	if !strings.Contains(log.String(), "Container shop_prod_api-app-1 Started") {
 		t.Fatalf("compose output goes to the log: %q", log.String())
 	}
 
@@ -231,5 +232,66 @@ func TestDockerCLILocalImages(t *testing.T) {
 	}
 	if c := dockerCalls(t, world); c[0] != "image ls "+apiRef+" --format {{.Tag}} {{.CreatedAt}}" {
 		t.Fatalf("calls %q", c)
+	}
+}
+
+// overlapWriter fails the test when two writes overlap.
+type overlapWriter struct {
+	t      *testing.T
+	inside atomic.Bool
+	n      atomic.Int64
+}
+
+func (w *overlapWriter) Write(p []byte) (int, error) {
+	if !w.inside.CompareAndSwap(false, true) {
+		w.t.Error("two writes into the log at once")
+		return len(p), nil
+	}
+	time.Sleep(50 * time.Microsecond)
+	w.n.Add(int64(len(p)))
+	w.inside.Store(false)
+	return len(p), nil
+}
+
+func TestDockerCLILogWritesOneAtATime(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "chatty")
+	touch(t, bin, "#!/bin/sh\ni=0\nwhile [ $i -lt 300 ]; do echo out $i; echo err $i >&2; i=$((i+1)); done\n")
+	if err := os.Chmod(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w := &overlapWriter{t: t}
+	stdout, stderr, err := dockerCLI{bin: bin}.run(context.Background(), "", w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if int(w.n.Load()) != len(stdout)+len(stderr) || !strings.Contains(stderr, "err 299") {
+		t.Fatalf("log has %d bytes, output %d", w.n.Load(), len(stdout)+len(stderr))
+	}
+}
+
+func TestRepository(t *testing.T) {
+	for image, want := range map[string]string{
+		apiRef + ":14":             apiRef,
+		apiRef:                     apiRef,
+		"localhost:5000/api":       "localhost:5000/api",
+		"localhost:5000/api:1.2.3": "localhost:5000/api",
+		"api":                      "api",
+	} {
+		if got := repository(image); got != want {
+			t.Errorf("%s: got %s, want %s", image, got, want)
+		}
+	}
+}
+
+func TestDockerCLIInspectWithoutBuildxNoTag(t *testing.T) {
+	world := fakeDocker(t)
+	touch(t, filepath.Join(world, "no-buildx"), "")
+	publish(t, world, apiRef)
+	img, err := dockerCLI{bin: "docker"}.Inspect(context.Background(), apiRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if img.Digest == "" {
+		t.Fatalf("%+v", img)
 	}
 }
