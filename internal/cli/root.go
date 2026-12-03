@@ -119,6 +119,7 @@ func (a *app) rootCmd() *cobra.Command {
 	root.AddCommand(a.agentCmd())
 	a.addClientFlags(root)
 	root.AddCommand(a.releaseCmd(), a.releasesCmd(), a.stateCmd(), a.historyCmd(),
-		a.planCmd(), a.plansCmd(), a.statusCmd(), a.agentsCmd(), a.applyCmd(), a.logsCmd(), a.deploymentsCmd())
+		a.planCmd(), a.plansCmd(), a.statusCmd(), a.agentsCmd(), a.applyCmd(), a.logsCmd(), a.deploymentsCmd(),
+		a.rollbackCmd(), a.retryCmd(), a.auditCmd())
 	return root
 }

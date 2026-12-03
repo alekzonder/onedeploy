@@ -1,36 +1,109 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/alekzonder/onedeploy/internal/server"
 	"github.com/alekzonder/onedeploy/internal/server/config"
+	"github.com/alekzonder/onedeploy/internal/store"
+	"github.com/alekzonder/onedeploy/internal/version"
 )
 
 func (a *app) serverCmd() *cobra.Command {
 	var configPath string
 	cmd := &cobra.Command{
-		Use:   "server",
-		Short: "The master: the configuration and, later, the service itself",
+		Use:   "server [-c file]",
+		Short: "Run the master; check its configuration; manage its tokens",
 		Long: `The master keeps the state of every environment, decides what is deployed
-and tells the agents what to do. Its configuration is a YAML file, by
-default /etc/onedeploy/server.yaml for root and
-$HOME/.config/onedeploy/server.yaml for anybody else.
+and tells the agents what to do. "onedeploy server" runs it: it reads the
+configuration, opens the database <paths.data>/onedeploy.db, fails the
+tasks a previous run left without an answer, listens on the listen address
+(with TLS unless tls is off), continues the deployments a previous run
+left running, and serves the API until it gets SIGINT or SIGTERM. Then it
+stops gracefully: it waits for the calls in flight and leaves a deployment
+that runs as running, to be continued by the next start.
 
-The subcommands of server are described as they arrive.`,
-		Example: "  onedeploy server validate\n  onedeploy server validate -c ./server.yaml\n  onedeploy server token list",
+Its configuration is a YAML file, by default /etc/onedeploy/server.yaml for
+root and $HOME/.config/onedeploy/server.yaml for anybody else. It logs to
+stderr and, when log.dir is set, also to <log.dir>/onedeploy-server.log
+(text or json, as log.format says). Tokens and Authorization headers are
+never logged.
+
+One master per database: while it runs, it holds a lock on
+<paths.data>/onedeploy.db.lock, and a second "onedeploy server" on the same
+database does not start. "server validate" and "server token ..." do not
+take the lock: tokens can be made while the master runs.
+
+Flags:
+  -c, --config   the master's configuration file
+
+Exit codes: 0 stopped by a signal, 1 the master cannot start (the
+configuration, the database, the listen address or the TLS files) or
+failed, 2 a usage error.`,
+		Example: `  onedeploy server
+  onedeploy server -c ./server.yaml
+  onedeploy server validate -c ./server.yaml
+  onedeploy server token create --kind user --name alice`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return cmd.Help()
+			return a.runServer(cmd.Context(), configPath)
 		},
 	}
 	cmd.PersistentFlags().StringVarP(&configPath, "config", "c", config.DefaultPath(), "path of the master's configuration file")
 	cmd.AddCommand(a.serverValidateCmd(&configPath))
 	cmd.AddCommand(a.serverTokenCmd(&configPath))
 	return cmd
+}
+
+// runServer runs the master until ctx ends. Any error that keeps it from
+// starting is exit 1.
+func (a *app) runServer(ctx context.Context, path string) error {
+	fail := func(err error) error { return &exitError{code: exitFailed, msg: err.Error()} }
+	cfg, err := config.Load(path)
+	if err != nil {
+		return fail(err)
+	}
+	log, closeLog, err := newLogger(logSetup{level: cfg.Log.Level, format: cfg.Log.Format, dir: cfg.Log.Dir,
+		file: "onedeploy-server.log", dirMode: 0o750}, a.stderr)
+	if err != nil {
+		return fail(err)
+	}
+	defer closeLog()
+	db := filepath.Join(cfg.Paths.Data, "onedeploy.db")
+	unlock, err := lockDatabase(db)
+	if err != nil {
+		return fail(err)
+	}
+	defer unlock()
+	envs := 0
+	for _, p := range cfg.Products {
+		envs += len(p.Environments)
+	}
+	log.Info("the master starts", "version", version.String(), "config", path, "database", db,
+		"listen", cfg.Listen, "tls", !cfg.TLS.Off, "products", len(cfg.Products), "environments", envs)
+	st, err := store.Open(db)
+	if err != nil {
+		log.Error("the master cannot start", "error", err)
+		return fail(err)
+	}
+	defer func() { _ = st.Close() }()
+	if err := server.New(cfg, st, log).Run(ctx); err != nil {
+		log.Error("the master failed", "error", err)
+		return fail(err)
+	}
+	running, err := st.RunningDeployments()
+	if err != nil {
+		log.Error("count the running deployments", "error", err)
+	}
+	log.Info("the master stopped", "running_deployments", len(running))
+	return nil
 }
 
 func (a *app) serverValidateCmd(configPath *string) *cobra.Command {

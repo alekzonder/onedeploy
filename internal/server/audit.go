@@ -11,6 +11,7 @@ import (
 func (s *Server) audit(rt route, c *call, callErr error) {
 	e := api.AuditEntry{
 		Token:       c.tok.Name,
+		TokenKind:   string(c.tok.Kind),
 		Action:      rt.audit,
 		Product:     c.r.PathValue("product"),
 		Environment: c.r.PathValue("environment"),

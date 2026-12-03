@@ -149,6 +149,7 @@ CREATE TABLE audit (
 	id          INTEGER PRIMARY KEY AUTOINCREMENT,
 	time        TEXT NOT NULL,
 	token_name  TEXT NOT NULL,
+	token_kind  TEXT NOT NULL DEFAULT '',
 	action      TEXT NOT NULL,
 	product     TEXT NOT NULL DEFAULT '',
 	environment TEXT NOT NULL DEFAULT '',

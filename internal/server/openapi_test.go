@@ -1,0 +1,220 @@
+package server
+
+import (
+	"encoding/json"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/alekzonder/onedeploy/internal/api"
+	"github.com/alekzonder/onedeploy/internal/state"
+	"github.com/alekzonder/onedeploy/pkg/module"
+)
+
+// openAPIDoc decodes the embedded document.
+func openAPIDoc(t *testing.T) map[string]any {
+	t.Helper()
+	var doc map[string]any
+	if err := json.Unmarshal(openAPIDocument, &doc); err != nil {
+		t.Fatalf("the OpenAPI document is not JSON: %v", err)
+	}
+	return doc
+}
+
+func TestOpenAPIListsEveryRoute(t *testing.T) {
+	e := newEnv(t)
+	var routes []string
+	for _, rt := range e.s.routes {
+		routes = append(routes, rt.pattern)
+	}
+	doc := openAPIDoc(t)
+	if doc["openapi"] != "3.1.0" {
+		t.Errorf("openapi %v", doc["openapi"])
+	}
+	if info, _ := doc["info"].(map[string]any); info["version"] != "v1" {
+		t.Errorf("info %v", doc["info"])
+	}
+	var documented []string
+	for path, item := range doc["paths"].(map[string]any) {
+		for method := range item.(map[string]any) {
+			switch method {
+			case "get", "post", "put", "patch", "delete", "head", "options", "trace":
+				documented = append(documented, strings.ToUpper(method)+" "+path)
+			}
+		}
+	}
+	slices.Sort(routes)
+	slices.Sort(documented)
+	for _, r := range routes {
+		if !slices.Contains(documented, r) {
+			t.Errorf("route %s is not in the document", r)
+		}
+	}
+	for _, d := range documented {
+		if !slices.Contains(routes, d) {
+			t.Errorf("the document has %s, which is not a route", d)
+		}
+	}
+	if !slices.Contains(routes, "GET /api/v1/openapi.json") || !slices.Contains(routes, "GET /api/v1/audit") {
+		t.Errorf("routes %q", routes)
+	}
+}
+
+// operations calls f with every operation of the document.
+func operations(doc map[string]any, f func(name string, op map[string]any)) {
+	for path, item := range doc["paths"].(map[string]any) {
+		for method, op := range item.(map[string]any) {
+			if m, ok := op.(map[string]any); ok {
+				f(strings.ToUpper(method)+" "+path, m)
+			}
+		}
+	}
+}
+
+func TestOpenAPIOperations(t *testing.T) {
+	e := newEnv(t)
+	kinds := map[string][]string{}
+	for _, rt := range e.s.routes {
+		for _, k := range rt.kinds {
+			kinds[rt.pattern] = append(kinds[rt.pattern], string(k))
+		}
+	}
+	operations(openAPIDoc(t), func(name string, op map[string]any) {
+		if s, _ := op["summary"].(string); s == "" {
+			t.Errorf("%s: no summary", name)
+		}
+		if _, ok := op["responses"].(map[string]any); !ok {
+			t.Errorf("%s: no responses", name)
+		}
+		var got []string
+		for _, k := range op["x-onedeploy-token-kinds"].([]any) {
+			got = append(got, k.(string))
+		}
+		if !slices.Equal(got, kinds[name]) {
+			t.Errorf("%s: token kinds %q, the route allows %q", name, got, kinds[name])
+		}
+		security, _ := op["security"].([]any)
+		if len(kinds[name]) == 0 && len(security) != 0 || len(kinds[name]) > 0 && len(security) == 0 {
+			t.Errorf("%s: security %v for kinds %q", name, op["security"], kinds[name])
+		}
+	})
+}
+
+func TestOpenAPIRefsResolve(t *testing.T) {
+	doc := openAPIDoc(t)
+	n := 0
+	var walk func(v any)
+	walk = func(v any) {
+		switch x := v.(type) {
+		case map[string]any:
+			if ref, ok := x["$ref"].(string); ok {
+				n++
+				if !resolves(doc, ref) {
+					t.Errorf("$ref %q does not resolve", ref)
+				}
+			}
+			for _, c := range x {
+				walk(c)
+			}
+		case []any:
+			for _, c := range x {
+				walk(c)
+			}
+		}
+	}
+	walk(doc)
+	if n == 0 {
+		t.Error("no $ref at all")
+	}
+}
+
+// resolves follows a local JSON pointer such as #/components/schemas/Plan.
+func resolves(doc map[string]any, ref string) bool {
+	path, ok := strings.CutPrefix(ref, "#/")
+	if !ok {
+		return false
+	}
+	var cur any = doc
+	for _, part := range strings.Split(path, "/") {
+		part = strings.ReplaceAll(strings.ReplaceAll(part, "~1", "/"), "~0", "~")
+		m, ok := cur.(map[string]any)
+		if !ok {
+			return false
+		}
+		if cur, ok = m[part]; !ok {
+			return false
+		}
+	}
+	return cur != nil
+}
+
+// jsonFields are the JSON names of the fields of a struct type.
+func jsonFields(t reflect.Type) []string {
+	var out []string
+	for i := range t.NumField() {
+		f := t.Field(i)
+		if !f.IsExported() {
+			continue
+		}
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		switch name {
+		case "-":
+			continue
+		case "":
+			name = f.Name
+		}
+		out = append(out, name)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func TestOpenAPISchemasMatchTheTypes(t *testing.T) {
+	schemas := openAPIDoc(t)["components"].(map[string]any)["schemas"].(map[string]any)
+	types := map[string]any{
+		"Plan": api.Plan{}, "Action": api.Action{}, "Check": api.Check{}, "Deployment": api.Deployment{},
+		"Step": api.Step{}, "Agent": api.Agent{}, "ServiceStatus": api.ServiceStatus{}, "AuditEntry": api.AuditEntry{},
+		"Task": api.Task{}, "TaskResult": api.TaskResult{},
+		"Pair": api.Pair{}, "Hello": api.Hello{}, "HelloResult": api.HelloResult{}, "LogLine": api.LogLine{},
+		"LogBatch": api.LogBatch{}, "StatusReport": api.StatusReport{}, "DeploymentLogLine": api.DeploymentLogLine{},
+		"DeploymentLog": api.DeploymentLog{}, "Error": api.Error{}, "PushResult": api.PushResult{},
+		"Release": api.Release{}, "PlanRequest": api.PlanRequest{}, "NothingToChange": api.NothingToChange{},
+		"Revision": api.Revision{}, "EnvironmentStatus": api.EnvironmentStatus{}, "AgentSync": api.AgentSync{},
+		"ServiceSync": api.ServiceSync{}, "LeftService": api.LeftService{},
+		"State": state.State{}, "Service": state.Service{}, "Artifact": state.Artifact{},
+		"ModuleDescription": module.Description{}, "ModuleArtifact": module.Artifact{}, "ModuleError": module.Error{},
+		"CheckResponse": module.CheckResponse{}, "StatusResponse": module.StatusResponse{}, "Instance": module.Instance{},
+	}
+	for name, v := range types {
+		schema, ok := schemas[name].(map[string]any)
+		if !ok {
+			t.Errorf("components.schemas has no %s", name)
+			continue
+		}
+		props, _ := schema["properties"].(map[string]any)
+		var documented []string
+		for p := range props {
+			documented = append(documented, p)
+		}
+		slices.Sort(documented)
+		if fields := jsonFields(reflect.TypeOf(v)); !slices.Equal(documented, fields) {
+			t.Errorf("schema %s has properties %q, the type has %q", name, documented, fields)
+		}
+	}
+}
+
+func TestOpenAPIIsServedWithoutAToken(t *testing.T) {
+	e := newEnv(t)
+	code, body := e.do("GET", "/api/v1/openapi.json", "", nil)
+	if code != 200 || string(body) != string(openAPIDocument) {
+		t.Fatalf("%d %.200s", code, body)
+	}
+	if code, _ := e.do("GET", "/api/v1/openapi.json", e.agent, nil); code != 200 {
+		t.Errorf("with a token: %d", code)
+	}
+	entries, err := e.st.AuditEntries("", "", 0)
+	if err != nil || len(entries) != 0 {
+		t.Errorf("audited: %+v %v", entries, err)
+	}
+}

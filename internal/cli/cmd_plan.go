@@ -116,33 +116,51 @@ func (a *app) planRequest(file string, release, revision int, latestSecrets bool
 	return req, nil
 }
 
-// showNewPlan prints the answer to a plan request; a failed plan is exit 1.
-func (a *app) showNewPlan(raw []byte, output, pair string) error {
+// decodeNewPlan decodes the answer to a plan request: a plan, or nothing
+// to change (the plan is then nil).
+func decodeNewPlan(raw []byte) (*api.Plan, *api.NothingToChange, error) {
 	var probe map[string]json.RawMessage
 	if err := decodeAnswer(raw, &probe); err != nil {
-		return err
+		return nil, nil, err
 	}
 	if _, nothing := probe["plan"]; nothing {
 		var n api.NothingToChange
 		if err := decodeAnswer(raw, &n); err != nil {
-			return err
+			return nil, nil, err
 		}
-		if output == outputJSON {
-			return a.printRawJSON(raw)
-		}
-		outf(a.stdout, "nothing to change: %s is at revision %d\n", pair, n.Revision)
-		return nil
+		return nil, &n, nil
 	}
 	var p api.Plan
 	if err := decodeAnswer(raw, &p); err != nil {
+		return nil, nil, err
+	}
+	return &p, nil, nil
+}
+
+// printNothingToChange prints the line of a plan request that made no plan.
+func (a *app) printNothingToChange(pair string, n *api.NothingToChange) {
+	outf(a.stdout, "nothing to change: %s is at revision %d\n", pair, n.Revision)
+}
+
+// showNewPlan prints the answer to a plan request; a failed plan is exit 1.
+func (a *app) showNewPlan(raw []byte, output, pair string) error {
+	p, nothing, err := decodeNewPlan(raw)
+	if err != nil {
 		return err
+	}
+	if nothing != nil {
+		if output == outputJSON {
+			return a.printRawJSON(raw)
+		}
+		a.printNothingToChange(pair, nothing)
+		return nil
 	}
 	if output == outputJSON {
 		if err := a.printRawJSON(raw); err != nil {
 			return err
 		}
 	} else {
-		renderPlan(a.stdout, &p)
+		renderPlan(a.stdout, p)
 	}
 	if p.Status == "failed" {
 		return &exitError{code: exitFailed}

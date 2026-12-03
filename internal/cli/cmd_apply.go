@@ -79,19 +79,26 @@ not a terminal).`,
 	return cmd
 }
 
-// apply shows the plan, asks unless yes, starts the deployment and, unless
-// detach, follows it to its end.
+// apply fetches the plan and deploys it.
 func (a *app) apply(s *session, id int64, yes, detach bool) error {
 	var p api.Plan
 	if err := s.do(http.MethodGet, fmt.Sprintf("/api/v1/plans/%d", id), nil, &p); err != nil {
 		return err
 	}
-	renderPlan(a.stdout, &p)
+	return a.deploy(s, &p, yes, detach)
+}
+
+// deploy shows the plan, asks unless yes, starts the deployment and, unless
+// detach, follows it to its end. A plan that is not ready is refused
+// without asking. apply, rollback and retry share it.
+func (a *app) deploy(s *session, p *api.Plan, yes, detach bool) error {
+	id := p.ID
+	renderPlan(a.stdout, p)
 	if p.Status != "ready" {
 		return &exitError{code: exitFailed, msg: safe(fmt.Sprintf("plan %d is %s: only a ready plan can be applied", p.ID, p.Status))}
 	}
 	if !yes {
-		if err := a.confirm(&p); err != nil {
+		if err := a.confirm(p); err != nil {
 			return err
 		}
 	}

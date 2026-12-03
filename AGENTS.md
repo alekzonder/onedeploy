@@ -47,6 +47,16 @@ Rules for anyone (human or AI agent) changing this repository.
 | `internal/schema` | JSON Schema validation |
 | `internal/modules` | module discovery and process execution |
 | `internal/testmods` | module executables for tests, including a fake one |
+| `internal/configfile` | what the config files of the master and the agent share: strict decoding, durations, paths |
+| `internal/api` | JSON types of the HTTP API, shared by the master, the agent and the client |
+| `internal/store` | the master's SQLite database: schema, migrations, queries |
+| `internal/server` | the master's HTTP API: routes, token auth, audit, the OpenAPI document |
+| `internal/server/config` | the master's config file `server.yaml` |
+| `internal/server/tasks` | the queue of the tasks the master hands to agents |
+| `internal/planner` | builds plans: source to target state, checks through the agents, actions |
+| `internal/deployer` | applies plans: deployments, their steps, resuming after a restart |
+| `internal/client` | the HTTP client of the master's API |
+| `internal/agent` | the agent: registration, long poll, running tasks with modules, its state |
 | `internal/cli` | cobra commands |
 | `internal/installsh` | tests of `install.sh` |
 | `docs/` | user documentation (Blume site); `docs/superpowers/`: the design and the plans |

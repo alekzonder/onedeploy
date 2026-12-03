@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -86,27 +85,7 @@ func (a *app) runAgent(ctx context.Context, path string) error {
 // agentLogger logs to stderr and, with a log directory, also to
 // <dir>/onedeploy-agent.log.
 func agentLogger(cfg agent.Log, stderr io.Writer) (*slog.Logger, func(), error) {
-	var level slog.Level
-	if err := level.UnmarshalText([]byte(cfg.Level)); err != nil {
-		return nil, nil, err
-	}
-	w, closeLog := stderr, func() {}
-	if cfg.Dir != "" {
-		if err := os.MkdirAll(cfg.Dir, 0o755); err != nil {
-			return nil, nil, fmt.Errorf("the log directory: %w", err)
-		}
-		f, err := os.OpenFile(filepath.Join(cfg.Dir, "onedeploy-agent.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o640)
-		if err != nil {
-			return nil, nil, fmt.Errorf("the log file: %w", err)
-		}
-		w, closeLog = io.MultiWriter(stderr, f), func() { _ = f.Close() }
-	}
-	opts := &slog.HandlerOptions{Level: level}
-	var h slog.Handler = slog.NewTextHandler(w, opts)
-	if cfg.Format == "json" {
-		h = slog.NewJSONHandler(w, opts)
-	}
-	return slog.New(h), closeLog, nil
+	return newLogger(logSetup{level: cfg.Level, format: cfg.Format, dir: cfg.Dir, file: "onedeploy-agent.log", dirMode: 0o755}, stderr)
 }
 
 func pairsText(cfg *agent.Config) string {

@@ -86,8 +86,8 @@ func WithDeployRunner(r deployer.Runner) Option {
 }
 
 // route is one entry of the route table: the ServeMux pattern, the kinds of
-// tokens allowed, the audit action ("" for a call that is not audited) and
-// the handler.
+// tokens allowed (none: the route needs no token, and is never audited),
+// the audit action ("" for a call that is not audited) and the handler.
 type route struct {
 	pattern string
 	kinds   []store.TokenKind
@@ -195,6 +195,8 @@ func (s *Server) routeTable() []route {
 		{"GET /api/v1/agents", user, "", s.listAgents},
 		{"POST /api/v1/agents/{name}/disable", user, "agent.disable", s.disableAgent},
 		{"POST /api/v1/agents/{name}/enable", user, "agent.enable", s.enableAgent},
+		{"GET /api/v1/audit", user, "", s.listAudit},
+		{"GET /api/v1/openapi.json", nil, "", s.openAPI},
 	}
 }
 
@@ -293,6 +295,10 @@ func (s *Server) logRequest(r *http.Request, status int, start time.Time, token 
 
 // serve runs a call and returns the status it answered.
 func (s *Server) serve(rt route, c *call) int {
+	if len(rt.kinds) == 0 {
+		out, err := s.invoke(rt, c)
+		return s.respond(c, out, err)
+	}
 	tok, err := s.authenticate(c.r, rt)
 	c.tok = tok
 	var out any

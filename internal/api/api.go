@@ -275,6 +275,8 @@ type AuditEntry struct {
 	Time time.Time `json:"time"`
 	// Token is the name of the token that made the call.
 	Token string `json:"token"`
+	// TokenKind is the kind of that token: user, agent or publisher.
+	TokenKind string `json:"token_kind"`
 	// Action names the call, for example "plan.apply".
 	Action string `json:"action"`
 	// Product is the product the call concerned; empty when none.
@@ -357,11 +359,15 @@ type StatusReport struct {
 // PlanRequest asks the master for a plan of one product and environment.
 type PlanRequest struct {
 	// Source is where the target comes from: latest (the latest accepted
-	// release; also when empty), release, revision, file or retry.
+	// release; also when empty), release, revision, file, retry or
+	// rollback.
 	Source string `json:"source"`
 	// Release is the number of the release, for source release.
 	Release int `json:"release,omitempty"`
-	// Revision is the number of the revision, for source revision.
+	// Revision is the number of the revision, for source revision; for
+	// source rollback it may be left out: the master then takes the newest
+	// revision before the desired one that a deployment applied and whose
+	// content differs from the desired one.
 	Revision int `json:"revision,omitempty"`
 	// State is the state document (YAML), for source file.
 	State string `json:"state,omitempty"`

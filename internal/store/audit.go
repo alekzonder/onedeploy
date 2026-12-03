@@ -17,8 +17,8 @@ func (s *Store) Audit(e api.AuditEntry) error {
 	if e.OK {
 		ok = 1
 	}
-	if _, err := s.db.Exec(`INSERT INTO audit(time, token_name, action, product, environment, detail, ok) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		formatTime(t), e.Token, e.Action, e.Product, e.Environment, e.Detail, ok); err != nil {
+	if _, err := s.db.Exec(`INSERT INTO audit(time, token_name, token_kind, action, product, environment, detail, ok) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		formatTime(t), e.Token, e.TokenKind, e.Action, e.Product, e.Environment, e.Detail, ok); err != nil {
 		return fmt.Errorf("write the audit log: %w", err)
 	}
 	return nil
@@ -27,7 +27,7 @@ func (s *Store) Audit(e api.AuditEntry) error {
 // AuditEntries lists the audit log, newest first. An empty product or
 // environment means all; a limit of 0 or less means no limit.
 func (s *Store) AuditEntries(product, environment string, limit int) ([]api.AuditEntry, error) {
-	rows, err := s.db.Query(`SELECT time, token_name, action, product, environment, detail, ok FROM audit
+	rows, err := s.db.Query(`SELECT time, token_name, token_kind, action, product, environment, detail, ok FROM audit
 		WHERE (? = '' OR product = ?) AND (? = '' OR environment = ?) ORDER BY id DESC LIMIT ?`,
 		product, product, environment, environment, sqlLimit(limit))
 	if err != nil {
@@ -41,7 +41,7 @@ func (s *Store) AuditEntries(product, environment string, limit int) ([]api.Audi
 			ts string
 			ok int
 		)
-		if err := rows.Scan(&ts, &e.Token, &e.Action, &e.Product, &e.Environment, &e.Detail, &ok); err != nil {
+		if err := rows.Scan(&ts, &e.Token, &e.TokenKind, &e.Action, &e.Product, &e.Environment, &e.Detail, &ok); err != nil {
 			return nil, err
 		}
 		if e.Time, err = time.Parse(timeFormat, ts); err != nil {

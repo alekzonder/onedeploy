@@ -1,0 +1,237 @@
+package server
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/alekzonder/onedeploy/internal/api"
+	"github.com/alekzonder/onedeploy/pkg/module"
+)
+
+// deploy plans crafter/testing to dev at the version (a state file) and
+// applies the plan through the deployer with the fake runner; with
+// failRelease the release step fails. It returns the deployment as the
+// deployer finished it.
+func (e *env) deploy(run *fakeDeployRunner, version string, failRelease bool) api.Deployment {
+	e.t.Helper()
+	return e.applyRequest(run, api.PlanRequest{Source: "file", State: devState(version)}, failRelease)
+}
+
+// applyRequest builds the plan of the request, applies it and waits.
+func (e *env) applyRequest(run *fakeDeployRunner, req api.PlanRequest, failRelease bool) api.Deployment {
+	e.t.Helper()
+	code, body := e.do("POST", plansPath, e.user, req)
+	var p api.Plan
+	decode(e.t, body, &p)
+	if code != 201 || p.Status != "ready" {
+		e.t.Fatalf("plan %+v: %d %s", req, code, body)
+	}
+	run.mu.Lock()
+	if failRelease {
+		run.fail["release"] = api.TaskResult{OK: false, Error: "health check failed", Serves: "previous"}
+	} else {
+		delete(run.fail, "release")
+	}
+	run.mu.Unlock()
+	code, body = e.apply(p.ID)
+	var d api.Deployment
+	decode(e.t, body, &d)
+	if code != 202 {
+		e.t.Fatalf("apply %d: %d %s", p.ID, code, body)
+	}
+	e.finished(d.ID)
+	got, err := e.st.Deployment(d.ID)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return *got
+}
+
+// rollback asks for a rollback plan; revision 0 lets the master choose.
+func (e *env) rollback(revision int) (int, []byte) {
+	e.t.Helper()
+	return e.do("POST", plansPath, e.user, api.PlanRequest{Source: "rollback", Revision: revision})
+}
+
+// rollbackPlan asks for a rollback plan that must be made.
+func (e *env) rollbackPlan(revision int) api.Plan {
+	e.t.Helper()
+	code, body := e.rollback(revision)
+	var p api.Plan
+	decode(e.t, body, &p)
+	if code != 201 || p.Status != "ready" {
+		e.t.Fatalf("rollback %d: %d %s", revision, code, body)
+	}
+	return p
+}
+
+func devVersion(p api.Plan) string {
+	if p.Target == nil {
+		return ""
+	}
+	return p.Target.Services["dev"].Artifact.Version
+}
+
+func TestRollbackPlanTargetsPreviousRevision(t *testing.T) {
+	e := newEnv(t)
+	e.withRunner()
+	run := e.withDeployRunner()
+	e.register("web1", crafterTesting)
+	e.deploy(run, "1", false)
+	e.deploy(run, "2", false)
+
+	p := e.rollbackPlan(0)
+	if p.Source != "rollback to 1" || devVersion(p) != "1" || p.BaseRevision != 2 {
+		t.Fatalf("plan: source %q, version %q, base %d", p.Source, devVersion(p), p.BaseRevision)
+	}
+	d := e.applyPlanOf(run, p.ID)
+	if d.Status != "applied" || d.Revision != 3 {
+		t.Fatalf("deployment %+v", d)
+	}
+	rev, err := e.st.Revision("crafter", "testing", 3)
+	if err != nil || rev.Source != "rollback to 1" || rev.State.Services["dev"].Artifact.Version != "1" {
+		t.Fatalf("revision 3: %+v %v", rev, err)
+	}
+	entries, err := e.st.AuditEntries("crafter", "testing", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var details []string
+	for _, a := range entries {
+		if a.Action == "plan.create" {
+			details = append(details, a.Detail)
+		}
+	}
+	if want := fmt.Sprintf("plan %d ready (rollback to 1)", p.ID); len(details) == 0 || details[0] != want {
+		t.Errorf("audit details %q, want first %q", details, want)
+	}
+}
+
+// applyPlanOf applies a ready plan and waits for its deployment.
+func (e *env) applyPlanOf(run *fakeDeployRunner, id int64) api.Deployment {
+	e.t.Helper()
+	run.mu.Lock()
+	delete(run.fail, "release")
+	run.mu.Unlock()
+	code, body := e.apply(id)
+	var d api.Deployment
+	decode(e.t, body, &d)
+	if code != 202 {
+		e.t.Fatalf("apply %d: %d %s", id, code, body)
+	}
+	e.finished(d.ID)
+	got, err := e.st.Deployment(d.ID)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return *got
+}
+
+func TestRollbackSkipsFailedAndEqualRevisions(t *testing.T) {
+	e := newEnv(t)
+	e.withRunner()
+	run := e.withDeployRunner()
+	e.register("web1", crafterTesting)
+	e.deploy(run, "1", false)
+	e.deploy(run, "2", false)
+	failed := e.deploy(run, "3", true)
+	if failed.Status != "failed" || failed.Revision != 3 {
+		t.Fatalf("the failed deployment did not record revision 3: %+v", failed)
+	}
+
+	p := e.rollbackPlan(0)
+	if p.Source != "rollback to 2" || devVersion(p) != "2" || p.BaseRevision != 3 {
+		t.Fatalf("first rollback: source %q, version %q, base %d", p.Source, devVersion(p), p.BaseRevision)
+	}
+	if d := e.applyPlanOf(run, p.ID); d.Status != "applied" || d.Revision != 4 {
+		t.Fatalf("first rollback: %+v", d)
+	}
+
+	// 4 has the content of 2: 3 failed, 2 equals the desired one, so 1.
+	p = e.rollbackPlan(0)
+	if p.Source != "rollback to 1" || devVersion(p) != "1" || p.BaseRevision != 4 {
+		t.Fatalf("second rollback: source %q, version %q, base %d", p.Source, devVersion(p), p.BaseRevision)
+	}
+	if d := e.applyPlanOf(run, p.ID); d.Status != "applied" || d.Revision != 5 {
+		t.Fatalf("second rollback: %+v", d)
+	}
+}
+
+func TestRollbackTo(t *testing.T) {
+	e := newEnv(t)
+	plans := e.withRunner()
+	run := e.withDeployRunner()
+	e.register("web1", crafterTesting)
+	e.deploy(run, "1", false)
+	e.deploy(run, "2", false)
+	e.deploy(run, "3", true)
+
+	// Any revision may be named, also the one whose deployment failed.
+	for _, n := range []int{1, 3} {
+		p := e.rollbackPlan(n)
+		if p.Source != fmt.Sprintf("rollback to %d", n) || devVersion(p) != fmt.Sprint(n) {
+			t.Errorf("rollback to %d: source %q, version %q", n, p.Source, devVersion(p))
+		}
+	}
+	cases := []struct {
+		name     string
+		revision int
+		want     int
+		msg      string
+	}{
+		{"unknown", 9, 404, "revision 9 of crafter/testing does not exist"},
+		{"negative", -1, 400, "release and revision must be numbers from 1"},
+	}
+	for _, c := range cases {
+		code, body := e.rollback(c.revision)
+		if code != c.want || !strings.Contains(errorOf(t, body).Error, c.msg) {
+			t.Errorf("%s: %d %s", c.name, code, body)
+		}
+	}
+	code, body := e.do("POST", plansPath, e.user, api.PlanRequest{Source: "rollback", Release: 1})
+	if code != 400 || errorOf(t, body).Error != "release is only for source release" {
+		t.Errorf("release with rollback: %d %s", code, body)
+	}
+
+	// Equal in content to the desired revision: nothing to change.
+	e.applyPlanOf(run, e.rollbackPlan(2).ID)
+	e.reports("web1", api.ServiceStatus{Service: "dev", Module: "docker", Released: released(t, "2")})
+	plans.set("web1", "dev", &module.StatusResponse{Present: true, Converged: true})
+	code, body = e.rollback(2)
+	if code != 200 || strings.TrimSpace(string(body)) != `{"plan":null,"message":"nothing to change","revision":4}` {
+		t.Errorf("equal: %d %s", code, body)
+	}
+	entries, err := e.st.AuditEntries("crafter", "testing", 1)
+	if err != nil || len(entries) != 1 || entries[0].Detail != "nothing to change (rollback to 2)" {
+		t.Errorf("audit %+v %v", entries, err)
+	}
+}
+
+func TestRollbackNothing(t *testing.T) {
+	e := newEnv(t)
+	e.withRunner()
+	run := e.withDeployRunner()
+	e.register("web1", crafterTesting)
+	nothing := func(when string) {
+		t.Helper()
+		code, body := e.rollback(0)
+		if code != 409 || errorOf(t, body).Error != "nothing to roll back to" {
+			t.Errorf("%s: %d %s", when, code, body)
+		}
+	}
+	nothing("no revision")
+	e.revision(devState("0")) // revision 1, recorded without a deployment
+	nothing("one revision")
+	if d := e.deploy(run, "1", true); d.Revision != 2 {
+		t.Fatalf("the failed deployment: %+v", d)
+	}
+	nothing("the other revision has no deployment")
+	e.deploy(run, "2", false)
+	nothing("the older revisions failed or have no deployment")
+
+	entries, err := e.st.AuditEntries("crafter", "testing", 1)
+	if err != nil || len(entries) != 1 || entries[0].Action != "plan.create" || entries[0].OK || entries[0].Detail != "nothing to roll back to" {
+		t.Errorf("audit %+v %v", entries, err)
+	}
+}

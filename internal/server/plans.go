@@ -51,6 +51,14 @@ func positive(what, v string) (int, error) {
 	return n, nil
 }
 
+// sourceRollback is the source of a plan request whose target is a past
+// revision: the one given, or the one rollbackTarget picks. The planner
+// builds it as source revision ("rollback to N").
+const sourceRollback = "rollback"
+
+// statusApplied is the status of a deployment that ended well.
+const statusApplied = "applied"
+
 // planSource checks a plan request: each number or document goes with its
 // source only.
 func planSource(req api.PlanRequest) (planner.Source, error) {
@@ -70,8 +78,8 @@ func planSource(req api.PlanRequest) (planner.Source, error) {
 		return src, errorf(http.StatusBadRequest, "source file needs state, the state document")
 	case src.Kind != planner.SourceRelease && req.Release != 0:
 		return src, errorf(http.StatusBadRequest, "release is only for source release")
-	case src.Kind != planner.SourceRevision && req.Revision != 0:
-		return src, errorf(http.StatusBadRequest, "revision is only for source revision")
+	case src.Kind != planner.SourceRevision && src.Kind != sourceRollback && req.Revision != 0:
+		return src, errorf(http.StatusBadRequest, "revision is only for source revision or rollback")
 	case src.Kind != planner.SourceFile && req.State != "":
 		return src, errorf(http.StatusBadRequest, "state is only for source file")
 	}
@@ -94,6 +102,16 @@ func (s *Server) createPlan(c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	rollback := ""
+	if src.Kind == sourceRollback {
+		if src.Revision == 0 {
+			if src.Revision, err = s.rollbackTarget(pair); err != nil {
+				return nil, err
+			}
+		}
+		src.Kind = planner.SourceRevision
+		rollback = fmt.Sprintf(" (rollback to %d)", src.Revision)
+	}
 	bound := s.cfg.CheckTimeout + s.planGrace
 	ctx, cancel := context.WithTimeout(c.r.Context(), bound)
 	defer cancel()
@@ -110,12 +128,50 @@ func (s *Server) createPlan(c *call) (any, error) {
 		if desired != nil {
 			n = desired.Number
 		}
-		c.detail = "nothing to change"
+		c.detail = "nothing to change" + rollback
 		return api.NothingToChange{Message: "nothing to change", Revision: n}, nil
 	}
 	c.status = http.StatusCreated
-	c.detail = fmt.Sprintf("plan %d %s", plan.ID, plan.Status)
+	c.detail = fmt.Sprintf("plan %d %s", plan.ID, plan.Status) + rollback
 	return plan, nil
+}
+
+// rollbackTarget is the revision a rollback without a number goes to: the
+// newest revision below the desired one that a deployment recorded and
+// applied, and whose content differs from the desired one. A revision
+// whose deployment failed or still runs, or that no deployment recorded,
+// is skipped; so a rollback after a failed apply goes to the last state
+// that worked, and a second rollback one working state further back. None
+// is 409.
+func (s *Server) rollbackTarget(pair api.Pair) (int, error) {
+	nothing := errorf(http.StatusConflict, "nothing to roll back to")
+	desired, err := s.st.Desired(pair.Product, pair.Environment)
+	if err != nil {
+		return 0, err
+	}
+	if desired == nil {
+		return 0, nothing
+	}
+	revs, err := s.st.Revisions(pair.Product, pair.Environment, 0)
+	if err != nil {
+		return 0, err
+	}
+	for _, r := range revs {
+		if r.Number >= desired.Number || r.DeploymentID == 0 || r.ContentHash == desired.ContentHash {
+			continue
+		}
+		d, err := s.st.Deployment(r.DeploymentID)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return 0, err
+		}
+		if d.Status == statusApplied {
+			return r.Number, nil
+		}
+	}
+	return 0, nothing
 }
 
 // planError maps an error of the planner to an answer.
