@@ -73,11 +73,7 @@ implement, an empty or malformed request or a protocol version other than its
 own, or a request whose `dir` is missing or not an absolute path, or whose
 `secrets_dir` is not an absolute path while there are `secrets` (see
 [the request](#the-request)). In these cases it explains itself on stderr,
-for example `invalid request: "dir" must be an absolute path, got ""`. The
-SDK exits with 1 when another process is working on the service (see
-[one process at a time](#one-process-at-a-time)); the answer on stdout then
-has the `error` `another process is working on <dir>`, and stderr says the
-same.
+for example `invalid request: "dir" must be an absolute path, got ""`.
 
 The request carries `timeout_ms`, the time the module has. When it is not 0:
 
@@ -102,10 +98,15 @@ command runs until its answer is written: an `flock` of the file
 `<dir>/.lock` (mode `0600`, opened close-on-exec so that nothing the module
 starts inherits it). `prepare` and `release` create `dir` with mode `0700`
 when it is missing; `remove` of a `dir` that does not exist runs without a
-lock. A call that finds the lock taken does not wait and does nothing: it
-exits with 1 and answers
+lock. A call that finds the lock taken does not wait and does nothing. It
+is an ordinary module failure: exit code 0, one line on stderr, and the
+answer
 `{"changed":false,"error":{"message":"another process is working on /var/lib/onedeploy/crafter/production/dev"}}`.
-`check` and `status` take no lock and are answered while a release runs.
+Any other failure to take the lock (the directory cannot be created, the
+lock file cannot be opened) is answered the same way with its own message;
+on a system without `flock` the SDK answers `locking the service directory
+is not supported on <os>`. `check` and `status` take no lock and are
+answered while a release runs.
 
 The lock belongs to the process: it ends when the process ends, also when it
 is killed, so a module left running by an agent that died is never joined by
@@ -113,7 +114,11 @@ a second one on the same service, and the next call after it works. The SDK
 of `pkg/module` does this for every module built with it; a module in
 another language has to do the same. Nobody else deletes or rewrites
 `.lock`, and a module's `remove` leaves it: the core deletes the service
-directory only after `remove` answered.
+directory only after `remove` answered. A `remove` of a directory that does
+not exist yet takes no lock, so it could run beside a first `release` that
+is creating the directory: the core never sends `remove` and `release` for
+one service at the same time (the agent runs the tasks of a service one at
+a time).
 
 ## Commands
 

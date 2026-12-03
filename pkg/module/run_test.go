@@ -217,7 +217,7 @@ func TestLockHelperProcess(t *testing.T) {
 func lockedOut(t *testing.T, what string, code int, out, dir string) {
 	t.Helper()
 	var resp Response
-	if err := json.Unmarshal([]byte(out), &resp); err != nil || code != 1 || resp.Error == nil ||
+	if err := json.Unmarshal([]byte(out), &resp); err != nil || code != 0 || resp.Changed || resp.Error == nil ||
 		resp.Error.Message != "another process is working on "+dir {
 		t.Errorf("%s: exit %d, out %q", what, code, out)
 	}
@@ -291,8 +291,8 @@ func TestRunLocksTheServiceDirectory(t *testing.T) {
 	if err := helper.Start(); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = helper.Process.Kill(); _ = helper.Wait() }) // also when the test fails
 	if line, err := bufio.NewReader(stderr).ReadString('\n'); err != nil || line != "began\n" {
-		_ = helper.Process.Kill()
 		t.Fatalf("helper: %q %v", line, err)
 	}
 	code, out, _ := run(other, req, "release")
@@ -300,7 +300,7 @@ func TestRunLocksTheServiceDirectory(t *testing.T) {
 	if err := helper.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
-	_ = helper.Wait()
+	_ = helper.Wait() // the lock goes with the process
 	if code, out, _ := run(other, req, "release"); code != 0 {
 		t.Fatalf("after the other process was killed: exit %d, out %q", code, out)
 	}

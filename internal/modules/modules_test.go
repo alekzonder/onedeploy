@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -274,5 +275,29 @@ func TestListSkipsWhatIsNotAModule(t *testing.T) {
 	infos, errs := List(context.Background(), dir)
 	if len(errs) != 0 || len(infos) != 1 || infos[0].Name != "fake" {
 		t.Fatalf("infos=%v errs=%v", infos, errs)
+	}
+}
+
+// A module call on a service that another process works on is an ordinary
+// module failure: the core sees the reason, not an exit code.
+func TestCallReportsALockedService(t *testing.T) {
+	info := loadFake(t)
+	req := request(t, `{}`)
+	f, err := os.OpenFile(filepath.Join(req.Dir, ".lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := Release(context.Background(), info, req, Call{})
+	if err != nil || resp.Changed || resp.Error == nil ||
+		!strings.Contains(resp.Error.Message, "another process is working on "+req.Dir) {
+		t.Fatalf("resp %+v, err %v", resp, err)
+	}
+	calls, _ := os.ReadFile(filepath.Join(req.Dir, "calls"))
+	if len(calls) != 0 {
+		t.Fatalf("the module ran: %q", calls)
 	}
 }

@@ -101,8 +101,9 @@ const (
 
 // serve reads one request, runs the command and writes its answer. A
 // command that changes the service holds the lock of its directory until
-// the answer is written; when another process holds it, the command does
-// not run and the answer is that error, with exit code 1.
+// the answer is written; when it cannot take the lock (another process
+// holds it), the command does not run and the answer is that error, an
+// ordinary module failure with exit code 0.
 func serve[R any](stdin io.Reader, stdout, stderr io.Writer, lock lockMode, fn func(context.Context, Request, io.Writer) R) int {
 	var req Request
 	if !decode(stdin, stderr, &req) {
@@ -116,8 +117,8 @@ func serve[R any](stdin io.Reader, stdout, stderr io.Writer, lock lockMode, fn f
 		unlock, err := lockDir(req.Dir, lock == lockCreate)
 		if err != nil {
 			fmt.Fprintln(stderr, err)
-			writeJSON(stdout, stderr, Response{Error: Errorf("%v", err)})
-			return 1
+			// Only prepare, release and remove lock: their answer is a Response.
+			return writeJSON(stdout, stderr, Response{Error: Errorf("%v", err)})
 		}
 		defer unlock()
 	}

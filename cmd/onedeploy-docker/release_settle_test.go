@@ -66,7 +66,8 @@ func TestReleaseNewDiesDuringSettle(t *testing.T) {
 			if !clk.done {
 				t.Fatalf("no settle: %s", log.String())
 			}
-			if resp.Error == nil || !strings.HasSuffix(resp.Error.Message, keepsServing) {
+			if resp.Error == nil || !strings.HasSuffix(resp.Error.Message, keepsServing) ||
+				!strings.Contains(resp.Error.Message, " while settling; ") {
 				t.Fatalf("error %+v, log %s", resp.Error, log.String())
 			}
 			wantServes(t, resp, "previous")
@@ -112,7 +113,8 @@ func TestReleaseNewDiesDuringDrain(t *testing.T) {
 			if !clk.done {
 				t.Fatalf("no drain wait: %s", log.String())
 			}
-			if resp.Error == nil || !strings.HasSuffix(resp.Error.Message, "; the previous version was started again") {
+			if resp.Error == nil || !strings.HasSuffix(resp.Error.Message, "; the previous version was started again") ||
+				!strings.Contains(resp.Error.Message, " while the old ones drained; ") {
 				t.Fatalf("error %+v, log %s", resp.Error, log.String())
 			}
 			wantServes(t, resp, module.ServesPrevious)

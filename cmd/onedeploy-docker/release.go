@@ -509,7 +509,7 @@ func (rel *releaser) stillReady(keep []container, when string) ([]container, err
 	}
 	pending, err := rel.pending(keep, cs)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w %s", err, when)
 	}
 	if len(pending) > 0 {
 		return nil, fmt.Errorf("%s stopped being healthy %s", strings.Join(pending, ", "), when)

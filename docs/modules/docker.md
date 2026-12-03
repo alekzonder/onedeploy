@@ -382,9 +382,13 @@ Step by step, for a new version when containers of the old one run:
    all of them. While they drain the new containers get all the traffic, so
    after the wait the module looks at them again, as after settle: if a new
    container stopped, restarted or is no longer healthy, the release fails
-   here. The old containers are drained and serve no more, so this is case 5
-   of [When something fails](#when-something-fails): everything goes and the
-   previous version is started again.
+   here, and the error says it happened `while the old ones drained`. The
+   old containers are drained and serve no more, so when no new container
+   serves either this is case 5 of
+   [When something fails](#when-something-fails): everything goes and the
+   previous version is started again. When some new containers still serve
+   it is case 4: the previous version is started next to them (with
+   `rolling`), then the rest goes.
 8. **Stop and remove.** All old containers are stopped at the same time,
    each with `docker stop -t <stop_grace>`, then removed with `docker rm -f`.
 9. **Complete.** `state.json` records the new version as `completed` and
