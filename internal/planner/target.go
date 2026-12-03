@@ -1,0 +1,212 @@
+package planner
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/alekzonder/onedeploy/internal/release"
+	"github.com/alekzonder/onedeploy/internal/state"
+	"github.com/alekzonder/onedeploy/internal/store"
+)
+
+// The kinds of a Source.
+const (
+	SourceLatest   = "latest"
+	SourceRelease  = "release"
+	SourceRevision = "revision"
+	SourceFile     = "file"
+	SourceRetry    = "retry"
+)
+
+// Source says where the target of a plan comes from.
+type Source struct {
+	// Kind is latest, release, revision, file or retry.
+	Kind string
+	// Release is the number of the release, for Kind release.
+	Release int
+	// Revision is the number of the revision, for Kind revision.
+	Revision int
+	// State is the state document, for Kind file.
+	State []byte
+	// LatestSecrets asks for the latest versions of the secrets instead of
+	// those written in the file or the revision; it has no effect until a
+	// secrets provider exists (stage 3).
+	LatestSecrets bool
+}
+
+// target is the state a plan leads to, with the text of its source and the
+// warnings found while it was read.
+type target struct {
+	state    *state.State
+	source   string
+	warnings []string
+}
+
+// target reads the target of the source. desired is the desired revision
+// of the pair; nil before the first.
+func (p *Planner) target(product, environment string, src Source, desired *store.RevisionRow) (*target, error) {
+	var (
+		t   *target
+		err error
+	)
+	switch src.Kind {
+	case SourceLatest:
+		t, err = p.fromLatest(product, environment)
+	case SourceRelease:
+		t, err = p.fromRelease(product, environment, src.Release)
+	case SourceRevision:
+		t, err = p.fromRevision(product, environment, src.Revision)
+	case SourceFile:
+		t, err = p.fromFile(product, environment, src.State, desired)
+	case SourceRetry:
+		t, err = p.fromRetry(product, environment)
+	default:
+		return nil, cannotPlan("unknown source %q", src.Kind)
+	}
+	if err != nil {
+		return nil, err
+	}
+	t.state.Revision, t.state.Source = 0, t.source
+	return t, nil
+}
+
+func (p *Planner) fromLatest(product, environment string) (*target, error) {
+	row, err := p.st.LatestRelease(product)
+	if err != nil {
+		return nil, err
+	}
+	if row == nil {
+		return nil, cannotPlan("product %s has no release", product)
+	}
+	return p.derive(row, environment)
+}
+
+func (p *Planner) fromRelease(product, environment string, number int) (*target, error) {
+	row, err := p.st.Release(product, number)
+	if err != nil {
+		return nil, err
+	}
+	if row == nil {
+		return nil, notFound("release %d of %s does not exist", number, product)
+	}
+	if row.Status == store.ReleaseRejected {
+		return nil, cannotPlan("release %d of %s was rejected: %s", number, product, row.Reason)
+	}
+	return p.derive(row, environment)
+}
+
+// derive builds the target of an accepted release.
+func (p *Planner) derive(row *store.ReleaseRow, environment string) (*target, error) {
+	rel, err := release.Parse(row.Doc)
+	if err != nil {
+		return nil, fmt.Errorf("release %d of %s: %w", row.Number, row.Product, err)
+	}
+	st, err := state.Derive(rel, row.Number, environment, nil)
+	if err != nil {
+		return nil, cannotPlan("release %d of %s: %v", row.Number, row.Product, err)
+	}
+	return &target{
+		state:    st,
+		source:   fmt.Sprintf("release %d", row.Number),
+		warnings: p.unconfiguredEnvironments(rel),
+	}, nil
+}
+
+// unconfiguredEnvironments warns about every environment the release's
+// product file names that the configuration of the master lacks.
+func (p *Planner) unconfiguredEnvironments(rel *release.Release) []string {
+	configured := p.cfg.Products[rel.Product].Environments
+	named := map[string]bool{}
+	for _, svc := range rel.Spec.Services {
+		for env := range svc.Environments {
+			if _, ok := configured[env]; !ok {
+				named[env] = true
+			}
+		}
+	}
+	var out []string
+	for _, env := range slices.Sorted(maps.Keys(named)) {
+		out = append(out, fmt.Sprintf("environment %q of the product file is not configured on this master", env))
+	}
+	return out
+}
+
+func (p *Planner) fromRevision(product, environment string, number int) (*target, error) {
+	row, err := p.st.Revision(product, environment, number)
+	if err != nil {
+		return nil, err
+	}
+	if row == nil {
+		return nil, notFound("revision %d of %s/%s does not exist", number, product, environment)
+	}
+	return &target{state: row.State, source: fmt.Sprintf("rollback to %d", number)}, nil
+}
+
+func (p *Planner) fromFile(product, environment string, doc []byte, desired *store.RevisionRow) (*target, error) {
+	st, err := state.Parse(doc)
+	if err != nil {
+		return nil, cannotPlan("%v", err)
+	}
+	if st.Product != product || st.Environment != environment {
+		return nil, cannotPlan("the file is for %s/%s, the plan is for %s/%s", st.Product, st.Environment, product, environment)
+	}
+	t := &target{state: st, source: "manual"}
+	w, err := p.outdatedFile(product, environment, st.Revision, desired)
+	if err != nil {
+		return nil, err
+	}
+	if w != "" {
+		t.warnings = append(t.warnings, w)
+	}
+	return t, nil
+}
+
+// outdatedFile is the warning about a file exported from a revision other
+// than the desired one; "" when there is none.
+func (p *Planner) outdatedFile(product, environment string, n int, desired *store.RevisionRow) (string, error) {
+	m := 0
+	if desired != nil {
+		m = desired.Number
+	}
+	if n == 0 || n == m {
+		return "", nil
+	}
+	row, err := p.st.Revision(product, environment, n)
+	if err != nil {
+		return "", err
+	}
+	if row == nil {
+		return fmt.Sprintf("the file names revision %d, which this master does not have", n), nil
+	}
+	if n > m {
+		return "", nil
+	}
+	var lines []string
+	for _, c := range state.Diff(row.State.Services, desired.State.Services) {
+		if c.Action != state.None {
+			lines = append(lines, c.Summary())
+		}
+	}
+	changed := strings.Join(lines, "; ")
+	if changed == "" {
+		changed = "no service changed"
+	}
+	return fmt.Sprintf("the file was exported from revision %d, the environment is at %d; changed since: %s", n, m, changed), nil
+}
+
+func (p *Planner) fromRetry(product, environment string) (*target, error) {
+	plans, err := p.st.Plans(product, environment, 1)
+	if err != nil {
+		return nil, err
+	}
+	if len(plans) == 0 {
+		return nil, cannotPlan("no plan of %s/%s yet", product, environment)
+	}
+	last := plans[0]
+	if last.Status != StatusFailed || last.Target == nil {
+		return nil, cannotPlan("nothing to retry: the last plan of %s/%s did not fail", product, environment)
+	}
+	return &target{state: last.Target, source: last.Source}, nil
+}

@@ -1,0 +1,256 @@
+package planner
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"slices"
+	"sync"
+
+	"github.com/alekzonder/onedeploy/pkg/module"
+
+	"github.com/alekzonder/onedeploy/internal/api"
+	"github.com/alekzonder/onedeploy/internal/params"
+	"github.com/alekzonder/onedeploy/internal/schema"
+	"github.com/alekzonder/onedeploy/internal/state"
+)
+
+// The names of the checks, in the order a plan lists them.
+const (
+	CheckState     = "state"
+	CheckPlacement = "placement"
+	CheckArtifact  = "artifact"
+	CheckSecrets   = "secrets"
+)
+
+var checkOrder = []string{CheckState, CheckPlacement, CheckArtifact, CheckSecrets}
+
+// The kinds of the tasks a plan runs.
+const (
+	taskCheck  = "check"
+	taskStatus = "status"
+)
+
+type key struct{ agent, service string }
+
+// answers is what one agent said about one service.
+type answers struct {
+	check  *module.CheckResponse  // nil when the check failed or did not run
+	status *module.StatusResponse // nil when the status failed or did not run
+}
+
+// build is the work of one Build: the target, the agents and what was found.
+type build struct {
+	product, environment string
+	target               *state.State
+	agents               []api.Agent         // of the pair, by name
+	online               map[string]bool     // by agent name
+	placed               map[string][]string // by service: agent names, sorted
+	runnable             map[string][]string // by agent: services to ask about, sorted
+	timeoutMS            int64
+
+	mu       sync.Mutex
+	details  map[string][]string // by check name
+	warnings []string
+	answers  map[key]*answers
+}
+
+func (b *build) detail(check, format string, a ...any) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.details[check] = append(b.details[check], fmt.Sprintf(format, a...))
+}
+
+// checks returns the checks in their order, each with its details sorted.
+func (b *build) checks() []api.Check {
+	out := make([]api.Check, 0, len(checkOrder))
+	for _, name := range checkOrder {
+		d := slices.Clone(b.details[name])
+		slices.Sort(d)
+		out = append(out, api.Check{Name: name, OK: len(d) == 0, Details: d})
+	}
+	return out
+}
+
+// checkModules fills the state check with what can be seen without asking
+// the agents: the module of every placed service is installed and its
+// params pass the module's schema. It records which (agent, service) are
+// asked about: those that passed, on an online agent.
+func (b *build) checkModules() {
+	byName := map[string]api.Agent{}
+	for _, a := range b.agents {
+		byName[a.Name] = a
+	}
+	for _, name := range slices.Sorted(maps.Keys(b.target.Services)) {
+		svc := b.target.Services[name]
+		for _, agent := range b.placed[name] {
+			if !b.moduleOK(byName[agent], name, svc) || !b.online[agent] {
+				continue
+			}
+			b.runnable[agent] = append(b.runnable[agent], name)
+		}
+	}
+}
+
+func (b *build) moduleOK(a api.Agent, name string, svc state.Service) bool {
+	i := slices.IndexFunc(a.Modules, func(d module.Description) bool { return d.Name == svc.Module })
+	if i < 0 {
+		b.detail(CheckState, "service %s on %s: module %s is not installed", name, a.Name, svc.Module)
+		return false
+	}
+	p := svc.Params
+	if p == nil {
+		p = params.Map{}
+	}
+	if err := schema.Validate(a.Modules[i].ParamsSchema, p); err != nil {
+		b.detail(CheckState, "service %s on %s: module %s: %v", name, a.Name, svc.Module, err)
+		return false
+	}
+	return true
+}
+
+// ask runs the check and status tasks: the agents concurrently, the tasks
+// of one agent one after another in service order.
+func (b *build) ask(ctx context.Context, run TaskRunner) {
+	var wg sync.WaitGroup
+	for agent, services := range b.runnable {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for _, name := range services {
+				if ctx.Err() != nil {
+					return
+				}
+				b.askOne(ctx, run, agent, name)
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+func (b *build) askOne(ctx context.Context, run TaskRunner, agent, name string) {
+	svc := b.target.Services[name]
+	task := func(kind string) api.Task {
+		spec := svc
+		return api.Task{Kind: kind, Product: b.product, Environment: b.environment, Service: name,
+			Spec: &spec, TimeoutMS: b.timeoutMS}
+	}
+	got := &answers{}
+	res, err := run.Run(ctx, agent, task(taskCheck), nil)
+	got.check = b.checkAnswer(agent, name, svc, res, err)
+	res, err = run.Run(ctx, agent, task(taskStatus), nil)
+	got.status = b.statusAnswer(agent, name, res, err)
+	b.mu.Lock()
+	b.answers[key{agent, name}] = got
+	b.mu.Unlock()
+}
+
+// checkAnswer turns the result of a check task into the module's answer,
+// or into a detail of the artifact check (nil answer). Warnings of the
+// module become plan warnings.
+func (b *build) checkAnswer(agent, name string, svc state.Service, res api.TaskResult, err error) *module.CheckResponse {
+	if err != nil {
+		b.detail(CheckArtifact, "service %s on %s: %v", name, agent, err)
+		return nil
+	}
+	if res.Check != nil {
+		b.mu.Lock()
+		for _, w := range res.Check.Warnings {
+			b.warnings = append(b.warnings, fmt.Sprintf("service %s on %s: %s", name, agent, w))
+		}
+		b.mu.Unlock()
+	}
+	switch {
+	case res.Check != nil && res.Check.Missing:
+		msg := fmt.Sprintf("the artifact %s:%s does not exist", svc.Artifact.Ref, svc.Artifact.Version)
+		if res.Check.Error != nil && res.Check.Error.Message != "" {
+			msg = res.Check.Error.Message
+		} else if res.Error != "" {
+			msg = res.Error
+		}
+		b.detail(CheckArtifact, "service %s on %s: %s", name, agent, msg)
+		return nil
+	case !res.OK:
+		b.detail(CheckArtifact, "service %s on %s: %s", name, agent, failure(res, "check"))
+		return nil
+	case res.Check == nil:
+		return &module.CheckResponse{}
+	}
+	return res.Check
+}
+
+// statusAnswer turns the result of a status task into the module's answer,
+// or into a detail of the state check (nil answer): the state of the host
+// is then unknown, never taken as empty.
+func (b *build) statusAnswer(agent, name string, res api.TaskResult, err error) *module.StatusResponse {
+	switch {
+	case err != nil:
+		b.detail(CheckState, "service %s on %s: status: %v", name, agent, err)
+	case !res.OK:
+		b.detail(CheckState, "service %s on %s: status: %s", name, agent, failure(res, "status"))
+	case res.Status == nil:
+		b.detail(CheckState, "service %s on %s: status: the agent sent no answer", name, agent)
+	default:
+		return res.Status
+	}
+	return nil
+}
+
+func failure(res api.TaskResult, kind string) string {
+	if res.Error != "" {
+		return res.Error
+	}
+	return "the " + kind + " failed without saying why"
+}
+
+// checkRevisions compares the artifacts the agents found with the target
+// and with each other, and fills the target's artifact revision when it
+// has none.
+func (b *build) checkRevisions() {
+	for _, name := range slices.Sorted(maps.Keys(b.target.Services)) {
+		svc := b.target.Services[name]
+		want := svc.Artifact.Revision
+		var rev, dig agreement
+		for _, agent := range b.placed[name] {
+			got := b.answers[key{agent, name}]
+			if got == nil || got.check == nil || got.check.Artifact == nil {
+				continue
+			}
+			a := got.check.Artifact
+			if want != "" && a.Revision != "" && a.Revision != want {
+				b.detail(CheckArtifact, "service %s on %s: the artifact is built from %s, the state says %s",
+					name, agent, a.Revision, want)
+			}
+			b.agree(&rev, name, "revision", agent, a.Revision)
+			b.agree(&dig, name, "digest", agent, a.Digest)
+		}
+		if want == "" && rev.value != "" {
+			svc.Artifact.Revision = rev.value
+			b.target.Services[name] = svc
+		}
+	}
+}
+
+// agreement is the first value an agent answered for a service.
+type agreement struct{ agent, value string }
+
+func (b *build) agree(first *agreement, service, what, agent, value string) {
+	switch {
+	case value == "":
+	case first.value == "":
+		*first = agreement{agent: agent, value: value}
+	case first.value != value:
+		b.detail(CheckArtifact, "service %s: agent %s says %s %s, agent %s says %s %s",
+			service, first.agent, what, first.value, agent, what, value)
+	}
+}
+
+// checkSecretsProvider fills the secrets check: no secrets provider exists
+// in this stage, so a service with secrets cannot be planned.
+func (b *build) checkSecretsProvider() {
+	for name, svc := range b.target.Services {
+		if len(svc.Secrets) > 0 {
+			b.detail(CheckSecrets, "service %s: secrets need a secrets provider, none is configured", name)
+		}
+	}
+}
