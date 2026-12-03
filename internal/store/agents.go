@@ -1,7 +1,9 @@
 package store
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -66,30 +68,53 @@ func (s *Store) TouchAgent(name string, now time.Time) error {
 	return affected(res, "agent "+name)
 }
 
+const agentColumns = `name, version, serves, labels, modules, registered, last_seen, disabled`
+
+func scanAgent(r scanner) (api.Agent, error) {
+	var (
+		a                               api.Agent
+		serves, labels, mods, reg, seen string
+		disabled                        int
+	)
+	if err := r.Scan(&a.Name, &a.Version, &serves, &labels, &mods, &reg, &seen, &disabled); err != nil {
+		return api.Agent{}, err
+	}
+	if err := decodeAgent(&a, serves, labels, mods, reg, seen); err != nil {
+		return api.Agent{}, err
+	}
+	a.Disabled = disabled != 0
+	return a, nil
+}
+
 // Agents lists the agents by name. Online is left false: the server fills it.
 func (s *Store) Agents() ([]api.Agent, error) {
-	rows, err := s.db.Query(`SELECT name, version, serves, labels, modules, registered, last_seen, disabled FROM agents ORDER BY name`)
+	rows, err := s.db.Query(`SELECT ` + agentColumns + ` FROM agents ORDER BY name`)
 	if err != nil {
 		return nil, fmt.Errorf("list the agents: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	var out []api.Agent
 	for rows.Next() {
-		var (
-			a                               api.Agent
-			serves, labels, mods, reg, seen string
-			disabled                        int
-		)
-		if err := rows.Scan(&a.Name, &a.Version, &serves, &labels, &mods, &reg, &seen, &disabled); err != nil {
+		a, err := scanAgent(rows)
+		if err != nil {
 			return nil, err
 		}
-		if err := decodeAgent(&a, serves, labels, mods, reg, seen); err != nil {
-			return nil, err
-		}
-		a.Disabled = disabled != 0
 		out = append(out, a)
 	}
 	return out, rows.Err()
+}
+
+// Agent returns one agent. Online is left false. An unknown agent is
+// ErrNotFound.
+func (s *Store) Agent(name string) (*api.Agent, error) {
+	a, err := scanAgent(s.db.QueryRow(`SELECT `+agentColumns+` FROM agents WHERE name = ?`, name))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("agent %s: %w", name, ErrNotFound)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the agent %s: %w", name, err)
+	}
+	return &a, nil
 }
 
 func decodeAgent(a *api.Agent, serves, labels, mods, reg, seen string) error {

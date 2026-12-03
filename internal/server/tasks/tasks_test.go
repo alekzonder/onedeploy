@@ -1,0 +1,303 @@
+package tasks
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/alekzonder/onedeploy/internal/api"
+	"github.com/alekzonder/onedeploy/internal/store"
+)
+
+const timeout = 3 * time.Second
+
+var t0 = time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+
+type fakeClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *fakeClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *fakeClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	c.t = c.t.Add(d)
+	c.mu.Unlock()
+}
+
+// setup opens a store with the agent web1 seen at t0 and a queue whose
+// clock stands at t0.
+func setup(t *testing.T) (*Queue, *store.Store, *fakeClock) {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "onedeploy.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if err := st.UpsertAgent(api.Hello{Name: "web1", Version: "1"}, t0); err != nil {
+		t.Fatal(err)
+	}
+	clock := &fakeClock{t: t0}
+	q := New(st, timeout, clock.Now)
+	q.SetTick(5 * time.Millisecond)
+	return q, st, clock
+}
+
+var task = api.Task{Kind: "check", Product: "crafter", Environment: "testing", Service: "dev", TimeoutMS: 1000}
+
+type outcome struct {
+	res api.TaskResult
+	err error
+}
+
+func runAsync(q *Queue, agent string, t api.Task, onLog func([]api.LogLine)) chan outcome {
+	done := make(chan outcome, 1)
+	go func() {
+		res, err := q.Run(context.Background(), agent, t, onLog)
+		done <- outcome{res, err}
+	}()
+	return done
+}
+
+func await(t *testing.T, done chan outcome) outcome {
+	t.Helper()
+	select {
+	case o := <-done:
+		return o
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return")
+		return outcome{}
+	}
+}
+
+// take is the agent's poll; it fails the test when no task comes.
+func take(t *testing.T, q *Queue, agent string) *api.Task {
+	t.Helper()
+	got, err := q.Next(context.Background(), agent, 2*time.Second)
+	if err != nil || got == nil {
+		t.Fatalf("Next: %+v %v", got, err)
+	}
+	return got
+}
+
+func TestRunFailsForOfflineAgent(t *testing.T) {
+	q, st, clock := setup(t)
+	if err := st.UpsertAgent(api.Hello{Name: "off", Version: "1"}, t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetAgentDisabled("off", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.Run(context.Background(), "ghost", task, nil); err == nil || !strings.Contains(err.Error(), "unknown") {
+		t.Errorf("unknown agent: %v", err)
+	}
+	if _, err := q.Run(context.Background(), "off", task, nil); err == nil || !strings.Contains(err.Error(), "disabled") {
+		t.Errorf("disabled agent: %v", err)
+	}
+	clock.Advance(timeout + time.Second)
+	if _, err := q.Run(context.Background(), "web1", task, nil); err == nil || !strings.Contains(err.Error(), "web1 is offline") {
+		t.Errorf("offline agent: %v", err)
+	}
+	for _, a := range []string{"ghost", "off", "web1"} {
+		if got, err := st.NextTask(a); err != nil || got != nil {
+			t.Errorf("agent %s can still get a task: %+v %v", a, got, err)
+		}
+	}
+}
+
+func TestRunFailsWhenAgentGoesOffline(t *testing.T) {
+	q, st, clock := setup(t)
+	done := runAsync(q, "web1", task, nil)
+	got := take(t, q, "web1")
+	clock.Advance(timeout + time.Second)
+	o := await(t, done)
+	if o.err == nil || o.err.Error() != "agent web1 went offline" {
+		t.Fatalf("Run: %+v %v", o.res, o.err)
+	}
+	res, status, err := st.TaskResult(got.ID)
+	if err != nil || status != store.TaskFailed || res.Error != "agent web1 went offline" {
+		t.Fatalf("stored: %+v %q %v", res, status, err)
+	}
+	if err := q.Finish(got.ID, api.TaskResult{OK: true}); err != nil {
+		t.Fatalf("a late result: %v", err)
+	}
+	if res, status, _ := st.TaskResult(got.ID); status != store.TaskFailed || res.OK {
+		t.Fatalf("a late result changed the task: %+v %q", res, status)
+	}
+}
+
+func TestRunEndsWithTheContext(t *testing.T) {
+	q, st, _ := setup(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := q.Run(ctx, "web1", task, nil)
+		done <- err
+	}()
+	got := take(t, q, "web1")
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Run: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return")
+	}
+	if _, status, _ := st.TaskResult(got.ID); status != store.TaskFailed {
+		t.Fatalf("status %q", status)
+	}
+}
+
+func TestWaitReturnsAStoredResult(t *testing.T) {
+	q, st, _ := setup(t)
+	id, err := st.AddTask("web1", task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.FinishTask(id, api.TaskResult{OK: true, ConfigHash: "abc"}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := q.Wait(context.Background(), id, nil)
+	if err != nil || !res.OK || res.ConfigHash != "abc" {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if _, err := q.Wait(context.Background(), id+100, nil); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("unknown task: %v", err)
+	}
+}
+
+func TestWaitAttachesToAQueuedTask(t *testing.T) {
+	q, st, _ := setup(t)
+	id, err := st.AddTask("web1", task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		res, err := q.Wait(context.Background(), id, nil)
+		done <- outcome{res, err}
+	}()
+	got := take(t, q, "web1")
+	if got.ID != id {
+		t.Fatalf("took %d", got.ID)
+	}
+	if err := q.Finish(id, api.TaskResult{OK: true}); err != nil {
+		t.Fatal(err)
+	}
+	if o := await(t, done); o.err != nil || !o.res.OK {
+		t.Fatalf("%+v %v", o.res, o.err)
+	}
+}
+
+func TestNextWakesOnANewTask(t *testing.T) {
+	q, _, _ := setup(t)
+	polled := make(chan *api.Task, 1)
+	go func() {
+		got, _ := q.Next(context.Background(), "web1", 5*time.Second)
+		polled <- got
+	}()
+	time.Sleep(20 * time.Millisecond) // the poll waits
+	done := runAsync(q, "web1", task, nil)
+	var got *api.Task
+	select {
+	case got = <-polled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the poll was not woken")
+	}
+	if got == nil || got.Service != "dev" {
+		t.Fatalf("%+v", got)
+	}
+	if err := q.Finish(got.ID, api.TaskResult{OK: true}); err != nil {
+		t.Fatal(err)
+	}
+	await(t, done)
+}
+
+func TestLogOfADeploymentIsStoredWithoutAWaiter(t *testing.T) {
+	q, st, _ := setup(t)
+	depl, err := st.AddDeployment(&api.Deployment{PlanID: 1, Product: "crafter", Environment: "testing", Status: "running", By: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dt := task
+	dt.Kind = "release"
+	dt.DeploymentID = depl
+	id, err := st.AddTask("web1", dt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Log(id, []api.LogLine{{Time: t0, Text: "one"}}); err != nil {
+		t.Fatal(err)
+	}
+	var seen []api.LogLine
+	var mu sync.Mutex
+	done := make(chan outcome, 1)
+	go func() {
+		res, err := q.Wait(context.Background(), id, func(l []api.LogLine) {
+			mu.Lock()
+			seen = append(seen, l...)
+			mu.Unlock()
+		})
+		done <- outcome{res, err}
+	}()
+	take(t, q, "web1")
+	// Wait attaches in its goroutine: post until the waiter sees a line.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if err := q.Log(id, []api.LogLine{{Time: t0, Text: "two"}}); err != nil {
+			t.Fatal(err)
+		}
+		mu.Lock()
+		n := len(seen)
+		mu.Unlock()
+		if n > 0 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := q.Finish(id, api.TaskResult{OK: true}); err != nil {
+		t.Fatal(err)
+	}
+	await(t, done)
+	rows, err := st.Log(depl, 0, 0)
+	if err != nil || len(rows) < 2 || rows[0].Text != "one" || rows[0].Agent != "web1" || rows[0].Service != "dev" {
+		t.Fatalf("stored log: %+v %v", rows, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seen) == 0 || seen[0].Text != "two" {
+		t.Fatalf("onLog saw %+v", seen)
+	}
+}
+
+func TestOnline(t *testing.T) {
+	q, _, clock := setup(t)
+	a := api.Agent{Name: "web1", LastSeen: t0}
+	if !q.Online(a) {
+		t.Error("just seen: offline")
+	}
+	clock.Advance(timeout)
+	if !q.Online(a) {
+		t.Error("seen agent_timeout ago: offline")
+	}
+	clock.Advance(time.Second)
+	if q.Online(a) {
+		t.Error("silent longer than agent_timeout: online")
+	}
+	if q.Online(api.Agent{Name: "new"}) {
+		t.Error("never seen: online")
+	}
+	if q.Heartbeat() != time.Second {
+		t.Errorf("heartbeat %s", q.Heartbeat())
+	}
+}

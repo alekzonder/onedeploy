@@ -155,3 +155,19 @@ func TestRejectedReleaseIsNotLatest(t *testing.T) {
 		t.Fatalf("after rejected: %+v %v", row, err)
 	}
 }
+
+func TestRejectedDocumentIsKeptByteForByte(t *testing.T) {
+	s, _ := openTemp(t)
+	doc := []byte("format: 1\r\nproduct: \xff\xfe bad\x00tail\r\n\x80")
+	row, err := s.AddRejectedRelease("crafter", "release: bad", doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Release("crafter", row.Number)
+	if err != nil || got == nil {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if string(got.Doc) != string(doc) {
+		t.Fatalf("document changed:\n got %q\nwant %q", got.Doc, doc)
+	}
+}

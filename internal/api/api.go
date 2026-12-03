@@ -261,3 +261,70 @@ type AuditEntry struct {
 	// OK is true when the call succeeded.
 	OK bool `json:"ok"`
 }
+
+// Error is the body of every answer that is not a success.
+type Error struct {
+	// Error says what went wrong.
+	Error string `json:"error"`
+	// Number is, for a release push that was rejected, the number the
+	// rejected release was stored under; 0 otherwise.
+	Number int `json:"number,omitempty"`
+}
+
+// PushResult answers a release push that was accepted.
+type PushResult struct {
+	// Number is the number of the release in its product.
+	Number int `json:"number"`
+	// Added is false when a release with the same content was already
+	// stored: Number is then that release.
+	Added bool `json:"added"`
+}
+
+// Release is a release document as the master stored it.
+type Release struct {
+	// Product is the product of the release.
+	Product string `json:"product"`
+	// Number is the number of the release in its product, from 1.
+	Number int `json:"number"`
+	// Revision is the commit the release was made from; empty for a
+	// rejected release.
+	Revision string `json:"revision"`
+	// Digest is the sha256 of the content; empty for a rejected release.
+	Digest string `json:"digest"`
+	// Subject is the subject of the commit.
+	Subject string `json:"subject"`
+	// Created is the time written in the document; for a rejected release,
+	// when it was received.
+	Created time.Time `json:"created"`
+	// Received is when the master got the document.
+	Received time.Time `json:"received"`
+	// Status is accepted or rejected.
+	Status string `json:"status"`
+	// Reason says why the release was rejected; empty otherwise.
+	Reason string `json:"reason,omitempty"`
+	// Document is the release document as received (YAML); only when one
+	// release is asked for. Bytes that are not UTF-8 are replaced by U+FFFD.
+	Document string `json:"document,omitempty"`
+}
+
+// HelloResult answers an agent's hello.
+type HelloResult struct {
+	// Heartbeat is how often the agent must contact the master to stay
+	// online, a Go duration such as "30s": a third of agent_timeout. It is
+	// also the longest wait of a poll for tasks.
+	Heartbeat string `json:"heartbeat"`
+}
+
+// LogBatch is a batch of log lines of a task, sent by an agent. It may be
+// empty: it then only tells the master that the agent is alive.
+type LogBatch struct {
+	// Lines are the lines, in order.
+	Lines []LogLine `json:"lines"`
+}
+
+// StatusReport is what an agent knows about all its services; it replaces
+// what the master knew.
+type StatusReport struct {
+	// Services are the services on the agent's host.
+	Services []ServiceStatus `json:"services"`
+}

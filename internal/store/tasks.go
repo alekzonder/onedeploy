@@ -65,6 +65,32 @@ func (s *Store) NextTask(agent string) (*api.Task, error) {
 	return &t, nil
 }
 
+// TaskRow is a task as stored: its request, the agent it is for, its status.
+type TaskRow struct {
+	ID     int64
+	Agent  string
+	Status string   // TaskQueued, TaskSent, TaskDone or TaskFailed
+	Task   api.Task // the request, with ID set
+}
+
+// Task returns one task. An unknown id is ErrNotFound.
+func (s *Store) Task(id int64) (*TaskRow, error) {
+	row := TaskRow{ID: id}
+	var req string
+	err := s.db.QueryRow(`SELECT agent, status, request FROM tasks WHERE id = ?`, id).Scan(&row.Agent, &row.Status, &req)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("task %d: %w", id, ErrNotFound)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read task %d: %w", id, err)
+	}
+	if err := json.Unmarshal([]byte(req), &row.Task); err != nil {
+		return nil, fmt.Errorf("task %d: %w", id, err)
+	}
+	row.Task.ID = id
+	return &row, nil
+}
+
 // FinishTask stores the result of a task. first is false when the task was
 // already finished (done, or failed by expiry): the stored result stays. An
 // unknown id is ErrNotFound.

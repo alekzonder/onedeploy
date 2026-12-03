@@ -116,3 +116,23 @@ func TestDeleteAgentRemovesServices(t *testing.T) {
 		t.Errorf("%v %v", agents, got)
 	}
 }
+
+func TestAgentByName(t *testing.T) {
+	s, _ := openTemp(t)
+	if err := s.UpsertAgent(hello("a1"), t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetAgentDisabled("a1", true); err != nil {
+		t.Fatal(err)
+	}
+	a, err := s.Agent("a1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Name != "a1" || !a.Disabled || !a.LastSeen.Equal(t0) || len(a.Serves) != 1 || a.Labels["zone"] != "a" {
+		t.Fatalf("%+v", a)
+	}
+	if _, err := s.Agent("nobody"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown: %v", err)
+	}
+}

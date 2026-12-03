@@ -10,10 +10,10 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
-	_ "modernc.org/sqlite" // pure Go driver, registered as "sqlite"
+	"modernc.org/sqlite" // pure Go driver, registered as "sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 //go:embed schema.sql
@@ -68,18 +68,28 @@ func Open(path string) (*Store, error) {
 // Close closes the database.
 func (s *Store) Close() error { return s.db.Close() }
 
+// migrateWait bounds, in wall-clock time, how long migrateRetrying waits
+// for another process.
+const migrateWait = 10 * time.Second
+
 // migrateRetrying runs migrate again while another process holds the file:
 // SQLite reports a lock conflict met while switching a new file to WAL at
 // once, without waiting for busy_timeout.
 func (s *Store) migrateRetrying() error {
-	var err error
-	for attempt := 0; attempt < 100; attempt++ {
-		if err = s.migrate(); err == nil || !strings.Contains(err.Error(), "SQLITE_BUSY") {
+	deadline := time.Now().Add(migrateWait)
+	for {
+		err := s.migrate()
+		if err == nil || !isBusy(err) || time.Now().After(deadline) {
 			return err
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	return err
+}
+
+// isBusy reports whether the driver said SQLITE_BUSY (any extended code).
+func isBusy(err error) bool {
+	var se *sqlite.Error
+	return errors.As(err, &se) && se.Code()&0xff == sqlite3.SQLITE_BUSY
 }
 
 func (s *Store) migrate() error {

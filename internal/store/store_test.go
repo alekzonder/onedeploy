@@ -1,6 +1,9 @@
 package store
 
 import (
+	"database/sql"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -123,5 +126,45 @@ func TestOpenRacingOnANewFile(t *testing.T) {
 				t.Fatalf("iteration %d: %v", i, err)
 			}
 		}
+	}
+}
+
+// busyError makes the driver report SQLITE_BUSY: one connection holds the
+// write lock, another asks for it without waiting.
+func busyError(t *testing.T) error {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "busy.db")
+	open := func() *sql.DB {
+		db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(0)&_txlock=immediate")
+		if err != nil {
+			t.Fatal(err)
+		}
+		db.SetMaxOpenConns(1)
+		t.Cleanup(func() { _ = db.Close() })
+		return db
+	}
+	a, b := open(), open()
+	if _, err := a.Exec(`CREATE TABLE x (y INTEGER)`); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := a.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	_, err = b.Begin()
+	if err == nil {
+		t.Fatal("the second writer got the lock")
+	}
+	return err
+}
+
+func TestIsBusy(t *testing.T) {
+	if isBusy(errors.New("database is locked (5) (SQLITE_BUSY)")) {
+		t.Error("text alone must not count as busy")
+	}
+	err := busyError(t)
+	if !isBusy(fmt.Errorf("migration 1: %w", err)) {
+		t.Errorf("a wrapped SQLITE_BUSY error is busy: %v", err)
 	}
 }

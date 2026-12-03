@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"sync"
 	"testing"
 
@@ -152,5 +153,20 @@ func TestExpireOrphanTasksKeepsDeploymentTasks(t *testing.T) {
 	}
 	if _, status, _ := s.TaskResult(owned); status != "queued" {
 		t.Errorf("owned: %q", status)
+	}
+}
+
+func TestTaskReturnsTheRow(t *testing.T) {
+	s, _ := openTemp(t)
+	id := addTask(t, s, "a1", "one", 0)
+	row, err := s.Task(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.ID != id || row.Agent != "a1" || row.Status != TaskQueued || row.Task.ID != id || row.Task.Service != "one" {
+		t.Fatalf("%+v", row)
+	}
+	if _, err := s.Task(id + 100); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown: %v", err)
 	}
 }
