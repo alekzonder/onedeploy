@@ -512,6 +512,12 @@ func (rel *releaser) recreate(other, target []container) error {
 //  5. Nothing serves: everything goes and the completed version starts; a
 //     first release removes its target.
 //  6. The call is cancelled: nothing is cleaned up, the next call goes on.
+//
+// The answer then says what serves (whatServes): previous after 2, and
+// after 4 and 5 when the completed version started again in full; target
+// when the target serves in full (4, and 1); none when nothing serves;
+// mixed for everything partial (1, 3, failed fallbacks). The table and
+// docs/modules/docker.md "When something fails" tell the same.
 func (rel *releaser) recover(err error) error {
 	if rel.ctx.Err() != nil { // 6
 		return fmt.Errorf("%w%s", err, rel.describe())

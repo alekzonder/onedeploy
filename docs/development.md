@@ -73,8 +73,21 @@ Every directory `cmd/onedeploy-<name>` is built as a module.
 - **`onedeploy validate`** on the examples and on documents broken in each
   way.
 
-No test uses the network (loopback is fine) or writes outside
-`t.TempDir()`. A new behaviour comes with a test.
+- **The wire format of protocol 1** with golden files in
+  `pkg/module/testdata/`: every message with every field set, compared byte
+  for byte. A changed tag fails the test; `go test ./pkg/module -run
+  TestWireFormat -update` rewrites the files after a deliberate change.
+- **The docs of the docker module** by tests that read them: the table of
+  errors in params runs through the module and through its schema, and the
+  compose file, file names and hashes shown for the request of Getting
+  started are what the module renders.
+
+No test uses the network (loopback is fine). Tests write below
+`t.TempDir()`, with one exception: `internal/testmods` builds module
+executables once per test binary into a directory below the system temp
+directory (`onedeploy-testmods*`), and the `TestMain` of every package that
+uses it removes that directory when the tests end. A new behaviour comes with
+a test.
 
 ## The end-to-end test
 
@@ -95,8 +108,8 @@ is finished by the next call (`TestE2EResume`), and that `recreate` works
 
 What it needs:
 
-- Linux and Docker Engine 25 or newer with the `docker compose` plugin; the
-  user may use docker.
+- Linux and Docker Engine 25 or newer with the `docker compose` plugin
+  2.30.0 or newer; the user may use docker.
 - The image `busybox:1.37` **present locally**: the test does not pull. When
   docker or the image is missing, the tests skip.
 
@@ -116,10 +129,12 @@ The filters match only names that contain `onedeploy-e2e`.
 
 ## Rules the design rests on
 
-- Names of products, environments and services match `^[a-z0-9][a-z0-9-]*$`
-  (at most 40 characters); names of secrets match `^[a-z][a-z0-9_]*$`.
+- Names of products, environments, services and modules match
+  `^[a-z0-9][a-z0-9-]*$` (at most 40 characters); names of secrets match
+  `^[a-z][a-z0-9_]*$`.
 - Files a program keeps are written atomically (a temporary file and a
-  rename), with `internal/fsutil.WriteFileAtomic`.
+  rename), with `internal/fsutil.WriteFileAtomic`; a file later work depends
+  on (the `state.json` of the docker module) with `WriteFileDurable`.
 - A state document never contains a secret value.
 - The module protocol is versioned (`pkg/module.ProtocolVersion`). A breaking
   change of the JSON exchanged with modules needs a new protocol version.

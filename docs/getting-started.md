@@ -41,7 +41,10 @@ the chosen one. On Linux it puts:
 It uses `sudo` when it has to write there. On macOS everything goes below
 `~/.local`. Options: `--version 0.1.0`, `--root`, `--bin-dir`,
 `--modules-dir`, `--no-modules`; `install.sh --help` lists them with their
-defaults.
+defaults. `GITHUB_TOKEN`, when set, is sent with the one call to the GitHub
+API that finds the latest release (it raises the rate limit), never with a
+download. The script does nothing until its last line is read, so a download
+cut short installs nothing.
 
 ```console
 $ onedeploy version

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -21,6 +22,9 @@ type fakeGitHub struct {
 	latest   string            // tag of the latest release
 	releases map[string]bool   // versions that exist
 	badSum   map[string]string // version -> program whose checksum is wrong
+
+	mu   sync.Mutex
+	auth map[string]string // path -> the Authorization header it got
 }
 
 var programs = []string{"onedeploy", "onedeploy-docker"}
@@ -50,6 +54,12 @@ func (g *fakeGitHub) checksums(version string) string {
 func (g *fakeGitHub) start(t *testing.T) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		g.mu.Lock()
+		if g.auth == nil {
+			g.auth = map[string]string{}
+		}
+		g.auth[r.URL.Path] = r.Header.Get("Authorization")
+		g.mu.Unlock()
 		if r.URL.Path == "/repos/alekzonder/onedeploy/releases/latest" {
 			_, _ = fmt.Fprintf(w, "{\n  \"id\": 1,\n  \"tag_name\": %q,\n  \"name\": \"x\"\n}\n", g.latest)
 			return
@@ -99,7 +109,14 @@ func newEnv(t *testing.T, g *fakeGitHub) *env {
 // install runs install.sh with the test directories plus extra arguments.
 func (e *env) install(args ...string) (string, error) {
 	e.t.Helper()
-	full := append([]string{"../../install.sh",
+	return e.installScript("../../install.sh", nil, args...)
+}
+
+// installScript runs the script with the test directories, the extra
+// environment and the arguments.
+func (e *env) installScript(script string, extraEnv []string, args ...string) (string, error) {
+	e.t.Helper()
+	full := append([]string{script,
 		"--root", e.root, "--bin-dir", e.bin, "--modules-dir", e.mods}, args...)
 	cmd := exec.Command("sh", full...)
 	cmd.Env = append(os.Environ(),
@@ -107,6 +124,7 @@ func (e *env) install(args ...string) (string, error) {
 		"ONEDEPLOY_DOWNLOAD_URL="+e.srv.URL+"/download",
 		"HOME="+e.t.TempDir(),
 	)
+	cmd.Env = append(cmd.Env, extraEnv...)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
@@ -296,5 +314,52 @@ func TestRefusesToReplaceADirectory(t *testing.T) {
 	out, err := e.install("--no-modules")
 	if err == nil {
 		t.Fatalf("install over a directory succeeded:\n%s", out)
+	}
+}
+
+// M15: the token goes to the API call only, never to an asset download.
+func TestTokenIsSentToTheAPIOnly(t *testing.T) {
+	g := twoReleases()
+	e := newEnv(t, g)
+	if out, err := e.installScript("../../install.sh", []string{"GITHUB_TOKEN=t0ken"}); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if got := g.auth["/repos/alekzonder/onedeploy/releases/latest"]; got != "Bearer t0ken" {
+		t.Errorf("the API call got %q", got)
+	}
+	downloads := 0
+	for path, got := range g.auth {
+		if strings.HasPrefix(path, "/download/") {
+			downloads++
+			if got != "" {
+				t.Errorf("%s got the token", path)
+			}
+		}
+	}
+	if downloads == 0 {
+		t.Fatal("nothing was downloaded")
+	}
+}
+
+// M15: a script cut short, as by a broken "curl | sh", does nothing.
+func TestTruncatedScriptDoesNothing(t *testing.T) {
+	data, err := os.ReadFile("../../install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	cut := filepath.Join(t.TempDir(), "install.sh")
+	if err := os.WriteFile(cut, []byte(text[:strings.LastIndex(text, "main \"$@\"")]), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e := newEnv(t, twoReleases())
+	out, err := e.installScript(cut, nil)
+	if err != nil || out != "" {
+		t.Fatalf("%v: %q", err, out)
+	}
+	if _, err := os.Stat(e.root); !os.IsNotExist(err) {
+		t.Fatalf("something was installed: %v", err)
 	}
 }
