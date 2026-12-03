@@ -59,6 +59,9 @@ var (
 
 func TestMain(m *testing.M) {
 	code := m.Run()
+	if err := testmods.Cleanup(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+	}
 	if e2eBuilt {
 		for v := range e2eVersions {
 			_ = exec.Command("docker", "image", "rm", "-f", e2eRef+":"+v).Run()
@@ -161,10 +164,12 @@ func newE2EService(t *testing.T, service string, params func(network string) map
 	}
 	s.project = s.product + "_test_" + service
 	s.params = params(s.network)
-	if err := os.MkdirAll(s.secretsDir, 0o700); err != nil {
+	// As the core writes a secret: <secrets_dir>/<name>/<version>, the
+	// directory 0700, the file 0444 for a non-root process in the container.
+	if err := os.MkdirAll(filepath.Join(s.secretsDir, e2eSecret), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(s.secretsDir, e2eSecret), []byte(e2eSecretVal), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(s.secretsDir, e2eSecret, "1"), []byte(e2eSecretVal), 0o444); err != nil {
 		t.Fatal(err)
 	}
 	mustDocker(t, "network", "create", s.network)

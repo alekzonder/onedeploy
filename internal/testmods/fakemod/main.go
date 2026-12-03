@@ -5,6 +5,8 @@
 //	garbage   a command name: that command prints text instead of JSON
 //	sleep_ms  every command sleeps this long before it answers
 //	missing   "check" answers that the artifact is missing
+//	grandchild every command first starts a process of its own that
+//	          appends a line to <dir>/heartbeat every 10ms until it is killed
 //
 // Every call is appended as "<command> <service> <version>" to <dir>/calls.
 // "release" keeps the released version in <dir>/released; "status" reports it.
@@ -15,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"time"
 
@@ -27,6 +30,8 @@ type params struct {
 	Garbage string `json:"garbage"`
 	SleepMS int    `json:"sleep_ms"`
 	Missing bool   `json:"missing"`
+	// Grandchild starts a heartbeat process, see the package comment.
+	Grandchild bool `json:"grandchild"`
 }
 
 const schema = `{
@@ -37,7 +42,8 @@ const schema = `{
     "crash": {"type": "string"},
     "garbage": {"type": "string"},
     "sleep_ms": {"type": "integer", "minimum": 0},
-    "missing": {"type": "boolean"}
+    "missing": {"type": "boolean"},
+    "grandchild": {"type": "boolean"}
   }
 }`
 
@@ -57,6 +63,12 @@ func begin(cmd string, req module.Request, log io.Writer) (p params, failure *mo
 	}
 	fmt.Fprintf(f, "%s %s %s\n", cmd, req.Service, req.Artifact.Version)
 	f.Close()
+	if p.Grandchild {
+		hb := exec.Command(os.Args[0], "heartbeat", filepath.Join(req.Dir, "heartbeat"))
+		if err := hb.Start(); err != nil {
+			return p, module.Errorf("%v", err)
+		}
+	}
 	if p.SleepMS > 0 {
 		time.Sleep(time.Duration(p.SleepMS) * time.Millisecond)
 	}
@@ -142,7 +154,22 @@ func status(_ context.Context, req module.Request, log io.Writer) module.StatusR
 	}
 }
 
+// heartbeat appends a line to path every 10ms, forever.
+func heartbeat(path string) {
+	for {
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if err == nil {
+			fmt.Fprintln(f, time.Now().UnixNano())
+			f.Close()
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "heartbeat" {
+		heartbeat(os.Args[2])
+	}
 	module.Main(module.Module{
 		Description: module.Description{
 			Name:         "fake",

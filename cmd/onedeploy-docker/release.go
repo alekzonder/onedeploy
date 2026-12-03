@@ -60,6 +60,8 @@ type releaser struct {
 	// re-release, a rescale or a repair.
 	same    bool
 	created map[string]bool // containers this call created
+	// looked is set once the call read state.json and the containers.
+	looked bool
 }
 
 // release replaces the containers of the service by containers of the
@@ -72,9 +74,13 @@ func release(ctx context.Context, e engine, req module.Request, p Params, log io
 		name: project(req), created: map[string]bool{},
 	}
 	if err := rel.run(); err != nil {
-		return module.Response{Changed: rel.changed, Error: module.Errorf("%v", err)}
+		var serves string
+		if rel.looked { // a failure before it says nothing: nothing was touched
+			serves, _ = rel.whatServes()
+		}
+		return module.Response{Changed: rel.changed, Serves: serves, Error: module.Errorf("%v", err)}
 	}
-	return module.Response{Changed: rel.changed}
+	return module.Response{Changed: rel.changed, ConfigHash: rel.r.Hash}
 }
 
 func (rel *releaser) run() error {
@@ -93,6 +99,7 @@ func (rel *releaser) run() error {
 	if err != nil {
 		return err
 	}
+	rel.looked = true
 	if cs, err = rel.removeLeftovers(cs); err != nil {
 		return err
 	}
@@ -146,13 +153,14 @@ func (rel *releaser) path(name string) string { return filepath.Join(rel.req.Dir
 // writeFiles writes the env file and the compose file of the target;
 // their names are their content, so writing them again changes nothing.
 func (rel *releaser) writeFiles() error {
-	if err := os.MkdirAll(rel.req.Dir, 0o755); err != nil {
+	// Only the owner: env values are often passwords.
+	if err := os.MkdirAll(rel.req.Dir, 0o700); err != nil {
 		return err
 	}
-	if err := fsutil.WriteFileAtomic(rel.path(rel.r.EnvFile), []byte(rel.r.Env), 0o644); err != nil {
+	if err := fsutil.WriteFileAtomic(rel.path(rel.r.EnvFile), []byte(rel.r.Env), 0o600); err != nil {
 		return err
 	}
-	return fsutil.WriteFileAtomic(rel.path(rel.r.ComposeFile), []byte(rel.r.Compose), 0o644)
+	return fsutil.WriteFileAtomic(rel.path(rel.r.ComposeFile), []byte(rel.r.Compose), 0o600)
 }
 
 // saveState writes state.json; drained containers that are gone are
@@ -187,7 +195,8 @@ func (rel *releaser) markTarget() error {
 // belongs to the service.
 func (rel *releaser) complete() error {
 	rel.st.Completed = &stateRef{
-		Hash: rel.r.Hash, Compose: rel.r.ComposeFile, Replicas: rel.p.Replicas, Version: rel.req.Artifact.Version,
+		Hash: rel.r.Hash, Compose: rel.r.ComposeFile, Replicas: rel.p.Replicas,
+		Version: rel.req.Artifact.Version, Revision: rel.req.Artifact.Revision,
 	}
 	rel.st.Target, rel.st.Drained = nil, []drainedEntry{}
 	if err := rel.saveState(); err != nil {
@@ -200,8 +209,11 @@ func (rel *releaser) complete() error {
 
 // serves reports whether a proxy sends the container traffic: it runs, is
 // not drained and is healthy or has no healthcheck.
-func (rel *releaser) serves(c container) bool {
-	return c.State == "running" && !rel.st.drained(c.ID) && (c.Health == "healthy" || c.Health == "none")
+func (rel *releaser) serves(c container) bool { return servesBy(rel.st, c) }
+
+// servesBy is serves by the drained containers of st.
+func servesBy(st modState, c container) bool {
+	return c.State == "running" && !st.drained(c.ID) && (c.Health == "healthy" || c.Health == "none")
 }
 
 // ready reports whether a container a call waits for is healthy; one
@@ -677,37 +689,56 @@ func (rel *releaser) startCompleted(err error, cs []container) error {
 	return fmt.Errorf("%w; the previous version was started again", err)
 }
 
-// describe says what serves after a failure, read with a few seconds of
-// its own when the call's time is up.
+// describe says what serves after a failure, as the end of the error.
 func (rel *releaser) describe() string {
+	_, text := rel.whatServes()
+	return text
+}
+
+// whatServes reads the containers, with a few seconds of its own when the
+// call's time is up, and says what serves after a failure: one of the
+// module.Serves values ("" when it cannot see the containers) and the end
+// of the error. For a release of the completed version, the target is that
+// version: it serves in full with the request's replicas.
+func (rel *releaser) whatServes() (serves, text string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(rel.ctx), 5*time.Second)
 	defer cancel()
 	cs, err := rel.e.Containers(ctx, rel.name)
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	byVersion := map[string]int{}
 	completedServing, targetServing, serving := 0, 0, 0
+	completed := rel.st.Completed
 	for _, c := range cs {
 		if !rel.serves(c) {
 			continue
 		}
 		serving++
 		byVersion[c.version()]++
-		if rel.st.Completed != nil && c.hash() == rel.st.Completed.Hash {
+		if completed != nil && c.hash() == completed.Hash {
 			completedServing++
 		}
 		if c.hash() == rel.r.Hash {
 			targetServing++
 		}
 	}
+	targetInFull := targetServing >= rel.p.Replicas && targetServing == serving
+	completedInFull := !rel.same && completed != nil && completedServing >= completed.Replicas
 	switch {
-	case !rel.same && rel.st.Completed != nil && completedServing >= rel.st.Completed.Replicas:
-		return keepsServing
-	case targetServing >= rel.p.Replicas && targetServing == serving:
-		return ""
+	case completedInFull && completedServing == serving:
+		return module.ServesPrevious, keepsServing
+	case completedInFull:
+		return module.ServesMixed, keepsServing
+	case targetInFull:
+		return module.ServesTarget, ""
+	case serving == 0:
+		return module.ServesNone, "; the service is degraded: no instance serves"
+	case completed == nil && targetServing == 0:
+		// Nothing completed here: what serves was not lost by this call.
+		return module.ServesMixed, "; " + servingText(byVersion, serving)
 	}
-	return "; the service is degraded: " + servingText(byVersion, serving)
+	return module.ServesMixed, "; the service is degraded: " + servingText(byVersion, serving)
 }
 
 // servingText words the serving instances by version: "1 instance of

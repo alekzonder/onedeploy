@@ -48,6 +48,12 @@ func project(req module.Request) string {
 	return req.Product + "_" + req.Environment + "_" + req.Service
 }
 
+// secretFile is the file of the version of the secret the request names:
+// the core writes it once and never rewrites it.
+func secretFile(req module.Request, name string) string {
+	return filepath.Join(req.SecretsDir, name, strconv.Itoa(req.Secrets[name]))
+}
+
 func render(req module.Request, p Params) (rendered, error) {
 	if err := p.validateExtra(); err != nil {
 		return rendered{}, fmt.Errorf("invalid params: %w", err)
@@ -181,7 +187,7 @@ func composeText(req module.Request, p Params, envFile, revision, hash string) (
 		names := sortedKeys(req.Secrets)
 		top := map[string]any{}
 		for _, n := range names {
-			top[n] = map[string]any{"file": filepath.Join(req.SecretsDir, n)}
+			top[n] = map[string]any{"file": secretFile(req, n)}
 		}
 		doc["secrets"] = top
 		app["secrets"] = names

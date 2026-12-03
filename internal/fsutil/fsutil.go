@@ -14,8 +14,8 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 }
 
 // WriteFileDurable is WriteFileAtomic that also survives a power loss: the
-// file is synced before the rename and the directory after it. The queue uses
-// it, because a message is written right before its source is deleted.
+// file is synced before the rename and the directory after it. For a file
+// that later work depends on, such as the state of a module.
 func WriteFileDurable(path string, data []byte, perm os.FileMode) error {
 	return write(path, data, perm, true)
 }
@@ -45,13 +45,13 @@ func write(path string, data []byte, perm os.FileMode, durable bool) error {
 		return err
 	}
 	if durable {
-		return SyncDir(dir)
+		return syncDir(dir)
 	}
 	return nil
 }
 
-// SyncDir flushes a directory, making renames and removals in it durable.
-func SyncDir(dir string) error {
+// syncDir flushes a directory, making renames and removals in it durable.
+func syncDir(dir string) error {
 	d, err := os.Open(dir)
 	if err != nil {
 		return err

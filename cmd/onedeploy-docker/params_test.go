@@ -95,3 +95,10 @@ func TestSchemaAcceptsExample(t *testing.T) {
 		t.Error("schema accepts an unknown key")
 	}
 }
+
+// M12: a release that may never wait is refused.
+func TestDecodeRefusesZeroRolloutTimeout(t *testing.T) {
+	if _, err := decodeParams(json.RawMessage(`{"rollout": {"timeout": "0s"}}`)); err == nil || !strings.Contains(err.Error(), "rollout.timeout") {
+		t.Fatalf("%v", err)
+	}
+}

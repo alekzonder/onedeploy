@@ -49,7 +49,7 @@ func TestCommandRoundTrip(t *testing.T) {
 			return StatusResponse{Present: true, Instances: []Instance{{ID: "i1", State: "running"}}}
 		},
 	}
-	req := `{"protocol":1,"product":"p","environment":"e","service":"s","artifact":{"ref":"x","version":"1"},"secrets":{"a":2},"future":true}`
+	req := `{"protocol":1,"product":"p","environment":"e","service":"s","artifact":{"ref":"x","version":"1"},"dir":"/d","secrets_dir":"/s","secrets":{"a":2},"future":true}`
 	want := map[string]string{
 		"check":   `"digest":"sha"`,
 		"prepare": `"changed":true`,
@@ -113,11 +113,11 @@ func TestDeadline(t *testing.T) {
 		_, has = ctx.Deadline()
 		return Response{}
 	}}
-	run(m, `{"protocol":1,"timeout_ms":5000}`, "release")
+	run(m, `{"protocol":1,"dir":"/d","timeout_ms":5000}`, "release")
 	if !has {
 		t.Fatal("no deadline with timeout_ms > 0")
 	}
-	run(m, `{"protocol":1}`, "release")
+	run(m, `{"protocol":1,"dir":"/d"}`, "release")
 	if has {
 		t.Fatal("deadline with timeout_ms 0")
 	}
@@ -128,7 +128,7 @@ func TestLogGoesToStderr(t *testing.T) {
 		_, _ = io.WriteString(log, "hello\n")
 		return Response{}
 	}}
-	_, out, errs := run(m, `{"protocol":1}`, "prepare")
+	_, out, errs := run(m, `{"protocol":1,"dir":"/d"}`, "prepare")
 	if errs != "hello\n" || strings.Contains(out, "hello") {
 		t.Fatalf("out %q err %q", out, errs)
 	}
@@ -151,8 +151,38 @@ func TestDecodeParamsUnknownField(t *testing.T) {
 
 func TestStatusWritesEmptyInstances(t *testing.T) {
 	m := Module{Status: func(context.Context, Request, io.Writer) StatusResponse { return StatusResponse{} }}
-	code, out, _ := run(m, `{"protocol":1}`, "status")
+	code, out, _ := run(m, `{"protocol":1,"dir":"/d"}`, "status")
 	if code != 0 || !strings.Contains(out, `"instances":[]`) {
 		t.Fatalf("exit %d out %q", code, out)
+	}
+}
+
+// I2: a request without an absolute dir, or with secrets and without an
+// absolute secrets_dir, is refused before the command runs.
+func TestRequestPathsMustBeAbsolute(t *testing.T) {
+	called := false
+	answer := func(context.Context, Request, io.Writer) Response { called = true; return Response{} }
+	m := Module{
+		Check:   func(context.Context, Request, io.Writer) CheckResponse { called = true; return CheckResponse{} },
+		Prepare: answer, Release: answer, Remove: answer,
+		Status: func(context.Context, Request, io.Writer) StatusResponse { called = true; return StatusResponse{} },
+	}
+	cases := map[string]string{
+		`{"protocol":1}`:                                                `"dir"`,
+		`{"protocol":1,"directory":"/d"}`:                               `"dir"`,
+		`{"protocol":1,"dir":"rel/d"}`:                                  `"dir"`,
+		`{"protocol":1,"dir":"/d","secrets":{"a":1}}`:                   `"secrets_dir"`,
+		`{"protocol":1,"dir":"/d","secrets_dir":"s","secrets":{"a":1}}`: `"secrets_dir"`,
+	}
+	for in, key := range cases {
+		for _, cmd := range []string{"check", "prepare", "release", "remove", "status"} {
+			code, out, errs := run(m, in, cmd)
+			if code != 2 || out != "" || !strings.Contains(errs, "invalid request: "+key) || called {
+				t.Errorf("%s %s: exit %d out %q err %q", cmd, in, code, out, errs)
+			}
+		}
+	}
+	if code, _, errs := run(m, `{"protocol":1,"dir":"/d","secrets_dir":"","secrets":{}}`, "release"); code != 0 || !called {
+		t.Errorf("no secrets, no secrets_dir: exit %d err %q", code, errs)
 	}
 }

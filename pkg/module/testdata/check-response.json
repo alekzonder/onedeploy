@@ -1,0 +1,1 @@
+{"artifact":{"ref":"registry.example.com/shop/api","version":"14","revision":"9f8e7d6c5b4a39281706f5e4d3c2b1a098765432","digest":"sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec"},"missing":true,"downtime":true,"release_timeout_ms":345000,"warnings":["a warning"],"error":{"message":"an error"}}

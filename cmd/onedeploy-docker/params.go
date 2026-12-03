@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -108,6 +110,10 @@ func decodeParams(raw json.RawMessage) (Params, error) {
 		return Params{}, fmt.Errorf("invalid params: %w", err)
 	}
 	if err := module.DecodeParams(raw, &p); err != nil {
+		var typeErr *json.UnmarshalTypeError
+		if errors.As(err, &typeErr) {
+			return Params{}, fmt.Errorf("invalid params: %s must be %s", typeErr.Field, kindName(typeErr.Type))
+		}
 		return Params{}, err
 	}
 	if err := p.validate(); err != nil {
@@ -127,6 +133,21 @@ func decodeParams(raw json.RawMessage) (Params, error) {
 	return p, nil
 }
 
+// kindName words a Go type for a person: "an integer", not "int".
+func kindName(t reflect.Type) string {
+	switch t.Kind() {
+	case reflect.Int, reflect.Int64, reflect.Int32:
+		return "an integer"
+	case reflect.String:
+		return "a string"
+	case reflect.Bool:
+		return "a boolean"
+	case reflect.Slice:
+		return "a list"
+	}
+	return "a mapping"
+}
+
 func (p Params) validate() error {
 	if p.Port < 0 || p.Port > 65535 {
 		return fmt.Errorf("port must be between 0 and 65535")
@@ -136,6 +157,9 @@ func (p Params) validate() error {
 	}
 	if p.KeepImages < 0 {
 		return fmt.Errorf("keep_images must not be negative")
+	}
+	if p.Rollout.Timeout <= 0 {
+		return fmt.Errorf("rollout.timeout must be positive")
 	}
 	if s := p.Rollout.Strategy; s != "rolling" && s != "recreate" {
 		return fmt.Errorf("rollout.strategy must be rolling or recreate")
@@ -165,16 +189,28 @@ func (p Params) validateExtra() error {
 	return nil
 }
 
-var durationSchema = `{"type": "string"}`
+// durationSchema is a non-negative Go duration string ("10s", "1h30m", "0").
+const durationSchema = `{"type": "string", "pattern": "^(0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|ms|s|m|h))+)$"}`
 
-// paramsSchema is the JSON Schema of Params.
+// positiveDurationSchema is a durationSchema with a digit other than 0.
+const positiveDurationSchema = `{"allOf": [` + durationSchema + `, {"pattern": "[1-9]"}]}`
+
+// paramsSchema is the JSON Schema of Params. What it cannot express is
+// checked by decodeParams and render only: an integer written as 2.0 or 3e3
+// and an env name that collides with the variable of a secret.
 var paramsSchema = json.RawMessage(`{
   "type": "object",
   "additionalProperties": false,
   "properties": {
     "port": {"type": "integer", "minimum": 0, "maximum": 65535},
     "replicas": {"type": "integer", "minimum": 1},
-    "env": {"type": "object", "additionalProperties": {"type": ["string", "number", "boolean"]}},
+    "env": {
+      "type": "object",
+      "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
+      "additionalProperties": {
+        "anyOf": [{"type": "string", "pattern": "^[^\\r\\n]*$"}, {"type": ["number", "boolean"]}]
+      }
+    },
     "volumes": {"type": "array", "items": {"type": "string"}},
     "networks": {"type": "array", "items": {"type": "string"}},
     "labels": {"type": "object", "additionalProperties": {"type": "string"}},
@@ -201,12 +237,15 @@ var paramsSchema = json.RawMessage(`{
       "additionalProperties": false,
       "properties": {
         "strategy": {"enum": ["rolling", "recreate"]},
-        "timeout": ` + durationSchema + `,
+        "timeout": ` + positiveDurationSchema + `,
         "settle": ` + durationSchema + `
       }
     },
     "keep_images": {"type": "integer", "minimum": 0},
-    "extra": {"type": "object"}
+    "extra": {
+      "type": "object",
+      "properties": {"container_name": false, "env_file": false, "image": false, "labels": false, "ports": false}
+    }
   }
 }`)
 

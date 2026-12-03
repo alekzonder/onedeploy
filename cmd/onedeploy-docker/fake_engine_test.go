@@ -53,6 +53,10 @@ type fakeEngine struct {
 	unhealthyNames map[string]bool
 	// sleeps is every sleep of the fake clock.
 	sleeps []time.Duration
+	// networks are the docker networks that exist.
+	networks map[string]bool
+	// composeVersion is the version of the compose plugin; 5.6.1 when unset.
+	composeVersion string
 	// stopErr and removeErr fail Stop and Remove of the container of that name.
 	stopErr, removeErr map[string]error
 	// drainKeepsHealth makes the drain command leave the health as it is,
@@ -95,6 +99,7 @@ func newFakeEngine() *fakeEngine {
 		stopErr:        map[string]error{},
 		removeErr:      map[string]error{},
 		unhealthyNames: map[string]bool{},
+		networks:       map[string]bool{},
 		now:            time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC),
 	}
 }
@@ -412,6 +417,22 @@ func (f *fakeEngine) RemoveImage(_ context.Context, image string) error {
 	}
 	f.local[ref] = kept
 	return nil
+}
+
+func (f *fakeEngine) NetworkExists(_ context.Context, name string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("network %s", name)
+	return f.networks[name], nil
+}
+
+func (f *fakeEngine) ComposeVersion(context.Context) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.composeVersion == "" {
+		return "5.6.1", nil
+	}
+	return f.composeVersion, nil
 }
 
 // names is the names of the project's containers, sorted.

@@ -1,4 +1,4 @@
-// Package names holds the naming rules of products, environments, services and secrets.
+// Package names holds the naming rules of products, environments, services, modules and secrets.
 package names
 
 import (
@@ -13,8 +13,9 @@ var (
 	secretRe = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 )
 
-// Check validates the name of a product, an environment or a service; kind
-// ("product", "environment", "service") is used in the error text.
+// Check validates the name of a product, an environment, a service or a
+// module; kind ("product", "environment", "service", "module") is used in
+// the error text.
 func Check(kind, value string) error {
 	if len(value) > maxLen || !nameRe.MatchString(value) {
 		return fmt.Errorf("%s name %q: must match %s and be at most %d characters", kind, value, nameRe, maxLen)

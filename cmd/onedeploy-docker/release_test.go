@@ -108,6 +108,14 @@ func versions(f *fakeEngine) []string {
 	return out
 }
 
+// wantServes asserts what a failed release says serves.
+func wantServes(t *testing.T, resp module.Response, serves string) {
+	t.Helper()
+	if resp.Error == nil || resp.Serves != serves {
+		t.Fatalf("serves %q, want %q; error %+v", resp.Serves, serves, resp.Error)
+	}
+}
+
 func mustOK(t *testing.T, resp module.Response, changed bool) {
 	t.Helper()
 	if resp.Error != nil || resp.Changed != changed {
@@ -176,6 +184,9 @@ func TestReleaseFirst(t *testing.T) {
 	req := shopRequest(t, "1", rollingParams)
 	resp, log := doRelease(t, f, req)
 	mustOK(t, resp, true)
+	if resp.ConfigHash != rendered1(t, req).Hash || resp.Serves != "" {
+		t.Fatalf("%+v", resp)
+	}
 	if got := serving(f, project1); len(got) != 2 || got[0].version() != "1" || got[1].version() != "1" {
 		t.Fatalf("containers %q", f.names(project1))
 	}
@@ -244,6 +255,7 @@ func TestReleaseRollingUnhealthyKeepsOld(t *testing.T) {
 		!strings.HasSuffix(resp.Error.Message, "; the previous version keeps serving") {
 		t.Fatalf("%+v", resp.Error)
 	}
+	wantServes(t, resp, module.ServesPrevious) // rule 2
 	if got := serving(f, project1); len(got) != 2 || strings.Join(versions(f), ",") != "1,1" {
 		t.Fatalf("containers %q versions %q", f.names(project1), versions(f))
 	}
@@ -405,6 +417,7 @@ func TestReleaseRecreateFailureRestoresPrevious(t *testing.T) {
 		!strings.Contains(resp.Error.Message, "the previous version was started again") {
 		t.Fatalf("%+v", resp.Error)
 	}
+	wantServes(t, resp, module.ServesPrevious) // rule 5
 	if strings.Join(versions(f), ",") != "1,1" {
 		t.Fatalf("versions %q", versions(f))
 	}
@@ -421,7 +434,7 @@ func TestReleaseFailsOnMissingSecretFileBeforeTouching(t *testing.T) {
 	req := shopRequest(t, "1", rollingParams)
 	req.Secrets = map[string]int{"db_password": 1}
 	resp, _ := doRelease(t, f, req)
-	if resp.Error == nil || resp.Error.Message != "secret db_password: file is missing" || resp.Changed {
+	if resp.Error == nil || resp.Error.Message != "secret db_password version 1: file is missing" || resp.Changed {
 		t.Fatalf("%+v %+v", resp, resp.Error)
 	}
 	if len(f.calls) != 0 || f.reads != 0 {
@@ -521,6 +534,7 @@ func TestReleaseInterruptedConverges(t *testing.T) {
 	if resp.Error == nil || !strings.HasSuffix(resp.Error.Message, "; the previous version keeps serving") {
 		t.Fatalf("%+v", resp.Error)
 	}
+	wantServes(t, resp, module.ServesPrevious) // rule 6
 	f.observe = observe
 	f.calls = nil
 
@@ -673,6 +687,7 @@ func TestReleaseFailsWhenComposeStartsTooFew(t *testing.T) {
 		!strings.HasSuffix(resp.Error.Message, "; the service is degraded: no instance serves") || len(f.containers) != 0 {
 		t.Fatalf("%+v %q", resp.Error, versions(f))
 	}
+	wantServes(t, resp, module.ServesNone) // rule 5, a first release
 
 	f.upShort = 0
 	mustOK(t, first(doRelease(t, f, v1)), true)
@@ -1255,6 +1270,7 @@ func TestReleaseRule1KeepsServingCreatedAfterAFailedStop(t *testing.T) {
 	if resp.Error == nil || resp.Error.Message != "docker stop failed: in the fake" {
 		t.Fatalf("%+v", resp.Error)
 	}
+	wantServes(t, resp, module.ServesTarget) // rule 1
 	if servingOf(f, "2") != 2 || names(f) != project1+"-app-3,"+project1+"-app-5,"+project1+"-app-6" {
 		t.Fatalf("the new ones serve: %s", names(f))
 	}
@@ -1275,6 +1291,7 @@ func TestReleaseRule1KeepsTheCreatedThatServes(t *testing.T) {
 	if resp.Error == nil || !strings.HasSuffix(resp.Error.Message, "; the service is degraded: 1 instance of version 2 serves") {
 		t.Fatalf("%+v", resp.Error)
 	}
+	wantServes(t, resp, module.ServesMixed) // rule 1
 	if servingOf(f, "2") != 1 || names(f) != project1+"-app-3,"+project1+"-app-4,"+project1+"-app-5" {
 		t.Fatalf("app-5 serves and stays, app-6 goes: %s", names(f))
 	}
@@ -1300,6 +1317,7 @@ func TestReleaseRule3KeepsWhatServesWhenTheCompletedServesPartly(t *testing.T) {
 	if resp.Error == nil || !strings.HasSuffix(resp.Error.Message, "; the service is degraded: 1 instance of version 1 and 2 of version 2 serve") {
 		t.Fatalf("%+v", resp.Error)
 	}
+	wantServes(t, resp, module.ServesMixed) // rule 3
 	if strings.Join(versions(f), ",") != "1,1,2,2" || servingOf(f, "2") != 2 {
 		t.Fatalf("versions %q", versions(f))
 	}
@@ -1335,6 +1353,7 @@ func TestReleaseRule4RollsBackBesideWhatServes(t *testing.T) {
 	if resp.Error == nil || !strings.HasSuffix(resp.Error.Message, "; the previous version was started again") {
 		t.Fatalf("%+v", resp.Error)
 	}
+	wantServes(t, resp, module.ServesPrevious) // rule 4
 	if servingOf(f, "1") != 2 || strings.Join(versions(f), ",") != "1,1" {
 		t.Fatalf("versions %q", versions(f))
 	}
@@ -1349,6 +1368,7 @@ func TestReleaseRule4KeepsWhatServesWhenTheCompletedDoesNotComeUp(t *testing.T) 
 		!strings.HasSuffix(resp.Error.Message, "; the service is degraded: 1 instance of version 2 serves") {
 		t.Fatalf("%+v", resp.Error)
 	}
+	wantServes(t, resp, module.ServesMixed) // rule 4
 	if servingOf(f, "2") != 1 || strings.Join(versions(f), ",") != "2" {
 		t.Fatalf("versions %q", versions(f))
 	}
@@ -1367,6 +1387,7 @@ func TestReleaseRule4TargetInFullStays(t *testing.T) {
 	if resp.Error == nil || !strings.HasSuffix(resp.Error.Message, "; the new version serves with all 2 instances, the next release call removes the rest") {
 		t.Fatalf("%+v", resp.Error)
 	}
+	wantServes(t, resp, module.ServesTarget) // rule 4
 	if servingOf(f, "2") != 2 {
 		t.Fatalf("versions %q", versions(f))
 	}

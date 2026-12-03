@@ -119,7 +119,7 @@ name says, is reported on stderr and the exit code is 1.
 The docker module is a program that reads one JSON request on stdin, does
 one thing and writes one JSON answer on stdout. Its log goes to stderr. You
 can run it yourself. You need Docker 25 or newer with the `docker compose`
-plugin, and permission to use docker. The example below uses the public
+plugin 2.30.0 or newer, and permission to use docker. The example below uses the public
 image `busybox`; the first release pulls it.
 
 Make a directory for the request files and for what the module keeps:
@@ -130,13 +130,25 @@ mkdir -p $DEMO/secrets
 cd $DEMO
 ```
 
+The service gets one secret, `api_token`, in version 1. The core will write
+each version of a secret once, as the file `<secrets_dir>/<name>/<version>`
+(see [secret files](/module-protocol#secret-files)); here you write it
+yourself, the same way:
+
+```sh
+mkdir -m 0700 $DEMO/secrets/api_token
+printf 's3cr3t' > $DEMO/secrets/api_token/1
+chmod 0444 $DEMO/secrets/api_token/1
+```
+
 ### The request
 
 The request names the product, the environment and the service (they make
 the compose project `demo_local_web`), the artifact (the image
-`busybox:1.37`), the params of the module, and two directories: `dir`, the
+`busybox:1.37`), the params of the module, two directories (`dir`, the
 service's own directory where the module keeps its files, and `secrets_dir`,
-with one file per secret. This service has no secrets.
+the directory of the secret files; both absolute paths), the secrets with
+their versions, and the time the call may take.
 
 ```sh
 cat > release-1.json <<EOF
@@ -165,8 +177,8 @@ cat > release-1.json <<EOF
   },
   "dir": "$DEMO/service",
   "secrets_dir": "$DEMO/secrets",
-  "secrets": {},
-  "timeout_ms": 120000
+  "secrets": { "api_token": 1 },
+  "timeout_ms": 400000
 }
 EOF
 ```
@@ -180,6 +192,11 @@ fails as soon as `/tmp/drain` exists: that is the
 `retries: 1` a drained container is `unhealthy` within about 2 seconds, so a
 `drain.wait` of 5 seconds is enough; the rule is explained there. Every field of the
 request is described in [the module protocol](/module-protocol#the-request).
+`timeout_ms` is above what `check` answers as `release_timeout_ms` for these
+params (332000: twice `rollout.timeout`, `settle`, twice `drain.wait` and
+`stop_grace`, and a minute), so that a version that never becomes healthy
+ends in a clean roll back and not in a cancelled call. The container sees the
+secret in `/run/secrets/api_token`, and its path in `API_TOKEN_FILE`.
 
 ### Look at the module and at the service
 
@@ -190,10 +207,10 @@ $M status < release-1.json
 ```
 
 ```json
-{"present":false,"instances":[],"error":null}
+{"present":false,"in_progress":false,"wanted":2,"serving":0,"converged":false,"instances":[],"error":null}
 ```
 
-Nothing runs yet. (`check` asks the registry whether the image exists;
+Nothing runs yet; the request wants 2 instances. (`check` asks the registry whether the image exists;
 `prepare` pulls it ahead of the release. Both are described in
 [the module protocol](/module-protocol#check).)
 
@@ -204,21 +221,22 @@ $M release < release-1.json 2> release-1.log
 ```
 
 ```json
-{"changed":true,"error":null}
+{"changed":true,"config_hash":"6c3f63277326e5c3","error":null}
 ```
 
 `changed: true` means the module did something. `release-1.log` is the log of
 the call; it contains lines like these:
 
 ```text
-compose up demo_local_web with 2 containers of compose.726604c8f069.yaml
+compose up demo_local_web with 2 containers of compose.6c3f63277326.yaml
  Container demo_local_web-app-1 Started
  Container demo_local_web-app-2 Started
 wait until demo_local_web-app-1, demo_local_web-app-2 are healthy
 ```
 
 A second call with the same request changes nothing and answers
-`{"changed":false,"error":null}`: every command is idempotent.
+`{"changed":false,"config_hash":"6c3f63277326e5c3","error":null}`: every
+command is idempotent.
 
 ```sh
 $M status < release-1.json
@@ -228,15 +246,20 @@ $M status < release-1.json
 {
   "present": true,
   "version": "1.37",
-  "config_hash": "726604c8f069e655",
+  "config_hash": "6c3f63277326e5c3",
+  "in_progress": false,
+  "wanted": 2,
+  "serving": 2,
+  "converged": true,
   "instances": [
     {
       "id": "f674599b51e0...",
       "name": "demo_local_web-app-1",
       "version": "1.37",
-      "config_hash": "726604c8f069e655",
+      "config_hash": "6c3f63277326e5c3",
       "state": "running",
       "health": "healthy",
+      "serving": true,
       "started_at": "2026-12-03T05:12:20.442660321Z",
       "restarts": 0
     },
@@ -247,7 +270,9 @@ $M status < release-1.json
 ```
 
 (The module prints the answer on one line; it is wrapped here, and the
-second instance is shortened.) Ids and times differ on your machine; the
+second instance is shortened.) `version` and `config_hash` are those of the
+release that completed last; `converged` says that what runs is exactly the
+request: its version and config, with all its instances serving. Ids and times differ on your machine; the
 hashes depend only on the request, but yours may differ from these if you
 change it.
 
@@ -255,7 +280,7 @@ What the module wrote into the service directory:
 
 ```console
 $ ls $DEMO/service
-app.7e719321eb96.env  compose.726604c8f069.yaml  state.json
+app.8344f1dd5d2a.env  compose.6c3f63277326.yaml  state.json
 ```
 
 - `compose.<hash>.yaml` is the compose file the module built from the
@@ -318,7 +343,7 @@ when all the new ones are healthy. The log of the call (`release-2.log`) says
 the same in words:
 
 ```text
-compose up demo_local_web with 4 containers of compose.07eca9a4e972.yaml
+compose up demo_local_web with 4 containers of compose.40b8e1d9a937.yaml
 wait until demo_local_web-app-3, demo_local_web-app-4 are healthy
 settle 2s
 drain demo_local_web-app-2
@@ -328,7 +353,7 @@ stop demo_local_web-app-2
 stop demo_local_web-app-1
 remove demo_local_web-app-2
 remove demo_local_web-app-1
-delete compose.726604c8f069.yaml
+delete compose.6c3f63277326.yaml
 ```
 
 A proxy in front of the service is what keeps the traffic going without a

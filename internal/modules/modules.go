@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/alekzonder/onedeploy/internal/names"
 	"github.com/alekzonder/onedeploy/pkg/module"
 )
 
@@ -69,6 +70,10 @@ func List(ctx context.Context, dir string) (infos []*Info, errs []error) {
 			continue
 		}
 		path := filepath.Join(dir, name)
+		if err := names.Check("module", strings.TrimPrefix(name, Prefix)); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", path, err))
+			continue
+		}
 		fi, err := os.Stat(path)
 		if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0o111 == 0 {
 			continue
@@ -90,8 +95,12 @@ func List(ctx context.Context, dir string) (infos []*Info, errs []error) {
 
 // Load describes the module with the given name and checks that it can be
 // used: it exists, is the module its file name says, and speaks a supported
-// protocol version.
+// protocol version. A name that is not a plain name (see internal/names)
+// is refused: it could point outside dir.
 func Load(ctx context.Context, dir, name string) (*Info, error) {
+	if err := names.Check("module", name); err != nil {
+		return nil, err
+	}
 	path := Path(dir, name)
 	if _, err := os.Stat(path); err != nil {
 		return nil, fmt.Errorf("%w: %s (looked for %s in %s)", ErrNotInstalled, name, filepath.Base(path), dir)

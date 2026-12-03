@@ -8,18 +8,46 @@ import (
 	"github.com/alekzonder/onedeploy/pkg/module"
 )
 
-// status reports the containers of the service.
+// status reports the release that completed last, the containers of the
+// service and whether they are what the request describes.
 func status(ctx context.Context, e engine, req module.Request, _ io.Writer) module.StatusResponse {
-	cs, err := e.Containers(ctx, project(req))
-	if err != nil {
+	fail := func(err error) module.StatusResponse {
 		return module.StatusResponse{Instances: []module.Instance{}, Error: module.Errorf("%v", err)}
 	}
-	resp := module.StatusResponse{Present: len(cs) > 0, Instances: make([]module.Instance, 0, len(cs))}
-	var newest *container
-	for i, c := range cs {
-		if newest == nil || c.StartedAt.After(newest.StartedAt) {
-			newest = &cs[i]
+	st, err := readState(req.Dir)
+	if err != nil {
+		return fail(err)
+	}
+	cs, err := e.Containers(ctx, project(req))
+	if err != nil {
+		return fail(err)
+	}
+	completed := st.Completed
+	resp := module.StatusResponse{
+		Present:    len(cs) > 0 || completed != nil,
+		InProgress: st.Target != nil,
+		Instances:  make([]module.Instance, 0, len(cs)),
+	}
+	if completed != nil {
+		resp.Version, resp.Revision, resp.ConfigHash = completed.Version, completed.Revision, completed.Hash
+		resp.Wanted = completed.Replicas
+	}
+	var p Params
+	if hasParams(req.Params) || req.Artifact.Ref != "" {
+		if p, err = decodeParams(req.Params); err != nil {
+			return fail(err)
 		}
+	}
+	if hasParams(req.Params) {
+		resp.Wanted = p.Replicas
+	}
+	allCompleted := true
+	for _, c := range cs {
+		serving := servesBy(st, c)
+		if serving {
+			resp.Serving++
+		}
+		allCompleted = allCompleted && serving && completed != nil && c.hash() == completed.Hash
 		resp.Instances = append(resp.Instances, module.Instance{
 			ID:         c.ID,
 			Name:       c.Name,
@@ -27,15 +55,23 @@ func status(ctx context.Context, e engine, req module.Request, _ io.Writer) modu
 			ConfigHash: c.hash(),
 			State:      c.State,
 			Health:     c.Health,
+			Serving:    serving,
 			StartedAt:  c.StartedAt,
 			Restarts:   c.Restarts,
 		})
 	}
 	sort.Slice(resp.Instances, func(i, j int) bool { return resp.Instances[i].Name < resp.Instances[j].Name })
-	if newest != nil {
-		resp.Version = newest.version()
-		resp.Revision = newest.Labels[labelPrefix+"revision"]
-		resp.ConfigHash = newest.hash()
+	if req.Artifact.Ref != "" && completed != nil && !resp.InProgress && allCompleted && resp.Serving == resp.Wanted {
+		r, err := render(req, p)
+		if err != nil {
+			return fail(err)
+		}
+		resp.Converged = r.Hash == completed.Hash
 	}
 	return resp
+}
+
+// hasParams reports whether a request carries params.
+func hasParams(raw []byte) bool {
+	return len(raw) > 0 && string(raw) != "null"
 }

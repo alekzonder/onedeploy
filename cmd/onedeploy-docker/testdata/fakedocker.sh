@@ -10,6 +10,8 @@
 #   registry-denied     the registry refuses to answer: the login expired
 #   registry-down       nothing that needs the registry works
 #   fail-<command>      the command fails (fail-stop, fail-compose, ...)
+#   network-<name>      the network exists
+#   compose-version     what "docker compose version --short" prints (5.6.1)
 # "docker pgid" is not docker's: it prints the process group of the fake.
 D="$FAKE_DOCKER_DIR"
 mkdir -p "$D/remote"
@@ -134,7 +136,7 @@ EOF
   ;;
 buildx)
   if [ -e "$D/no-buildx" ]; then echo "docker: 'buildx' is not a docker command." >&2; exit 1; fi
-  ref="$4"
+  ref="$7"
   down "$ref"
   denied "$ref"
   if [ ! -e "$D/remote/$(enc "$ref")" ]; then echo "ERROR: $ref: not found" >&2; exit 1; fi
@@ -198,14 +200,14 @@ buildx)
 EOF
   ;;
 manifest)
-  ref="$3"
+  ref="$4"
   down "$ref"
   denied "$ref"
   [ -e "$D/remote/$(enc "$ref")" ] || { echo "no such manifest: $ref" >&2; exit 1; }
   echo "{}"
   ;;
 pull)
-  ref="$2"
+  ref="$3"
   down "$ref" pull
   denied "$ref" pull
   if [ ! -e "$D/remote/$(enc "$ref")" ]; then
@@ -217,9 +219,9 @@ pull)
 image)
   case "$2" in
   ls) if [ -e "$D/images" ]; then cat "$D/images"; fi ;;
-  rm) fail image-rm; echo "Untagged: $3" ;;
+  rm) fail image-rm; echo "Untagged: $4" ;;
   inspect)
-    ref="$5"
+    ref="$6"
     cat <<EOF
 {"Id":"sha256:18875a159d1065129e5fc13fc9057ced44987a49702813fa6ad9cf6eafedef07","RepoTags":["$ref"],"RepoDigests":["${ref%:*}@sha256:18875a159d1065129e5fc13fc9057ced44987a49702813fa6ad9cf6eafedef07"],"Config":{"Labels":{"org.opencontainers.image.revision":"deadbeef","org.opencontainers.image.version":"1"}}}
 EOF
@@ -227,7 +229,17 @@ EOF
   esac
   ;;
 pgid) ps -o pgid= -p $$ ;;
-compose) fail compose; echo " Container shop_prod_api-app-1 Started" >&2 ;;
+compose)
+  if [ "$2" = version ]; then
+    if [ -e "$D/compose-version" ]; then cat "$D/compose-version"; else echo 5.6.1; fi
+    exit 0
+  fi
+  fail compose; echo " Container shop_prod_api-app-1 Started" >&2 ;;
+network)
+  name="$6"
+  if [ ! -e "$D/network-$name" ]; then echo "Error response from daemon: network $name not found" >&2; exit 1; fi
+  echo "$name"
+  ;;
 exec) fail exec ;;
 stop) fail stop; echo "$4" ;;
 rm) fail rm; echo "$3" ;;

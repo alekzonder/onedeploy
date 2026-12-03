@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -110,7 +111,7 @@ func TestDockerCLIInspect(t *testing.T) {
 		img.Labels["org.opencontainers.image.revision"] != "deadbeef" {
 		t.Fatalf("%+v", img)
 	}
-	if got := dockerCalls(t, world); len(got) != 1 || got[0] != "buildx imagetools inspect "+apiRef+":14 --format {{json .}}" {
+	if got := dockerCalls(t, world); len(got) != 1 || got[0] != "buildx imagetools inspect --format {{json .}} -- "+apiRef+":14" {
 		t.Fatalf("calls %q", got)
 	}
 }
@@ -158,7 +159,7 @@ func TestDockerCLIInspectWithoutBuildx(t *testing.T) {
 		t.Fatalf("%+v", img)
 	}
 	calls := strings.Join(dockerCalls(t, world), "\n")
-	for _, want := range []string{"manifest inspect " + apiRef + ":14", "pull " + apiRef + ":14", "image inspect --format {{json .}} " + apiRef + ":14"} {
+	for _, want := range []string{"manifest inspect -- " + apiRef + ":14", "pull -- " + apiRef + ":14", "image inspect --format {{json .}} -- " + apiRef + ":14"} {
 		if !strings.Contains(calls, want) {
 			t.Fatalf("missing %q in\n%s", want, calls)
 		}
@@ -190,7 +191,7 @@ func TestDockerCLICommands(t *testing.T) {
 		"exec 6aa378993c87 sh -c touch /tmp/drain",
 		"stop -t 2 6aa378993c87",
 		"rm -f 6aa378993c87",
-		"image rm " + apiRef + ":11",
+		"image rm -- " + apiRef + ":11",
 	}
 	if got := dockerCalls(t, world); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("calls:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -236,7 +237,7 @@ func TestDockerCLILocalImages(t *testing.T) {
 	if strings.Join(got, " ") != want {
 		t.Fatalf("got %q", got)
 	}
-	if c := dockerCalls(t, world); c[0] != "image ls "+apiRef+" --format {{.Tag}} {{.CreatedAt}}" {
+	if c := dockerCalls(t, world); c[0] != "image ls --format {{.Tag}} {{.CreatedAt}} -- "+apiRef {
 		t.Fatalf("calls %q", c)
 	}
 }
@@ -312,5 +313,44 @@ func TestDockerCLIStaysInTheProcessGroup(t *testing.T) {
 	}
 	if got, want := strings.TrimSpace(out), strconv.Itoa(syscall.Getpgrp()); got != want {
 		t.Fatalf("process group %s, want %s", got, want)
+	}
+}
+
+// M9: a ref that begins with "-" is never read as a flag.
+func TestDockerCLIImageAfterDoubleDash(t *testing.T) {
+	world := fakeDocker(t)
+	d := dockerCLI{bin: "docker"}
+	_, _ = d.Inspect(context.Background(), apiRef+":14")
+	_ = d.Pull(context.Background(), apiRef+":14", io.Discard)
+	calls := dockerCalls(t, world)
+	if calls[0] != "buildx imagetools inspect --format {{json .}} -- "+apiRef+":14" || calls[1] != "pull -- "+apiRef+":14" {
+		t.Fatalf("calls %q", calls)
+	}
+}
+
+func TestDockerCLINetworkExists(t *testing.T) {
+	world := fakeDocker(t)
+	d := dockerCLI{bin: "docker"}
+	touch(t, filepath.Join(world, "network-edge"), "")
+	for name, want := range map[string]bool{"edge": true, "nope": false} {
+		got, err := d.NetworkExists(context.Background(), name)
+		if err != nil || got != want {
+			t.Errorf("%s: %v %v", name, got, err)
+		}
+	}
+	if c := dockerCalls(t, world); c[0] != "network inspect --format {{.Name}} -- edge" && c[0] != "network inspect --format {{.Name}} -- nope" {
+		t.Fatalf("calls %q", c)
+	}
+}
+
+func TestDockerCLIComposeVersion(t *testing.T) {
+	world := fakeDocker(t)
+	d := dockerCLI{bin: "docker"}
+	if v, err := d.ComposeVersion(context.Background()); err != nil || v != "5.6.1" {
+		t.Fatalf("%q %v", v, err)
+	}
+	touch(t, filepath.Join(world, "compose-version"), "v2.29.7\n")
+	if v, err := d.ComposeVersion(context.Background()); err != nil || v != "2.29.7" {
+		t.Fatalf("%q %v", v, err)
 	}
 }

@@ -24,10 +24,15 @@ A module is a file named `onedeploy-<name>` in the modules directory:
   are ignored. A missing directory is an empty list.
 - onedeploy looks into the directory every time it runs, nothing is
   registered: copy a module there and the next run uses it.
+- The part of the file name after `onedeploy-` is the module's name and
+  follows the [name rules](/product-file#names): lower-case letters, digits
+  and `-`, at most 40 characters. A file with another name is reported, not
+  used, and a product file cannot name a module outside the directory.
 - The module has to call itself by the name in its file name: a file
   `onedeploy-docker` whose `describe` says `"name": "other"` is rejected.
 - The protocol of the module must be in the range this onedeploy supports
-  (today `1..1`). Otherwise the module is listed as `incompatible` and not used:
+  (today `1..1`). Otherwise the module is listed as `incompatible` and never
+  called:
   `incompatible protocol: module "x" speaks protocol 2, this onedeploy supports 1..1; update the module or onedeploy`.
 
 `onedeploy module list` shows what is found.
@@ -62,16 +67,20 @@ means the module itself broke and is reported as
 (`module "x" returned invalid JSON`). The SDK exits with 2 when it cannot do
 anything with the call: an unknown command, a command the module does not
 implement, an empty or malformed request or a protocol version other than its
-own. In these cases it explains itself on stderr.
+own, or a request whose `dir` is missing or not an absolute path, or whose
+`secrets_dir` is not an absolute path while there are `secrets` (see
+[the request](#the-request)). In these cases it explains itself on stderr,
+for example `invalid request: "dir" must be an absolute path, got ""`.
 
 The request carries `timeout_ms`, the time the module has. When it is not 0:
 
 - the SDK cancels the context given to the command after `timeout_ms`, and
   also when the process gets `SIGTERM` or `SIGINT`; a module should stop
   what it does and answer;
-- onedeploy waits `timeout_ms` plus half a second, and then kills the whole
+- onedeploy waits `timeout_ms` plus 10 seconds, and then kills the whole
   process group with `SIGKILL`, so nothing the module started survives or
-  holds the pipe open;
+  holds the pipe open. The 10 seconds are for the module itself: after its
+  context is cancelled it stops what it runs and says what serves;
 - the call fails with `module "x" timed out after 2m0s`.
 
 `describe` has a fixed time of 5 seconds. When onedeploy itself is told to
@@ -110,7 +119,7 @@ same fields:
   "dir": "/var/lib/onedeploy/crafter/production/dev",
   "secrets_dir": "/var/lib/onedeploy/crafter/production/dev/secrets",
   "secrets": { "db_password": 3 },
-  "timeout_ms": 120000
+  "timeout_ms": 345000
 }
 ```
 
@@ -123,13 +132,35 @@ same fields:
 | `artifact.revision` | string, may be missing | The commit the artifact was built from. |
 | `artifact.digest` | string, may be missing | The digest of the artifact, as `check` returned it. |
 | `params` | JSON | The params of the service for this environment, already merged. Their content is the module's business and is checked against its `params_schema`. |
-| `dir` | string | The service's own directory. The module keeps its files here, and only here. It may not exist yet. |
-| `secrets_dir` | string | A directory with one file per secret, written by the caller before the call. |
-| `secrets` | mapping name to integer | The secrets of the service and their versions. The files in `secrets_dir` are named by the keys. |
-| `timeout_ms` | integer | The time the call has, see above. `0` is no limit. |
+| `dir` | string | Required, an absolute path: the service's own directory. The module keeps its files here, and only here. It may not exist yet. |
+| `secrets_dir` | string | The directory of the service's secret files, see [Secret files](#secret-files). An absolute path, required when `secrets` is not empty. |
+| `secrets` | mapping name to integer | The secrets of the service and their versions. |
+| `timeout_ms` | integer | The time the call has, see above. `0` is no limit. For `release` the core gives at least the `release_timeout_ms` that `check` returned. |
 
 The SDK ignores fields it does not know, so a newer onedeploy can talk to an
-older module; adding a field is not a new protocol version.
+older module; adding a field is not a new protocol version. A field added to
+an answer is omitted when its zero value means "not said".
+
+#### Secret files
+
+The core writes each version of a secret once, as the file
+`<secrets_dir>/<name>/<version>`, before the call that names it, and never
+rewrites it. It removes a version only when no completed and no unfinished
+release of the service names it. A file is therefore immutable and carries
+its version in its path: `prepare` touches nothing that runs, a running
+instance never sees another version of a secret, and when a module falls
+back to the version that completed last, that version gets the secrets it
+was released with.
+
+The core creates the directories `0700`, so only the agent's user can reach
+them on the host, and the files `0444`, so that a process in a container that
+does not run as root can read a secret bind-mounted into it (compose cannot
+change the owner of a file-based secret). For example, version 3 of
+`db_password`:
+
+```text
+/var/lib/onedeploy/crafter/production/dev/secrets/db_password/3
+```
 
 ### describe
 
@@ -172,6 +203,8 @@ may be used to check the config as well.
     "digest": "sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec"
   },
   "missing": false,
+  "downtime": false,
+  "release_timeout_ms": 345000,
   "warnings": ["no healthcheck in params: the image's own HEALTHCHECK is used; without one a container counts as healthy after rollout.settle"],
   "error": null
 }
@@ -181,6 +214,8 @@ may be used to check the config as well.
 |---|---|
 | `artifact` | What was found, with `revision` and `digest` filled in. `null` when there is an `error`. |
 | `missing` | `true` when the artifact does not exist. `false` together with an `error` means the module could not find out (the network, a refusal): not the same as missing. |
+| `downtime` | `true` when a release of this request stops the service while it runs (for docker: `rollout.strategy: recreate`). Omitted when `false`. |
+| `release_timeout_ms` | The longest a `release` of this request may need, in milliseconds; the core uses at least this as its `timeout_ms`. Omitted (`0`) when the module does not say. |
 | `warnings` | Remarks that do not stop anything. Omitted when empty. |
 | `error` | `null`, or `{"message": "..."}`. |
 
@@ -195,13 +230,21 @@ A missing artifact, as the docker module says it:
 All three answer the same way:
 
 ```json
-{ "changed": true, "error": null }
+{ "changed": true, "config_hash": "6c3f63277326e5c3", "error": null }
 ```
 
 | Field | Meaning |
 |---|---|
 | `changed` | `true` when the module changed something on the host, also if it failed halfway. A repeated call that finds everything in place answers `false`. |
+| `serves` | Only after a failed `release`: what serves now. `previous`: the version that completed last, with all its instances. `target`: the version of the request, with all its instances; the cleanup of the rest is pending and the next `release` does it. `mixed`: anything partial, or instances of several versions. `none`: nothing serves. Omitted on success, for the other commands, when the release failed before it touched anything, and when the module cannot tell. |
+| `config_hash` | Only after a successful `release`: the config hash `status` reports from now on. |
 | `error` | `null`, or `{"message": "..."}`: one line, without a secret value. |
+
+A failed release, as the docker module answers it:
+
+```json
+{"changed":true,"serves":"previous","error":{"message":"demo_local_web-app-3, demo_local_web-app-4 did not become healthy within 2m0s; the previous version keeps serving"}}
+```
 
 `prepare` does what can be done ahead of time and never touches what runs;
 if it fails, nothing on the host has to be undone. `release` brings the
@@ -209,23 +252,34 @@ service to the request. `remove` takes it away.
 
 ### status
 
+The request is the usual one. A request with an artifact and params asks
+"is the service exactly this?"; a request without an artifact (only the
+names, `dir` and maybe `params`) asks only what is there. The answer for the
+service of [Getting started](/getting-started#deploy-a-service-by-hand-with-the-docker-module)
+after its first release, wrapped:
+
 ```json
 {
   "present": true,
-  "version": "14",
-  "revision": "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432",
-  "config_hash": "77e09e0d29578b62",
+  "version": "1.37",
+  "config_hash": "6c3f63277326e5c3",
+  "in_progress": false,
+  "wanted": 2,
+  "serving": 2,
+  "converged": true,
   "instances": [
     {
       "id": "f674599b51e088742299cd014550a62fb6f59828630d39911e27e1e832037836",
-      "name": "crafter_production_dev-app-1",
-      "version": "14",
-      "config_hash": "77e09e0d29578b62",
+      "name": "demo_local_web-app-1",
+      "version": "1.37",
+      "config_hash": "6c3f63277326e5c3",
       "state": "running",
       "health": "healthy",
+      "serving": true,
       "started_at": "2026-12-03T05:12:20.442660321Z",
       "restarts": 0
-    }
+    },
+    { "name": "demo_local_web-app-2", "...": "the same for the second one" }
   ],
   "error": null
 }
@@ -233,16 +287,21 @@ service to the request. `remove` takes it away.
 
 | Field | Meaning |
 |---|---|
-| `present` | Whether the service exists on the host at all. |
-| `version`, `revision`, `config_hash` | Those of the newest instances. Omitted when there are none. |
-| `instances` | One entry per running copy; `[]` when there are none, never `null`. |
+| `present` | Whether the service exists on the host: it has at least one instance, or a release of it completed. |
+| `version`, `revision`, `config_hash` | Those of the release the module completed last, whatever runs now. Omitted when none completed. |
+| `in_progress` | `true` when a release of another version began and did not finish (it failed or was killed). |
+| `wanted` | How many instances should serve: the replicas of the request's `params` when the request carries params, else those of the release that completed last; `0` when neither says. |
+| `serving` | How many instances serve, by the module's own rule (for docker: running, not drained, healthy or without a healthcheck). |
+| `converged` | `true` only when the service is exactly what the request describes: the request's artifact, params and secrets are the release that completed last, nothing is in progress, `serving` equals `wanted`, and every instance is of that release and serves. Always `false` for a request without an artifact. |
+| `instances` | One entry per instance; `[]` when there are none, never `null`. |
 | `instances[].id`, `name` | What the module calls the instance. |
 | `instances[].version`, `config_hash` | What this instance runs. During a rollout they differ between instances. |
 | `instances[].state` | `running`, `exited`, `created`, `restarting` or `dead`. |
 | `instances[].health` | `healthy`, `unhealthy`, `starting` or `none` (no healthcheck). |
+| `instances[].serving` | Whether this instance serves by the module's rule; the core does not have to interpret `state` and `health`. |
 | `instances[].started_at` | When it started, RFC 3339. |
 | `instances[].restarts` | How many times it was restarted. |
-| `error` | `null`, or `{"message": "..."}`; then `instances` is `[]`. |
+| `error` | `null`, or `{"message": "..."}`; then `instances` is `[]`. A module whose own records cannot be read (for docker an unreadable `state.json`) says so here rather than guessing. |
 
 ## The rules a module keeps
 
@@ -268,8 +327,9 @@ These are what a module is, not tips:
   secret, not its value.
 - **stdout is the answer only.** Everything for people goes to stderr.
 - **Errors are one line**, without line breaks and without secrets.
-- **The files of a service live in `dir`.** A module touches nothing else on
-  the host that it did not start itself (the docker module, for example,
+- **The files of a service live in `dir`.** A module touches no file outside
+  `dir` (it only reads the secret files) and nothing else on the host that it
+  did not start itself (the docker module, for example,
   only touches containers of its own compose project).
 - **A breaking change of the JSON needs a new protocol version.** Adding a
   field the other side may ignore does not. A new version of onedeploy keeps
@@ -350,6 +410,8 @@ $ echo '{"protocol":1,"artifact":{"version":"3"},"params":{},"dir":"/tmp/hello"}
 {"changed":true,"error":null}
 $ echo '{"protocol":1,"artifact":{"version":"3"},"params":{},"dir":"/tmp/hello"}' | onedeploy-hello release
 {"changed":false,"error":null}
+$ echo '{"protocol":1,"artifact":{"version":"3"},"params":{}}' | onedeploy-hello release
+invalid request: "dir" must be an absolute path, got ""
 ```
 
 What `pkg/module` gives you:
@@ -358,9 +420,10 @@ What `pkg/module` gives you:
 |---|---|
 | `module.Main(m)` | Runs the module with the process arguments and the standard streams and exits with the right code. Call it from `main`. |
 | `module.Module` | The description and the commands: `Check`, `Prepare`, `Release`, `Remove`, `Status`, each `func(ctx, module.Request, log io.Writer) <response>`. A command left `nil` is not supported: calling it exits with 2. |
-| `module.Run(m, args, stdin, stdout, stderr)` | The same without `os.Exit`, for tests. |
+| `module.Run(m, args, stdin, stdout, stderr)` | The same without `os.Exit`, for tests. Both refuse a request without an absolute `dir` (and without an absolute `secrets_dir` when there are secrets) before your function is called. |
 | `module.DecodeParams(raw, &v)` | Decodes `params` into a struct and makes unknown keys an error. An empty or `null` `params` leaves `v` as it is: set your defaults before. |
 | `module.Errorf(...)` | Builds the `error` of a response. |
+| `module.ServesPrevious`, `ServesTarget`, `ServesMixed`, `ServesNone` | The values of `serves` in the answer of a failed `release`. |
 | `module.ProtocolVersion` | The version of the protocol the SDK implements; `describe` is answered with it. |
 
 In `status` the SDK turns a `nil` list of instances into `[]`. Test a module

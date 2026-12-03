@@ -11,16 +11,11 @@ import (
 	"github.com/alekzonder/onedeploy/internal/testmods"
 )
 
-// fakeModules is the directory of the fake module, built on first use; it
-// lives below a temporary directory that TestMain removes.
-var fakeModules string
-
+// TestMain removes the fake module, which is built on first use.
 func TestMain(m *testing.M) {
 	code := m.Run()
-	if fakeModules != "" {
-		if err := os.RemoveAll(filepath.Dir(fakeModules)); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-		}
+	if err := testmods.Cleanup(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
 	}
 	os.Exit(code)
 }
@@ -31,7 +26,6 @@ func fakeModulesDir(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fakeModules = dir
 	return dir
 }
 

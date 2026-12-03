@@ -5,9 +5,9 @@ networks:
         external: true
 secrets:
     api_key:
-        file: /var/lib/onedeploy/crafter/testing/dev/secrets/api_key
+        file: /var/lib/onedeploy/crafter/testing/dev/secrets/api_key/1
     db_password:
-        file: /var/lib/onedeploy/crafter/testing/dev/secrets/db_password
+        file: /var/lib/onedeploy/crafter/testing/dev/secrets/db_password/3
 services:
     app:
         cap_drop:
@@ -29,7 +29,7 @@ services:
         image: registry.example/crafter/dev:1.4.0
         labels:
             crafter.route.path: /dev
-            io.onedeploy.config-hash: 8603b993f3a9b19e
+            io.onedeploy.config-hash: 1eb4ea07970cd480
             io.onedeploy.environment: testing
             io.onedeploy.port: "3000"
             io.onedeploy.product: crafter

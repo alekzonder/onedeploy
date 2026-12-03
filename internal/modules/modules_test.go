@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -25,7 +26,9 @@ func TestMain(m *testing.M) {
 	}
 	fakeDir = dir
 	code := m.Run()
-	os.RemoveAll(filepath.Dir(dir))
+	if err := testmods.Cleanup(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+	}
 	os.Exit(code)
 }
 
@@ -145,15 +148,67 @@ func TestCallGarbage(t *testing.T) {
 	}
 }
 
+// shortGrace makes the kill after a timeout come soon, for the test.
+func shortGrace(t *testing.T) {
+	old := killGrace
+	killGrace = 100 * time.Millisecond
+	t.Cleanup(func() { killGrace = old })
+}
+
 func TestCallTimeout(t *testing.T) {
+	shortGrace(t)
 	info := loadFake(t)
 	start := time.Now()
-	_, err := Release(context.Background(), info, request(t, `{"sleep_ms":2000}`), Call{Timeout: 50 * time.Millisecond})
+	_, err := Release(context.Background(), info, request(t, `{"sleep_ms":20000}`), Call{Timeout: 50 * time.Millisecond})
 	if err == nil || !strings.Contains(err.Error(), "timed out") {
 		t.Errorf("err = %v", err)
 	}
-	if d := time.Since(start); d > time.Second {
+	if d := time.Since(start); d > 5*time.Second {
 		t.Errorf("took %s", d)
+	}
+}
+
+func TestKillGraceLeavesTheModuleSecondsToAnswer(t *testing.T) {
+	if killGrace < 10*time.Second {
+		t.Fatalf("killGrace %s", killGrace)
+	}
+}
+
+// I7: after a timeout nothing the module started is left running.
+func TestCallTimeoutKillsTheWholeGroup(t *testing.T) {
+	shortGrace(t)
+	info := loadFake(t)
+	req := request(t, `{"sleep_ms":20000,"grandchild":true}`)
+	_, err := Release(context.Background(), info, req, Call{Timeout: 50 * time.Millisecond})
+	if err == nil || !strings.Contains(err.Error(), "timed out") {
+		t.Fatalf("err = %v", err)
+	}
+	beats := func() int {
+		data, _ := os.ReadFile(filepath.Join(req.Dir, "heartbeat"))
+		return strings.Count(string(data), "\n")
+	}
+	time.Sleep(50 * time.Millisecond) // a write that was under way ends
+	before := beats()
+	if before == 0 {
+		t.Fatal("the grandchild never ran")
+	}
+	time.Sleep(300 * time.Millisecond)
+	if after := beats(); after != before {
+		t.Fatalf("the grandchild still runs: %d beats, then %d", before, after)
+	}
+}
+
+// P5: a module of an unsupported protocol is never called.
+func TestCallRefusesAnIncompatibleModule(t *testing.T) {
+	info := *loadFake(t)
+	info.Protocol = MaxProtocol + 1
+	req := request(t, `{}`)
+	_, err := Release(context.Background(), &info, req, Call{})
+	if err == nil || !errors.Is(err, ErrIncompatible) {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(req.Dir, "calls")); !os.IsNotExist(err) {
+		t.Fatalf("the module was called: %v", err)
 	}
 }
 
@@ -165,5 +220,29 @@ func TestCallStreamsLog(t *testing.T) {
 	}
 	if !strings.Contains(log.String(), "fake: release web 1.2.3") {
 		t.Errorf("log = %q", log.String())
+	}
+}
+
+// I3: a module name that is not a plain name never leaves the directory.
+func TestLoadRefusesNamesThatAreNotPlain(t *testing.T) {
+	for _, name := range []string{"x/../../elsewhere/tool", "../fake", "Fake", "", "a b"} {
+		if _, err := Load(context.Background(), fakeDir, name); err == nil || !strings.Contains(err.Error(), "module name") {
+			t.Errorf("%q: err = %v", name, err)
+		}
+	}
+}
+
+func TestListReportsFilesWithBadNames(t *testing.T) {
+	dir := t.TempDir()
+	data, err := os.ReadFile(Path(fakeDir, "fake"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "onedeploy-Bad_Name"), data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	infos, errs := List(context.Background(), dir)
+	if len(infos) != 0 || len(errs) != 1 || !strings.Contains(errs[0].Error(), "module name") {
+		t.Fatalf("infos=%v errs=%v", infos, errs)
 	}
 }

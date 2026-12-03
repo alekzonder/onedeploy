@@ -71,22 +71,13 @@ func TestStateUnreadableIsAnError(t *testing.T) {
 		`{"format": 1, "completed": {"hash": "", "compose": "x"}}`,
 		`{"format": 1, "drained": [{"id": "a", "since": "x"}]}`,
 		`{"format": 1, "drained": [{"at": "2026-12-03T07:00:05Z"}]}`,
+		`{"format": 1, "drained": ["a"]}`,
 	} {
 		dir := t.TempDir()
 		touch(t, filepath.Join(dir, stateFile), text)
 		if _, err := readState(dir); err == nil || !strings.Contains(err.Error(), filepath.Join(dir, stateFile)) {
 			t.Errorf("%s: %v", text, err)
 		}
-	}
-}
-
-// A drained entry of an earlier state.json is a plain id.
-func TestStateReadsPlainDrainedIDs(t *testing.T) {
-	dir := t.TempDir()
-	touch(t, filepath.Join(dir, stateFile), `{"format": 1, "drained": ["a", {"id": "b", "at": "2026-12-03T07:00:05Z"}]}`)
-	st, err := readState(dir)
-	if err != nil || st.entry("a") == nil || st.entry("a").At != nil || st.entry("b").At == nil {
-		t.Fatalf("%+v %v", st, err)
 	}
 }
 

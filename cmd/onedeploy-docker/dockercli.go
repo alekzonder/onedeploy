@@ -204,7 +204,7 @@ func (d dockerCLI) Remove(ctx context.Context, id string) error {
 }
 
 func (d dockerCLI) Pull(ctx context.Context, image string, log io.Writer) error {
-	_, stderr, err := d.run(ctx, "", log, "pull", image)
+	_, stderr, err := d.run(ctx, "", log, "pull", "--", image)
 	if err != nil {
 		return failure("docker pull "+image, stderr, err)
 	}
@@ -215,7 +215,7 @@ func (d dockerCLI) Pull(ctx context.Context, image string, log io.Writer) error 
 // pulling it when buildx is there. Its error other than errNotFound is the
 // last line docker printed.
 func (d dockerCLI) Inspect(ctx context.Context, image string) (remoteImage, error) {
-	out, stderr, err := d.run(ctx, "", nil, "buildx", "imagetools", "inspect", image, "--format", "{{json .}}")
+	out, stderr, err := d.run(ctx, "", nil, "buildx", "imagetools", "inspect", "--format", "{{json .}}", "--", image)
 	switch {
 	case err == nil:
 		return parseImagetools(out)
@@ -278,13 +278,13 @@ func parseImagetools(out string) (remoteImage, error) {
 // inspectPulled is the way without buildx: ask for the manifest, then pull
 // the image and look at it.
 func (d dockerCLI) inspectPulled(ctx context.Context, image string) (remoteImage, error) {
-	if _, stderr, err := d.run(ctx, "", nil, "manifest", "inspect", image); err != nil {
+	if _, stderr, err := d.run(ctx, "", nil, "manifest", "inspect", "--", image); err != nil {
 		return remoteImage{}, registryError(stderr, err)
 	}
-	if _, stderr, err := d.run(ctx, "", nil, "pull", image); err != nil {
+	if _, stderr, err := d.run(ctx, "", nil, "pull", "--", image); err != nil {
 		return remoteImage{}, registryError(stderr, err)
 	}
-	out, stderr, err := d.run(ctx, "", nil, "image", "inspect", "--format", "{{json .}}", image)
+	out, stderr, err := d.run(ctx, "", nil, "image", "inspect", "--format", "{{json .}}", "--", image)
 	if err != nil {
 		return remoteImage{}, failure("docker image inspect "+image, stderr, err)
 	}
@@ -311,7 +311,7 @@ func (d dockerCLI) inspectPulled(ctx context.Context, image string) (remoteImage
 // LocalImages lists the local tags of ref, newest first; untagged images
 // are left out.
 func (d dockerCLI) LocalImages(ctx context.Context, ref string) ([]string, error) {
-	out, stderr, err := d.run(ctx, "", nil, "image", "ls", ref, "--format", "{{.Tag}} {{.CreatedAt}}")
+	out, stderr, err := d.run(ctx, "", nil, "image", "ls", "--format", "{{.Tag}} {{.CreatedAt}}", "--", ref)
 	if err != nil {
 		return nil, failure("docker image ls "+ref, stderr, err)
 	}
@@ -340,9 +340,30 @@ func (d dockerCLI) LocalImages(ctx context.Context, ref string) ([]string, error
 }
 
 func (d dockerCLI) RemoveImage(ctx context.Context, image string) error {
-	_, stderr, err := d.run(ctx, "", nil, "image", "rm", image)
+	_, stderr, err := d.run(ctx, "", nil, "image", "rm", "--", image)
 	if err != nil {
 		return failure("docker image rm "+image, stderr, err)
 	}
 	return nil
+}
+
+// NetworkExists reports whether the docker network exists on this host.
+func (d dockerCLI) NetworkExists(ctx context.Context, name string) (bool, error) {
+	_, stderr, err := d.run(ctx, "", nil, "network", "inspect", "--format", "{{.Name}}", "--", name)
+	switch {
+	case err == nil:
+		return true, nil
+	case notFoundRE.MatchString(stderr):
+		return false, nil
+	}
+	return false, failure("docker network inspect "+name, stderr, err)
+}
+
+// ComposeVersion is the version of the compose plugin, without a "v".
+func (d dockerCLI) ComposeVersion(ctx context.Context) (string, error) {
+	out, stderr, err := d.run(ctx, "", nil, "compose", "version", "--short")
+	if err != nil {
+		return "", failure("docker compose version", stderr, err)
+	}
+	return strings.TrimPrefix(strings.TrimSpace(out), "v"), nil
 }

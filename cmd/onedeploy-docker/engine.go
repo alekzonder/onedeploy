@@ -53,4 +53,8 @@ type engine interface {
 	// LocalImages is the local tags of ref as "<ref>:<tag>", newest first.
 	LocalImages(ctx context.Context, ref string) ([]string, error)
 	RemoveImage(ctx context.Context, image string) error
+	// NetworkExists reports whether the docker network exists.
+	NetworkExists(ctx context.Context, name string) (bool, error)
+	// ComposeVersion is the version of the compose plugin ("2.30.0").
+	ComposeVersion(ctx context.Context) (string, error)
 }

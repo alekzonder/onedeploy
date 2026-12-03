@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 )
@@ -95,6 +96,10 @@ func serve[R any](stdin io.Reader, stdout, stderr io.Writer, fn func(context.Con
 	if !decode(stdin, stderr, &req) {
 		return 2
 	}
+	if err := checkPaths(req); err != nil {
+		fmt.Fprintf(stderr, "invalid request: %v\n", err)
+		return 2
+	}
 	ctx, cancel := requestContext(req.TimeoutMS)
 	defer cancel()
 	return writeJSON(stdout, stderr, fn(ctx, req, stderr))
@@ -116,6 +121,18 @@ func decode(stdin io.Reader, stderr io.Writer, req *Request) bool {
 		return false
 	}
 	return true
+}
+
+// checkPaths requires an absolute dir, and an absolute secrets_dir when
+// there are secrets: a module never falls back to its working directory.
+func checkPaths(req Request) error {
+	if !filepath.IsAbs(req.Dir) {
+		return fmt.Errorf("\"dir\" must be an absolute path, got %q", req.Dir)
+	}
+	if len(req.Secrets) > 0 && !filepath.IsAbs(req.SecretsDir) {
+		return fmt.Errorf("\"secrets_dir\" must be an absolute path when there are secrets, got %q", req.SecretsDir)
+	}
+	return nil
 }
 
 // requestContext is cancelled after the request's timeout and when the

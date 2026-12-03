@@ -5,18 +5,17 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 
 	"github.com/alekzonder/onedeploy/pkg/module"
 )
 
-// checkSecretFiles requires a regular file in SecretsDir for every secret
-// of the request.
+// checkSecretFiles requires the regular file <secrets_dir>/<name>/<version>
+// for every secret of the request.
 func checkSecretFiles(req module.Request) error {
 	for _, name := range sortedKeys(req.Secrets) {
-		fi, err := os.Stat(filepath.Join(req.SecretsDir, name))
+		fi, err := os.Stat(secretFile(req, name))
 		if err != nil || !fi.Mode().IsRegular() {
-			return fmt.Errorf("secret %s: file is missing", name)
+			return fmt.Errorf("secret %s version %d: file is missing", name, req.Secrets[name])
 		}
 	}
 	return nil

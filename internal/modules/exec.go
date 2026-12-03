@@ -15,9 +15,10 @@ import (
 	"github.com/alekzonder/onedeploy/pkg/module"
 )
 
-// killGrace is how long a module may overrun its timeout to report the
-// timeout itself before onedeploy kills it.
-const killGrace = 500 * time.Millisecond
+// killGrace is how long a module may overrun its timeout before onedeploy
+// kills it: the module's own cancel path needs seconds to stop what it
+// runs and to say what serves. A variable for tests.
+var killGrace = 10 * time.Second
 
 // answerLimit caps the size of anything a module prints on stdout.
 const answerLimit = 4 << 20
@@ -100,6 +101,9 @@ type Call struct {
 // call sends one request and decodes the answer into resp. An error means
 // the module itself misbehaved: not started, crash, timeout, invalid output.
 func call(ctx context.Context, info *Info, cmd string, req module.Request, resp any, c Call) error {
+	if err := info.CompatError(); err != nil {
+		return err
+	}
 	req.Protocol = info.Protocol
 	req.TimeoutMS = c.Timeout.Milliseconds()
 	input, err := json.Marshal(req)

@@ -133,7 +133,7 @@ func TestRenderSecrets(t *testing.T) {
 	if !strings.Contains(r.Env, "DB_PASSWORD_FILE=/run/secrets/db_password\n") {
 		t.Errorf("env:\n%s", r.Env)
 	}
-	if !strings.Contains(r.Compose, "file: "+req.SecretsDir+"/db_password") {
+	if !strings.Contains(r.Compose, "file: "+req.SecretsDir+"/db_password/3\n") || !strings.Contains(r.Compose, "file: "+req.SecretsDir+"/api_key/1\n") {
 		t.Errorf("compose:\n%s", r.Compose)
 	}
 }

@@ -104,12 +104,13 @@ func TestPrepareFailsOnMissingSecretFile(t *testing.T) {
 	f := newFakeEngine()
 	req := shopRequest(t, "14", withHealthcheck)
 	req.Secrets = map[string]int{"db_password": 2, "api_key": 1}
-	touch(t, filepath.Join(req.SecretsDir, "api_key"), "k")
-	if err := os.MkdirAll(filepath.Join(req.SecretsDir, "db_password"), 0o755); err != nil {
+	touch(t, filepath.Join(req.SecretsDir, "api_key", "1"), "k")
+	touch(t, filepath.Join(req.SecretsDir, "db_password", "1"), "an older version")
+	if err := os.MkdirAll(filepath.Join(req.SecretsDir, "db_password", "2"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	resp := prepare(context.Background(), f, req, io.Discard)
-	if resp.Error == nil || resp.Error.Message != "secret db_password: file is missing" || resp.Changed {
+	if resp.Error == nil || resp.Error.Message != "secret db_password version 2: file is missing" || resp.Changed {
 		t.Fatalf("%+v %+v", resp, resp.Error)
 	}
 	if len(f.calls) != 0 {
@@ -132,7 +133,7 @@ func TestPreparePulls(t *testing.T) {
 	f := newFakeEngine()
 	req := shopRequest(t, "14", withHealthcheck)
 	req.Secrets = map[string]int{"api_key": 1}
-	touch(t, filepath.Join(req.SecretsDir, "api_key"), "k")
+	touch(t, filepath.Join(req.SecretsDir, "api_key", "1"), "k")
 	var log bytes.Buffer
 	resp := prepare(context.Background(), f, req, &log)
 	if resp.Error != nil || resp.Changed {
@@ -149,50 +150,6 @@ func TestPreparePulls(t *testing.T) {
 	}
 }
 
-func TestStatusAbsent(t *testing.T) {
-	f := newFakeEngine()
-	resp := status(context.Background(), f, shopRequest(t, "14", withHealthcheck), io.Discard)
-	if resp.Error != nil || resp.Present || resp.Version != "" || resp.Instances == nil || len(resp.Instances) != 0 {
-		t.Fatalf("%+v", resp)
-	}
-}
-
-func TestStatusReportsNewest(t *testing.T) {
-	f := newFakeEngine()
-	old := shopRequest(t, "13", withHealthcheck)
-	old.Artifact.Revision = "1a2b3c4d"
-	seed(t, f, old, 9)
-	// Another project is not this service.
-	other := shopRequest(t, "99", withHealthcheck)
-	other.Service = "web"
-	seed(t, f, other, 1)
-	cur := shopRequest(t, "14", `{"replicas": 2}`)
-	cur.Artifact.Revision = "9f8e7d6c"
-	seed(t, f, cur, 10)
-
-	resp := status(context.Background(), f, cur, io.Discard)
-	if resp.Error != nil || !resp.Present || resp.Version != "14" || resp.Revision != "9f8e7d6c" {
-		t.Fatalf("%+v", resp)
-	}
-	if len(resp.Instances) != 10 {
-		t.Fatalf("instances %+v", resp.Instances)
-	}
-	newest := resp.Instances[1] // sorted by name: app-1, app-10, app-2, ...
-	if newest.Name != "shop_prod_api-app-10" || newest.Version != "14" || newest.Health != "none" ||
-		newest.State != "running" || newest.ConfigHash != resp.ConfigHash || newest.ID == "" || newest.StartedAt.IsZero() {
-		t.Fatalf("%+v", newest)
-	}
-	first := resp.Instances[0]
-	if first.Name != "shop_prod_api-app-1" || first.Version != "13" || first.Health != "healthy" || first.ConfigHash == resp.ConfigHash {
-		t.Fatalf("%+v", first)
-	}
-	for i := 1; i < len(resp.Instances); i++ {
-		if resp.Instances[i-1].Name >= resp.Instances[i].Name {
-			t.Fatalf("not sorted by name: %+v", resp.Instances)
-		}
-	}
-}
-
 func TestRemoveIsIdempotent(t *testing.T) {
 	f := newFakeEngine()
 	req := shopRequest(t, "14", withHealthcheck)
@@ -200,13 +157,14 @@ func TestRemoveIsIdempotent(t *testing.T) {
 	other := shopRequest(t, "14", withHealthcheck)
 	other.Service = "web"
 	seed(t, f, other, 1)
-	files := []string{"state.json", "compose.0123456789ab.yaml", "app.0123456789ab.env",
-		"compose.yaml", "compose.next.yaml", "compose.prev.yaml", "app.env", "app.env.next", "app.env.prev"}
+	files := []string{"state.json", "compose.0123456789ab.yaml", "app.0123456789ab.env"}
 	for _, name := range files {
 		touch(t, filepath.Join(req.Dir, name), "x")
 	}
-	touch(t, filepath.Join(req.Dir, "keep.txt"), "not ours")
-	touch(t, filepath.Join(req.Dir, "app.local.env"), "not ours")
+	notOurs := []string{"keep.txt", "app.local.env", "compose.yaml", "app.env", "compose.next.yaml"}
+	for _, name := range notOurs {
+		touch(t, filepath.Join(req.Dir, name), "not ours")
+	}
 
 	var log bytes.Buffer
 	resp := remove(context.Background(), f, req, &log)
@@ -221,11 +179,10 @@ func TestRemoveIsIdempotent(t *testing.T) {
 			t.Fatalf("%s is still there: %v", name, err)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(req.Dir, "app.local.env")); err != nil {
-		t.Fatal("an env file that is not the module's is kept")
-	}
-	if _, err := os.Stat(filepath.Join(req.Dir, "keep.txt")); err != nil {
-		t.Fatal("a file that is not the module's is kept")
+	for _, name := range notOurs {
+		if _, err := os.Stat(filepath.Join(req.Dir, name)); err != nil {
+			t.Fatalf("%s is not the module's and must be kept: %v", name, err)
+		}
 	}
 	if log.Len() == 0 {
 		t.Fatal("remove logs what it does")

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -60,6 +62,7 @@ func TestReleaseNewDiesDuringSettle(t *testing.T) {
 			if resp.Error == nil || !strings.HasSuffix(resp.Error.Message, keepsServing) {
 				t.Fatalf("error %+v, log %s", resp.Error, log.String())
 			}
+			wantServes(t, resp, "previous")
 			if strings.Join(versions(f), ",") != "1,1" {
 				t.Fatalf("versions %q, calls %q", versions(f), f.calls)
 			}
@@ -134,4 +137,38 @@ func TestReleaseRule4RollBackWithTooFewKeepsWhatServes(t *testing.T) {
 		t.Fatalf("versions %q, calls %q", versions(f), f.calls)
 	}
 	wantCompleted(t, v1)
+}
+
+// M13: without state.json, a failed release of a service whose old
+// containers serve says what serves, not that the service is degraded.
+func TestReleaseWithoutStateSaysWhatServes(t *testing.T) {
+	f := newFakeEngine()
+	v1 := shopRequest(t, "1", rollingParams)
+	seed(t, f, v1, 2)
+	ticks(f, 2)
+	f.neverHealthy[apiRef+":2"] = true
+	resp, _ := doRelease(t, f, withVersion(v1, "2"))
+	if resp.Error == nil || !strings.HasSuffix(resp.Error.Message, "did not become healthy within 2m0s; 2 instances of version 1 serve") {
+		t.Fatalf("%+v", resp.Error)
+	}
+	wantServes(t, resp, "mixed")
+	if strings.Join(versions(f), ",") != "1,1" {
+		t.Fatalf("versions %q", versions(f))
+	}
+}
+
+// M1: the files of a service are readable by its owner only: env values
+// are often passwords.
+func TestReleaseFileModes(t *testing.T) {
+	f := newFakeEngine()
+	req := shopRequest(t, "1", rollingParams)
+	req.Dir = filepath.Join(req.Dir, "new")
+	mustOK(t, first(doRelease(t, f, req)), true)
+	r := rendered1(t, req)
+	for name, want := range map[string]os.FileMode{"": 0o700, r.EnvFile: 0o600, r.ComposeFile: 0o600, stateFile: 0o600} {
+		fi, err := os.Stat(filepath.Join(req.Dir, name))
+		if err != nil || fi.Mode().Perm() != want {
+			t.Errorf("%q: %v %v, want %v", name, fi.Mode().Perm(), err, want)
+		}
+	}
 }

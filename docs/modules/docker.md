@@ -24,7 +24,9 @@ services:
 ```
 
 The host needs Docker Engine 25 or newer (the module uses
-`start_interval` of the healthcheck) with the `docker compose` plugin, a
+`start_interval` of the healthcheck) with the `docker compose` plugin 2.30.0
+or newer (the module uses `env_file` with `format: raw`; `check` warns about
+an older one), a
 user that may use docker, and a `docker login` to the registry of the
 images, if they are private. The module was written and tried against
 Docker 29. It talks to docker through the `docker` command line only.
@@ -35,9 +37,10 @@ the protocol it speaks is in [the module protocol](/module-protocol).
 ## Params
 
 Unknown params are errors. `onedeploy validate --modules <dir>` checks the
-params of a product file against the schema the module publishes (`describe`).
-The module itself checks a little more: durations must parse, and the rules
-in the "Error" column hold.
+params of a product file against the schema the module publishes (`describe`):
+types, ranges, the form of durations, `env` names and values, the forbidden
+keys of `extra`. The module checks the same and the little the schema cannot
+express, see [errors in params](#errors-in-params).
 
 | Param | Type | Default | Meaning |
 |---|---|---|---|
@@ -83,23 +86,38 @@ either, a container counts as healthy after it has run for `rollout.settle`;
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `strategy` | `rolling` or `recreate` | `rolling` | `rolling`: new next to old, no downtime. `recreate`: stop the old ones first, **with downtime**, for a service that must not run in two copies. |
-| `timeout` | duration | `120s` | How long to wait for new containers to become healthy. |
+| `timeout` | duration, above 0 | `120s` | How long to wait for new containers to become healthy. |
 | `settle` | duration | `5s` | After the new containers are healthy, wait this long before the old ones are drained, and for a container without a healthcheck, how long it must have run to count as healthy. |
 
 ### Errors in params
 
-| Rule | Error |
-|---|---|
-| Unknown key | `invalid params: json: unknown field "bogus"` |
-| `port` outside 0..65535 | `invalid params: port must be between 0 and 65535` |
-| `replicas` below 1 | `invalid params: replicas must be at least 1` |
-| `keep_images` negative | `invalid params: keep_images must not be negative` |
-| `rollout.strategy` other than `rolling` and `recreate` | `invalid params: rollout.strategy must be rolling or recreate` |
-| `healthcheck.test` empty or missing | `invalid params: healthcheck.test must not be empty` |
-| `healthcheck.retries` negative | `invalid params: healthcheck.retries must not be negative` |
-| A duration is not a string, does not parse or is negative | `invalid params: stop_grace: invalid duration "soon"` |
-| A forbidden key in `extra` | `invalid params: extra.image, extra.ports: the module sets this key itself` |
-| An `env` name is not a variable name, or a value is not a string, number or boolean, or has a newline | `env.1BAD: invalid variable name`, `env.X: must be a string, number or boolean`, `env.X: value must not contain a newline` |
+Each row is a rule with an example of params that break it and the error the
+module gives. `onedeploy validate --modules` refuses every example too, by
+the schema, except where the last column says it cannot: the schema of the
+module does not tell `2` from `2.0`, and knows nothing of secrets.
+
+| Rule | Example | Error | `validate` |
+|---|---|---|---|
+| Unknown key | `{bogus: 1}` | `invalid params: json: unknown field "bogus"` | refuses |
+| A value of the wrong type | `{labels: {a: 1}}` | `invalid params: labels must be a string` | refuses |
+| An integer with a fraction | `{replicas: 2.5}` | `invalid params: replicas must be an integer` | refuses |
+| An integer written as a decimal or with an exponent | `{replicas: 2.0}` | `invalid params: replicas must be an integer` | cannot see it |
+| `port` outside 0..65535 | `{port: 70000}` | `invalid params: port must be between 0 and 65535` | refuses |
+| `replicas` below 1 | `{replicas: 0}` | `invalid params: replicas must be at least 1` | refuses |
+| `keep_images` negative | `{keep_images: -1}` | `invalid params: keep_images must not be negative` | refuses |
+| `rollout.strategy` other than `rolling` and `recreate` | `{rollout: {strategy: blue}}` | `invalid params: rollout.strategy must be rolling or recreate` | refuses |
+| `rollout.timeout` zero | `{rollout: {timeout: 0s}}` | `invalid params: rollout.timeout must be positive` | refuses |
+| `healthcheck.test` empty or missing | `{healthcheck: {interval: 1s}}` | `invalid params: healthcheck.test must not be empty` | refuses |
+| `healthcheck.retries` negative | `{healthcheck: {test: [CMD, "true"], retries: -1}}` | `invalid params: healthcheck.retries must not be negative` | refuses |
+| A duration does not parse | `{stop_grace: 10 seconds}` | `invalid params: stop_grace: invalid duration "10 seconds"` | refuses |
+| A duration is not a string | `{drain: {wait: 5}}` | `invalid params: drain.wait: must be a duration string such as "10s"` | refuses |
+| A duration is negative | `{stop_grace: -1s}` | `invalid params: stop_grace: duration "-1s" must not be negative` | refuses |
+| A forbidden key in `extra` | `{extra: {image: x}}` | `invalid params: extra.image: the module sets this key itself` | refuses |
+| `extra` is not a mapping | `{extra: [1]}` | `invalid params: extra must be a mapping` | refuses |
+| An `env` name is not a variable name | `{env: {A-B: x}}` | `env.A-B: invalid variable name` | refuses |
+| An `env` value is not a string, number or boolean | `{env: {X: [1]}}` | `env.X: must be a string, number or boolean` | refuses |
+| An `env` value has a newline | `{env: {X: "a\nb"}}` | `env.X: value must not contain a newline` | refuses |
+| An `env` name is the variable of a secret | `{env: {API_KEY_FILE: x}}` with the secret `api_key` | `env.API_KEY_FILE: conflicts with the variable of secret api_key` | cannot see it |
 
 ## What the module builds
 
@@ -114,9 +132,13 @@ publishes no ports: old and new containers must run side by side.
 
 The image is `<artifact.ref>:<artifact.version>`. The module sets
 `restart: unless-stopped` and `stop_grace_period` from `stop_grace`. This is
-the compose file for the request of [Getting started](/getting-started#deploy-a-service-by-hand-with-the-docker-module):
+the compose file for the request of [Getting started](/getting-started#deploy-a-service-by-hand-with-the-docker-module),
+with `$DEMO` being `/home/me/onedeploy-demo`:
 
 ```yaml
+secrets:
+    api_token:
+        file: /home/me/onedeploy-demo/secrets/api_token/1
 services:
     app:
         command:
@@ -125,10 +147,10 @@ services:
             - echo "$$GREETING from $$HOSTNAME" > /tmp/index.html && exec httpd -f -p 8080 -h /tmp
         env_file:
             - format: raw
-              path: ./app.7e719321eb96.env
+              path: ./app.8344f1dd5d2a.env
         healthcheck:
             interval: 2s
-            retries: 3
+            retries: 1
             start_interval: 1s
             start_period: 5s
             test:
@@ -138,7 +160,7 @@ services:
         image: busybox:1.37
         init: true
         labels:
-            io.onedeploy.config-hash: 77e09e0d29578b62
+            io.onedeploy.config-hash: 6c3f63277326e5c3
             io.onedeploy.environment: local
             io.onedeploy.port: "8080"
             io.onedeploy.product: demo
@@ -146,6 +168,8 @@ services:
             io.onedeploy.service: web
             io.onedeploy.version: "1.37"
         restart: unless-stopped
+        secrets:
+            - api_token
         stop_grace_period: 10s
 ```
 
@@ -187,19 +211,27 @@ rollout goes through a proxy that follows health, see
 ### Secrets
 
 For every secret in the request's `secrets` (name to version) the module
-expects a regular file `<secrets_dir>/<name>` and:
+expects the regular file `<secrets_dir>/<name>/<version>`, which the core
+writes once and never rewrites (see
+[secret files](/module-protocol#secret-files)), and:
 
-- declares a compose file secret, so the container sees the value in the file
-  `/run/secrets/<name>`;
+- declares a compose file secret with that path, so the container sees the
+  value of exactly that version in the file `/run/secrets/<name>`:
+  `secrets: {db_password: {file: <secrets_dir>/db_password/3}}`;
 - adds the variable `<NAME>_FILE=/run/secrets/<name>` to the environment,
   with the name in upper case: `db_password` gives `DB_PASSWORD_FILE`.
 
-A missing file is an error that names the secret and not its value:
-`secret db_password: file is missing`. A variable in `env` with the name
-`<NAME>_FILE` clashes with it and is an error. The version of a secret is a
-part of the [config hash](#config-hash), the content is not read: a new
-version of a secret is a new release of the service. Secret values are
-never printed, logged or put into a rendered file.
+A missing file is an error that names the secret and its version and not its
+value: `secret db_password version 3: file is missing`. A variable in `env`
+with the name `<NAME>_FILE` clashes with it and is an error. The version of a
+secret is a part of the [config hash](#config-hash), the content is not read:
+a new version of a secret is a new release of the service. Because the
+compose file of each version names the file of the secret version it was
+released with, a container started again from the completed version after a
+failed release gets the secret it had, not the new one. The file is mounted
+as the core wrote it: with mode `0444` a process that does not run as root
+can read it. Secret values are never printed, logged or put into a rendered
+file.
 
 ### Environment variables
 
@@ -300,7 +332,7 @@ Changes are seen as docker events (`start`, `die`, `health_status`) or by
 polling `docker ps`. A new container is added when it becomes `healthy`; an
 old one disappears from the list when its drain makes it `unhealthy`, a few
 seconds before it is stopped. `onedeploy-docker status` shows the same
-information as JSON: the instances with `state` and `health`.
+information as JSON: the instances with `state`, `health` and `serving`.
 
 ## The rolling rollout
 
@@ -439,7 +471,12 @@ what the module does depends on what serves when the release fails:
      `; starting the previous version failed: ...; the service is degraded:
      ...` with the counts;
    - with `recreate`, every container is removed and the completed version
-     is started, as two versions may never run side by side there.
+     is started, as two versions may never run side by side there;
+   - with no completed version at all (no `state.json`, for example the
+     service directory was lost while its containers kept running), the
+     containers of the new version that do not serve are removed and the
+     others stay. Nothing was lost by the call, so the error only says what
+     serves: `; 2 instances of version 14 serve`.
 5. **Nothing serves.** Every container of the project is removed and the
    completed version is started again with its replicas and waited until
    healthy: `; the previous version was started again`, or
@@ -454,6 +491,17 @@ what the module does depends on what serves when the release fails:
    `docker compose up: stopped: context canceled` for a cancelled
    command) and what serves; the next call continues from
    what `state.json` and the containers say.
+
+The answer says the same in `serves` (see
+[the module protocol](/module-protocol#prepare-release-and-remove)), so the
+core does not have to read the English: `previous` after case 2, after a
+successful start of the completed version in cases 4 and 5, and after case 6
+when the completed version still serves in full; `target` when the new
+version serves with all its replicas (case 4, and case 1 when all replicas
+serve); `none` when nothing serves; `mixed` otherwise (cases 1 and 3, and
+every partial outcome). A failure before anything started (case "changes
+nothing" above) has no `serves`. On success the answer carries the
+`config_hash` that `status` reports from then on.
 
 After cases 2, 3 and 4 (except when the new version serves in full) and 5,
 `target` is dropped from `state.json`, except when a container cannot be
@@ -487,7 +535,13 @@ no memory of the process, only on `state.json` and on what docker shows.
 ## Files in the service directory
 
 The module keeps its files in `dir` of the request (the service's own
-directory). It writes them atomically (a temporary file, then a rename).
+directory, which must be an absolute path) and touches no other file: it
+only reads the secret files. It creates the directory with mode `0700` when
+it does not exist and writes its files with mode `0600`, because the env
+file often holds a password. It writes them atomically (a temporary file,
+then a rename); `state.json` is also synced to disk before and after the
+rename, so a power loss never leaves a half-written one. `remove` deletes
+only files with the names below.
 
 | File | What it is |
 |---|---|
@@ -506,7 +560,8 @@ when a release completes. `state.json`:
     "hash": "44c9743f0338014c",
     "compose": "compose.44c9743f0338.yaml",
     "replicas": 2,
-    "version": "1.36"
+    "version": "1.36",
+    "revision": "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432"
   },
   "target": {
     "hash": "5a1d0b7e92c34f10",
@@ -522,9 +577,9 @@ when a release completes. `state.json`:
 | Field | Meaning |
 |---|---|
 | `format` | `1`. A file with another format, or with an unknown key, is refused. |
-| `completed` | The last release that finished: the config `hash`, its `compose` file, the number of `replicas` and the `version`. Missing before the first release. This is what is started again after a failed release. |
+| `completed` | The last release that finished: the config `hash`, its `compose` file, the number of `replicas` (at least 1), the `version` and the `revision` (omitted when unknown). Missing before the first release. This is what is started again after a failed release, and what `status` reports. |
 | `target` | The release in progress when it brings a version other than the completed one; missing otherwise. It is set before the first container starts and dropped when the release completes or has been rolled back. |
-| `drained` | The containers that were drained or whose stop began: `id` is the full container id, `at` the time the drain command returned. An entry without `at` was written before the command ran; the next call runs the command in that container again. They do not count as serving, whatever docker says. Entries of containers that no longer exist are dropped. A plain id (an entry without `at`) is read as well. |
+| `drained` | The containers that were drained or whose stop began: `id` is the full container id, `at` the time the drain command returned. An entry without `at` was written before the command ran; the next call runs the command in that container again. They do not count as serving, whatever docker says. Entries of containers that no longer exist are dropped. |
 
 `state.json` has no secrets and is not a source of truth for anyone but the
 module: what runs is what docker says.
@@ -546,10 +601,21 @@ whichever service uses them.
 
 | Command | What it does |
 |---|---|
-| `check` | Validates the params and renders the files, then asks the registry about `<ref>:<version>` without pulling it (`docker buildx imagetools inspect`; without buildx: `docker manifest inspect`, then a pull and `docker image inspect`). Answers with the digest and the commit from the image label `org.opencontainers.image.revision`. A missing tag is `missing: true` (together with an error message); a refusal of the registry (`denied`, `unauthorized`) is an error, never "missing". Warns when `params` has no `healthcheck`. |
+| `check` | Validates the params and renders the files, then asks the registry about `<ref>:<version>` without pulling it (`docker buildx imagetools inspect`; without buildx: `docker manifest inspect`, then a pull and `docker image inspect`). Answers with the digest and the commit from the image label `org.opencontainers.image.revision`. A missing tag is `missing: true` (together with an error message); a refusal of the registry (`denied`, `unauthorized`) is an error, never "missing". `downtime` is `true` for `rollout.strategy: recreate`. `release_timeout_ms` is `2 × rollout.timeout + rollout.settle + 2 × (drain.wait + stop_grace) + 60s`: a rollout and a roll back may each wait for health, drain and stop, and docker needs time of its own. Warnings, which stop nothing: `params` has no `healthcheck`; a network of `networks` does not exist on this host; `drain.command` is set and `drain.wait` is not above the healthcheck's `interval × retries`; the compose plugin is older than 2.30.0. |
 | `prepare` | Checks the secret files and the params, then `docker pull <ref>:<version>`. Touches nothing that runs. |
-| `status` | Lists every container of the project, also stopped ones: id, name, version, config hash, state, health, start time, restarts. `present` is true when there is any. `version`, `revision` and `config_hash` are those of the container that started last. |
+| `status` | Reads `state.json` and lists every container of the project, also stopped ones: id, name, version, config hash, state, health, whether it serves (running, not drained, healthy or without a healthcheck), start time, restarts. `version`, `revision` and `config_hash` are those of `completed`; `in_progress` is `true` when `state.json` has a `target`; `wanted` is `replicas` of the request's params, or of `completed` when the request has no params; `converged` is `true` when the request renders to the config hash of `completed`, there is no `target`, every container is of that hash and serves, and as many serve as wanted. `present` is true when there is a container or a completed release. An unreadable `state.json` is an error. |
 | `remove` | `docker compose down --remove-orphans` with any compose file of the service (a failure is logged, the next steps run anyway), then stops (`stop_grace`) and removes any container of the project that is left, then deletes the compose files, the env files and `state.json`, in that order. It does not drain, and keeps the service directory, the secrets and the images. Without anything to remove it answers `changed: false`. |
+
+## Who is trusted
+
+Whoever writes the product file controls the host, just as they choose the
+image. `volumes` mounts any host path into the container, and `extra` sets any
+compose key the module does not own: `privileged: true`, `pid: host`,
+`network_mode: host`, `cap_add`, `devices`, a `user` of `0`. The module does
+not limit them; it only keeps the keys it needs for itself (`container_name`,
+`env_file`, `image`, `labels`, `ports`). Review a product file as you review
+code that runs as the agent's user, and give that user only the docker access
+it needs.
 
 ## Known limits
 
@@ -570,8 +636,14 @@ whichever service uses them.
 - **Capacity.** A rolling release needs room for `replicas` extra containers
   for a while.
 - **The time of a call is the sum of its waits.** The wait for health is up to
-  `rollout.timeout`, then `settle`, `drain.wait` and `stop_grace`. The core
-  gives the call a `timeout_ms`; a call that runs out of it is cancelled
-  without cleanup (see [when something fails](#when-something-fails)).
+  `rollout.timeout`, then `settle`, `drain.wait` and `stop_grace`, and a
+  failed release may roll back with the same waits. `check` returns the sum
+  as `release_timeout_ms`; the core gives the call at least that as
+  `timeout_ms`. A call that runs out of it is cancelled without cleanup (see
+  [when something fails](#when-something-fails)).
+- **A new version of the module may render differently.** The config hash is
+  the hash of the rendered files, so a module that writes them differently
+  changes the hash of every service, and the next release of each replaces
+  its containers.
 - The registry login is the one of the host's docker. The module has no
   registry credentials of its own.

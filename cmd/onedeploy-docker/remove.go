@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/alekzonder/onedeploy/pkg/module"
@@ -15,17 +14,10 @@ import (
 
 // moduleFiles is the files of the module in dir in the order they are
 // deleted: compose files before env files, so that a compose file is never
-// left without the env file it names, then state.json. The files of
-// earlier versions of the module go with them.
+// left without the env file it names, then state.json. Only names the
+// module writes are listed; nothing else in dir is touched.
 func moduleFiles(dir string) []string {
 	var compose, env []string
-	for _, f := range legacyFiles {
-		if strings.HasPrefix(f, "compose.") {
-			compose = append(compose, f)
-		} else {
-			env = append(env, f)
-		}
-	}
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {
 		switch {
@@ -43,7 +35,7 @@ func moduleFiles(dir string) []string {
 func composeDownFile(dir string) string {
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {
-		if composeNameRe.MatchString(e.Name()) || e.Name() == "compose.yaml" {
+		if composeNameRe.MatchString(e.Name()) {
 			return e.Name()
 		}
 	}

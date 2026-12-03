@@ -51,9 +51,12 @@ type Request struct {
 	Service     string          `json:"service"`
 	Artifact    Artifact        `json:"artifact"`
 	Params      json.RawMessage `json:"params"`
-	// Dir is the service's own directory; the module keeps its files here.
+	// Dir is the service's own directory, an absolute path; the module
+	// keeps its files here and nowhere else.
 	Dir string `json:"dir"`
-	// SecretsDir holds one file per secret, written by the core before the call.
+	// SecretsDir is an absolute path, required when Secrets is not empty.
+	// The core writes the secret of name and version as the file
+	// <SecretsDir>/<name>/<version> before the call and never rewrites it.
 	SecretsDir string `json:"secrets_dir"`
 	// Secrets maps a secret name to its version.
 	Secrets   map[string]int `json:"secrets"`
@@ -66,15 +69,39 @@ type CheckResponse struct {
 	Artifact *Artifact `json:"artifact"`
 	// Missing is true when the artifact does not exist; false with Error
 	// means the module could not find out.
-	Missing  bool     `json:"missing"`
-	Warnings []string `json:"warnings,omitempty"`
-	Error    *Error   `json:"error"`
+	Missing bool `json:"missing"`
+	// Downtime is true when a release of this request stops the service
+	// while it runs.
+	Downtime bool `json:"downtime,omitempty"`
+	// ReleaseTimeoutMS is the longest a release of this request may need;
+	// the core gives the release call at least this as timeout_ms. 0: not said.
+	ReleaseTimeoutMS int64    `json:"release_timeout_ms,omitempty"`
+	Warnings         []string `json:"warnings,omitempty"`
+	Error            *Error   `json:"error"`
 }
+
+// What serves after a failed release, in Response.Serves.
+const (
+	// ServesPrevious: the version that completed last serves in full.
+	ServesPrevious = "previous"
+	// ServesTarget: the version of the request serves in full; cleanup is pending.
+	ServesTarget = "target"
+	// ServesMixed: anything partial, or instances of several versions.
+	ServesMixed = "mixed"
+	// ServesNone: no instance serves.
+	ServesNone = "none"
+)
 
 // Response is written to stdout by "prepare", "release" and "remove".
 type Response struct {
-	Changed bool   `json:"changed"`
-	Error   *Error `json:"error"`
+	Changed bool `json:"changed"`
+	// Serves says, after a failed release, what serves: ServesPrevious,
+	// ServesTarget, ServesMixed or ServesNone; empty otherwise.
+	Serves string `json:"serves,omitempty"`
+	// ConfigHash is, after a successful release, the config hash that
+	// status reports from now on.
+	ConfigHash string `json:"config_hash,omitempty"`
+	Error      *Error `json:"error"`
 }
 
 // Instance is one running copy of a service.
@@ -86,18 +113,34 @@ type Instance struct {
 	// State is running, exited, created, restarting or dead.
 	State string `json:"state"`
 	// Health is healthy, unhealthy, starting or none.
-	Health    string    `json:"health"`
+	Health string `json:"health"`
+	// Serving is true when the instance gets traffic by the module's own rule.
+	Serving   bool      `json:"serving"`
 	StartedAt time.Time `json:"started_at"`
 	Restarts  int       `json:"restarts"`
 }
 
 // StatusResponse is written to stdout by "status".
 type StatusResponse struct {
+	// Present is true when the service has an instance or a completed
+	// release on the host.
 	Present bool `json:"present"`
-	// Version and Revision are those of the newest instances.
-	Version    string     `json:"version,omitempty"`
-	Revision   string     `json:"revision,omitempty"`
-	ConfigHash string     `json:"config_hash,omitempty"`
-	Instances  []Instance `json:"instances"`
-	Error      *Error     `json:"error"`
+	// Version, Revision and ConfigHash are those of the release the module
+	// completed last; empty when none completed.
+	Version    string `json:"version,omitempty"`
+	Revision   string `json:"revision,omitempty"`
+	ConfigHash string `json:"config_hash,omitempty"`
+	// InProgress is true when a release of another version is recorded as
+	// unfinished.
+	InProgress bool `json:"in_progress"`
+	// Wanted is how many instances should serve: the replicas of the
+	// request's params when it carries params, else of the completed release.
+	Wanted int `json:"wanted"`
+	// Serving is how many instances serve by the module's own rule.
+	Serving int `json:"serving"`
+	// Converged is true when the service is exactly what the request
+	// describes; always false for a request without an artifact.
+	Converged bool       `json:"converged"`
+	Instances []Instance `json:"instances"`
+	Error     *Error     `json:"error"`
 }

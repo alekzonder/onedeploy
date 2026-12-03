@@ -28,8 +28,6 @@ var (
 	composeNameRe = regexp.MustCompile(`^compose\.[0-9a-f]{12}\.yaml$`)
 	envNameRe     = regexp.MustCompile(`^app\.[0-9a-f]{12}\.env$`)
 	envRefRe      = regexp.MustCompile(`app\.[0-9a-f]{12}\.env`)
-	// legacyFiles are the files of earlier versions of the module.
-	legacyFiles = []string{"compose.yaml", "compose.next.yaml", "compose.prev.yaml", "app.env", "app.env.next", "app.env.prev"}
 )
 
 // composeFileName is the compose file of a config hash.
@@ -55,13 +53,9 @@ type drainedEntry struct {
 	At *time.Time `json:"at,omitempty"`
 }
 
-// UnmarshalJSON reads an entry, or a plain id: an entry without At.
+// UnmarshalJSON reads an entry strictly: unknown keys and a missing id are
+// errors.
 func (d *drainedEntry) UnmarshalJSON(b []byte) error {
-	var id string
-	if json.Unmarshal(b, &id) == nil {
-		*d = drainedEntry{ID: id}
-		return nil
-	}
 	type plain drainedEntry
 	var p plain
 	dec := json.NewDecoder(bytes.NewReader(b))
@@ -82,6 +76,7 @@ type stateRef struct {
 	Compose  string `json:"compose"`
 	Replicas int    `json:"replicas,omitempty"`
 	Version  string `json:"version,omitempty"`
+	Revision string `json:"revision,omitempty"`
 }
 
 // readState reads state.json of dir; a missing one is a state in which
@@ -164,5 +159,7 @@ func writeState(dir string, st modState, exist map[string]bool) error {
 	if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data) {
 		return nil // the same state: nothing to write
 	}
-	return fsutil.WriteFileAtomic(path, data, 0o644)
+	// Durable: a state.json cut short by a power loss would block every
+	// release of the service until someone deletes it.
+	return fsutil.WriteFileDurable(path, data, 0o600)
 }

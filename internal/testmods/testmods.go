@@ -25,7 +25,8 @@ func root() string {
 	return filepath.Join(filepath.Dir(self), "..", "..")
 }
 
-// workDir is a directory for the whole test binary; the OS cleans it up.
+// workDir is a directory below the system temp directory for the whole
+// test binary; Cleanup removes it.
 func workDir() (string, error) {
 	mu.Lock()
 	defer mu.Unlock()
@@ -49,8 +50,7 @@ func build(dir, name, pkg string) error {
 }
 
 // Build compiles the named bundled modules (cmd/onedeploy-<name>) into a
-// temporary directory and returns it. The directory lives until the OS
-// removes it.
+// temporary directory and returns it. The directory lives until Cleanup.
 func Build(names ...string) (string, error) {
 	base, err := workDir()
 	if err != nil {
@@ -89,4 +89,17 @@ func BuildFake() (string, error) {
 		fakeDir = dir
 	})
 	return fakeDir, fakeErr
+}
+
+// Cleanup removes everything Build and BuildFake wrote. Call it from
+// TestMain after m.Run.
+func Cleanup() error {
+	mu.Lock()
+	defer mu.Unlock()
+	if tmpDir == "" {
+		return nil
+	}
+	err := os.RemoveAll(tmpDir)
+	tmpDir = ""
+	return err
 }
