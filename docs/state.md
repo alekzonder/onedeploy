@@ -181,7 +181,9 @@ The master derives a state this way for every plan from a release
 (`onedeploy plan`, see [plan and apply](/plan-and-apply#where-the-target-comes-from)),
 and `onedeploy state get <product> <environment> --release N` prints the
 result; both take the [pins](/plan-and-apply#pins-and-hold) of the
-environment.
+environment. `state get --release N` says on stderr which pins the state
+took and the release's own versions; the document itself keeps `source:
+release N`.
 
 For `examples/release.yaml`, environment `production`, with the pin
 `dev: "12"`:

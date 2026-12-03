@@ -141,7 +141,8 @@ Warnings do not fail a plan; they are shown with it:
   every service of crafter/testing is removed`;
 - a [pin](#pins-and-hold) the target took: `service web: pinned to version
   12`, and one that matches no service of the release: `pin of service api
-  (version 3) matches no service of release 118`;
+  (version 3) matches no service of release 118 in production` (also when
+  the release has the service in another environment);
 - what a module warns about in its `check`, for the docker module for
   example a missing healthcheck.
 
@@ -432,12 +433,24 @@ Every target derived from a release (a plan without a source or with
 `--release`, and automation) takes the pinned version of the service instead
 of the release's: the artifact's `version` is replaced, its `ref` stays and
 its commit is cleared. The plan says so with the warning `service web:
-pinned to version 12`. A pin of a service the release does not have changes
-nothing and warns: `pin of service api (version 3) matches no service of
-release 118`. Targets that name exact versions (a state file, a revision, a
+pinned to version 12`. A pin of a service the release does not have in the
+environment changes nothing and warns: `pin of service api (version 3)
+matches no service of release 118 in production`. Targets that name exact versions (a state file, a revision, a
 rollback, a retry) are not affected. A pin may be set before its service
 appears in a release. Setting or removing a pin makes automation reconcile
 the environment.
+
+`onedeploy state get <product> <environment> --release N` prints the state
+release `N` gives with the pins too, and says so on stderr, never in the
+document:
+
+```text
+service web: pinned to version 12 (release 118 has 14)
+the state holds the pinned versions; run "onedeploy unpin crafter production <service>" first to get the release's own
+```
+
+A file made from it and planned with `plan -f` keeps the pinned versions as
+exact versions: a later `unpin` does not change it.
 
 **Hold** turns automation off for an environment: releases are still
 accepted and shown, and plans and applies by hand work as always.

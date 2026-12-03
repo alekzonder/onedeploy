@@ -199,6 +199,22 @@ func TestHold(t *testing.T) {
 	}
 }
 
+func TestPutOnHold(t *testing.T) {
+	s, _ := openTemp(t)
+	got, set, err := s.PutOnHold("shop", "prod", "alice", "first")
+	if err != nil || !set || got != (Hold{By: "alice", Reason: "first"}) {
+		t.Fatalf("%+v %v %v", got, set, err)
+	}
+	// On hold already: the first holder and reason come back, unchanged.
+	got, set, err = s.PutOnHold("shop", "prod", "bob", "second")
+	if err != nil || set || got != (Hold{By: "alice", Reason: "first"}) {
+		t.Fatalf("again: %+v %v %v", got, set, err)
+	}
+	if st, _ := s.EnvState("shop", "prod"); st.HoldBy != "alice" || st.HoldReason != "first" {
+		t.Errorf("%+v", st)
+	}
+}
+
 func TestHoldAndDesiredRevisionDoNotDisturbEachOther(t *testing.T) {
 	s, _ := openTemp(t)
 	st := &state.State{Format: 1, Product: "shop", Environment: "prod", Services: map[string]state.Service{"web": planService()}}

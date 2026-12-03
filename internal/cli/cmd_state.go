@@ -3,13 +3,16 @@ package cli
 import (
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 
 	"github.com/spf13/cobra"
 
 	"github.com/alekzonder/onedeploy/internal/api"
+	"github.com/alekzonder/onedeploy/internal/client"
 	"github.com/alekzonder/onedeploy/internal/names"
 )
 
@@ -40,6 +43,15 @@ func (a *app) stateGetCmd() *cobra.Command {
 environment, with --revision a past one, with --release the state the
 release would give the environment, without a revision: a draft to edit and
 plan with "onedeploy plan -f".
+
+The state of a release takes the pins of the environment, as a plan from
+the release does. Each pin it took is said on stderr, never in the
+document on stdout (so "> state.yaml" stays a clean state):
+  service web: pinned to version 12 (release 118 has 14)
+  the state holds the pinned versions; run "onedeploy unpin <product>
+  <environment> <service>" first to get the release's own
+A file planned with "plan -f" keeps the pinned versions as exact ones: a
+later unpin does not change them.
 
 Flags:
   --revision N   the state of revision N
@@ -74,12 +86,15 @@ or configuration error.`,
 			if len(q) > 0 {
 				path += "?" + q.Encode()
 			}
-			var raw []byte
-			if err := s.do(http.MethodGet, path, nil, &raw); err != nil {
+			var ans client.Answer
+			if err := s.do(http.MethodGet, path, nil, &ans); err != nil {
 				return err
 			}
-			_, err = io.WriteString(a.stdout, safeText(string(raw)))
-			return err
+			if _, err := io.WriteString(a.stdout, safeText(string(ans.Body))); err != nil {
+				return err
+			}
+			a.printPinned(ans.Header, args[0], args[1], release)
+			return nil
 		},
 	}
 	cmd.Flags().IntVar(&revision, "revision", 0, "print the state of this revision")
@@ -172,4 +187,23 @@ func (a *app) printHistory(list []api.Revision) {
 			outf(a.stdout, "  %s\n", c)
 		}
 	}
+}
+
+// printPinned says on stderr which pins a state of a release took, from
+// the headers of the answer; nothing when it took none.
+func (a *app) printPinned(h http.Header, product, environment string, release int) {
+	pinned, err := url.ParseQuery(h.Get(api.PinnedHeader))
+	if err != nil || len(pinned) == 0 {
+		return
+	}
+	own, _ := url.ParseQuery(h.Get(api.ReleaseVersionsHeader))
+	for _, svc := range slices.Sorted(maps.Keys(pinned)) {
+		if v := own.Get(svc); v != "" {
+			outf(a.stderr, "service %s: pinned to version %s (release %d has %s)\n", svc, pinned.Get(svc), release, v)
+		} else {
+			outf(a.stderr, "service %s: pinned to version %s\n", svc, pinned.Get(svc))
+		}
+	}
+	outf(a.stderr, "the state holds the pinned versions; run \"onedeploy unpin %s %s <service>\" first to get the release's own\n",
+		product, environment)
 }

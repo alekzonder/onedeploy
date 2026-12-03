@@ -132,6 +132,7 @@ type call struct {
 type rawAnswer struct {
 	contentType string
 	body        []byte
+	header      http.Header // more headers of the answer; may be nil
 }
 
 // New returns a server over the store; it does not listen until Run. Its
@@ -411,6 +412,9 @@ func (s *Server) respond(c *call, out any, err error) int {
 		return c.status
 	}
 	if raw, ok := out.(rawAnswer); ok {
+		for k, v := range raw.header {
+			c.w.Header()[k] = v
+		}
 		c.w.Header().Set("Content-Type", raw.contentType)
 		c.w.WriteHeader(c.status)
 		_, _ = c.w.Write(raw.body)

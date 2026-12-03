@@ -133,6 +133,11 @@ func TestHoldChecksItsCalls(t *testing.T) {
 		t.Errorf("resume of an unknown environment: %d", code)
 	}
 
+	// The resume above only asked (confirm false): a question about an
+	// unknown pair is not audited, as no read is; the refused hold is.
+	if entries, _ := e.st.AuditEntries("crafter", "nope", 0); len(entries) != 1 || entries[0].Action != "hold.set" {
+		t.Errorf("audit of crafter/nope: %+v", entries)
+	}
 	want := []string{
 		"alice hold.set true hold",
 		"alice hold.set false reason must not hold control characters",

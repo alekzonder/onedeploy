@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -181,5 +182,37 @@ func TestCLIStatusShowsHoldAndPins(t *testing.T) {
 	lines = strings.Split(strings.TrimSpace(out), "\n")
 	if code != 0 || strings.Join(strings.Fields(lines[2]), " ") != "crafter testing auto 1 manual out of sync, on hold 1/1" {
 		t.Errorf("list: %d\n%s", code, out)
+	}
+}
+
+func TestCLIStateFromAReleaseSaysWhichPins(t *testing.T) {
+	e := newCLIEnv(t)
+	doc, err := os.ReadFile("../../examples/release.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errs := e.exec(string(doc), "release", "push", "-f", "-"); code != 0 {
+		t.Fatalf("push: %d %q", code, errs)
+	}
+	code, plain, errs := e.exec("", "state", "get", "crafter", "testing", "--release", "1")
+	if code != 0 || errs != "" {
+		t.Fatalf("without pins: %d %q", code, errs)
+	}
+	e.expect("", 0, "pinned dev of crafter/testing to version 12\n", "", "pin", "crafter", "testing", "dev", "12")
+	e.expect("", 0, "pinned zz of crafter/testing to version 1\n", "", "pin", "crafter", "testing", "zz", "1")
+	code, out, errs := e.exec("", "state", "get", "crafter", "testing", "--release", "1")
+	s, err := state.Parse([]byte(out))
+	if code != 0 || err != nil || s.Services["dev"].Artifact.Version != "12" || strings.Contains(out, "pinned") || out == plain {
+		t.Errorf("stdout is not the state alone: %d %v\n%s", code, err, out)
+	}
+	want := "service dev: pinned to version 12 (release 1 has 14)\n" +
+		"the state holds the pinned versions; run \"onedeploy unpin crafter testing <service>\" first to get the release's own\n"
+	if errs != want {
+		t.Errorf("stderr %q\nwant %q", errs, want)
+	}
+	// The desired revision is not derived from a release: nothing is said.
+	e.revision(devAt14)
+	if code, _, errs = e.exec("", "state", "get", "crafter", "testing"); code != 0 || errs != "" {
+		t.Errorf("revision: %d %q", code, errs)
 	}
 }

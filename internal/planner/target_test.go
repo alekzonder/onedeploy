@@ -217,7 +217,7 @@ func TestPinsApplyToReleaseSources(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		"pin of service gone (version 3) matches no service of release %d",
+		"pin of service gone (version 3) matches no service of release %d in prod",
 		"service web: pinned to version 7",
 	}
 	for _, c := range []struct {

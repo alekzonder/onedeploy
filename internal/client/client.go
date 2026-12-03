@@ -102,7 +102,8 @@ func caPool(caFile string) (*x509.CertPool, error) {
 // Do calls the API: path is the whole path, such as /api/v1/agent/hello,
 // with its query. in, when not nil, is sent as JSON; out, when not nil,
 // receives the JSON answer. An answer without a body (204) leaves out as
-// it is; an out of type *[]byte receives the answer as it is, undecoded.
+// it is; an out of type *[]byte receives the answer as it is, undecoded,
+// and one of type *Answer also the headers of the answer.
 // An answer that is not 2xx is an *Error.
 func (c *Client) Do(ctx context.Context, method, path string, in, out any) error {
 	var body io.Reader
@@ -147,8 +148,12 @@ func (c *Client) Send(ctx context.Context, method, path, contentType string, bod
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return answerError(resp.StatusCode, data)
 	}
-	if raw, ok := out.(*[]byte); ok {
+	switch raw := out.(type) {
+	case *[]byte:
 		*raw = data
+		return nil
+	case *Answer:
+		raw.Body, raw.Header = data, resp.Header
 		return nil
 	}
 	if out == nil || len(bytes.TrimSpace(data)) == 0 {
@@ -158,6 +163,12 @@ func (c *Client) Send(ctx context.Context, method, path, contentType string, bod
 		return fmt.Errorf("%s %s: decode the answer: %w", method, path, err)
 	}
 	return nil
+}
+
+// Answer is an answer as it is, undecoded, with its headers.
+type Answer struct {
+	Body   []byte
+	Header http.Header
 }
 
 // answerError turns a non-2xx answer into an *Error with the master's

@@ -939,6 +939,19 @@ environment, with --revision a past one, with --release the state the
 release would give the environment, without a revision: a draft to edit and
 plan with "onedeploy plan -f".
 
+The state of a release takes the [pins](/plan-and-apply#pins-and-hold) of
+the environment, as a plan from the release does. Each pin it took is said
+on stderr, never in the document on stdout (so `> state.yaml` stays a clean
+state):
+
+```text
+service web: pinned to version 12 (release 118 has 14)
+the state holds the pinned versions; run "onedeploy unpin crafter testing <service>" first to get the release's own
+```
+
+A file planned with `plan -f` keeps the pinned versions as exact ones: a
+later unpin does not change them.
+
 A client command: the master and the token come from [the usual places](#connecting-to-the-master).
 
 | Flag | Meaning |

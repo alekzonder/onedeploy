@@ -235,7 +235,8 @@ first holder and reason with `already: true`:
 {"by":"alice","reason":"db migration","already":false}
 ```
 
-`resume` with `confirm: false` changes nothing and is not audited: `plan` is
+`resume` with `confirm: false` changes nothing and is not audited, also when
+it is refused (an unknown environment is 404, unaudited, as for any read): `plan` is
 the plan automation would build now, `null` when it would change nothing or
 the environment is not on hold; `hold` says whether the environment is on
 hold. With `confirm: true` hold is cleared and automation reconciles the
@@ -262,7 +263,16 @@ The first answers the status of the environment: the desired revision, the
 `sync` (`synced`, `applying`, `empty`, `out of sync`) and, per agent, every
 service with the desired and the actual artifact. The second answers the
 desired state as a YAML [state document](/state) (`?revision=N` a past one,
-`?release=N` the draft a release would give, with the pins). Listings answer `[]` when they
+`?release=N` the draft a release would give, with the pins).
+A draft that took pins says which in two headers, each a query string
+`service=version` sorted by service (values are URL-encoded): the pinned
+versions and the release's own versions of the same services. Both are
+absent when the draft took no pin:
+
+```text
+X-Onedeploy-Pinned: web=12
+X-Onedeploy-Release-Versions: web=14
+``` Listings answer `[]` when they
 are empty, never `null`.
 
 ### The agents' side

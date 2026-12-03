@@ -21,6 +21,16 @@ import (
 // another number, and an agent refuses a master that answers another.
 const ProtocolVersion = 1
 
+// PinnedHeader is the header of the answer to the state a release gives an
+// environment (GET .../state?release=N): the pins that state took, as a
+// query string service=pinned version (url.Values encoding), sorted by
+// service; absent when it took none.
+const PinnedHeader = "X-Onedeploy-Pinned"
+
+// ReleaseVersionsHeader goes with PinnedHeader: the version the release
+// itself gives each pinned service, in the same encoding.
+const ReleaseVersionsHeader = "X-Onedeploy-Release-Versions"
+
 // SessionHeader is the header that carries an agent's session, from the
 // answer to its hello, on every later call of the agent.
 const SessionHeader = "X-Onedeploy-Session"

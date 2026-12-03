@@ -1099,7 +1099,7 @@
     "/api/v1/products/{product}/environments/{environment}/state": {
       "get": {
         "summary": "Get the state of an environment",
-        "description": "Without a parameter: the desired revision. revision and release together are 400.",
+        "description": "Without a parameter: the desired revision. revision and release together are 400. With release, the state takes the pins of the environment; the headers then say which.",
         "parameters": [
           {
             "name": "product",
@@ -1149,6 +1149,20 @@
             "description": "The state document.",
             "content": {
               "application/yaml": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "headers": {
+              "X-Onedeploy-Pinned": {
+                "description": "With release only, when the state took pins: the pinned versions, a query string service=version sorted by service (URL-encoded). Absent otherwise.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Onedeploy-Release-Versions": {
+                "description": "With X-Onedeploy-Pinned: the release's own versions of the pinned services, in the same encoding.",
                 "schema": {
                   "type": "string"
                 }
@@ -1920,7 +1934,7 @@
     "/api/v1/products/{product}/environments/{environment}/resume": {
       "post": {
         "summary": "Give an environment on hold back to automation",
-        "description": "With confirm false nothing changes and the call is not audited: the answer carries the plan automation would build now (null when it would change nothing, when the environment is not on hold, or when the master runs no automation). With confirm true hold is cleared and automation is triggered; resumed is false when the environment was not on hold.",
+        "description": "With confirm false nothing changes and the call is not audited (also when it is refused, for example 404): the answer carries the plan automation would build now (null when it would change nothing, when the environment is not on hold, or when the master runs no automation). With confirm true hold is cleared and automation is triggered; resumed is false when the environment was not on hold.",
         "parameters": [
           {
             "name": "product",

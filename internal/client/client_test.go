@@ -165,6 +165,25 @@ func TestClientRawAnswer(t *testing.T) {
 	}
 }
 
+func TestClientAnswerWithHeaders(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Onedeploy-Pinned", "web=12")
+		_, _ = io.WriteString(w, "format: 1\n")
+	}))
+	defer ts.Close()
+	c, err := New(ts.URL, "od_x", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ans Answer
+	if err := c.Do(context.Background(), "GET", "/", nil, &ans); err != nil {
+		t.Fatal(err)
+	}
+	if string(ans.Body) != "format: 1\n" || ans.Header.Get("X-Onedeploy-Pinned") != "web=12" {
+		t.Errorf("%q %v", ans.Body, ans.Header)
+	}
+}
+
 func TestClientSendsItsHeaders(t *testing.T) {
 	var got []string
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

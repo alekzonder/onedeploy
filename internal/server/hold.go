@@ -78,23 +78,19 @@ func (s *Server) hold(c *call) (any, error) {
 	if err := checkHoldReason(req.Reason); err != nil {
 		return nil, err
 	}
-	set, err := s.st.ChangeHold(pair.Product, pair.Environment, true, c.tok.Name, req.Reason)
-	if err != nil {
-		return nil, err
-	}
-	es, err := s.st.EnvState(pair.Product, pair.Environment)
+	holder, set, err := s.st.PutOnHold(pair.Product, pair.Environment, c.tok.Name, req.Reason)
 	if err != nil {
 		return nil, err
 	}
 	switch {
 	case !set:
-		c.detail = "already on hold " + holdText(es.HoldBy, es.HoldReason)
+		c.detail = "already on hold " + holdText(holder.By, holder.Reason)
 	case req.Reason != "":
 		c.detail = "hold: " + req.Reason
 	default:
 		c.detail = "hold"
 	}
-	return api.HoldResult{By: es.HoldBy, Reason: es.HoldReason, Already: !set}, nil
+	return api.HoldResult{By: holder.By, Reason: holder.Reason, Already: !set}, nil
 }
 
 // resume gives a pair on hold back to automation. Without confirm it
@@ -102,16 +98,18 @@ func (s *Server) hold(c *call) (any, error) {
 // build (when the pair is on hold and the master runs automation); with
 // confirm it clears hold and triggers automation.
 func (s *Server) resume(c *call) (any, error) {
-	pair, err := s.pair(c)
-	if err != nil {
-		return nil, err
-	}
 	var req api.ResumeRequest
 	if err := c.decode(&req); err != nil {
 		return nil, err
 	}
+	// A question is not audited, also when the pair is unknown (a read of
+	// an unknown pair is not audited either).
+	c.unaudited = !req.Confirm
+	pair, err := s.pair(c)
+	if err != nil {
+		return nil, err
+	}
 	if !req.Confirm {
-		c.unaudited = true
 		es, err := s.st.EnvState(pair.Product, pair.Environment)
 		if err != nil {
 			return nil, err

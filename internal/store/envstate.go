@@ -128,6 +128,30 @@ func (s *Store) ChangeHold(product, environment string, hold bool, by, reason st
 	return changed, nil
 }
 
+// PutOnHold puts a pair on hold and returns, from the same transaction,
+// who holds it and why: the given holder and reason when this call set
+// the hold (set true), the first ones when the pair was on hold already.
+func (s *Store) PutOnHold(product, environment, by, reason string) (holder Hold, set bool, err error) {
+	what := fmt.Sprintf("put %s/%s on hold", product, environment)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Hold{}, false, fmt.Errorf("%s: %w", what, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if set, err = setHold(tx, product, environment, true, by, reason); err != nil {
+		return Hold{}, false, fmt.Errorf("%s: %w", what, err)
+	}
+	err = tx.QueryRow(`SELECT hold_by, hold_reason FROM environments WHERE product = ? AND environment = ?`, product, environment).
+		Scan(&holder.By, &holder.Reason)
+	if err != nil {
+		return Hold{}, false, fmt.Errorf("%s: %w", what, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return Hold{}, false, fmt.Errorf("%s: %w", what, err)
+	}
+	return holder, set, nil
+}
+
 // PinList lists the pins of the pair, by service, with who set each and
 // when.
 func (s *Store) PinList(product, environment string) ([]api.Pin, error) {

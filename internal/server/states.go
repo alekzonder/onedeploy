@@ -3,6 +3,7 @@ package server
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 
 	"github.com/alekzonder/onedeploy/internal/api"
 	"github.com/alekzonder/onedeploy/internal/release"
@@ -20,12 +21,15 @@ func (s *Server) getState(c *call) (any, error) {
 	}
 	q := c.r.URL.Query()
 	rev, rel := q.Get("revision"), q.Get("release")
-	var st *state.State
+	var (
+		st     *state.State
+		header http.Header
+	)
 	switch {
 	case rev != "" && rel != "":
 		return nil, errorf(http.StatusBadRequest, "give revision or release, not both")
 	case rel != "":
-		st, err = s.releaseDraft(pair, rel)
+		st, header, err = s.releaseDraft(pair, rel)
 	default:
 		st, err = s.revisionState(pair, rev)
 	}
@@ -36,7 +40,7 @@ func (s *Server) getState(c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return rawAnswer{contentType: "application/yaml", body: doc}, nil
+	return rawAnswer{contentType: "application/yaml", body: doc, header: header}, nil
 }
 
 // revisionState is the state of a revision; "" is the desired one.
@@ -66,35 +70,52 @@ func (s *Server) revisionState(pair api.Pair, v string) (*state.State, error) {
 }
 
 // releaseDraft is the state a release gives the environment, with its
-// pins.
-func (s *Server) releaseDraft(pair api.Pair, v string) (*state.State, error) {
+// pins. The header says which pins the state took (api.PinnedHeader) and
+// the release's own versions of those services
+// (api.ReleaseVersionsHeader); nil when it took none.
+func (s *Server) releaseDraft(pair api.Pair, v string) (*state.State, http.Header, error) {
 	n, err := positive("release", v)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	row, err := s.st.Release(pair.Product, n)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	switch {
 	case row == nil:
-		return nil, errorf(http.StatusNotFound, "release %d of %s does not exist", n, pair.Product)
+		return nil, nil, errorf(http.StatusNotFound, "release %d of %s does not exist", n, pair.Product)
 	case row.Status == store.ReleaseRejected:
-		return nil, errorf(http.StatusUnprocessableEntity, "release %d of %s was rejected: %s", n, pair.Product, row.Reason)
+		return nil, nil, errorf(http.StatusUnprocessableEntity, "release %d of %s was rejected: %s", n, pair.Product, row.Reason)
 	}
 	rel, err := release.Parse(row.Doc)
 	if err != nil {
-		return nil, fmt.Errorf("release %d of %s: %w", n, pair.Product, err)
+		return nil, nil, fmt.Errorf("release %d of %s: %w", n, pair.Product, err)
 	}
 	pins, err := s.st.Pins(pair.Product, pair.Environment)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	own, err := state.Derive(rel, n, pair.Environment, nil)
+	if err != nil {
+		return nil, nil, errorf(http.StatusUnprocessableEntity, "release %d of %s: %v", n, pair.Product, err)
 	}
 	st, err := state.Derive(rel, n, pair.Environment, pins)
 	if err != nil {
-		return nil, errorf(http.StatusUnprocessableEntity, "release %d of %s: %v", n, pair.Product, err)
+		return nil, nil, errorf(http.StatusUnprocessableEntity, "release %d of %s: %v", n, pair.Product, err)
 	}
-	return st, nil
+	pinned, versions := url.Values{}, url.Values{}
+	for name, version := range pins {
+		if svc, ok := own.Services[name]; ok {
+			pinned.Set(name, version)
+			versions.Set(name, svc.Artifact.Version)
+		}
+	}
+	if len(pinned) == 0 {
+		return st, nil, nil
+	}
+	// Encode escapes every byte that is not safe in a header value.
+	return st, http.Header{api.PinnedHeader: {pinned.Encode()}, api.ReleaseVersionsHeader: {versions.Encode()}}, nil
 }
 
 // listRevisions lists the revisions of an environment, newest first, each

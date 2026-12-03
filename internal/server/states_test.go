@@ -1,7 +1,9 @@
 package server
 
 import (
+	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -42,15 +44,6 @@ func TestStateGet(t *testing.T) {
 	draft, err := state.Parse(body)
 	if code != 200 || err != nil || draft.Revision != 0 || draft.Source != "release 1" || len(draft.Services) != 3 {
 		t.Errorf("draft: %d %v\n%s", code, err, body)
-	}
-	// The draft takes the pins of the environment, as a plan from the
-	// release does.
-	if err := e.st.SetPin("crafter", "testing", "dev", "99", "alice"); err != nil {
-		t.Fatal(err)
-	}
-	_, body = e.do("GET", statePath+"?release=1", e.user, nil)
-	if draft, err = state.Parse(body); err != nil || draft.Services["dev"].Artifact.Version != "99" {
-		t.Errorf("draft with a pin: %v\n%s", err, body)
 	}
 
 	cases := []struct {
@@ -151,6 +144,58 @@ func TestRevisionsChangesAndServiceFilter(t *testing.T) {
 	}
 	if code, _ = e.do("GET", "/api/v1/products/crafter/environments/testing/revisions?limit=-1", e.user, nil); code != 400 {
 		t.Errorf("limit=-1: %d", code)
+	}
+}
+
+// draftOf gets the state release 1 gives crafter/testing, with the
+// headers of the answer.
+func (e *env) draftOf() (*state.State, http.Header) {
+	e.t.Helper()
+	resp, err := e.ts.Client().Do(mustRequest(e.t, e.ts.URL+statePath+"?release=1", e.user))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	draft, err := state.Parse(body)
+	if resp.StatusCode != 200 || err != nil {
+		e.t.Fatalf("draft: %d %v\n%s", resp.StatusCode, err, body)
+	}
+	return draft, resp.Header
+}
+
+// The state a release gives takes the pins of the environment, as a plan
+// from the release does, and the answer says which: the pinned versions
+// and the release's own, in two headers.
+func TestStateFromAReleaseSaysWhichPins(t *testing.T) {
+	e := newEnv(t)
+	if code, body := e.do("POST", "/api/v1/products/crafter/releases", e.user, exampleRelease(t, "crafter", "a")); code != 201 {
+		t.Fatalf("push: %d %s", code, body)
+	}
+	draft, h := e.draftOf()
+	own := draft.Services["dev"].Artifact.Version
+	if _, ok := h[api.PinnedHeader]; ok || h.Get(api.ReleaseVersionsHeader) != "" {
+		t.Errorf("headers without pins: %v", h)
+	}
+	for svc, v := range map[string]string{"dev": "9&9=x", "absent": "3"} {
+		if err := e.st.SetPin("crafter", "testing", svc, v, "alice"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	draft, h = e.draftOf()
+	if draft.Services["dev"].Artifact.Version != "9&9=x" {
+		t.Errorf("draft with a pin: %+v", draft.Services["dev"])
+	}
+	pinned, err := url.ParseQuery(h.Get(api.PinnedHeader))
+	if err != nil || len(pinned) != 1 || pinned.Get("dev") != "9&9=x" {
+		t.Errorf("%s: %q (%v)", api.PinnedHeader, h.Get(api.PinnedHeader), err)
+	}
+	versions, err := url.ParseQuery(h.Get(api.ReleaseVersionsHeader))
+	if err != nil || len(versions) != 1 || versions.Get("dev") != own {
+		t.Errorf("%s: %q (%v), want dev=%s", api.ReleaseVersionsHeader, h.Get(api.ReleaseVersionsHeader), err, own)
 	}
 }
 
