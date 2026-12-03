@@ -250,3 +250,38 @@ func TestSecretRotationIsAnUpdate(t *testing.T) {
 		t.Errorf("fields %v", a.Fields)
 	}
 }
+
+// TestSecretsUnreadKeepTheDesiredVersion: when the provider cannot be
+// read, a secret whose latest version was to be found keeps the version
+// the desired revision has (0 when it names none), so that an unchanged
+// target is still the desired revision; the check fails all the same. A
+// secret that does not exist gets 0, and a version the source names stays.
+func TestSecretsUnreadKeepTheDesiredVersion(t *testing.T) {
+	f := newFixture(t)
+	f.agent(t, "a", map[string]string{"role": "web"}, fakeModule())
+	_, ts := f.withSecrets(t, map[string]map[int]bool{"db_password": {1: true, 2: true}})
+	f.revision(t, withSecretsDoc("{ db_password: 2 }"))
+	desired, err := f.st.Desired("shop", "prod")
+	if err != nil || desired == nil {
+		t.Fatalf("%+v %v", desired, err)
+	}
+
+	p := f.build(t, fileSource(withSecretsDoc("[db_password, api_key]")))
+	if !mapsEq(p.Target.Services["web"].Secrets, state.Secrets{"db_password": 2, "api_key": 0}) {
+		t.Errorf("the provider answers: %v", p.Target.Services["web"].Secrets)
+	}
+	ts.Close()
+	p = f.build(t, fileSource(withSecretsDoc("[db_password]")))
+	if p.Status != "failed" || check(t, p, "secrets").OK || p.Target.ContentHash() != desired.ContentHash {
+		t.Errorf("unread: status %s, secrets %v, the target is the desired revision: %v", p.Status,
+			p.Target.Services["web"].Secrets, p.Target.ContentHash() == desired.ContentHash)
+	}
+	p = f.build(t, fileSource(withSecretsDoc("[db_password, api_key]")))
+	if !mapsEq(p.Target.Services["web"].Secrets, state.Secrets{"db_password": 2, "api_key": 0}) {
+		t.Errorf("unread, one secret the desired revision does not name: %v", p.Target.Services["web"].Secrets)
+	}
+	p = f.build(t, fileSource(withSecretsDoc("{ db_password: 1 }")))
+	if !mapsEq(p.Target.Services["web"].Secrets, state.Secrets{"db_password": 1}) {
+		t.Errorf("unread, a version the source names: %v", p.Target.Services["web"].Secrets)
+	}
+}

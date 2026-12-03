@@ -143,7 +143,11 @@ func (p *Planner) Prepare(ctx context.Context, product, environment string, src 
 	if err != nil {
 		return nil, err
 	}
-	b.checkSecrets(ctx, p.meta, p.secretsPath, src.LatestSecrets)
+	var running *state.State
+	if desired != nil {
+		running = desired.State
+	}
+	b.checkSecrets(ctx, p.meta, p.secretsPath, src.LatestSecrets, running)
 	b.checkModules()
 	b.checkPlacement()
 	silent := b.ask(ctx, p.run)

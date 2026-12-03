@@ -273,8 +273,11 @@ func (b *build) agree(first *agreement, service, what, agent, value string) {
 // newest usable one; a given version must be usable. The provider is asked
 // for metadata only. A service whose secrets fail is not asked about (its
 // tasks would name versions that do not exist); without a provider every
-// service with secrets fails.
-func (b *build) checkSecrets(ctx context.Context, meta secrets.Meta, template string, latest bool) {
+// service with secrets fails. When the provider cannot be read, a secret
+// keeps the version the desired revision (desired, nil when none) has for
+// it, so that a target that is the desired revision stays it while the
+// provider does not answer (the check fails all the same).
+func (b *build) checkSecrets(ctx context.Context, meta secrets.Meta, template string, latest bool, desired *state.State) {
 	for _, name := range slices.Sorted(maps.Keys(b.target.Services)) {
 		svc := b.target.Services[name]
 		if len(svc.Secrets) == 0 {
@@ -285,6 +288,10 @@ func (b *build) checkSecrets(ctx context.Context, meta secrets.Meta, template st
 			b.unresolved[name] = true
 			continue
 		}
+		var running state.Secrets
+		if desired != nil {
+			running = desired.Services[name].Secrets
+		}
 		resolved := make(state.Secrets, len(svc.Secrets))
 		for _, secret := range slices.Sorted(maps.Keys(svc.Secrets)) {
 			path := secrets.Path(template, b.product, b.environment, name, secret)
@@ -292,35 +299,50 @@ func (b *build) checkSecrets(ctx context.Context, meta secrets.Meta, template st
 			if !ok {
 				b.unresolved[name] = true
 			}
-			resolved[secret] = v
+			if v.unread && running[secret] != 0 {
+				v.version = running[secret]
+			}
+			resolved[secret] = v.version
 		}
 		svc.Secrets = resolved
 		b.target.Services[name] = svc
 	}
 }
 
+// resolved is the version of one secret a target gets; unread is true
+// when its latest version was to be found and the provider could not be
+// read (not when the secret does not exist).
+type resolved struct {
+	version int
+	unread  bool
+}
+
 // resolveSecret is the version of one secret the target gets, and whether
 // it passed; a failure is a detail of the secrets check.
-func (b *build) resolveSecret(ctx context.Context, meta secrets.Meta, path, service, secret string, version int, latest bool) (int, bool) {
-	fail := func(err error) (int, bool) {
+func (b *build) resolveSecret(ctx context.Context, meta secrets.Meta, path, service, secret string, version int, latest bool) (resolved, bool) {
+	fail := func(err error) (resolved, bool) {
 		if errors.Is(err, secrets.ErrNotFound) {
 			b.detail(CheckSecrets, "service %s: secret %s does not exist", service, secret)
 		} else {
 			b.detail(CheckSecrets, "service %s: secret %s cannot read: %v", service, secret, err)
 		}
-		return version, false
+		return resolved{version: version}, false
 	}
 	if version == 0 || latest {
 		n, err := meta.Latest(ctx, path)
 		if err != nil {
-			return fail(err)
+			r, ok := fail(err)
+			// Only a version to be found is taken from the desired
+			// revision; a version the source names stays.
+			r.unread = !errors.Is(err, secrets.ErrNotFound)
+			return r, ok
 		}
-		return n, true
+		return resolved{version: n}, true
 	}
 	usable, err := meta.Usable(ctx, path, version)
 	if errors.Is(err, secrets.ErrVersionNotFound) {
 		b.detail(CheckSecrets, "service %s: secret %s version %d does not exist", service, secret, version)
-		return version, false
+		return resolved{version: version}, false
 	}
 	if err != nil {
 		return fail(err)
@@ -328,5 +350,5 @@ func (b *build) resolveSecret(ctx context.Context, meta secrets.Meta, path, serv
 	if !usable {
 		b.detail(CheckSecrets, "service %s: secret %s version %d is deleted or destroyed", service, secret, version)
 	}
-	return version, usable
+	return resolved{version: version}, usable
 }
