@@ -306,25 +306,38 @@ func TestPingChecksNow(t *testing.T) {
 	w, _ := h.run()
 	h.heads(1) // the first check, at the start
 	h.reg.PushRelease("latest", exampleRelease(t, "a"))
-	start := time.Now()
+	// The interval is an hour: only the ping can bring the release within
+	// waitFor's bound.
 	w.Check("crafter")
 	waitFor(t, "release 1", func() bool { return len(h.releases()) == 1 })
-	if d := time.Since(start); d > time.Second {
-		t.Errorf("the ping took %s", d)
-	}
 	// Pings while a check runs are coalesced; a ping of a product without
 	// release.ref or of no product does nothing.
-	before := h.reg.Count(http.MethodHead, "/manifests/latest")
+	before := h.settledHeads()
 	for range 20 {
 		w.Check("crafter")
 		w.Check("flat683")
 		w.Check("nosuch")
 	}
 	h.heads(1)
-	time.Sleep(100 * time.Millisecond)
-	if n := h.reg.Count(http.MethodHead, "/manifests/latest") - before; n < 1 || n > 2 {
+	if n := h.settledHeads() - before; n < 1 || n > 2 {
 		t.Errorf("%d checks for 20 pings", n)
 	}
+}
+
+// settledHeads waits until the registry saw no look at latest for a while
+// (a check a ping still makes comes at once: the tests have no floor), and
+// returns how many it saw.
+func (h *harness) settledHeads() int {
+	h.t.Helper()
+	const quiet = 300 * time.Millisecond
+	n, since := h.reg.Count(http.MethodHead, "/manifests/latest"), time.Now()
+	waitFor(h.t, "the looks at latest to settle", func() bool {
+		if m := h.reg.Count(http.MethodHead, "/manifests/latest"); m != n {
+			n, since = m, time.Now()
+		}
+		return time.Since(since) >= quiet
+	})
+	return n
 }
 
 // A registry whose GET by tag lags behind its HEAD (a replica, a cache):
@@ -431,8 +444,7 @@ func TestPingFloor(t *testing.T) {
 	if d := time.Since(start); d < 250*time.Millisecond {
 		t.Errorf("the ping was served after %s, before the floor", d)
 	}
-	time.Sleep(500 * time.Millisecond)
-	if n := h.reg.Count(http.MethodHead, "/manifests/latest"); n != 2 {
+	if n := h.settledHeads(); n != 2 {
 		t.Errorf("%d checks, want 2", n)
 	}
 }
