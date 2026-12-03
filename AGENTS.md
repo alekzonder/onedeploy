@@ -57,10 +57,21 @@ Rules for anyone (human or AI agent) changing this repository.
 | `internal/deployer` | applies plans: deployments, their steps, resuming after a restart |
 | `internal/client` | the HTTP client of the master's API |
 | `internal/agent` | the agent: registration, long poll, running tasks with modules, its state |
+| `internal/configfile` | what the configuration files of master and agent share |
+| `internal/api` | types exchanged by master, agent and client |
+| `internal/store` | the master's SQLite database |
+| `internal/server` | the master's HTTP API; `server/config`: `server.yaml`; `server/tasks`: the task queue |
+| `internal/planner` | making plans |
+| `internal/deployer` | applying plans, rollback, retry |
+| `internal/client` | the HTTP client of the commands |
+| `internal/agent` | the agent |
+| `internal/e2e` | end-to-end test: master, agents and commands in one process, fake module |
 | `internal/cli` | cobra commands |
 | `internal/installsh` | tests of `install.sh` |
 | `docs/` | user documentation (Blume site); `docs/superpowers/`: the design and the plans |
 | `install.sh`, `scripts/`, `.github/workflows/` | installer, helper scripts, CI |
+| `scripts/local-demo.sh` | `make demo`: master, agent and docker module on the local docker; creates and removes only `onedeploy-demo*` objects, by exact name, never prune |
+| `examples/systemd/` | systemd units of the master and the agent |
 
 ## Design rules that must hold
 

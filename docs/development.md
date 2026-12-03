@@ -27,6 +27,7 @@ This page is about how to build, test and release.
 | `make lint` | `golangci-lint`, including cyclomatic complexity (at most 25) |
 | `make check` | `fmt-check` + `go vet` + `lint` + `test`; **must pass before a change is done** |
 | `make e2e` | the rollout test of the docker module on a real docker |
+| `make demo` | a master, an agent and the docker module on the local docker, see [the local demo](#the-local-demo) |
 | `make release-assets` | cross-builds release assets and `checksums.txt` into `dist/release/` |
 | `make docs-build` | checks documentation links and builds the site into `docs/dist/` |
 | `make docs` | builds the site and publishes it to branch `docs` |
@@ -53,12 +54,23 @@ Every directory `cmd/onedeploy-<name>` is built as a module.
 | `internal/state` | the state document, deriving and diffing |
 | `internal/schema` | JSON Schema validation of params |
 | `internal/modules` | finding modules and running them |
+| `internal/configfile` | what the configuration files of the master and the agent share (strict reading, paths, durations) |
+| `internal/api` | the types the master, the agent and the client exchange over HTTP |
+| `internal/store` | the master's SQLite database: the schema and its queries |
+| `internal/server` | the master's HTTP API: routes, tokens, the audit log, the OpenAPI document |
+| `internal/server/config` | the master's `server.yaml` |
+| `internal/server/tasks` | the queue of tasks the master hands to agents |
+| `internal/planner` | making plans: placement, checks, actions |
+| `internal/deployer` | applying plans: deployments, rollback, retry |
+| `internal/client` | the client of the HTTP API, used by the commands |
+| `internal/agent` | the agent: hello, long polls, tasks, its state and journal |
+| `internal/e2e` | the end-to-end test of the master, agents and the commands |
 | `internal/testmods` | module executables for tests, including a fake one |
 | `internal/cli` | the commands |
 | `internal/installsh` | tests of `install.sh` |
 | `docs/` | user documentation, built into the site by Blume; `docs/superpowers/` holds the design and the plans and is not published |
-| `install.sh`, `scripts/`, `.github/workflows/` | the installer, documentation scripts, CI |
-| `examples/` | one document of each kind, checked by the tests |
+| `install.sh`, `scripts/`, `.github/workflows/` | the installer, documentation scripts, the local demo (`scripts/local-demo.sh`), CI |
+| `examples/` | one document of each kind, checked by the tests; `examples/systemd/` the units of the master and the agent |
 
 ## How things are tested
 
@@ -72,6 +84,14 @@ Every directory `cmd/onedeploy-<name>` is built as a module.
 - **The installer** against a local stand-in for GitHub.
 - **`onedeploy validate`** on the examples and on documents broken in each
   way.
+- **The master** through its HTTP API on a loopback listener with a
+  database in `t.TempDir()`, and the planner and the deployer against
+  scripted agents.
+- **The agent** against a stand-in master on loopback and the fake module.
+- **The whole path** by `internal/e2e`, see [below](#the-test-of-master-and-agents).
+- **The command and API pages** by tests that read them: every command is
+  a heading of [the command line](/cli) and every route is a row of [the
+  HTTP API](/api), with its token kinds and audit action.
 
 - **The wire format of protocol 1** with golden files in
   `pkg/module/testdata/`: every message with every field set, compared byte
@@ -88,6 +108,18 @@ executables once per test binary into a directory below the system temp
 directory (`onedeploy-testmods*`), and the `TestMain` of every package that
 uses it removes that directory when the tests end. A new behaviour comes with
 a test.
+
+## The test of master and agents
+
+`internal/e2e` runs a master and three agents in the test process, through
+the same entry the binary uses (`cli.ExecuteContext`), over loopback HTTP on
+ports the system picks, each with its own state directory, and with the
+fake module instead of docker. It pushes releases, plans, applies, makes a
+manual change, fails a release on purpose, rolls back, takes an agent
+offline and disables it, and checks the plans, the files on the hosts, the
+status, the history, the audit log and the agent's journal. It waits on
+conditions, never on fixed sleeps, and stops every master and agent it
+started. It is part of `make test` and needs nothing but Go.
 
 ## The end-to-end test
 
@@ -126,6 +158,34 @@ docker image rm -f onedeploy-e2e/app:1 onedeploy-e2e/app:2 onedeploy-e2e/app:3 o
 ```
 
 The filters match only names that contain `onedeploy-e2e`.
+
+## The local demo
+
+`make demo` runs `scripts/local-demo.sh` (after `shellcheck`, when it is
+installed): a real master, a real agent and the docker module against the
+local docker, as a person would run them. What it does is described in
+[Getting started](/getting-started#the-local-demo). It is not run in CI and
+not by `make check`; it needs Docker as above, plus `registry:2` present
+locally.
+
+Rules the script keeps, and a change to it must keep:
+
+- Every docker object it creates is named `onedeploy-demo*`: the registry
+  container and its volume `onedeploy-demo-registry`, the project
+  `onedeploy-demo_testing_web` with its containers and network, and the
+  images `127.0.0.1:<port>/onedeploy-demo/app:<n>`.
+- It removes only those: containers and networks listed with an anchored
+  filter (`name=^onedeploy-demo`) and checked again against the prefix, then
+  removed one by one by exact name; the volume and the images by their exact
+  names. Never by label alone, never `docker ... prune`, never `rm` with a
+  list that could be empty or wider. `busybox:1.37` and `registry:2` are
+  never removed and never pulled.
+- Ports are free loopback ports (`127.0.0.1::5000`, `127.0.0.1:0`).
+- Its files live in a `mktemp -d` directory. A trap on `EXIT`, `INT` and
+  `TERM` stops the master and the agent by pid, removes the docker objects
+  and the directory, and fails when anything is left; leftovers of an
+  earlier run are removed at the start.
+- `set -euo pipefail`, and every step checks what it expects.
 
 ## Rules the design rests on
 

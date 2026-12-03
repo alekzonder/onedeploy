@@ -42,12 +42,14 @@ A module is a file named `onedeploy-<name>` in the modules directory:
 
 ## How a module is run
 
-In stage 1 the command line itself only calls `describe` (`onedeploy module
-list` and `onedeploy validate --modules`). Running `check`, `prepare`,
-`release`, `remove` and `status` with timeouts is library code
-(`internal/modules`) that the agent uses from stage 2; until then you run
-them by hand, see [Getting started](/getting-started#deploy-a-service-by-hand-with-the-docker-module).
-The rest of this section describes that library.
+The [agent](/agent) runs the modules: `describe` when it starts, `check` and
+`status` when the master makes a plan, `prepare`, `release` and `remove` in a
+deployment, and `status` for its reports. The local commands only call
+`describe` (`onedeploy module list` and `onedeploy validate --modules`). You
+can also run a module by hand, see [Getting
+started](/getting-started#deploy-a-service-by-hand-with-the-docker-module).
+The rest of this section describes how the agent runs a module
+(`internal/modules`).
 
 ```text
 onedeploy-<name> <command>      # command: describe, check, prepare, release, remove, status

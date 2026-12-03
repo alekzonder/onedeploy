@@ -89,7 +89,7 @@ The key is the name of the service (see [names](#names)).
 | `artifact` | mapping `ref`, `version` | A third-party artifact whose version is written here and which no build produces. Both keys are required, and `version` must be a quoted string. Cannot be used together with `build`. |
 | `params` | mapping | Params of the module, common to all environments. Their content is the business of the module, see [docker](/modules/docker). |
 | `secrets` | list of strings | The names of the secrets the service needs. See [names](#names). |
-| `where` | mapping string to string | Labels a host must have to run the service. Stage 1 only reads, validates and carries `where` into the state; choosing agents by it belongs to the master (stage 2). The values are strings. |
+| `where` | mapping string to string | Labels a host must have to run the service: the master places the service on the agents whose `labels` contain every entry (see [what an agent serves](/agent#what-an-agent-serves)). The values are strings. |
 | `environments` | mapping name to [environment](#environments) | The environments the service is in. A service that is in none is deployed nowhere. |
 
 ### Environments

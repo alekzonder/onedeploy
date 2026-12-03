@@ -115,9 +115,9 @@ func TestServerValidateCommand(t *testing.T) {
 		t.Errorf("server --help: code=%d out=%q", code, out)
 	}
 	// Without a subcommand, server runs the master; a configuration that
-	// cannot be read keeps it from starting.
+	// cannot be read keeps it from starting: a configuration error, 2.
 	code, out, errs = run("server", "-c", filepath.Join(dir, "missing.yaml"))
-	if code != 1 || out != "" || !strings.Contains(errs, "missing.yaml") {
+	if code != 2 || out != "" || !strings.Contains(errs, "missing.yaml") {
 		t.Errorf("server without its configuration: code=%d out=%q err=%q", code, out, errs)
 	}
 }

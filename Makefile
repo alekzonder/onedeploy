@@ -8,7 +8,7 @@ GOLANGCI := $(CURDIR)/bin/golangci-lint
 
 export CGO_ENABLED ?= 0
 
-.PHONY: help build test fmt fmt-check vet lint check release-assets e2e docs-build docs clean
+.PHONY: help build test fmt fmt-check vet lint check release-assets e2e demo docs-build docs clean
 
 help: ## Show this help
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -55,6 +55,10 @@ release-assets: ## Cross-build release assets and checksums into dist/release/
 
 e2e: ## Rollout test on a real docker: TestE2ERollout (/rolling, /unhealthy), TestE2EResume, TestE2ERecreate
 	go test -tags e2e -count=1 ./cmd/onedeploy-docker/ -run E2E -v
+
+demo: ## A master, an agent and the docker module on the local docker (objects onedeploy-demo* only)
+	@if command -v shellcheck >/dev/null; then shellcheck scripts/local-demo.sh; else echo "shellcheck not found: not checked"; fi
+	scripts/local-demo.sh
 
 docs-build: ## Check links and build the documentation site into docs/dist/
 	scripts/docs-check-links-test.sh

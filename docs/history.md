@@ -1,0 +1,258 @@
+---
+title: History and status
+description: What the master and the agents remember - revisions, status, the state of an environment, releases, plans, deployments and their logs, the audit log and the agent's journal.
+---
+
+Every change goes through a plan and a deployment (see [plan and
+apply](/plan-and-apply)), and every step of that path is kept. This page
+shows how to read it back. All of it is on the master, except the journal
+each agent keeps of its own host.
+
+## Who keeps what
+
+| What | Kept by | Read with |
+|---|---|---|
+| Releases, accepted and rejected, with their documents | the master | `onedeploy releases`, `onedeploy release show` |
+| Revisions: every desired state an environment had, with source, author and deployment | the master | `onedeploy history`, `onedeploy state get` |
+| Plans with their targets, actions, checks and warnings | the master | `onedeploy plans`, `onedeploy plans show` |
+| Deployments with their steps and logs, the output of the modules included | the master | `onedeploy deployments`, `onedeploy logs` |
+| What every agent reported last about its services | the master | `onedeploy status` |
+| The audit log: who changed what | the master | `onedeploy audit` |
+| What one host released and removed, and what is released there now | the agent, in its [state directory](/agent#the-state-directory) | `onedeploy agent history` on the host |
+| The files of a service (compose files, `state.json` of the docker module) | the module, in the service's directory on the host | [the module's page](/modules/docker#files-in-the-service-directory) |
+
+The master's data is one SQLite file, `<paths.data>/onedeploy.db`; back it
+up like any database (stop the master or use `sqlite3 .backup`). An agent can
+lose its state directory without harm to the master's history, but it then
+no longer knows what it released (the next plan shows `changed: unknown`).
+Nothing is deleted yet: there is no retention of old logs, plans or
+deployments in this version.
+
+## Revisions
+
+A revision is one desired state of one environment, numbered from 1 per
+environment. A deployment records one when its prepare stage has passed;
+the revision then names that deployment and how it ended. Its source is
+`release N`, `manual` (a state file) or `rollback to N` (a rollback or a
+plan of `--revision N`). A revision is never changed or removed: a rollback
+records a new one.
+
+```console
+$ onedeploy history shop testing
+revision 5  2026-12-03 09:52:34  rollback to 3  by alice  deployment 5 applied
+  + extra  9 (rev-9)
+  ~ web  3 (rev-3) -> 2 (rev-2), params.fail
+  ~ worker  1 (rev-1) -> 1-hotfix (rev-1-h)
+revision 4  2026-12-03 09:52:33  release 3  by alice  deployment 4 failed
+  - extra  9
+  ~ web  2 (rev-2) -> 3 (rev-3), params.fail
+  ~ worker  1-hotfix (rev-1-h) -> 1 (rev-1)
+revision 3  2026-12-03 09:52:32  manual  by alice  deployment 3 applied
+  + extra  9 (rev-9)
+  ~ worker  1 (rev-1) -> 1-hotfix (rev-1-h)
+revision 2  2026-12-03 09:52:31  release 2  by alice  deployment 2 applied
+  ~ web  1 (rev-1) -> 2 (rev-2)
+revision 1  2026-12-03 09:52:30  release 1  by alice  deployment 1 applied
+  + web  1 (rev-1)
+  + worker  1 (rev-1)
+```
+
+Each revision lists what changed from the one before it: `+` a service
+added, `~` changed (the version, with the first 7 characters of the commit,
+and the params that changed), `-` removed. `--service worker` shows only the
+revisions that changed one service, which tells which versions of it ran
+here and when:
+
+```console
+$ onedeploy history shop testing --service worker
+revision 5  2026-12-03 10:07:44  rollback to 3  by alice  deployment 5 applied
+  ~ worker  1 (rev-1) -> 1-hotfix (rev-1-h)
+revision 4  2026-12-03 10:07:43  release 3  by alice  deployment 4 failed
+  ~ worker  1-hotfix (rev-1-h) -> 1 (rev-1)
+revision 3  2026-12-03 10:07:43  manual  by alice  deployment 3 applied
+  ~ worker  1 (rev-1) -> 1-hotfix (rev-1-h)
+revision 1  2026-12-03 10:07:42  release 1  by alice  deployment 1 applied
+  + worker  1 (rev-1)
+```
+
+The newest revision is the **desired** one. A revision whose deployment
+failed in release is desired all the same: the environment should be like
+that, and is `out of sync` until a deployment gets it there.
+
+### The state of a revision
+
+`onedeploy state get` prints a revision as a complete [state
+document](/state):
+
+```sh
+onedeploy state get shop testing                  # the desired revision
+onedeploy state get shop testing --revision 3     # a past one
+onedeploy state get shop testing --release 3      # what release 3 would give: a draft
+```
+
+The output is what [`plan -f`](/plan-and-apply#the-manual-mode) takes back.
+`state get` fails (exit `1`) before the first revision.
+
+## Status of an environment
+
+`onedeploy status` compares the desired revision with what the agents
+report:
+
+```console
+$ onedeploy status
+PRODUCT  ENVIRONMENT  DEPLOY   REVISION  SOURCE         SYNC    AGENTS
+shop     production   approve  -         -              empty   1/1
+shop     testing      approve  5         rollback to 3  synced  2/2
+```
+
+| Sync | Meaning |
+|---|---|
+| `synced` | every agent the desired revision places a service on has released that service and reports it converged, and no agent of the environment has a service the revision does not place on it |
+| `applying` | a deployment runs |
+| `empty` | no revision yet |
+| `out of sync` | anything else |
+
+With a product and an environment it shows every agent and service, the
+desired and the released version, how many instances serve of how many are
+wanted, and why a service is not in sync:
+
+```console
+$ onedeploy status shop testing
+shop/testing  approve  revision 4 (release 3)  OUT OF SYNC
+  a  online
+    extra   -          9 (rev-9)           1/1  not in the desired state
+    web     3 (rev-3)  2 (rev-2)           1/1  released 2, desired 3
+    worker  1 (rev-1)  1-hotfix (rev-1-h)  1/1  released 1-hotfix, desired 1
+  b  online
+    extra   -          9 (rev-9)           1/1  not in the desired state
+    web     3 (rev-3)  2 (rev-2)           1/1  released 2, desired 3
+    worker  1 (rev-1)  1-hotfix (rev-1-h)  1/1  released 1-hotfix, desired 1
+```
+
+Other reasons are `not released`, `not converged: 1 of 2 serving`, `status
+unknown: ...` and `agent offline, last report ...`. Services that no agent
+matches are listed, and so are the services still reported by agents that
+no longer serve the environment or are disabled (`left`):
+
+```console
+  left
+    b  web     2 (rev-2)           the agent is disabled
+```
+
+The status is what the agents **reported last**. An agent reports right
+after every task it ran and every `status_interval`, so right after an apply
+the status may show the previous report for a moment (the [local
+demo](/getting-started#the-local-demo) waits for `SYNCED`).
+
+## Releases
+
+The master keeps every release it was given, numbered per product, also the
+ones it rejected (with the reason). Pushing the same content again does not
+add a release (`already known as release <n>`).
+
+```console
+$ onedeploy releases shop
+NUMBER  STATUS    COMMIT   CREATED              SUBJECT
+3       accepted  0000000  2026-12-03 10:00:00  release 3
+2       accepted  0000000  2026-12-03 10:00:00  release 2
+1       accepted  0000000  2026-12-03 10:00:00  release 1
+$ onedeploy release show shop latest
+release 3 of shop  accepted
+  commit    0000000000000000000000000000000000000003
+  subject   release 3
+  created   2026-12-03 10:00:00
+  received  2026-12-03 10:07:43
+  digest    156e188c988177dbc030b22e9dc4758f5540f16d90c179048cf08af30ed8ffb8
+```
+
+`latest` is the newest accepted release; `--document` prints the stored
+document as well.
+
+## Plans
+
+```console
+$ onedeploy plans shop
+ID  CREATED              PRODUCT  ENVIRONMENT  SOURCE         STATUS     BY
+7   2026-12-03 10:07:46  shop     testing      release 3      cancelled  alice
+6   2026-12-03 10:07:46  shop     testing      release 3      failed     alice
+5   2026-12-03 10:07:44  shop     testing      rollback to 3  applied    alice
+4   2026-12-03 10:07:43  shop     testing      release 3      failed     alice
+3   2026-12-03 10:07:43  shop     testing      manual         applied    alice
+```
+
+`onedeploy plans show <id>` shows a plan as `plan` printed it, with its
+current status. The statuses are in [plan and
+apply](/plan-and-apply#statuses-of-a-plan).
+
+## Deployments and their logs
+
+```console
+$ onedeploy deployments shop testing
+ID  ENVIRONMENT   PLAN  STATUS   STAGE    REVISION  BY     STARTED              FINISHED
+5   shop/testing  5     applied  release  5         alice  2026-12-03 10:07:44  2026-12-03 10:07:44
+4   shop/testing  4     failed   release  4         alice  2026-12-03 10:07:43  2026-12-03 10:07:44
+3   shop/testing  3     applied  release  3         alice  2026-12-03 10:07:43  2026-12-03 10:07:43
+```
+
+`REVISION` is `-` for a deployment that failed in prepare: it recorded
+none. `onedeploy deployments show <id>` lists the steps with their status,
+what serves after a failed release, and the errors (an example is in [plan
+and apply](/plan-and-apply#apply-the-deployment)).
+
+The log of a deployment holds the deployer's lines (each step started, done
+or failed, the end) and every line the modules wrote while they ran:
+
+```console
+$ onedeploy logs 2
+10:07:42  a  web  step 1 prepare web on a: started
+10:07:42  b  web  step 2 prepare web on b: started
+10:07:42  b  web  fake: prepare web 2
+10:07:42  a  web  fake: prepare web 2
+10:07:42  b  web  step 2 prepare web on b: done
+10:07:42  a  web  step 1 prepare web on a: done
+10:07:42  a  web  step 3 release web on a: started
+10:07:42  a  web  fake: release web 2
+10:07:42  a  web  step 3 release web on a: done
+10:07:42  b  web  step 4 release web on b: started
+10:07:42  b  web  fake: release web 2
+10:07:42  b  web  step 4 release web on b: done
+10:07:42  deployment 2 applied
+```
+
+Each line is `<time, UTC>  <agent>  <service>  <text>`. `-f` follows a
+running deployment to its end, as `apply` does; a lost connection is
+retried from where the log stood.
+
+## The audit log
+
+`onedeploy audit [product [environment]]` lists every call that changed
+something, newest first, with the token that made it, also the calls the
+master refused. What is and is not recorded is described with [the
+master](/server#the-audit-log).
+
+```console
+$ onedeploy audit shop
+TIME                 WHO               ACTION        ENVIRONMENT   RESULT  DETAIL
+2026-12-03 09:51:29  alice (user)      plan.create   shop/testing  ok      plan 7 ready
+2026-12-03 09:51:29  alice (user)      plan.create   shop/testing  ok      plan 6 failed
+2026-12-03 09:51:26  alice (user)      plan.apply    shop/testing  ok      deployment 5 of plan 5 started
+2026-12-03 09:51:26  alice (user)      plan.create   shop/testing  ok      plan 5 ready (rollback to 3)
+2026-12-03 09:51:25  alice (user)      plan.apply    shop/testing  ok      deployment 4 of plan 4 started
+2026-12-03 09:51:25  shop (publisher)  release.push  shop          ok      release 3 added, revision 0000000000000000000000000000000000000003
+```
+
+## The agent's journal
+
+Each agent appends every `release` and `remove` it carries out to its
+journal, with the version and commit before and after, the result and the
+deployment. It is the host's own record, read on the host:
+
+```console
+$ onedeploy agent history -c /etc/onedeploy/agent.yaml
+TIME                  SERVICE              ACTION   FROM       TO                       RESULT                              DEPLOYMENT
+2026-12-03T09:51:26Z  shop/testing/web     release  2 (rev-2)  3 (rev-3)                failed: release failed as scripted  4
+2026-12-03T09:51:24Z  shop/testing/worker  release  1 (rev-1)  1-hotfix (rev-1-hotfix)  ok                                  3
+2026-12-03T09:51:24Z  shop/testing/extra   release  -          9 (rev-9)                ok                                  3
+```
+
+See [the journal](/agent#the-journal) for its format and rotation.

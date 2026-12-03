@@ -61,6 +61,13 @@ func Execute(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return executeContext(ctx, args, stdin, stdout, stderr)
 }
 
+// ExecuteContext is Execute with the context of the command given instead
+// of one that signals end: the command runs until ctx ends. Tests use it to
+// run a master and agents side by side and stop them.
+func ExecuteContext(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	return executeContext(ctx, args, stdin, stdout, stderr)
+}
+
 // executeContext is Execute with the context of the command given.
 func executeContext(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	a := &app{stdin: stdin, stdout: stdout, stderr: stderr}

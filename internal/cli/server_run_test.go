@@ -204,11 +204,11 @@ func TestServerCommandLogFile(t *testing.T) {
 func TestServerCommandConfigError(t *testing.T) {
 	path, _ := masterConfig(t, "bogus: 1\n")
 	code, out, errs := runCommand(t, "server", "-c", path)
-	if code != 1 || out != "" || !strings.Contains(errs, path) || !strings.Contains(errs, "line 10") || !strings.Contains(errs, "bogus") {
+	if code != 2 || out != "" || !strings.Contains(errs, path) || !strings.Contains(errs, "line 10") || !strings.Contains(errs, "bogus") {
 		t.Errorf("%d %q %q", code, out, errs)
 	}
 	code, _, errs = runCommand(t, "server", "-c", filepath.Join(t.TempDir(), "missing.yaml"))
-	if code != 1 || !strings.Contains(errs, "missing.yaml") {
+	if code != 2 || !strings.Contains(errs, "missing.yaml") {
 		t.Errorf("missing file: %d %q", code, errs)
 	}
 	code, _, _ = runCommand(t, "server", "extra")

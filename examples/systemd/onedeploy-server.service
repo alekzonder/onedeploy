@@ -1,0 +1,41 @@
+# onedeploy-server.service: the master, as described in
+# https://alekzonder.github.io/onedeploy/server
+#
+# Install: copy to /etc/systemd/system/, create the user
+#   useradd --system --home-dir /var/lib/onedeploy --shell /usr/sbin/nologin onedeploy
+# write /etc/onedeploy/server.yaml (paths.data: /var/lib/onedeploy,
+# log.dir: /var/log/onedeploy or empty for the journal only) readable by that
+# user, then: systemctl daemon-reload && systemctl enable --now onedeploy-server
+[Unit]
+Description=onedeploy master
+Documentation=https://alekzonder.github.io/onedeploy/server
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=exec
+User=onedeploy
+Group=onedeploy
+ExecStart=/usr/local/bin/onedeploy server -c /etc/onedeploy/server.yaml
+# SIGTERM stops the master gracefully: it waits for the calls in flight and
+# leaves a running deployment running; the next start continues it.
+KillSignal=SIGTERM
+TimeoutStopSec=60s
+Restart=on-failure
+RestartSec=5s
+# Exit 2 is a configuration error: restarting would not help.
+RestartPreventExitStatus=2
+
+# /var/lib/onedeploy (the database) and /var/log/onedeploy, owned by the user.
+StateDirectory=onedeploy
+StateDirectoryMode=0700
+LogsDirectory=onedeploy
+LogsDirectoryMode=0750
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

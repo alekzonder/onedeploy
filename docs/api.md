@@ -1,0 +1,248 @@
+---
+title: HTTP API
+description: The master's HTTP API - tokens, errors, long polls, the flows with curl and a table of every route. The OpenAPI document is the reference.
+---
+
+Everything the client commands and the agents do goes through the master's
+HTTP API, version 1, below `/api/v1/`. The [client commands](/cli) are the
+usual way to use it; this page is for scripts, CI and other programs.
+Requests and answers are JSON (`Content-Type: application/json`), with two
+exceptions: a release is pushed as the YAML document it is, and the state of
+an environment is answered as YAML (`application/yaml`). Times are UTC,
+RFC 3339.
+
+## The reference
+
+The master serves its own description as an OpenAPI 3.1 document, without a
+token:
+
+```sh
+curl -s http://127.0.0.1:8443/api/v1/openapi.json
+```
+
+It lists every route with its parameters and their limits, the request and
+answer bodies, the status codes, the token kinds that may call it
+(`x-onedeploy-token-kinds`) and the audit action it writes
+(`x-onedeploy-audit-action`). It is the reference; this page explains how the
+parts fit together. A test of the repository keeps the document equal to the
+routes the master serves.
+
+## Tokens
+
+Every route except the OpenAPI document needs a token, sent as a bearer
+token:
+
+```
+Authorization: Bearer od_3f6c...
+```
+
+Tokens are made on the master's host with [`onedeploy server token
+create`](/server#tokens). There are three kinds, and a route says which kinds
+may call it ([the table](#routes)):
+
+| Kind | Who uses it | What it may call |
+|---|---|---|
+| `user` | a person, through the client commands | everything below `/api/v1/` except the routes of the agents: releases, plans, deployments, states, status, agents, audit; it may also push releases |
+| `publisher` | the CI of one product | only `POST /api/v1/products/{product}/releases`, and only for its own product: `the publisher token of crafter may push releases of crafter only, not of flat683` |
+| `agent` | one agent | only the routes below `/api/v1/agent/`, and in its hello only the pairs `<product>/<environment>` given when the token was made |
+
+Without a token or with an unknown one the answer is 401: `a token is
+required: send it as Authorization: Bearer <token>`, `the token is unknown
+or revoked`. A token of the wrong kind is 403: `a publisher token may not
+call GET /api/v1/agents`. The master stores only the SHA-256 hash of a
+token; tokens and the `Authorization` header never appear in its logs, its
+answers or the audit log.
+
+## Errors
+
+A failure is answered with a status code and a JSON body with one field,
+`error`, a sentence for a person:
+
+```json
+{"error":"plan 2 is cancelled: only a ready plan can be applied"}
+```
+
+A refused release push adds `number`, the number under which the rejected
+release was kept: `{"error":"release: created is required","number":3}`.
+Decide by the status code, never by the text:
+
+| Code | When |
+|---|---|
+| 400 | a bad request: a body that is not the expected JSON (`request body: json: unknown field "colour"`), a bad number or duration in the path or the query (`limit "0": must be a number from 1 to 1000`) |
+| 401 | no token, or an unknown or revoked one |
+| 403 | a token of a kind the route does not allow, a publisher of another product, an agent that names pairs its token does not allow |
+| 404 | an unknown product, environment, release, revision, plan, deployment, agent or task; an unknown route: `no such route: GET /api/v1/nope` |
+| 405 | a known path with another method; the `Allow` header lists the methods |
+| 409 | a conflict with the current state: `nothing to roll back to`, `plan 2 is cancelled: only a ready plan can be applied`, `the environment changed since this plan was built; build a new plan`, `deployment 4 is running for crafter/testing`, `agent web-2 is not registered: send hello first` |
+| 413 | a body larger than 4 MiB |
+| 422 | a request the master understood but cannot carry out: a rejected release, `unknown source "bogus"`, `nothing to retry: the last plan of crafter/testing did not fail`, a state file for another environment |
+| 500 | an internal error, `internal error; see the log of the master` |
+| 503 | `the master is stopping` |
+
+## Long polls
+
+Two routes wait for something to happen instead of being called in a loop.
+`wait` is a Go duration such as `30s`.
+
+- **`GET /api/v1/deployments/{id}/log?after=N&wait=30s`** answers the lines
+  after line `N` (`after`, from 0, default 0) as soon as there is one, when
+  the deployment finished, or when `wait` is over (0s to 60s, default 0: answer
+  at once), whichever comes first. The answer is `{"lines": [...],
+  "finished": bool}`; each line has its `seq`, so the next call asks for
+  `after` = the last `seq`. `limit` (1 to 1000, default 1000) caps the lines of
+  one answer. This is how `onedeploy apply` and `onedeploy logs -f` follow a
+  deployment.
+- **`GET /api/v1/agent/tasks?wait=30s`** is how an agent waits for work: 200
+  with the next task, or 204 when none came within the wait. The wait is
+  capped at the heartbeat, a third of the master's `agent_timeout`, which the
+  master returns in the answer to the hello.
+
+## The flows
+
+The examples use a master on `127.0.0.1:8443` without TLS and tokens in
+variables; with TLS add `--cacert ca.pem` when the certificate has its own CA.
+
+### Push a release
+
+A publisher (or a user) sends the release document as it is:
+
+```sh
+curl -s -X POST -H "Authorization: Bearer $PUBLISHER_TOKEN" \
+  -H 'Content-Type: application/yaml' --data-binary @release.yaml \
+  http://127.0.0.1:8443/api/v1/products/crafter/releases
+```
+
+```json
+{"number":1,"added":true}
+```
+
+201 with `added: true` for a new release; 200 with `added: false` and the
+number it already has when the master has the same content already; 422 with
+`error` and `number` when the master rejects it (the rejected release is
+kept, see [releases](/history#releases)).
+
+### Plan
+
+```sh
+curl -s -X POST -H "Authorization: Bearer $TOKEN" -d '{"source":"latest"}' \
+  http://127.0.0.1:8443/api/v1/products/crafter/environments/testing/plans
+```
+
+The body names where the target comes from (see [the sources](/plan-and-apply#where-the-target-comes-from)):
+
+| `source` | Other fields |
+|---|---|
+| `latest` (also an empty body `{}` or no `source`) | none |
+| `release` | `release`: the number |
+| `revision` | `revision`: the number |
+| `file` | `state`: the state document as a YAML string |
+| `retry` | none |
+| `rollback` | `revision`: optional |
+
+`latest_secrets: true` asks for the latest versions of the secrets; no
+secrets provider exists yet, so a service with secrets cannot be planned.
+The answer is 201 with the plan (`status` `ready` or `failed`, the
+`actions`, the `checks`, the `warnings` and the `target`), or 200 when
+there is nothing to change:
+
+```json
+{"plan":null,"message":"nothing to change","revision":1}
+```
+
+The request waits while the master asks the agents, at most `check_timeout`.
+
+### Apply and follow
+
+```sh
+curl -s -X POST -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8443/api/v1/plans/1/apply
+```
+
+202 with the deployment, `status: running`, and its steps, all `pending`.
+The deployment runs on the master whether anybody follows it or not. Follow
+its log with the long poll above, then read the end:
+
+```sh
+curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8443/api/v1/deployments/1/log?after=0&wait=30s"
+curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8443/api/v1/deployments/1
+```
+
+```json
+{"lines":[{"seq":1,"time":"2026-12-03T09:58:14Z","agent":"web-1","service":"web","text":"step 1 prepare web on web-1: started"}],"finished":false}
+```
+
+The deployment's `status` ends as `applied` or `failed`; a failed one names
+its `stage` and `error`, and its failed step the `serves` the module
+reported.
+
+### Look
+
+```sh
+curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8443/api/v1/products/crafter/environments/testing
+curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8443/api/v1/products/crafter/environments/testing/state
+curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8443/api/v1/audit?product=crafter&limit=20"
+```
+
+The first answers the status of the environment: the desired revision, the
+`sync` (`synced`, `applying`, `empty`, `out of sync`) and, per agent, every
+service with the desired and the actual artifact. The second answers the
+desired state as a YAML [state document](/state) (`?revision=N` a past one,
+`?release=N` the draft a release would give). Listings answer `[]` when they
+are empty, never `null`.
+
+### The agents' side
+
+An agent first sends its hello (`POST /api/v1/agent/hello`: its name, version,
+the pairs it serves, its labels and modules), then loops: it waits for a task
+(`GET /api/v1/agent/tasks`), runs it, streams its log lines
+(`POST .../tasks/{id}/log`), sends the result (`POST .../tasks/{id}/result`)
+and reports its services (`POST /api/v1/agent/status`). A poll for a task or
+a status report of an agent that has not sent a hello yet, or was deleted,
+is 409 `agent web-2 is not registered: send hello first`, and the agent
+sends its hello again.
+Every request of an agent counts as a sign of life; see [online and
+offline](/agent#online-and-offline).
+
+## The audit log
+
+Every call of a route with an audit action is written to the audit log, also
+when the master refuses it: who (the token's name and kind), the action, the
+product and environment, ok or refused, and a detail. This covers every call
+of user and publisher tokens that changes something, and an agent's hello.
+Reading (any `GET`) is not audited, and neither are an agent's polls, log
+lines, results and status reports. Read it with `GET /api/v1/audit` or
+[`onedeploy audit`](/history#the-audit-log).
+
+## Routes
+
+Every route of the master. Tokens: the kinds that may call it. Audit: the
+action written to the audit log, `-` when the call is not audited.
+
+| Route | Tokens | Audit | What it does |
+|---|---|---|---|
+| `POST /api/v1/products/{product}/releases` | user, publisher | `release.push` | Push a release document (YAML body); 201 new, 200 known, 422 rejected |
+| `GET /api/v1/products/{product}/releases` | user | - | List the releases of a product, newest first; `limit` |
+| `GET /api/v1/products/{product}/releases/{number}` | user | - | One release with its document; `number` may be `latest` |
+| `POST /api/v1/agent/hello` | agent | `agent.hello` | Register an agent; answers the heartbeat |
+| `GET /api/v1/agent/tasks` | agent | - | Wait for the next task; `wait`; 204 when none |
+| `POST /api/v1/agent/tasks/{id}/log` | agent | - | Send log lines of a task |
+| `POST /api/v1/agent/tasks/{id}/result` | agent | - | Send the result of a task |
+| `POST /api/v1/agent/status` | agent | - | Report the services of the agent |
+| `POST /api/v1/products/{product}/environments/{environment}/plans` | user | `plan.create` | Make a plan; 201 a plan, 200 nothing to change |
+| `GET /api/v1/plans` | user | - | List plans, newest first; `product`, `environment`, `limit` |
+| `GET /api/v1/plans/{id}` | user | - | One plan with its target |
+| `POST /api/v1/plans/{id}/cancel` | user | `plan.cancel` | Cancel a ready plan |
+| `POST /api/v1/plans/{id}/apply` | user | `plan.apply` | Apply a ready plan; 202 the deployment |
+| `GET /api/v1/deployments` | user | - | List deployments, newest first; `product`, `environment`, `limit` |
+| `GET /api/v1/deployments/{id}` | user | - | One deployment with its steps |
+| `GET /api/v1/deployments/{id}/log` | user | - | The log of a deployment; `after`, `wait`, `limit` |
+| `GET /api/v1/products/{product}/environments/{environment}/state` | user | - | The desired state as YAML; `revision`, `release` |
+| `GET /api/v1/products/{product}/environments/{environment}/revisions` | user | - | The revisions, newest first, with the changes of each; `limit`, `service` |
+| `GET /api/v1/status` | user | - | The status of every environment; `product` |
+| `GET /api/v1/products/{product}/environments/{environment}` | user | - | The status of one environment, per agent and service |
+| `GET /api/v1/agents` | user | - | List the agents |
+| `POST /api/v1/agents/{name}/disable` | user | `agent.disable` | Disable an agent |
+| `POST /api/v1/agents/{name}/enable` | user | `agent.enable` | Enable an agent |
+| `GET /api/v1/audit` | user | - | The audit log, newest first; `product`, `environment`, `limit` |
+| `GET /api/v1/openapi.json` | none | - | The OpenAPI document |
+
+The `limit` of a listing is 1 to 1000, default 50.

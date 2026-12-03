@@ -1,9 +1,22 @@
 ---
 title: The master
-description: The master's configuration file, server.yaml, onedeploy server validate and the tokens.
+description: Running onedeploy server - its configuration file server.yaml, tokens, logging, one master per database, stopping and restarting, the audit log.
 ---
 
-This page describes the master; its commands are added here as they arrive.
+The master is the one place that knows every product and environment: it
+keeps the releases, the revisions (the desired state of each environment),
+the plans, the deployments with their logs, the agents and the audit log in
+one SQLite database. It makes plans by asking the agents, carries out
+deployments through them, and serves the [HTTP API](/api) that the [client
+commands](/cli) and the [agents](/agent) use. It never reads a git
+repository and never reads secret values.
+
+You run one master, `onedeploy server`, on a machine the agents and the
+people can reach; [Getting started](/getting-started#a-master-and-an-agent)
+starts one by hand, and `examples/systemd/onedeploy-server.service` is a unit
+for systemd (see [below](#systemd)).
+
+## The configuration file
 
 The master is configured by a YAML file. By default it is
 `/etc/onedeploy/server.yaml` for root and
@@ -77,6 +90,11 @@ Each environment has:
 - `after`: another environment of the same product, never itself, and the
   chain of `after` must not form a cycle.
 
+Today `deploy` is shown by `onedeploy status` and both keys are checked, but
+neither acts yet: every change is planned and applied by a person (see [what
+is not there yet](/plan-and-apply#not-there-yet)). Only the products and
+environments of this file can be planned, have agents and take releases.
+
 ## onedeploy server validate
 
 ```
@@ -92,7 +110,8 @@ OK ./server.yaml
 ```
 
 On an invalid or unreadable file it prints the error on stderr and exits
-with `2`.
+with `2`. It does not take the [lock](#one-master-per-database), so it works
+while the master runs.
 
 ## Tokens
 
@@ -113,7 +132,9 @@ The master keeps its data in a SQLite database, `onedeploy.db` in
 `paths.data`. The file is created with mode `0600` in a directory with mode
 `0700`; it holds the token hashes and, later, everything else the master
 knows. The token commands open this file directly, so the master does not have
-to be running; they read the configuration with `-c` / `--config`.
+to be running, and they also work while it runs (they do not take [the
+lock](#one-master-per-database)); they read the configuration with `-c` /
+`--config`. A token made while the master runs works at once.
 
 ### onedeploy server token create
 
@@ -158,3 +179,139 @@ onedeploy server token revoke <id> [-c <file>]
 Revokes the token at once. Revoking an agent token also deletes the agent of
 that name and the services it reported. An unknown or already revoked id is an
 error and exits with `1`.
+
+One edge: an agent whose token is revoked, or that is
+[disabled](/agent#disabling-an-agent), can still receive one task through a
+long poll that was already open when it happened. The task's result is
+refused, and the agent gets nothing more.
+
+## Running the master
+
+```
+onedeploy server [-c <file>]
+```
+
+`onedeploy server` reads the configuration, takes [the
+lock](#one-master-per-database), opens the database
+`<paths.data>/onedeploy.db` (creating it and the directory when they are
+missing), fails the tasks a previous run left without an answer, listens on
+`listen` (with TLS unless `tls` is `off`), continues the deployments a
+previous run left running, and serves the API until it gets SIGINT or
+SIGTERM.
+
+| Exit code | When |
+|---|---|
+| `0` | stopped by SIGINT or SIGTERM |
+| `1` | it cannot start: the log directory, the lock (`another onedeploy server is using <database>`), the database, the listen address (`listen on 127.0.0.1:8443: ...`), the TLS files; or it failed while running |
+| `2` | a usage error, or a configuration file that is missing, cannot be read or is invalid (the same message as `server validate`) |
+
+The first lines it logs say what it runs with and where it listens:
+
+```
+time=2026-12-03T09:57:59.360Z level=INFO msg="the master starts" version=0.2.0 config=/etc/onedeploy/server.yaml database=/var/lib/onedeploy/onedeploy.db listen=0.0.0.0:8443 tls=true products=1 environments=2
+time=2026-12-03T09:57:59.363Z level=INFO msg=listening address=[::]:8443 tls=true
+```
+
+With `listen: 127.0.0.1:0` the system picks a free port; the `listening`
+line names it. Clients reach the master by its URL, `https://<host>:<port>`
+(or `http://` with `tls: off`); with a certificate of its own CA they need
+`--ca-file` or `ca_file` (see [connecting to the master](/cli#connecting-to-the-master)).
+`tls: off` is meant for a master on loopback, a test or a network you trust:
+the tokens travel in the clear, and the client commands warn about it.
+
+### Logging
+
+The master logs to stderr, and when `log.dir` is set also to
+`<log.dir>/onedeploy-server.log` (created `0640`, appended to; the directory
+is created `0750` when it is missing). `log.format` is `text` (the lines
+above) or `json`; `log.level` is `debug`, `info`, `warn` or `error`. At `info`
+it logs its start and stop, every deployment started and finished, and
+failures; at `debug` also one line per request with the method, path,
+status, duration and the name of the token. A token and the
+`Authorization` header are never logged.
+
+onedeploy does not rotate the log file: use `logrotate` with `copytruncate`,
+or leave `log.dir` empty and let systemd's journal keep stderr.
+
+### One master per database
+
+A running master holds a lock on `<paths.data>/onedeploy.db.lock`. A second
+`onedeploy server` with the same `paths.data` does not start:
+
+```
+onedeploy: another onedeploy server is using /var/lib/onedeploy/onedeploy.db
+```
+
+`server validate` and `server token ...` do not take the lock, so they work
+while the master runs. Keep the database on a local disk; the lock is not
+meant for network file systems.
+
+### Stopping and restarting
+
+On SIGINT or SIGTERM the master stops gracefully: it stops taking new
+calls (a call that comes in meanwhile gets 503 `the master is stopping`),
+ends the open long polls, waits for the calls in flight, and logs
+`the master stopped running_deployments=N`. A deployment that runs is
+**left running**, not failed: the next start of the master continues it from
+the step it was in. A step that was waiting for an agent gets its full
+timeout again after the restart; the agent delivers the result of a
+task it carried out meanwhile when it reaches the master again. The checks
+of a plan that was being made when the master stopped are failed at the next
+start (`the master restarted`): ask for the plan again.
+
+After a start no agent counts as offline until `agent_timeout` has passed,
+so a restart does not make every agent offline; the agents keep polling and
+reconnect on their own.
+
+If the database fails in the middle of a deployment (a full disk, for
+example), the deployment cannot record its end: it stays `running`, and the
+environment is busy (`deployment N is running for p/e`), until the master is
+restarted and continues it.
+
+### The audit log
+
+Every call that changes something is written to the audit log, together
+with the calls the master refused: a release push, a plan made or cancelled,
+a plan applied, an agent's hello, an agent disabled or enabled. Each entry
+has the time (UTC), the token's name and kind, the action (`release.push`,
+`plan.create`, `plan.cancel`, `plan.apply`, `agent.hello`, `agent.disable`,
+`agent.enable`), the product and environment, `ok` or `refused`, and a
+detail such as `deployment 3 of plan 3 started` or `plan 5 ready (rollback to
+3)`. Reading is not audited, and neither are an agent's polls, log lines,
+results and status reports.
+
+```console
+$ onedeploy audit
+TIME                 WHO                         ACTION        ENVIRONMENT             RESULT  DETAIL
+2026-12-03 09:56:58  demo (user)                 plan.apply    onedeploy-demo/testing  ok      deployment 3 of plan 3 started
+2026-12-03 09:56:58  demo (user)                 plan.create   onedeploy-demo/testing  ok      plan 3 ready (rollback to 1)
+2026-12-03 09:56:45  onedeploy-demo (publisher)  release.push  onedeploy-demo          ok      release 2 added, revision 0000000000000000000000000000000000000002
+2026-12-03 09:56:36  demo-host (agent)           agent.hello   -                       ok      version dev, serves onedeploy-demo/testing
+```
+
+(Some lines of the [local demo](/getting-started#the-local-demo); the full
+log has an entry for every plan and apply.)
+
+See [`onedeploy audit`](/cli#onedeploy-audit) and [history](/history#the-audit-log).
+
+## systemd
+
+`examples/systemd/onedeploy-server.service` runs the master as the user
+`onedeploy` with `/etc/onedeploy/server.yaml`, the database in
+`/var/lib/onedeploy` (`StateDirectory`, mode `0700`) and the log in
+`/var/log/onedeploy` (`LogsDirectory`). It restarts the master on a failure
+(`Restart=on-failure`) but not after a configuration error (exit `2`), and
+stops it with SIGTERM:
+
+```sh
+sudo useradd --system --home-dir /var/lib/onedeploy --shell /usr/sbin/nologin onedeploy
+sudo cp examples/systemd/onedeploy-server.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now onedeploy-server
+journalctl -u onedeploy-server -f
+```
+
+`server.yaml` must then name `paths.data: /var/lib/onedeploy` and be
+readable by the user `onedeploy`, and so must the TLS files. Make the first
+tokens as that user, so that the database stays its own:
+`sudo -u onedeploy onedeploy server token create -c /etc/onedeploy/server.yaml --kind user --name alice`.

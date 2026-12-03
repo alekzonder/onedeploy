@@ -1,0 +1,1054 @@
+---
+title: Command line
+description: Every onedeploy command with its flags, exit codes and output, and where the client commands find the master and the token.
+---
+
+`onedeploy` is one program with three kinds of commands:
+
+- **The master and the agent** run as services: [`onedeploy server`](#onedeploy-server)
+  on one machine, [`onedeploy agent`](#onedeploy-agent) on every host. Their
+  configuration and behaviour are described in [the master](/server) and
+  [the agent](/agent).
+- **The client commands** talk to the master over its [HTTP API](/api): they
+  push releases, plan, apply, roll back and look at what happened. They need
+  the address of the master and a `user` token (a `publisher` token is
+  enough for `release push`).
+- **Local commands** need nothing but the files they read:
+  [`validate`](#onedeploy-validate), [`module list`](#onedeploy-module-list),
+  [`version`](#onedeploy-version).
+
+`onedeploy <command> --help` prints the same description as this page, with
+every flag and examples. `onedeploy completion bash|zsh|fish|powershell`
+prints a completion script for the shell (cobra's standard command).
+
+## Exit codes
+
+Every command ends with one of three codes:
+
+| Code | Meaning |
+|---|---|
+| `0` | done |
+| `1` | the operation failed: the master refused or could not be reached, a plan failed its checks, a deployment failed, a document is invalid |
+| `2` | bad usage or configuration: a wrong argument or flag, a bad name, no master or token configured, a configuration file that cannot be read or is invalid |
+
+Errors are printed on stderr as `onedeploy: <message>`. A usage error found
+while the command line is parsed also prints the help of the command. The
+exceptions to "1 means failed" are listed with each command, for example
+`plans show` exits `0` whatever the status of the plan.
+
+## Connecting to the master
+
+The master (server), the token and the CA file are each taken from the first
+place that has them:
+
+1. the flags `--server`, `--token` and `--ca-file`;
+2. else the environment `ONEDEPLOY_SERVER`, `ONEDEPLOY_TOKEN` and
+   `ONEDEPLOY_CA_FILE`;
+3. else the client file `~/.config/onedeploy/client.yaml`
+   (`$XDG_CONFIG_HOME/onedeploy/client.yaml` when `XDG_CONFIG_HOME` is set).
+
+```yaml
+# ~/.config/onedeploy/client.yaml
+server: https://deploy.example.org:8443
+token_file: alice.token      # or: token: od_...
+ca_file: ca.pem              # only when the master's certificate has its own CA
+```
+
+The keys are `server`, `token` or `token_file` (not both: `give token or
+token_file, not both`) and `ca_file`; unknown keys are errors. Relative paths
+in it are taken from its directory. A token file holds the token on one line.
+
+- The client file is read only when one of the three is still missing after
+  the flags and the environment; a file that does not exist is fine.
+- A client file that cannot be read or parsed is an error (exit `2`) when the
+  server or the token must come from it. When only the CA file is missing, it
+  is a warning, `onedeploy: warning: <error>; ca_file is not read from it`,
+  and the command goes on without a CA file.
+- `token_file` is read only when the token comes from the file.
+- Without a server: `no master is configured: give --server and --token, set
+  ONEDEPLOY_SERVER and ONEDEPLOY_TOKEN, or write server and token (or
+  token_file) in <path>`; without a token: `no token for the master <server>:
+  give --token, set ONEDEPLOY_TOKEN, or write token (or token_file) in
+  <path>`. Both exit `2`.
+
+Prefer the environment or the file for the token: a command line is visible
+to other users of the host. Two warnings guard the token; they are printed on
+stderr and the command goes on:
+
+- `onedeploy: warning: the token is sent without TLS to <host>` when the
+  server is an `http://` URL of a host that is not this one (`localhost` and
+  loopback addresses do not warn);
+- `onedeploy: warning: <file> holds the token and can be read by others than
+  its owner: chmod 600 <file>` when the client file or the `token_file` the
+  token was taken from can be read by its group or by anybody.
+
+The master and the agent do not use these: they read their own
+configuration files ([`server.yaml`](/server#keys),
+[`agent.yaml`](/agent#configuration)).
+
+## Output
+
+- **Text** is the default: tables with a header line, or the layout of a
+  plan, a status, a log. Times are UTC, `2006-01-02 15:04:05` in tables
+  (`agent history` and `server token list` print RFC 3339). An empty list
+  prints one line such as `no audit entries`.
+- **JSON**: every listing and show command has `-o json` / `--output json`
+  (`agent history` and `server token list` only the long form). It prints the
+  JSON the [API](/api) answered, indented, as it is: the field names are those
+  of [the OpenAPI document](/api#the-reference). `state get` prints YAML, a
+  [state document](/state).
+- **Escaping.** Text output never passes control or invisible characters
+  that came from the master to the terminal: a name, a commit subject or a
+  module's log line holding `ESC` is printed as `\x1b`, a right-to-left
+  override as `‮`, a line break inside a table cell as `\n`. JSON output
+  is not escaped beyond JSON's own rules.
+- **Names** of products, environments and agents are checked before the
+  request is sent: a bad name is exit `2` and no call is made.
+- **`--limit`** of a client listing (`releases`, `plans`, `deployments`,
+  `history`, `audit`) is 1 to 1000, default 50; anything else is exit `2`.
+  `agent history --limit 0` shows the whole journal.
+
+## Scripts and CI
+
+- Use `--yes` with `apply`, `rollback` and `retry`. Without it the command
+  asks `Apply plan <id> to <product>/<env>? [y/N]` on stderr and reads the
+  answer from stdin; when stdin is not a terminal it exits `2` before it
+  calls the master. Note that `/dev/null` counts as a terminal: with
+  `< /dev/null` the command asks, reads nothing and exits `1` with `not
+  applied`.
+- An interrupt (Ctrl-C) of `apply`, `rollback`, `retry` or `logs -f` stops
+  only the following: the deployment goes on on the master. `onedeploy logs
+  <id> -f` follows it again.
+- `release push` exits `0` both for a new release and for one the master
+  already has (`already known as release <n>`).
+
+## Commands
+
+The commands below are grouped by what they are for. The list is the
+command tree of `onedeploy` itself; a test fails when a command is missing
+here.
+
+## Run the master
+
+### onedeploy server
+
+```
+onedeploy server [-c file]
+```
+
+The master keeps the state of every environment, decides what is deployed
+and tells the agents what to do. "onedeploy server" runs it: it reads the
+configuration, opens the database `<paths.data>/onedeploy.db`, fails the
+tasks a previous run left without an answer, listens on the listen address
+(with TLS unless tls is off), continues the deployments a previous run
+left running, and serves the API until it gets SIGINT or SIGTERM. Then it
+stops gracefully: it waits for the calls in flight and leaves a deployment
+that runs as running, to be continued by the next start.
+
+Its configuration is a YAML file, by default /etc/onedeploy/server.yaml for
+root and $HOME/.config/onedeploy/server.yaml for anybody else. It logs to
+stderr and, when log.dir is set, also to `<log.dir>/onedeploy-server.log`
+(text or json, as log.format says). Tokens and Authorization headers are
+never logged.
+
+One master per database: while it runs, it holds a lock on
+`<paths.data>/onedeploy.db.lock`, and a second "onedeploy server" on the same
+database does not start. "server validate" and "server token ..." do not
+take the lock: tokens can be made while the master runs.
+
+| Flag | Meaning |
+|---|---|
+| `-c, --config string` | path of the master's configuration file (default /etc/onedeploy/server.yaml for root, else $HOME/.config/onedeploy/server.yaml) |
+
+Exit codes: 0 stopped by a signal, 1 the master cannot start (the log directory, the lock, the database, the listen address or the TLS files) or failed, 2 a usage error or a configuration file that is missing, cannot be read or is invalid.
+
+```sh
+onedeploy server
+onedeploy server -c ./server.yaml
+onedeploy server validate -c ./server.yaml
+onedeploy server token create --kind user --name alice
+```
+
+### onedeploy server validate
+
+```
+onedeploy server validate
+```
+
+Reads the configuration file (-c, default: the standard place for the
+current user) as a strict document and prints OK, the file, and the products
+with their environments. Unknown keys, a missing tls, a bad duration, a bad
+name, a wrong "after" are errors. The files named by tls are not opened.
+
+Exit codes: 0 the configuration is valid, 2 it is not or cannot be read.
+
+```sh
+onedeploy server validate
+onedeploy server validate -c ./server.yaml
+```
+
+### onedeploy server token
+
+```
+onedeploy server token
+```
+
+Tokens authenticate people (user), agents (agent) and CI pipelines that
+publish releases (publisher). The commands open the database of the master,
+`<paths.data>/onedeploy.db` of its configuration, directly: the master does not
+have to be running. A token is shown once, when it is created; only its
+SHA-256 hash is stored.
+
+```sh
+onedeploy server token create --kind user --name alice
+onedeploy server token list
+onedeploy server token revoke 3
+```
+
+### onedeploy server token create
+
+```
+onedeploy server token create
+```
+
+Creates a token and prints its plain text alone on stdout, so that a script
+can capture it; a note on stderr says it is shown only once. Only the hash is
+stored.
+
+| Flag | Meaning |
+|---|---|
+| `--kind string` | kind of the token: user, agent or publisher |
+| `--name string` | user name, agent name, or product of a publisher |
+| `--serve stringArray` | `<product>/<environment>` the agent may serve (agent only, repeatable) |
+
+Exit codes: 0 ok, 1 the database failed, 2 a usage or configuration error.
+
+```sh
+onedeploy server token create --kind user --name alice
+onedeploy server token create --kind agent --name web-1 --serve crafter/testing --serve crafter/production
+onedeploy server token create --kind publisher --name crafter
+```
+
+### onedeploy server token list
+
+```
+onedeploy server token list
+```
+
+Lists every token, revoked ones included: id, kind, name, the pairs an agent
+may serve, when it was created and when it was revoked. Neither the plain text
+of a token nor its hash is ever shown.
+
+| Flag | Meaning |
+|---|---|
+| `--output string` | output format: text or json (default "text") |
+
+```sh
+onedeploy server token list
+onedeploy server token list --output json
+```
+
+### onedeploy server token revoke
+
+```
+onedeploy server token revoke <id>
+```
+
+Revokes the token with the id that "token list" shows. The token stops
+working at once. Revoking an agent token also deletes the agent of that name
+and the services it reported. An unknown or already revoked id is an error.
+
+Exit codes: 0 ok, 1 the id is unknown or already revoked, 2 a usage error.
+
+```sh
+onedeploy server token revoke 3
+```
+
+## Run an agent
+
+### onedeploy agent
+
+```
+onedeploy agent
+```
+
+The agent runs on every host that services are deployed to. It registers
+with the master, waits for tasks by long poll, runs them one at a time with
+the deploy modules of the host, keeps its own state on disk and reports the
+state of its services. It runs until it gets SIGINT or SIGTERM; a task that
+runs then is stopped and reported as failed.
+
+Its configuration is a YAML file, by default /etc/onedeploy/agent.yaml for
+root and $HOME/.config/onedeploy/agent.yaml for anybody else. It logs to
+stderr and, when log.dir is set, also to `<log.dir>/onedeploy-agent.log`.
+
+| Flag | Meaning |
+|---|---|
+| `-c, --config string` | path of the agent's configuration file (default /etc/onedeploy/agent.yaml for root, else $HOME/.config/onedeploy/agent.yaml) |
+
+Exit codes: 0 stopped by a signal, 1 the agent failed, 2 the configuration is invalid.
+
+```sh
+onedeploy agent
+onedeploy agent -c ./agent.yaml
+onedeploy agent validate
+onedeploy agent history --limit 20
+```
+
+### onedeploy agent validate
+
+```
+onedeploy agent validate
+```
+
+Reads the agent's configuration file (-c, default: the standard place for
+the current user) as a strict document and the token file it names, then
+prints OK, the file, the name of the agent, the products and environments
+it serves, and every module found in the modules directory with its
+version. A file in the modules directory that is not a usable module is
+listed as a warning, and so is the number of task results the master
+refused for good (kept as `<paths.state>/tasks/<id>.refused` for a person to
+look at). The master is not contacted and the token is never printed.
+
+Exit codes: 0 the configuration is valid, 2 it is not or cannot be read.
+
+```sh
+onedeploy agent validate
+onedeploy agent validate -c ./agent.yaml
+```
+
+### onedeploy agent history
+
+```
+onedeploy agent history
+```
+
+Prints the agent's journal, `<paths.state>/journal.log`, newest first: one line
+for every release and remove the agent carried out, successful or not, with
+the version and commit before and after and the deployment it belonged to.
+The journal is read from disk; the agent does not have to be running. When
+the journal exceeds 10 MB it is renamed to journal.log.1 (one generation is
+kept); both files are read.
+
+| Flag | Meaning |
+|---|---|
+| `--limit int` | show at most this many entries; 0 shows all (default 50) |
+| `--output string` | table or json (default "table") |
+
+Exit codes: 0 ok, 1 the journal cannot be read, 2 a usage or configuration error.
+
+```sh
+onedeploy agent history
+onedeploy agent history --limit 10
+onedeploy agent history --output json
+```
+
+## Releases
+
+### onedeploy release
+
+```
+onedeploy release
+```
+
+A release is the document onebuilder publishes for a commit of a product:
+the product file of that commit and the artifacts built from it. The master
+keeps every release it is given, numbered per product; one that cannot be
+used is kept as rejected, with the reason.
+
+A client command: the master and the token come from [the usual places](#connecting-to-the-master).
+
+```sh
+onedeploy release push -f release.yaml
+onedeploy release show crafter latest
+```
+
+### onedeploy release push
+
+```
+onedeploy release push -f <file> [product]
+```
+
+Sends a release document to the master, which checks it and stores it as
+the next release of the product. The product is the argument, else the
+product key of the document. A document the master already has (the same
+content) is not stored again.
+
+Prints `release <n> of <product> accepted`, or `already known as release
+<n>`. A release the master rejects is stored as rejected; the command prints
+the reason and exits 1.
+
+A client command: the master and the token come from [the usual places](#connecting-to-the-master).
+
+| Flag | Meaning |
+|---|---|
+| `-f, --file string` | the release document; - reads stdin |
+
+Exit codes: 0 accepted or already known, 1 rejected or the call failed, 2 a usage or configuration error.
+
+```sh
+onedeploy release push -f release.yaml
+cat release.yaml | onedeploy release push -f - crafter
+```
+
+### onedeploy release show
+
+```
+onedeploy release show <product> <number|latest>
+```
+
+Shows one release of a product: its status (accepted or rejected, with the
+reason), the commit, its subject, when it was made and received, and the
+digest of its content. latest is the newest accepted release.
+
+A client command: the master and the token come from [the usual places](#connecting-to-the-master).
+
+| Flag | Meaning |
+|---|---|
+| `--document` | print the stored document after the summary |
+| `-o, --output string` | output format: text or json (the API's JSON, indented) (default "text") |
+
+Exit codes: 0 ok, 1 the call failed, 2 a usage or configuration error.
+
+```sh
+onedeploy release show crafter latest
+onedeploy release show crafter 118 --document
+onedeploy release show crafter 118 --output json
+```
+
+### onedeploy releases
+
+```
+onedeploy releases <product>
+```
+
+Lists the releases of a product the master keeps, newest first: the number,
+accepted or rejected, the commit (first 7 characters), when the release was
+made and the subject of the commit.
+
+A client command: the master and the token come from [the usual places](#connecting-to-the-master).
+
+| Flag | Meaning |
+|---|---|
+| `--limit int` | show at most this many releases (default 50) |
+| `-o, --output string` | output format: text or json (the API's JSON, indented) (default "text") |
+
+Exit codes: 0 ok, 1 the call failed, 2 a usage or configuration error.
+
+```sh
+onedeploy releases crafter
+onedeploy releases crafter --limit 5 --output json
+```
+
+## Plan and apply
+
+### onedeploy plan
+
+```
+onedeploy plan <product> <environment> [-f file | --release N | --revision N]
+```
+
+Asks the master for a plan of an environment: the target state, what every
+agent would do to every service (+ create, ~ update, - remove, = nothing;
+"(stops the service)" when the module says the release stops it) and the
+checks the plan went through (state, placement, artifact, secrets). The
+master asks the agents to check the artifacts and the state of the hosts,
+so a plan may take up to check_timeout.
+
+The target comes from the latest accepted release of the product (no flag),
+from a release (--release), from a past revision (--revision) or from a
+state file (-f, for example one written by "onedeploy state get"; - reads
+stdin).
+
+A plan that passed its checks is ready and is applied with `onedeploy apply
+<id>`; one that failed is kept, with what failed. When the target is what
+the environment has, no plan is made: "nothing to change".
+
+A client command: the master and the token come from [the usual places](#connecting-to-the-master).
+
+| Flag | Meaning |
+|---|---|
+| `-f, --file string` | the target is this state file; - reads stdin |
+| `--latest-secrets` | take the latest versions of the secrets |
+| `-o, --output string` | output format: text or json (the API's JSON, indented) (default "text") |
+| `--release int` | the target is this release |
+| `--revision int` | the target is this revision of the environment |
+
+Exit codes: 0 the plan is ready or there is nothing to change, 1 the plan failed its checks or the call failed, 2 a usage or configuration error.
+
+```sh
+onedeploy plan crafter testing
+onedeploy plan crafter production --release 118
+onedeploy plan crafter testing --revision 40
+onedeploy plan crafter testing -f state.yaml
+```
+
+### onedeploy plans
+
+```
+onedeploy plans [product [environment]]
+```
+
+Lists the plans the master keeps, newest first, of every environment, of
+one product or of one environment: the id, when it was made, the product
+and environment, its source, its status (ready, failed, applying, applied,
+stale or cancelled) and who asked for it.
+
+A client command: the master and the token come from [the usual places](#connecting-to-the-master).
+
+| Flag | Meaning |
+|---|---|
+| `--limit int` | show at most this many plans (default 50) |
+| `-o, --output string` | output format: text or json (the API's JSON, indented) (default "text") |
+
+Exit codes: 0 ok, 1 the call failed, 2 a usage or configuration error.
+
+```sh
+onedeploy plans
+onedeploy plans crafter testing
+onedeploy plans show 57
+onedeploy plans cancel 57
+```
+
+### onedeploy plans show
+
+```
+onedeploy plans show <id>
+```
+
+Shows a plan as "onedeploy plan" printed it, with its current status: the
+actions by agent, the checks and the warnings.
+
+A client command: the master and the token come from [the usual places](#connecting-to-the-master).
+
+| Flag | Meaning |
+|---|---|
+| `-o, --output string` | output format: text or json (the API's JSON, indented) (default "text") |
+
+Exit codes: 0 ok (whatever the status of the plan), 1 the call failed, 2 a usage or configuration error.
+
+```sh
+onedeploy plans show 57
+onedeploy plans show 57 --output json
+```
+
+### onedeploy plans cancel
+
+```
+onedeploy plans cancel <id>
+```
+
+Cancels a plan that is ready, so that it can no longer be applied. A plan
+in any other status cannot be cancelled.
+
+A client command: the master and the token come from [the usual places](#connecting-to-the-master).
+
+Exit codes: 0 cancelled, 1 the plan is not ready or the call failed, 2 a usage or configuration error.
+
+```sh
+onedeploy plans cancel 57
+```
+
+### onedeploy apply
+
+```
+onedeploy apply <plan> [--yes] [--detach]
+```
+
+Applies a plan made by "onedeploy plan": the master starts a deployment that
+carries out exactly the stored plan. First every agent prepares its
+services at once (nothing running is touched; a failure here changes
+nothing and the desired revision stays); then the target becomes the new
+desired revision; then the services are released one agent and one service
+at a time, removed services last. The first failure stops the deployment.
+
+The command shows the plan and asks `Apply plan <id> to <product>/<env>?
+[y/N]` (on stderr; the answer is read from stdin) unless --yes is given.
+Without --yes the input must be a terminal. A plan that is not ready (it
+failed its checks, was applied, cancelled or became stale) is refused.
+
+Then it prints the id of the deployment and follows its log until the end,
+with a summary line: the deployment applied, or where it failed and, for a
+failed release, what the module says serves. Stopping the command (Ctrl-C)
+stops only the following: the deployment goes on, and `onedeploy logs <id>
+-f` follows it again. With --detach the command does not follow.
+
+A client command: the master and the token come from [the usual places](#connecting-to-the-master).
+
+| Flag | Meaning |
+|---|---|
+| `--detach` | print the id of the deployment and do not follow its log |
+| `--yes` | do not ask for a confirmation |
+
+Exit codes: 0 the deployment applied (or started, with --detach), 1 it failed, the plan is not ready, the answer was not yes or the following stopped, 2 a usage or configuration error (also: no --yes and the input is not a terminal).
+
+```sh
+onedeploy apply 57
+onedeploy apply 57 --yes
+onedeploy apply 57 --yes --detach
+```
+
+### onedeploy rollback
+
+```
+onedeploy rollback <product> <environment> [--to N] [--yes] [--detach]
+```
+
+Asks the master for a plan whose target is the content of a past revision of
+the environment, shows it, asks for a confirmation, applies it and follows
+the deployment, as "onedeploy apply" does. The result is a new revision
+with the source "rollback to N": the history stays linear. The versions of
+the secrets are those of revision N.
+
+Without --to the master picks N: the newest revision before the desired one
+that a deployment applied with success and whose content differs from the
+desired one. A revision whose deployment failed or still runs, or that no
+deployment recorded, is skipped: after a failed apply the rollback goes to
+the last state that worked, and a second rollback goes one working state
+further back. When there is none, the command fails with "nothing to roll
+back to". With --to N any revision of the environment can be named.
+
+When the target is what the environment already has, no plan is made and
+the command prints "nothing to change". A plan that failed its checks is
+shown and not applied.
+
+The command asks `Apply plan <id> to <product>/<env>? [y/N]` (on stderr;
+the answer is read from stdin) unless --yes is given; without --yes the
+input must be a terminal. Stopping the command (Ctrl-C) while it follows
+stops only the following: the deployment goes on, and `onedeploy logs <id>
+-f` follows it again.
+
+A client command: the master and the token come from [the usual places](#connecting-to-the-master).
+
+| Flag | Meaning |
+|---|---|
+| `--detach` | print the id of the deployment and do not follow its log |
+| `--to int` | roll back to this revision (default: the master picks the last one that worked) |
+| `--yes` | do not ask for a confirmation |
+
+Exit codes: 0 the deployment applied (or started, with --detach) or there is nothing to change, 1 it failed, there is nothing to roll back to, the plan failed its checks, the answer was not yes or the following stopped, 2 a usage or configuration error (also: no --yes and the input is not a terminal).
+
+```sh
+onedeploy rollback crafter production
+onedeploy rollback crafter production --to 40
+onedeploy rollback crafter testing --yes --detach
+```
+
+### onedeploy retry
+
+```
+onedeploy retry <product> <environment> [--yes] [--detach]
+```
+
+Asks the master for a new plan with the target of the last plan of the
+environment, which must have failed (its checks, or its deployment), shows
+it, asks for a confirmation, applies it and follows the deployment, as
+"onedeploy apply" does. The plan is checked anew against the agents, so a
+target that failed because of a host can be retried once the host is
+fixed. When the last plan did not fail, the command fails with "nothing to
+retry".
+
+When the target is what the environment already has, no plan is made and
+the command prints "nothing to change". A plan that failed its checks is
+shown and not applied.
+
+The command asks `Apply plan <id> to <product>/<env>? [y/N]` (on stderr;
+the answer is read from stdin) unless --yes is given; without --yes the
+input must be a terminal. Stopping the command (Ctrl-C) while it follows
+stops only the following: the deployment goes on, and `onedeploy logs <id>
+-f` follows it again.
+
+A client command: the master and the token come from [the usual places](#connecting-to-the-master).
+
+| Flag | Meaning |
+|---|---|
+| `--detach` | print the id of the deployment and do not follow its log |
+| `--yes` | do not ask for a confirmation |
+
+Exit codes: 0 the deployment applied (or started, with --detach) or there is nothing to change, 1 it failed, there is nothing to retry, the plan failed its checks, the answer was not yes or the following stopped, 2 a usage or configuration error (also: no --yes and the input is not a terminal).
+
+```sh
+onedeploy retry crafter production
+onedeploy retry crafter testing --yes --detach
+```
+
+## Look at environments and deployments
+
+### onedeploy status
+
+```
+onedeploy status [product [environment]]
+```
+
+Without arguments, lists every environment the master knows; with a product,
+the environments of that product: the deploy mode, the desired revision and
+its source, the sync and how many agents of the environment are online.
+
+The sync is "synced" when every agent the desired revision places a service
+on has released that service and reports it converged, and no agent of the
+environment has a service the desired revision does not place on it;
+"applying" while a deployment runs; "empty" before the first revision; "out
+of sync" otherwise.
+
+With a product and an environment, shows the detail: per agent, its
+services with the desired and the actual version, how many instances serve
+of how many wanted and, when the service is not in sync, why (not released;
+released 14, desired 12; not converged: 1 of 2 serving; status unknown:
+...; agent offline, last report ...). Then the services no agent matches
+and the services still reported by agents that no longer serve the
+environment or are disabled (left).
+
+A client command: the master and the token come from [the usual places](#connecting-to-the-master).
+
+| Flag | Meaning |
+|---|---|
+| `-o, --output string` | output format: text or json (the API's JSON, indented) (default "text") |
+
+Exit codes: 0 ok, 1 the call failed, 2 a usage or configuration error.
+
+```sh
+onedeploy status
+onedeploy status crafter
+onedeploy status crafter testing
+onedeploy status crafter testing --output json
+```
+
+### onedeploy state
+
+```
+onedeploy state
+```
+
+A state is the full desired state of one environment of a product: every
+service with its module, artifact, placement, secrets and params. Every
+apply records one as the next revision of the environment.
+
+A client command: the master and the token come from [the usual places](#connecting-to-the-master).
+
+```sh
+onedeploy state get crafter testing
+onedeploy state get crafter testing --release 118 > state.yaml
+```
+
+### onedeploy state get
+
+```
+onedeploy state get <product> <environment>
+```
+
+Prints a state document as YAML: by default the desired revision of the
+environment, with --revision a past one, with --release the state the
+release would give the environment, without a revision: a draft to edit and
+plan with "onedeploy plan -f".
+
+A client command: the master and the token come from [the usual places](#connecting-to-the-master).
+
+| Flag | Meaning |
+|---|---|
+| `--release int` | print the state this release would give (a draft without a revision) |
+| `--revision int` | print the state of this revision |
+
+Exit codes: 0 ok, 1 the call failed (also: nothing applied yet), 2 a usage or configuration error.
+
+```sh
+onedeploy state get crafter testing
+onedeploy state get crafter testing --revision 40
+onedeploy state get crafter testing --release 118 > state.yaml
+```
+
+### onedeploy history
+
+```
+onedeploy history <product> <environment>
+```
+
+Shows the revisions of an environment, newest first: the number, when it was
+recorded, its source, who applied it, the deployment that recorded it and
+how it ended, then one line per service that changed from the previous
+revision (+ created, ~ updated, - removed; a version with the first 7
+characters of its commit).
+
+With --service only the revisions that changed that service are shown, with
+only its line: which versions and commits of the service were here, and
+when.
+
+A client command: the master and the token come from [the usual places](#connecting-to-the-master).
+
+| Flag | Meaning |
+|---|---|
+| `--limit int` | show at most this many revisions (default 50) |
+| `-o, --output string` | output format: text or json (the API's JSON, indented) (default "text") |
+| `--service string` | only the revisions that changed this service |
+
+Exit codes: 0 ok, 1 the call failed, 2 a usage or configuration error.
+
+```sh
+onedeploy history crafter testing
+onedeploy history crafter testing --service dev
+onedeploy history crafter testing --output json
+```
+
+### onedeploy deployments
+
+```
+onedeploy deployments [product [environment]]
+```
+
+Lists the deployments the master keeps, newest first, of every environment,
+of one product or of one environment: the id, the product/environment, the
+plan it applied, its status (running, applied or failed), the stage it is
+in or failed in (prepare or release), the revision it recorded ("-" when
+none: it failed while preparing), who applied it, when it started and when
+it finished.
+
+`onedeploy deployments show <id>` shows one deployment with its steps.
+
+A client command: the master and the token come from [the usual places](#connecting-to-the-master).
+
+| Flag | Meaning |
+|---|---|
+| `--limit int` | show at most this many deployments (default 50) |
+| `-o, --output string` | output format: text or json (the API's JSON, indented) (default "text") |
+
+Exit codes: 0 ok, 1 the call failed, 2 a usage or configuration error.
+
+```sh
+onedeploy deployments
+onedeploy deployments crafter testing --limit 10
+onedeploy deployments show 12
+```
+
+### onedeploy deployments show
+
+```
+onedeploy deployments show <id>
+```
+
+Shows a deployment: the environment, the plan, the status and the stage, the
+revision it recorded, who applied it and when, the error when it failed;
+then its steps in order: the stage, the kind (prepare, release or
+remove), the agent and the service, the status (pending, running, done,
+failed or skipped), what serves after a failed release (previous, target,
+mixed or none, as the module said) and the error.
+
+A client command: the master and the token come from [the usual places](#connecting-to-the-master).
+
+| Flag | Meaning |
+|---|---|
+| `-o, --output string` | output format: text or json (the API's JSON, indented) (default "text") |
+
+Exit codes: 0 ok (whatever the status of the deployment), 1 the call failed, 2 a usage or configuration error.
+
+```sh
+onedeploy deployments show 12
+onedeploy deployments show 12 --output json
+```
+
+### onedeploy logs
+
+```
+onedeploy logs <deployment> [-f]
+```
+
+Shows the log of a deployment as the master stored it: the lines of the
+deployer (each step started, done or failed, and how the deployment ended)
+and the output of the modules the agents ran. Each line is
+
+  <time, UTC>  `<agent>`  `<service>`  `<text>`
+
+with the agent and the service only on the lines that have them.
+
+With -f the command follows the log until the deployment finished, as
+"onedeploy apply" does. Stopping it (Ctrl-C) stops only the following: the
+deployment goes on. A lost connection to the master is retried for a while
+from where the log stood.
+
+A client command: the master and the token come from [the usual places](#connecting-to-the-master).
+
+| Flag | Meaning |
+|---|---|
+| `-f, --follow` | follow the log until the deployment finished |
+
+Exit codes: 0 ok, 1 the call failed (or following stopped before the end), 2 a usage or configuration error.
+
+```sh
+onedeploy logs 12
+onedeploy logs 12 -f
+```
+
+### onedeploy agents
+
+```
+onedeploy agents
+```
+
+Lists the agents registered with the master, by name: online or offline
+(and disabled), when each was last seen, the version of its onedeploy, the
+environments it serves, its labels and its modules.
+
+A client command: the master and the token come from [the usual places](#connecting-to-the-master).
+
+| Flag | Meaning |
+|---|---|
+| `-o, --output string` | output format: text or json (the API's JSON, indented) (default "text") |
+
+Exit codes: 0 ok, 1 the call failed, 2 a usage or configuration error.
+
+```sh
+onedeploy agents
+onedeploy agents --output json
+onedeploy agents disable web-1
+onedeploy agents enable web-1
+```
+
+### onedeploy agents disable
+
+```
+onedeploy agents disable <name>
+```
+
+Disables an agent: it is left out of plans and gets no tasks, as if it
+served no environment; what it still reports is shown as left by
+"onedeploy status". The agent keeps running and can be enabled again.
+
+A client command: the master and the token come from [the usual places](#connecting-to-the-master).
+
+Exit codes: 0 ok, 1 the call failed (also: no such agent), 2 a usage or configuration error.
+
+```sh
+onedeploy agents disable web-1
+```
+
+### onedeploy agents enable
+
+```
+onedeploy agents enable <name>
+```
+
+Enables a disabled agent: it is again part of the environments it serves,
+gets tasks and counts in plans.
+
+A client command: the master and the token come from [the usual places](#connecting-to-the-master).
+
+Exit codes: 0 ok, 1 the call failed (also: no such agent), 2 a usage or configuration error.
+
+```sh
+onedeploy agents enable web-1
+```
+
+### onedeploy audit
+
+```
+onedeploy audit [product [environment]]
+```
+
+Lists the audit log of the master, newest first, of every environment, of
+one product or of one environment. Every call that changes something is in
+it: a release push, a plan made or cancelled, a plan applied, an agent
+registered, disabled or enabled, also the calls the master refused. The
+columns are the time (UTC), who made the call (the name of the token and
+its kind: user, agent or publisher), the action (such as plan.apply), the
+product/environment ("-" when the call concerned none), the result (ok or
+refused) and a detail. Reading the audit log is not itself recorded.
+
+A client command: the master and the token come from [the usual places](#connecting-to-the-master).
+
+| Flag | Meaning |
+|---|---|
+| `--limit int` | show at most this many entries (default 50) |
+| `-o, --output string` | output format: text or json (the API's JSON, indented) (default "text") |
+
+Exit codes: 0 ok, 1 the call failed, 2 a usage or configuration error.
+
+```sh
+onedeploy audit
+onedeploy audit crafter production --limit 20
+onedeploy audit crafter -o json
+```
+
+## Documents and modules
+
+### onedeploy validate
+
+```
+onedeploy validate <file>...
+```
+
+Reads each file as the strict document it is and reports OK or FAIL for it.
+The kind is taken from --kind, else guessed from the top-level keys only:
+format and artifacts make a release, format and environment make a state,
+anything else is a product file (.onedeploy.yaml). A file that is not YAML
+fails without a kind.
+
+Without --modules only the document itself is checked. With --modules every
+service's params are also checked against the params schema of its module in
+that directory: for a product file in every environment (a service in no
+environment: with its defaults and own params), for a release in its
+embedded product file, for a state in each service.
+
+| Flag | Meaning |
+|---|---|
+| `--kind string` | kind of the documents: spec, release or state (default: guessed per file) |
+| `--modules string` | directory with the modules; when given, params are checked against their schemas (default: $ONEDEPLOY_MODULES, else the platform default) (default "/usr/lib/onedeploy/modules") |
+
+Exit codes: 0 every file is valid, 1 some file is not, 2 bad arguments.
+
+```sh
+onedeploy validate .onedeploy.yaml
+onedeploy validate release.yaml state.yaml --modules /usr/lib/onedeploy/modules
+```
+
+### onedeploy module
+
+```
+
+```
+
+A module is an executable named `onedeploy-<name>` in the modules directory.
+It knows one kind of target and does the actual deployment. onedeploy looks
+into the directory on every run: copy a module there and the next run can
+use it.
+
+```sh
+onedeploy module list
+```
+
+### onedeploy module list
+
+```
+onedeploy module list
+```
+
+Lists the modules of the modules directory: the name, the version, the
+module protocol version and the description each module gives. A module of
+another protocol version is listed as incompatible; a file that does not
+answer as a module is reported on stderr.
+
+The directory is --modules, else $ONEDEPLOY_MODULES, else the platform default.
+
+| Flag | Meaning |
+|---|---|
+| `--modules string` | directory with the modules (default: $ONEDEPLOY_MODULES, else the platform default) (default "/usr/lib/onedeploy/modules") |
+
+Exit codes: 0 ok, 1 a module could not be described or the directory cannot be read.
+
+```sh
+onedeploy module list
+onedeploy module list --modules ./modules
+```
+
+### onedeploy version
+
+```
+onedeploy version
+```
+
+Prints the version of this onedeploy program on the first line and the
+version of the module protocol it speaks on the second. A module must speak
+the same protocol version to be used.
+
+Exit codes: 0 always.
+
+```sh
+onedeploy version
+```

@@ -96,7 +96,9 @@ secrets: { db_password: 3, api_key: ~ }    # api_key: 0
 
 A name may appear only once: `{db_password: 1, db_password: 2}` is an
 error. The version is a non-negative integer, the version of the secret in the
-secret store; `0` means "the latest one when the plan is made" (stage 2).
+secret store; `0` means "the latest one when the plan is made". (No secrets
+provider exists yet, so a plan of a service with secrets fails, see [the
+checks](/plan-and-apply#the-checks).)
 A state never contains a secret **value**, only names and versions. When
 onedeploy writes a state (`State.YAML`) it prints secrets as a mapping and
 sorts the keys.
@@ -175,8 +177,10 @@ service's build (`service dev: the release has no artifact of build "dev"`),
 and when the module of the service differs from the module of that artifact
 (`service dev: module docker, but the artifact of build "dev" is of module command`).
 
-Pins, numbers of releases and the store are stage 2 and 3 matters; stage 1
-has the function and its tests, but no command that calls it.
+The master derives a state this way for every plan from a release
+(`onedeploy plan`, see [plan and apply](/plan-and-apply#where-the-target-comes-from)),
+and `onedeploy state get <product> <environment> --release N` prints the
+result. Pins are not there yet.
 
 For `examples/release.yaml`, environment `production`, with the pin
 `dev: "12"`:

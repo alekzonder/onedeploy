@@ -128,8 +128,10 @@ with the keys sorted. It does not depend on the order of keys, on
 whitespace, or on the time zone of `created`, so two files with the same
 content have the same digest. A number in params counts by its text: `3` and
 `3.0` give different digests. The digest is a function of the
-code (`Release.Digest`); stage 1 has no command that prints it. Stage 2 uses
-it to recognize a release it has seen already.
+code (`Release.Digest`); the master stores it with every release
+(`onedeploy release show` prints it) and uses it to recognize a release it
+has seen already: pushing the same content again answers `already known as
+release <n>`.
 
 ## From a release to a state
 

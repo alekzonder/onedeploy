@@ -4,12 +4,17 @@ export default defineMeta({
   pages: [
     "index",
     "getting-started",
+    "plan-and-apply",
+    "history",
+    "server",
+    "agent",
+    "cli",
+    "api",
     "product-file",
     "release-document",
     "state",
     "modules",
     "module-protocol",
-    "server",
     "development",
   ],
 });

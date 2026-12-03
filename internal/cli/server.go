@@ -44,9 +44,10 @@ take the lock: tokens can be made while the master runs.
 Flags:
   -c, --config   the master's configuration file
 
-Exit codes: 0 stopped by a signal, 1 the master cannot start (the
-configuration, the database, the listen address or the TLS files) or
-failed, 2 a usage error.`,
+Exit codes: 0 stopped by a signal, 1 the master cannot start (the log
+directory, the lock, the database, the listen address or the TLS files) or
+failed, 2 a usage error or a configuration file that is missing, cannot be
+read or is invalid.`,
 		Example: `  onedeploy server
   onedeploy server -c ./server.yaml
   onedeploy server validate -c ./server.yaml
@@ -62,13 +63,14 @@ failed, 2 a usage error.`,
 	return cmd
 }
 
-// runServer runs the master until ctx ends. Any error that keeps it from
-// starting is exit 1.
+// runServer runs the master until ctx ends. A configuration that is
+// missing, unreadable or invalid is exit 2; any other error that keeps it
+// from starting is exit 1.
 func (a *app) runServer(ctx context.Context, path string) error {
 	fail := func(err error) error { return &exitError{code: exitFailed, msg: err.Error()} }
 	cfg, err := config.Load(path)
 	if err != nil {
-		return fail(err)
+		return &exitError{code: exitUsage, msg: err.Error()}
 	}
 	log, closeLog, err := newLogger(logSetup{level: cfg.Log.Level, format: cfg.Log.Format, dir: cfg.Log.Dir,
 		file: "onedeploy-server.log", dirMode: 0o750}, a.stderr)

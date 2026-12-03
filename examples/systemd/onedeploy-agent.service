@@ -1,0 +1,40 @@
+# onedeploy-agent.service: the agent of one host, as described in
+# https://alekzonder.github.io/onedeploy/agent
+#
+# Install: copy to /etc/systemd/system/, write /etc/onedeploy/agent.yaml and
+# the token file it names (mode 0600), install the modules into
+# /usr/lib/onedeploy/modules, then:
+#   systemctl daemon-reload && systemctl enable --now onedeploy-agent
+#
+# The agent runs as root here: the docker module needs the docker daemon,
+# and access to docker is root access anyway. To run it as a user of the
+# group docker instead, add User= and SupplementaryGroups=docker and point
+# paths.state of agent.yaml at a directory that user owns.
+[Unit]
+Description=onedeploy agent
+Documentation=https://alekzonder.github.io/onedeploy/agent
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=exec
+ExecStart=/usr/local/bin/onedeploy agent -c /etc/onedeploy/agent.yaml
+# SIGTERM stops the agent: a task that runs is stopped and reported as failed.
+KillSignal=SIGTERM
+TimeoutStopSec=60s
+# KillMode is left at systemd's default, control-group, on purpose: when the
+# agent stops or dies, every process of the unit goes with it, the modules
+# it runs and the docker commands they started included. Do not set
+# KillMode=process or KillMode=none: a module left running would go on
+# changing containers that no agent watches.
+Restart=on-failure
+RestartSec=5s
+# Exit 2 is a configuration error: restarting would not help.
+RestartPreventExitStatus=2
+
+# /var/lib/onedeploy-agent: paths.state of agent.yaml.
+StateDirectory=onedeploy-agent
+StateDirectoryMode=0700
+
+[Install]
+WantedBy=multi-user.target

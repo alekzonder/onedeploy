@@ -1,30 +1,31 @@
 # onedeploy
 
 onedeploy is a release and deploy service of the one* family (onecheck,
-onenotify, onebuilder). It is meant to roll out the artifacts built by
-onebuilder to servers, by product and environment, carefully and without
-downtime; to keep a detailed journal, remember what is deployed where, roll
-back and pin versions; and to depend neither on an infrastructure repository
-nor on Ansible. Today only the foundations work (see Status); the journal,
-the memory, rollback and pins come with stages 2 and 3.
+onenotify, onebuilder). It rolls out the artifacts built by onebuilder to
+servers, by product and environment, carefully and without downtime: it
+remembers what should run where and what ran before, shows a plan before it
+touches anything, keeps a journal of every change, rolls back, and depends
+neither on an infrastructure repository nor on Ansible.
 
-The product describes itself in a `.onedeploy.yaml` file in its repository.
-The deployment itself is done by modules, separate executables that know one
-kind of target.
+A **master** (`onedeploy server`) keeps the releases, the desired state of
+every environment and its history, behind an HTTP API. An **agent**
+(`onedeploy agent`) on every host carries out what the master asks with
+**modules**, separate executables that know one kind of target; the bundled
+`docker` module replaces containers without downtime. The product describes
+itself in a `.onedeploy.yaml` file in its repository.
 
 Documentation: <https://alekzonder.github.io/onedeploy>
 
 ## Status
 
-Under construction. **Stage 1** is done and gives the foundations; there is
-no master and no agent yet, so onedeploy cannot deploy on its own.
+Under construction. Every change is planned and applied by a person today.
 
-| Works today (stage 1) | Coming |
+| Works today | Not yet |
 |---|---|
-| the formats: the product file, the release and the state document | stage 2: the master with its store and HTTP API, the agent, plan and apply, history, the client commands |
-| `onedeploy validate`, `onedeploy module list`, `onedeploy version` | stage 3: automation (releases from the registry, pins, hold), secrets from OpenBao, notifications through onenotify, systemd units |
-| the module protocol and the SDK for module authors (`pkg/module`) | |
-| the `docker` module (`onedeploy-docker`): a rolling update without downtime, driven by hand with a JSON request on stdin | |
+| the master: store, HTTP API, tokens, audit log, releases, plans with checks, deployments, revisions, rollback, retry | releases taken from the registry, `deploy: auto` and `after` |
+| the agent: tasks, status reports, its own state and journal | pins and hold, the failure policy |
+| the client commands (`release push`, `plan`, `apply`, `rollback`, `retry`, `status`, `history`, ...) and `validate`, `module list` | secrets from OpenBao |
+| the module protocol, the SDK `pkg/module`, the `docker` module with a rolling update | notifications through onenotify |
 
 ## Install
 
@@ -37,15 +38,31 @@ Once a release exists, `install.sh` installs it:
 
     curl -fsSL https://raw.githubusercontent.com/alekzonder/onedeploy/main/install.sh | sh
 
-Then see [Getting started](https://alekzonder.github.io/onedeploy/getting-started):
-validating the examples in `examples/` and deploying a service by hand with
-the docker module.
+## Quick start
+
+    onedeploy server token create -c server.yaml --kind user --name alice > alice.token
+    onedeploy server -c server.yaml &                 # the master
+    onedeploy agent -c agent.yaml &                   # an agent on each host
+    export ONEDEPLOY_SERVER=http://127.0.0.1:8443 ONEDEPLOY_TOKEN=$(cat alice.token)
+    onedeploy release push -f release.yaml            # what CI does
+    onedeploy plan shop testing                       # what would change
+    onedeploy apply 1                                 # do it
+    onedeploy status shop testing
+    onedeploy rollback shop testing
+
+[Getting started](https://alekzonder.github.io/onedeploy/getting-started)
+walks through it with real files, on one machine. To see it all run against
+your local docker in one command (it creates and removes only docker objects
+named `onedeploy-demo*`, and needs `busybox:1.37` and `registry:2` locally):
+
+    make demo
 
 ## Development
 
     make check   # gofmt, go vet, golangci-lint, tests with the race detector
     make build   # binaries into dist/
     make e2e     # rollout test of the docker module on a real docker (not in CI)
+    make demo    # master, agent and docker module on the local docker (not in CI)
     make docs-build
 
 See [Development](https://alekzonder.github.io/onedeploy/development) and

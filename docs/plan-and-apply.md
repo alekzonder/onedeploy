@@ -1,0 +1,381 @@
+---
+title: Plan and apply
+description: How a change reaches the hosts - release, plan, apply; where a target comes from; the checks; how actions are decided; deployments, stages and steps; failures, rollback and retry; the manual mode.
+---
+
+Nothing changes on a host until a person applies a plan. The path of every
+change is the same:
+
+```text
+release ──► plan ──► apply ──► deployment ──► new revision, hosts released
+ (CI)      (checked,   (a person)  (prepare everywhere,
+            stored)                 then release host by host)
+```
+
+1. A **release** reaches the master: CI pushes the [release
+   document](/release-document) of a commit (`onedeploy release push`), and
+   the master keeps it, numbered per product.
+2. A **plan** is asked for one environment of a product (`onedeploy plan
+   <product> <environment>`). The master builds the **target**, the full
+   [state](/state) the environment should have, asks the agents of the
+   environment about their hosts, decides what every agent would do to every
+   service, runs the checks, and stores the plan. Nothing is touched.
+3. A person **applies** the plan (`onedeploy apply <id>`). The master starts
+   a **deployment** that carries out exactly the stored plan, and records the
+   target as the next **revision** of the environment, its desired state.
+
+The desired revision is what the environment should be; what runs is what
+the agents report. `onedeploy status` compares the two (see
+[history](/history#status-of-an-environment)).
+
+## Where the target comes from
+
+| How you ask | Source of the plan | Target |
+|---|---|---|
+| `onedeploy plan p e` | `release N` | the state the latest accepted release gives the environment |
+| `onedeploy plan p e --release N` | `release N` | the state release `N` gives the environment |
+| `onedeploy plan p e --revision N` | `rollback to N` | the state of revision `N` of the environment |
+| `onedeploy plan p e -f state.yaml` | `manual` | the [state document](/state) in the file (`-` reads stdin) |
+| `onedeploy retry p e` | the source of the failed plan | the target of the newest plan of the environment, which must have failed |
+| `onedeploy rollback p e [--to N]` | `rollback to N` | the state of a past revision, see [rollback](#rollback) |
+
+The state a release gives an environment is [derived](/state#deriving-a-state-from-a-release)
+from the release's product file and artifacts. A release whose product file
+names an environment the master does not configure gives the warning
+`environment "staging" of the product file is not configured on this
+master`; a rejected release cannot be planned (`release 3 of crafter was
+rejected: ...`).
+
+When the target is exactly what the environment already has and every host
+already runs it, no plan is made: `nothing to change: crafter/testing is at
+revision 3` (exit `0`).
+
+## How a plan is made
+
+The master takes the agents that serve the environment and are not
+[disabled](/agent#disabling-an-agent) and places every service of the target:
+a service goes to every such agent whose labels contain every entry of the
+service's `where` (no `where`: to all of them). Then it asks each online
+agent, for each service placed on it, two things through its module:
+`check` (does the artifact exist, what commit is it built from, does the
+release stop the service, how long may it take) and `status` (what runs on
+the host now). The agents answer concurrently; one agent answers for its
+services one after another. The whole plan waits at most `check_timeout` of
+the [master's configuration](/server#keys).
+
+**The action of every agent and service is decided from that fresh
+`status`, not from what the master stored**:
+
+| Action | When | Shown as |
+|---|---|---|
+| none | the module says the service is exactly the target and serves (`converged`) | `=` |
+| create | the module has nothing of the service on the host (`present: false`) | `+` |
+| update | anything else; the fields that differ from what the agent released last are named, `unknown` when the agent remembers no release, `health` when they are equal and the service does not serve as it should | `~` |
+| remove | the agent reported the service in its last status report, but the target does not place it on that agent | `-` |
+
+A host whose status cannot be learned (the module failed, the agent did not
+answer) is never taken as empty: the plan fails its state check. Removals
+come from the agent's last report, which an agent sends right after every
+task it ran and every `status_interval`.
+
+### The checks
+
+A plan lists four checks; a plan is **ready** only when all four pass, and
+**failed** otherwise. A failed plan is stored too, with the reasons:
+
+| Check | What it checks |
+|---|---|
+| `state` | every placed service's module is installed on its agent and its params pass the module's schema; the status of every placed service could be learned |
+| `placement` | every service has at least one agent; every agent of the environment is online (`agent b is offline (last seen 2026-12-03T10:05:16Z)`; `service web: no agent matches where {role: web}`) |
+| `artifact` | every agent's module found the artifact (`service web on web-1: the artifact registry.example.org/crafter/web:15 does not exist`); the commit the artifact is built from is the one the target names; all agents agree on its commit and digest |
+| `secrets` | in this version: a service with `secrets` cannot be planned, `service web: secrets need a secrets provider, none is configured` |
+
+When the target names no commit for an artifact, the plan fills in the one
+the agents found, so the revision records it.
+
+### Warnings
+
+Warnings do not fail a plan; they are shown with it:
+
+- the release names an environment the master does not configure;
+- a file exported from an older revision: `the file was exported from
+  revision 2, the environment is at 4; changed since: ~ web  2 (rev-2) -> 3
+  (rev-3)`, or `the file names revision 9, which this master does not have`;
+- an empty target that removes everything: `the target has no services:
+  every service of crafter/testing is removed`;
+- what a module warns about in its `check`, for the docker module for
+  example a missing healthcheck.
+
+### Reading a plan
+
+```console
+$ onedeploy plan shop testing
+plan 4  shop/testing  (release 3, from revision 3)  READY
+  a
+    - extra   9 (rev-9)
+    ~ web     2 (rev-2) -> 3 (rev-3)
+      changed: params
+    ~ worker  1-hotfix (rev-1-h) -> 1 (rev-1)
+  b
+    - extra   9 (rev-9)
+    ~ web     2 (rev-2) -> 3 (rev-3)
+      changed: params
+    ~ worker  1-hotfix (rev-1-h) -> 1 (rev-1)
+  checks: state ok, placement ok, artifact ok, secrets ok
+apply with: onedeploy apply 4
+```
+
+The header has the id, the environment, the source, the revision the plan
+was made against (`from revision 3`) and the status. Then per agent every
+service with its action, version and first 7 characters of the commit;
+`(stops the service)` when the module says the release stops it (for docker
+`rollout.strategy: recreate`). A failed check lists its reasons:
+
+```console
+plan 6  shop/testing  (release 3, from revision 5)  FAILED
+  ...
+  checks:
+    state ok
+    placement FAILED
+      agent b is offline (last seen 2026-12-03T10:05:16Z)
+    artifact ok
+    secrets ok
+```
+
+`onedeploy plan` exits `1` for a failed plan. `onedeploy plans` lists the
+stored plans and `onedeploy plans show <id>` shows one again.
+
+### Statuses of a plan
+
+| Status | Meaning |
+|---|---|
+| `ready` | passed its checks; can be applied |
+| `failed` | failed its checks, or its deployment failed |
+| `applying` | its deployment runs |
+| `applied` | its deployment applied |
+| `stale` | another plan of the environment was applied and recorded a revision after this one was made; build a new plan |
+| `cancelled` | cancelled with `onedeploy plans cancel <id>` |
+
+Only a `ready` plan can be applied (`plan 2 is cancelled: only a ready plan
+can be applied`). A plan made against a revision that is no longer the
+desired one is refused and becomes stale: `the environment changed since
+this plan was built; build a new plan`.
+
+## Apply: the deployment
+
+```console
+$ onedeploy apply 4 --yes
+...
+deployment 4 started
+10:05:15  b  web  step 3 prepare web on b: started
+10:05:15  a  web  step 1 prepare web on a: started
+10:05:15  b  web  fake: prepare web 3
+...
+10:05:15  a  web  step 5 release web on a: started
+10:05:15  a  web  fake: release web 3
+10:05:15  a  web  step 5 release web on a: failed: release failed as scripted
+10:05:15  deployment 4 failed in release: release failed as scripted
+deployment 4 failed in release at step 5 (release web on a): release failed as scripted; serves: previous
+```
+
+A deployment runs on the master, in two **stages**:
+
+1. **prepare**: every agent prepares every service it creates or updates
+   (for docker: pull the image, render the files), the agents at the same
+   time, each agent one service after another. Nothing that runs is touched.
+2. The target becomes the **desired revision** of the environment (unless it
+   already is, as after a failed release that is retried). Every other
+   ready plan of the environment becomes `stale`.
+3. **release**: one agent after another (by name), and on each agent one
+   service after another: first the services it creates or updates, then
+   the ones it removes. Services whose action is `=` get no step.
+
+The **first failure stops the deployment**: the steps not yet run are
+`skipped`. `onedeploy deployments show <id>` shows the steps:
+
+```console
+$ onedeploy deployments show 4
+deployment 4  shop/testing  plan 4  FAILED in release  revision 4
+  by alice, started 2026-12-03 10:05:15, finished 2026-12-03 10:05:15
+  error: release failed as scripted
+SEQ  STAGE    KIND     AGENT  SERVICE  STATUS   SERVES    ERROR
+1    prepare  prepare  a      web      done     -         -
+2    prepare  prepare  a      worker   done     -         -
+3    prepare  prepare  b      web      done     -         -
+4    prepare  prepare  b      worker   done     -         -
+5    release  release  a      web      failed   previous  release failed as scripted
+6    release  release  a      worker   skipped  -         -
+7    release  remove   a      extra    skipped  -         -
+8    release  release  b      web      skipped  -         -
+9    release  release  b      worker   skipped  -         -
+10   release  remove   b      extra    skipped  -         -
+```
+
+| | Values |
+|---|---|
+| Status of a deployment | `running`, `applied`, `failed` |
+| Stage | `prepare`, `release`: where it is, or where it failed |
+| Kind of a step | `prepare`, `release`, `remove` |
+| Status of a step | `pending`, `running`, `done`, `failed`, `skipped` |
+
+Each step is one task of an agent and may take at most `step_timeout`; a
+`release` step takes the module's own `release_timeout_ms` instead, when the
+module's `check` gave one (the docker module computes it from its rollout
+params). One deployment runs per environment at a time; applying another
+plan meanwhile is refused with `deployment 4 is running for shop/testing`.
+The deployment does not depend on the command that started it: Ctrl-C of
+`apply` stops only the following, and `onedeploy logs <id> -f` follows it
+again. A master that stops leaves it running and continues it at its next
+start (see [the master](/server#stopping-and-restarting)).
+
+### What a failure leaves behind
+
+- **A failure in prepare** changes nothing: no revision is recorded, the
+  desired revision stays, nothing that runs was touched. Fix the cause and
+  apply a new plan (or `retry`).
+- **A failure in release** happens after the target became the desired
+  revision: the history shows that revision with `deployment N failed`, and
+  the environment is `out of sync` until a later deployment succeeds. The
+  services released before the failure run the target; those after it were
+  not touched. For the failed step the module says what serves now:
+
+  | `serves` | Meaning |
+  |---|---|
+  | `previous` | the version before the release still serves (the docker module rolled back) |
+  | `target` | the new version serves, but the release did not finish |
+  | `mixed` | some instances of each serve |
+  | `none` | nothing serves |
+
+  An agent that went offline during a step fails it with `agent <name> went
+  offline`.
+
+## Rollback
+
+```sh
+onedeploy rollback crafter production            # the last state that worked
+onedeploy rollback crafter production --to 40    # a revision you name
+```
+
+A rollback plans the content of a past revision, shows the plan, asks, applies
+it and follows it, like `apply`. The result is a **new** revision with the
+source `rollback to N`: the history stays linear and nothing is erased.
+
+Without `--to` the master picks the newest revision before the desired one
+whose deployment **applied** and whose content **differs** from the desired
+one. Revisions whose deployment failed or still runs, and revisions no
+deployment recorded, are skipped. So after a failed apply the rollback goes
+to the last state that worked, and a second rollback goes one working state
+further back. When there is none: `nothing to roll back to` (exit `1`). With
+`--to N` any revision can be named, also one that failed.
+
+## Retry
+
+```sh
+onedeploy retry crafter testing
+```
+
+`retry` plans again the target of the newest plan of the environment, which
+must have failed, its checks or its deployment (otherwise `nothing to retry:
+the last plan of crafter/testing did not fail`). It takes that target as it
+was stored, including the commits the first plan filled in, and keeps its
+source; the warnings of the original source are not repeated. The plan is
+checked anew against the agents, so a target that failed because of a host
+(offline, a full disk, a registry that was down) can be retried once the
+host is fixed. After a failed release the target is already the desired
+revision, so a successful retry records no new revision.
+
+## The manual mode
+
+A state file is the way to deploy something no release says: a hotfix
+version, a changed param, a service of your own. Export the desired state,
+edit it, plan it and apply it:
+
+```sh
+onedeploy state get shop testing > state.yaml   # the desired revision, here 2
+$EDITOR state.yaml
+onedeploy plan shop testing -f state.yaml
+onedeploy apply 3 --yes
+```
+
+Here `worker` gets another version (its `revision` line is deleted, so the
+plan fills in the commit the agents find) and a service `extra` is added:
+
+```yaml
+format: 1
+product: shop
+environment: testing
+revision: 2
+source: release 2
+services:
+  web:
+    module: fake
+    artifact:
+      ref: shop/web
+      version: "2"
+      revision: rev-2
+    where:
+      role: web
+    params: {}
+  worker:
+    module: fake
+    artifact:
+      ref: shop/worker
+      version: "1-hotfix"
+    params: {}
+  extra:
+    module: fake
+    artifact:
+      ref: shop/extra
+      version: "9"
+    params: {}
+```
+
+```console
+$ onedeploy plan shop testing -f state.yaml
+plan 3  shop/testing  (manual, from revision 2)  READY
+  a
+    + extra   9 (rev-9)
+    = web     2 (rev-2)
+    ~ worker  1 (rev-1) -> 1-hotfix (rev-1-h)
+  b
+    + extra   9 (rev-9)
+    = web     2 (rev-2)
+    ~ worker  1 (rev-1) -> 1-hotfix (rev-1-h)
+  checks: state ok, placement ok, artifact ok, secrets ok
+apply with: onedeploy apply 3
+```
+
+The applied file becomes revision 3 with the source `manual`. The file must
+be for the same product and environment (`the file is for shop/production,
+the plan is for shop/testing`). Its `revision` says which revision it was
+exported from: when the environment has moved on since, the plan warns and
+lists what changed (see [warnings](#warnings)), so an old export does not
+silently undo a newer deployment. `source` is ignored. `onedeploy state get
+--release N` writes the state a release would give, a draft to edit the same
+way.
+
+The next plan from a release goes back to what the release says: a manual
+change lasts until the next release is applied.
+
+## In scripts
+
+`apply`, `rollback` and `retry` need `--yes` when the input is not a
+terminal (exit `2` without it). `/dev/null` counts as a terminal: with
+`< /dev/null` the command asks, reads nothing and exits `1` with `not
+applied`. Exit codes: `0` applied (or started, with `--detach`), `1` it
+failed. See [the command line](/cli#scripts-and-ci).
+
+## Not there yet
+
+These parts of the design do not exist in this version; every change is
+planned and applied by a person:
+
+- automatic deployment: `deploy: auto`, `after`, taking releases from the
+  registry or a ping, the failure policy (the keys `deploy` and `after` are
+  checked and shown, nothing more);
+- pins of a service to a version, and holding an environment;
+- secrets: a secrets provider on the master and secret values on the
+  agents, `--latest-secrets`;
+- notifications through onenotify, and events when an agent goes offline or
+  comes back;
+- retention of old logs, plans and deployments.

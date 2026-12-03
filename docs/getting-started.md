@@ -1,12 +1,20 @@
 ---
 title: Getting started
-description: Install onedeploy, validate documents and deploy a service by hand with the docker module.
+description: Install onedeploy, validate documents, drive the docker module by hand, then run a master and an agent and deploy, update and roll back a service; the local demo.
 ---
 
-This page installs onedeploy, validates the example documents and then
-drives the `docker` module by hand, the way the agent will drive it in a
-later stage. Nothing here needs a master or an agent: they do not exist yet
-(see [Status](/#status)).
+This page installs onedeploy and validates the example documents. Then it
+goes two ways:
+
+- [by hand](#deploy-a-service-by-hand-with-the-docker-module): you drive the
+  `docker` module yourself, the way the agent drives it, without a master or
+  an agent;
+- [with a master and an agent](#a-master-and-an-agent): the way onedeploy is
+  meant to run, here on one machine: push a release, plan, apply, change it
+  and roll it back.
+
+[The local demo](#the-local-demo) does the second one in a single command,
+with a registry of its own.
 
 ## Install
 
@@ -396,3 +404,303 @@ A module answers a failure inside its JSON and exits with 0; look at
 A request the module cannot read at all (empty, not JSON, a protocol other
 than 1) makes it print the reason on stderr and exit with 2. See
 [the module protocol](/module-protocol#exit-codes-and-timeouts).
+
+## A master and an agent
+
+This part runs a master and one agent on your machine and deploys a service
+with them. It needs the same docker as the part by hand, and `onedeploy` and
+the modules from [Install](#install). Everything goes into one directory:
+
+```sh
+export TOUR=$HOME/onedeploy-tour
+mkdir -p $TOUR/master $TOUR/agent
+cd $TOUR
+```
+
+The product is called `onedeploy-tour`, so its containers are named
+`onedeploy-tour_testing_web-app-N` (the docker module names a project
+`<product>_<environment>_<service>`).
+
+### Start the master
+
+The master's configuration names the products and environments it knows.
+Without TLS (`tls: off`) it must only listen on loopback:
+
+```sh
+cat > master/server.yaml <<'EOF'
+listen: 127.0.0.1:8443
+tls: off
+paths:
+  data: data
+products:
+  onedeploy-tour:
+    environments:
+      testing: { deploy: approve }
+EOF
+onedeploy server validate -c master/server.yaml
+```
+
+```text
+OK master/server.yaml
+  product onedeploy-tour: testing
+```
+
+Make a token for you and one for the agent. A token is printed once, on
+stdout; only its hash is kept:
+
+```sh
+onedeploy server token create -c master/server.yaml --kind user --name alice > alice.token
+onedeploy server token create -c master/server.yaml --kind agent --name web-1 --serve onedeploy-tour/testing > agent/agent.token
+chmod 600 alice.token agent/agent.token
+```
+
+Start the master in a second terminal (or in the background, as here):
+
+```sh
+onedeploy server -c master/server.yaml 2> master/server.log &
+```
+
+```text
+time=2026-12-03T10:10:48.605Z level=INFO msg="the master starts" version=dev config=master/server.yaml database=master/data/onedeploy.db listen=127.0.0.1:8443 tls=false products=1 environments=1
+time=2026-12-03T10:10:48.610Z level=INFO msg=listening address=127.0.0.1:8443 tls=false
+```
+
+The configuration, the tokens and running the master for real are in [the
+master](/server).
+
+### Start an agent
+
+The agent of this machine serves `onedeploy-tour/testing`, has the label
+`role: web` and uses the modules of your installation:
+
+```sh
+cat > agent/agent.yaml <<EOF
+name: web-1
+master: http://127.0.0.1:8443
+token_file: agent.token
+serves:
+  - { product: onedeploy-tour, environment: testing }
+labels: { role: web }
+paths:
+  modules: ${ONEDEPLOY_MODULES:-/usr/lib/onedeploy/modules}
+  state: state
+EOF
+onedeploy agent validate -c agent/agent.yaml
+onedeploy agent -c agent/agent.yaml 2> agent/agent.log &
+```
+
+`agent validate` lists what it found, among it `module docker`. See [the
+agent](/agent) for everything else.
+
+### Tell the client commands where the master is
+
+The client commands take the master and your token from the flags, the
+environment or the file `~/.config/onedeploy/client.yaml`
+([connecting to the master](/cli#connecting-to-the-master)). Here the
+environment is enough:
+
+```sh
+export ONEDEPLOY_SERVER=http://127.0.0.1:8443 ONEDEPLOY_TOKEN=$(cat alice.token)
+onedeploy agents
+```
+
+```text
+NAME   STATUS  LAST SEEN            VERSION  SERVES                  LABELS    MODULES
+web-1  online  2026-12-03 10:10:49  dev      onedeploy-tour/testing  role=web  docker dev
+```
+
+### Push a release
+
+CI would push a [release](/release-document) for every commit; here you
+write one. The service `web` runs the public image `busybox:1.37` as a small
+web server in two containers, as in the part by hand:
+
+```sh
+cat > release-1.yaml <<'EOF'
+format: 1
+product: onedeploy-tour
+revision: 1111111111111111111111111111111111111111
+subject: "say hello"
+created: 2026-12-03T10:00:00Z
+spec:
+  product: onedeploy-tour
+  services:
+    web:
+      module: docker
+      artifact: { ref: busybox, version: "1.37" }
+      where: { role: web }
+      params:
+        port: 8080
+        replicas: 2
+        env: { GREETING: "hello" }
+        healthcheck:
+          test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ >/dev/null"]
+          interval: 2s
+          retries: 1
+          start_period: 5s
+        rollout: { settle: 2s }
+        extra:
+          init: true
+          command: ["sh", "-c", "echo \"$GREETING from $HOSTNAME\" > /tmp/index.html && exec httpd -f -p 8080 -h /tmp"]
+      environments:
+        testing: {}
+EOF
+onedeploy validate --kind release --modules ${ONEDEPLOY_MODULES:-/usr/lib/onedeploy/modules} release-1.yaml
+onedeploy release push -f release-1.yaml
+```
+
+```text
+OK  release-1.yaml  (release, params checked)
+release 1 of onedeploy-tour accepted
+```
+
+### Plan and apply
+
+```console
+$ onedeploy plan onedeploy-tour testing
+plan 1  onedeploy-tour/testing  (release 1)  READY
+  web-1
+    + web  1.37
+  checks: state ok, placement ok, artifact ok, secrets ok
+apply with: onedeploy apply 1
+```
+
+The master asked the agent, and the agent asked the docker module, whether
+the image exists and what runs now. Nothing has changed yet. Apply the plan;
+the command shows it again, asks (or not, with `--yes`) and follows the
+deployment:
+
+```console
+$ onedeploy apply 1 --yes
+...
+deployment 1 started
+10:10:51  web-1  web  step 1 prepare web on web-1: started
+...
+10:10:51  web-1  web  step 1 prepare web on web-1: done
+10:10:51  web-1  web  step 2 release web on web-1: started
+...
+10:10:52  web-1  web  wait until onedeploy-tour_testing_web-app-1, onedeploy-tour_testing_web-app-2 are healthy
+10:10:54  web-1  web  step 2 release web on web-1: done
+10:10:54  deployment 1 applied
+deployment 1 applied: onedeploy-tour/testing is at revision 1
+$ onedeploy status onedeploy-tour testing
+onedeploy-tour/testing  approve  revision 1 (release 1)  SYNCED
+  web-1  online
+    web  1.37  1.37  2/2
+$ for c in $(docker ps --filter name=^onedeploy-tour_ --format '{{.Names}}'); do docker exec $c wget -qO- http://127.0.0.1:8080/; done
+hello from 4887e6589894
+hello from 480cb1366e22
+```
+
+(`...` stands for lines left out: the plan, and the output of docker pulling
+the image and starting the containers.) The status is what the agent
+reported last; right after an apply it may take a moment to say `SYNCED`.
+
+### Change and roll back
+
+The next release changes the greeting:
+
+```sh
+sed -e 's/GREETING: "hello"/GREETING: "hello again"/' \
+    -e 's/1111111111111111111111111111111111111111/2222222222222222222222222222222222222222/' \
+    -e 's/say hello/say hello again/' release-1.yaml > release-2.yaml
+onedeploy release push -f release-2.yaml
+onedeploy plan onedeploy-tour testing
+```
+
+```text
+release 2 of onedeploy-tour accepted
+plan 2  onedeploy-tour/testing  (release 2, from revision 1)  READY
+  web-1
+    ~ web  1.37 -> 1.37
+      changed: params
+  checks: state ok, placement ok, artifact ok, secrets ok
+apply with: onedeploy apply 2
+```
+
+`onedeploy apply 2 --yes` replaces the containers without downtime: two new
+ones start next to the old ones, and the old ones stop only when the new
+ones are healthy. The containers then answer `hello again from ...`. To go
+back, roll back: the master picks the last revision that worked, plans it,
+and applies it as a new revision:
+
+```console
+$ onedeploy rollback onedeploy-tour testing --yes
+plan 3  onedeploy-tour/testing  (rollback to 1, from revision 2)  READY
+  web-1
+    ~ web  1.37 -> 1.37
+      changed: params
+  checks: state ok, placement ok, artifact ok, secrets ok
+apply with: onedeploy apply 3
+deployment 3 started
+...
+deployment 3 applied: onedeploy-tour/testing is at revision 3
+$ onedeploy history onedeploy-tour testing
+revision 3  2026-12-03 10:11:05  rollback to 1  by alice  deployment 3 applied
+  ~ web  params.env
+revision 2  2026-12-03 10:10:58  release 2  by alice  deployment 2 applied
+  ~ web  params.env
+revision 1  2026-12-03 10:10:51  release 1  by alice  deployment 1 applied
+  + web  1.37
+```
+
+More on plans, deployments, failures, rollback, retry and changes made with
+a state file is in [plan and apply](/plan-and-apply); on reading the past in
+[history](/history).
+
+### Clean up
+
+An empty state removes every service of the environment, through the agent
+and the module:
+
+```console
+$ printf 'format: 1\nproduct: onedeploy-tour\nenvironment: testing\nservices: {}\n' > empty.yaml
+$ onedeploy plan onedeploy-tour testing -f empty.yaml
+plan 4  onedeploy-tour/testing  (manual, from revision 3)  READY
+  web-1
+    - web  1.37
+  checks: state ok, placement ok, artifact ok, secrets ok
+  warning: the target has no services: every service of onedeploy-tour/testing is removed
+apply with: onedeploy apply 4
+$ onedeploy apply 4 --yes
+...
+deployment 4 applied: onedeploy-tour/testing is at revision 4
+```
+
+Then stop the agent and the master (`kill %1 %2`, or Ctrl-C in their
+terminals): both stop gracefully on SIGTERM and SIGINT. Remove `$TOUR` when
+you are done.
+
+## The local demo
+
+`make demo` in a clone of the repository does the same in one go, with a
+check after every step, against the docker of your machine:
+
+```sh
+make demo
+```
+
+It builds onedeploy and the docker module, starts a `registry:2` container on
+a free loopback port, builds two versions of a small busybox web service and
+pushes them there, writes `server.yaml` (`tls: off`), makes the tokens,
+starts `onedeploy server` and one `onedeploy agent`, then pushes release 1,
+plans and applies it (two replicas, rolling), pushes release 2 and applies
+it, rolls back, and prints `status`, `docker ps`, `history`, `deployments`,
+`audit` and `agent history`. After each deployment it asks every container
+over HTTP which version it serves. It fails with a message when a step does
+not give what it should, and it cleans up after itself, also when it fails
+or is interrupted.
+
+What it needs: Docker with the `docker compose` plugin (as above), Go, and
+the images `busybox:1.37` and `registry:2` present locally; it pulls nothing
+and names the image that is missing.
+
+What it touches: every docker object it makes is named `onedeploy-demo*`
+(the containers `onedeploy-demo_testing_web-app-N`, the network
+`onedeploy-demo_testing_web_default`, the registry container and its volume
+`onedeploy-demo-registry`, the images `127.0.0.1:<port>/onedeploy-demo/app:1`
+and `:2`), and it removes only objects named that way, by their exact names,
+never with `docker ... prune`. It removes what an earlier interrupted run
+left behind the same way. Everything else lives in a temporary directory
+that is deleted at the end, and the master and the agent it started are
+stopped.
