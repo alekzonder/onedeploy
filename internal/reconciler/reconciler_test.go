@@ -1137,6 +1137,10 @@ func TestFailedAtTargetKeepsDeployFailed(t *testing.T) {
 // no target for says why, and stops saying it once it can.
 func TestWaitingSaysWhyNoTargetIsBuilt(t *testing.T) {
 	w := newWorld(t, nil)
+	// A pass of each, which the start of the reconciler may not have run
+	// yet.
+	w.trigger("testing")
+	w.trigger("production")
 	if got := w.r.Waiting("shop", "testing"); got != "no release of shop has been accepted yet" {
 		t.Errorf("testing before a release: %q", got)
 	}
