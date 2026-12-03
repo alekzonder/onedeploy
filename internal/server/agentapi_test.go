@@ -480,3 +480,30 @@ func TestStatusReportIsChecked(t *testing.T) {
 		t.Errorf("no module: %d %s", code, body)
 	}
 }
+
+// TestRefusedHellosAreAuditedOncePerReason: an agent that retries a
+// refused hello adds an audit entry when the reason changes, not per try.
+func TestRefusedHellosAreAuditedOncePerReason(t *testing.T) {
+	e := newEnv(t)
+	hello := func(protocol int) {
+		h := helloOf("web1", crafterTesting)
+		h.Protocol = protocol
+		e.do("POST", "/api/v1/agent/hello", e.agent, h)
+	}
+	for _, p := range []int{0, 0, 0, 2, 2, 1, 0, 0} {
+		hello(p)
+	}
+	entries, _ := e.st.AuditEntries("", "", 0)
+	var got []string
+	for i := len(entries) - 1; i >= 0; i-- {
+		a := entries[i]
+		got = append(got, fmt.Sprintf("%v %s", a.OK, strings.SplitN(a.Detail, ",", 2)[0]))
+	}
+	want := []string{
+		"false agent web1 speaks protocol 0", "false agent web1 speaks protocol 2",
+		"true version 1.2.3", "false agent web1 speaks protocol 0",
+	}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("audit\n%q\nwant\n%q", got, want)
+	}
+}

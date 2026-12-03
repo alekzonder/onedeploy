@@ -177,7 +177,7 @@ func (s *Server) routeTable() []route {
 		{"POST /api/v1/products/{product}/releases", []store.TokenKind{store.KindUser, store.KindPublisher}, "release.push", s.pushRelease},
 		{"GET /api/v1/products/{product}/releases", user, "", s.listReleases},
 		{"GET /api/v1/products/{product}/releases/{number}", user, "", s.getRelease},
-		{helloRoute, agent, "agent.hello", s.hello},
+		{helloRoute, agent, auditHello, s.hello},
 		{"GET /api/v1/agent/tasks", agent, "", s.pollTask},
 		{"POST /api/v1/agent/tasks/{id}/log", agent, "", s.taskLog},
 		{"POST /api/v1/agent/tasks/{id}/result", agent, "", s.taskResult},

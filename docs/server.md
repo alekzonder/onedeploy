@@ -284,7 +284,10 @@ has the time (UTC), the token's name and kind, the action (`release.push`,
 `agent.enable`), the product and environment, `ok` or `refused`, and a
 detail such as `deployment 3 of plan 3 started` or `plan 5 ready (rollback to
 3)`. Reading is not audited, and neither are an agent's polls, log lines,
-results and status reports.
+results and status reports. An agent retries a refused hello on and on: a
+refused hello is written only when its detail differs from the agent's
+newest entry, so the log holds one entry per change of the reason, not one
+per try.
 
 ```console
 $ onedeploy audit
