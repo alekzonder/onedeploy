@@ -74,8 +74,9 @@ func Execute(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stderr, "onedeploy: %v\n", err)
 	if !a.started {
 		a.printHelp(root, args)
+		return exitUsage
 	}
-	return exitUsage
+	return exitFailed
 }
 
 // printHelp writes the full help of the command the arguments name to stderr.
@@ -103,5 +104,6 @@ func (a *app) rootCmd() *cobra.Command {
 		return fmt.Errorf("%w\nSee '%s --help'", err, cmd.CommandPath())
 	})
 	root.AddCommand(a.versionCmd())
+	root.AddCommand(a.moduleCmd())
 	return root
 }

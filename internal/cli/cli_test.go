@@ -2,8 +2,12 @@ package cli
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/alekzonder/onedeploy/internal/testmods"
 )
 
 func TestVersionCommand(t *testing.T) {
@@ -22,5 +26,43 @@ func TestUnknownCommandIsUsageError(t *testing.T) {
 	}
 	if out.Len() != 0 {
 		t.Errorf("stdout=%q", out.String())
+	}
+}
+
+func TestModuleListCommand(t *testing.T) {
+	dir, err := testmods.BuildFake()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	code := Execute([]string{"module", "list", "--modules", dir}, strings.NewReader(""), &out, &errb)
+	if code != 0 || errb.Len() != 0 {
+		t.Fatalf("code=%d err=%q", code, errb.String())
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 2 || strings.Fields(lines[0])[0] != "NAME" ||
+		strings.Join(strings.Fields(lines[1]), " ") != "fake 0.0.1 1 a module for tests" {
+		t.Errorf("out = %q", out.String())
+	}
+}
+
+func TestModuleListBrokenModuleFails(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "onedeploy-bad"), []byte("#!/bin/sh\necho nope\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	code := Execute([]string{"module", "list", "--modules", dir}, strings.NewReader(""), &out, &errb)
+	if code != 1 || !strings.Contains(errb.String(), "onedeploy-bad") {
+		t.Errorf("code=%d err=%q", code, errb.String())
+	}
+}
+
+func TestPlainErrorAfterStartExitsOne(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "missing")
+	var out, errb bytes.Buffer
+	code := Execute([]string{"module", "list", "--modules", dir}, strings.NewReader(""), &out, &errb)
+	if code != 1 || !strings.Contains(errb.String(), dir) || strings.Contains(errb.String(), "Usage:") {
+		t.Errorf("code=%d err=%q", code, errb.String())
 	}
 }
