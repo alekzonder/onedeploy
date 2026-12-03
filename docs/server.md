@@ -272,10 +272,11 @@ stderr that it is shown only once.
   may be repeated and must name an environment of the configuration.
 - The name of a token is unique per kind among the tokens that are not
   revoked.
-- A user token cannot be named `automation`: plans and deployments of
-  [automation](/automation) carry that name. Nor can it be named
+- No token, of any kind, can be named `automation`: plans and deployments
+  of [automation](/automation) carry that name. Nor can it be named
   `registry`: the audit log names the releases the master took from the
-  registry by it.
+  registry by it. A product of one of these names gets no publisher token
+  (`--name "automation" is reserved: ...`, exit `2`).
 
 ```
 onedeploy server token create --kind agent --name web-1 --serve crafter/testing
@@ -463,6 +464,13 @@ TIME                 WHO                         ACTION        ENVIRONMENT      
 ```
 
 (The whole log of one run of the [local demo](/getting-started#the-local-demo).)
+
+The audit log holds the calls of people and tokens (and the releases the
+master took from the registry) only. A deployment that automation started
+is not in it: it is recorded with the name `automation` in the deployment
+and in its plan (`by automation` in `onedeploy deployments`, `plans` and
+`history`). Who can make automation deploy, through a release, is in
+[who can deploy](/release-document#who-can-deploy).
 
 See [`onedeploy audit`](/cli#onedeploy-audit) and [history](/history#the-audit-log).
 

@@ -15,7 +15,16 @@ that plan is the environment's `deploy` mode, set in
 
 Plans and deployments of automation carry the name `automation` where a
 person's carry the name of their token (`by automation` in `plans`,
-`deployments` and `history`).
+`deployments` and `history`). Who can make automation deploy, through a
+release, is in [who can deploy](/release-document#who-can-deploy).
+
+A master upgraded from a version without automation starts with
+automation on for every environment: at the first start an environment
+with `deploy: auto` is taken to its eligible release, also one a person
+rolled back. Where that is not wanted, start the upgraded master with
+`deploy: approve` (the default) for those environments, which only leaves
+plans ready, put them on [hold](#hold-and-pins), then set `deploy: auto`
+again.
 
 ## Auto and approve
 
@@ -59,6 +68,14 @@ change, whoever applied it:
 - a state file, a revision or a rollback is not a release: it verifies
   nothing.
 
+A release that changes nothing on testing is verified there all the same:
+when all of release 15's changes are for production (a param, a replica
+count, a service that runs in production only), automation finds testing
+with nothing to change, builds no plan and starts no deployment, verifies
+release 15 on testing, and production gets its plan. `onedeploy status`
+of testing then says `automation: applied: release 15 changes nothing
+here; revision 9 (release 14) runs`.
+
 While testing is on hold nothing is verified there, so the environments
 after it get no new candidates.
 
@@ -96,10 +113,14 @@ An environment is reconciled when:
   looks at the agents' presence every 10 seconds (every heartbeat, a third
   of `agent_timeout`, when that is shorter), and also tells it as
   [notifications](/notifications) `agent-offline` and `agent-online`;
-- a secret its desired revision names has a new version in OpenBao: the
-  master looks every `secrets.interval` (see
-  [secrets](/secrets#versions)), only at environments without hold, and
-  reconciles only when a version really changed;
+- a secret changed in OpenBao: the master looks every `secrets.interval`
+  (see [secrets](/secrets#versions)), only at environments without hold,
+  at the secrets of the desired revision and of the plan automation works
+  on, and reconciles an environment only when what it sees changed since
+  it last looked (a new version, a missing secret that now exists), or
+  when OpenBao answers again after it did not and the environment's last
+  plan failed its checks. A version that stays unapplied (a plan waiting
+  for a person) is one pass, not one pass per look;
 - the master starts (every environment, after the deployments a stopped
   master left running are resumed).
 
@@ -116,9 +137,14 @@ deployment runs is left alone until it ends.
   a new version of a secret) or from a person: `onedeploy retry`,
   `onedeploy rollback`, or a plan applied by hand.
 - **A plan of automation for a new target fails its checks** (nothing was
-  done on the hosts): it is built again only when the target or the set of online
-  agents of the environment changes; the same target with the same agents
-  is not checked again, and no new plan is stored.
+  done on the hosts): it is built again only when the target or the set of
+  online agents of the environment changes, or when the secrets check sees
+  a change of the secrets it names (a missing secret was written, OpenBao
+  answers again after it did not); the same target with the same agents is
+  otherwise not checked again, and no new plan is stored. A plan that
+  fails again for the same target is not told again. The failed plan
+  supersedes a ready plan of automation of an older target, so that a
+  person cannot apply what automation no longer aims at.
 - **The agents do not answer** in time (they are busy with another task,
   for example a long release of another product on a shared host, or they
   are silent): this is not a failed plan. Automation tries again by itself
@@ -138,7 +164,11 @@ to change":
   container removed or changed by hand, a service that is not converged);
 - it does not place the release on a host added to the environment later;
 - an agent of the environment that is offline (the checks fail) is no
-  failed plan.
+  failed plan;
+- OpenBao not answering is no failed plan either: while it does not
+  answer, a plan keeps the versions of the desired revision for the
+  secrets it cannot read, so an environment at its target stays at it
+  (the plan's `secrets` check still fails, and nothing is verified).
 
 The next release (or pin) does all of it, as part of its new target; until
 then `onedeploy plan <product> <environment>` and `onedeploy apply <id>` do
@@ -155,8 +185,15 @@ is not automation's puts the environment on hold by itself (`manual apply
 of plan <id>`), so that automation does not take it back to its release at
 once. Hold is checked again when automation starts a deployment, in the
 same step: a hold set while automation was building its plan wins.
-[`onedeploy resume`](/cli#onedeploy-resume) shows the plan automation would
-build and asks before it gives the environment back.
+[`onedeploy resume`](/cli#onedeploy-resume) says what automation will do
+once the environment is given back, by the same rules as its passes, and
+asks first: apply the plan it shows (`deploy: auto`), leave it ready for a
+person (`approve`), nothing (nothing to change, or the environment is at
+its target), nothing because the target failed to deploy before (no plan
+is shown: `release 15 failed to deploy here; automation will not apply it
+again: onedeploy retry crafter testing, or wait for a new release`),
+nothing because the plan fails its checks (shown with its failures), or
+that it waits (and why).
 
 A [pin](/cli#onedeploy-pin) keeps a service of an environment at a version:
 the target of automation takes the pinned version instead of the
@@ -176,7 +213,7 @@ crafter/testing: plan 12 for release 14 is ready: 2 to update; applying it
 crafter/production: plan 13 for release 14 is ready: 1 to update; apply with: onedeploy apply 13
 crafter/testing: deployment 7 of plan 12 (release 14) applied: revision 9
 crafter/testing: deployment 8 of plan 15 (release 15) failed in release: release failed as scripted; retry with: onedeploy retry crafter testing
-crafter/testing: plan 16 for release 16 failed its checks (secrets); retry with: onedeploy retry crafter testing
+crafter/testing: plan 16 for release 16 failed its checks (secrets); retry with: onedeploy plan crafter testing
 ```
 
 When notify is enabled, each event is also sent as a
@@ -199,7 +236,7 @@ crafter/testing  auto  revision 9 (release 14), verified release 14  OUT OF SYNC
 |---|---|
 | `applied` | the environment is at automation's target |
 | `waiting` | a plan waits for `onedeploy apply` (`deploy: approve`) |
-| `plan-failed` | the plan failed its checks; it is built again when the target or the online agents change |
+| `plan-failed` | the plan failed its checks; it is built again when the target, the online agents or its secrets change |
 | `deploy-failed` | the deployment failed; automation waits for a new release, a rollback or a retry |
 
 When the environment is at automation's target but out of sync (hosts that

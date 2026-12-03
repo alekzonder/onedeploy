@@ -267,12 +267,32 @@ first holder and reason with `already: true`:
 ```
 
 `resume` with `confirm: false` changes nothing and is not audited, also when
-it is refused (an unknown environment is 404, unaudited, as for any read): `plan` is
-the plan automation would build now (not stored), `null` when it would
-change nothing, there is no eligible release, or the environment is not on
-hold; `hold` says whether the environment is on
-hold. With `confirm: true` hold is cleared and automation reconciles the
-environment; `resumed` is `false` when there was no hold to clear:
+it is refused (an unknown environment is 404, unaudited, as for any read).
+On an environment on hold, `automation` says what automation will do once
+it is resumed, by the rules of its passes: `action` and the same in one
+line, `text`. `plan` is the plan it would act on (not stored), `null` when
+there is none to show:
+
+| `action` | What automation will do | `plan` |
+|---|---|---|
+| `apply` | apply the plan (`deploy: auto`) | the plan |
+| `approve` | leave the plan ready for a person (`deploy: approve`) | the plan |
+| `waits` | nothing: a ready plan of the same target waits for `apply` already (its id is in `text`) | the plan |
+| `nothing` | nothing: nothing to change | `null` |
+| `at-target` | nothing: the target is the desired revision, also when the hosts differ | `null` |
+| `failed-before` | nothing: the target failed to deploy on the environment and is not applied again | `null` |
+| `plan-failed` | nothing: the plan fails its checks | the plan |
+| `waiting` | nothing: no plan can be built now (no eligible release, a deployment runs, the target cannot be planned); `text` says why | `null` |
+
+```json
+{"plan":null,"automation":{"action":"failed-before","text":"release 15 failed to deploy here; automation will not apply it again: onedeploy retry crafter testing, or wait for a new release"},"resumed":false,"hold":true}
+```
+
+`automation` is absent and `plan` `null` when the environment is not on
+hold, and when the master runs no automation; `hold` says whether the
+environment is on hold. With `confirm: true` hold is cleared and automation
+reconciles the environment; `resumed` is `false` when there was no hold to
+clear:
 
 ```json
 {"plan":null,"resumed":true,"hold":false}

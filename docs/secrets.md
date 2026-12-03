@@ -105,25 +105,56 @@ field `secrets` (`changed: secrets` in `onedeploy plan`).
 
 Automation picks up a rotation by itself: every `secrets.interval` (`60s`
 by default) the master asks OpenBao for the latest version of every secret
-the desired revision of each environment names (environments on hold are
-left out), and reconciles an environment when the latest version of one
-of them differs from the version the revision names: usually a newer one,
-but a version destroyed or deleted in OpenBao moves the latest back, and
-that is a change too. The pass that follows builds the plan with the
-latest versions, by the [usual rules](/automation#what-starts-a-pass):
-applied on `deploy: auto`, waiting for `onedeploy apply` on `approve`.
+of each environment without hold: those its desired revision names, and
+those of the target of automation's newest plan of the environment while
+that plan is ready or failed (the target automation works on). It
+remembers what it saw, and reconciles an environment when what it sees
+**changed since it last looked**:
 
-The check itself sends no notification. When OpenBao does not answer, the
-check stops until the next interval, triggers nothing and is a warning in
-the master's log, once per distinct error. A secret that no longer exists
-is a warning once for its environment (`secrets check: crafter/testing:
-secret db_password of service dev no longer exists in the secrets
-provider`) and an info line when it is back; a secret the desired
-revision no longer names is forgotten, so that it is a warning again if it
-is named again and still missing. It triggers nothing (the
-services keep the files of the version they run, and the next plan of the
-environment fails its `secrets` check), and the check goes on with the
-other secrets and environments.
+- a secret has another latest version: usually a newer one, but a version
+  destroyed or deleted in OpenBao moves the latest back, and that is a
+  change too;
+- a secret that was missing exists now: a release that named a secret
+  nobody had written yet failed its plan; once the secret is written, the
+  plan is built again and, on `deploy: auto`, applied;
+- OpenBao answers again after the check found it not answering, and the
+  environment's last plan of automation failed its checks: the plan is
+  built again;
+- the newest plan of automation failed its `secrets` check and every
+  secret it names exists now (OpenBao did not answer while that plan was
+  built, between two looks): the plan is built again, once for that
+  target.
+
+The first look at an environment, after the master starts or after hold,
+compares with the versions the documents name (the plan's target, else
+the desired revision). A version that is seen and stays unapplied, such as
+one whose plan waits for `onedeploy apply` on `approve`, makes one pass,
+not a pass at every look. The pass that follows builds the plan with the
+latest versions, by the [usual rules](/automation#what-starts-a-pass):
+applied on `deploy: auto`, waiting for `onedeploy apply` on `approve`; a
+plan built again for a target whose plan failed before is not notified
+again, and a target whose deployment failed is never tried again.
+
+The check itself sends no notification; every environment it reconciles
+is an info line in the master's log (`secrets check: automation looks at
+the environment again` with the reason). When OpenBao does not answer, the
+check stops until the next interval, triggers nothing, keeps what it saw
+last and is a warning in the master's log, once per distinct error, and
+an info line when OpenBao answers again. A secret of the desired revision
+that no longer exists is a warning once for its environment (`secrets
+check: crafter/testing: secret db_password of service dev no longer exists
+in the secrets provider`) and an info line when it is back; a secret the
+desired revision no longer names is forgotten, so that it is a warning
+again if it is named again and still missing. A secret that goes missing
+triggers nothing (the services keep the files of the version they run,
+and a plan would only fail its `secrets` check), and the check goes on
+with the other secrets and environments.
+
+While OpenBao does not answer, a plan keeps, for a secret whose latest
+version it cannot read, the version the desired revision has: an
+environment at its target is still recognised as at its target, and
+automation does nothing there (no failed plan, no notification) until
+OpenBao answers again.
 
 The `secrets` check of a plan fails when a version is not there:
 

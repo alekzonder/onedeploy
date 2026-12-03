@@ -900,13 +900,35 @@ onedeploy resume <product> <environment> [--yes]
 ```
 
 Takes an environment off hold, so that automation plans and applies for it
-again. First the command shows the plan automation would build now
-(rendered as `onedeploy plan` does), or `automation would change nothing`,
-and asks `resume automation of <product>/<environment>? [y/N]` (on stderr;
-the answer is read from stdin); it asks also when the environment deploys
-on its own (`deploy: auto`). Only after a yes is hold cleared, and
-automation then reconciles the environment at once. Without --yes the
-input must be a terminal:
+again. First the command shows what automation will do once resumed, by
+the rules of its passes (see [hold and pins](/automation#hold-and-pins)),
+with the plan it would act on (rendered as `onedeploy plan` does), in one
+line after `automation: `:
+
+```text
+automation: automation will apply this plan of release 5 (deploy: auto)
+automation: automation will leave this plan of release 5 ready for a person (deploy: approve)
+automation: plan 12 of release 5 already waits for a person: onedeploy apply 12
+automation: automation would change nothing
+automation: the environment is at automation's target (release 5); automation acts on a new release or pin only: to repair the hosts, onedeploy plan crafter testing
+automation: release 5 failed to deploy here; automation will not apply it again: onedeploy retry crafter testing, or wait for a new release
+automation: the plan of release 5 fails its checks (artifact): automation applies nothing
+automation: automation waits: no release has been verified on testing yet
+```
+
+The plan is shown for the first three and for a plan that fails its
+checks, never for a target automation will not apply. Then the command
+asks `resume automation of <product>/<environment>? [y/N]` (on stderr; the
+answer is read from stdin); it asks also when the environment deploys on
+its own (`deploy: auto`). Only after a yes is hold cleared, and automation
+then reconciles the environment at once; the last line repeats what it
+will do:
+
+```text
+automation of crafter/testing resumed: release 5 failed to deploy here; automation will not apply it again: onedeploy retry crafter testing, or wait for a new release
+```
+
+Without --yes the input must be a terminal:
 
 ```
 onedeploy: resume asks for confirmation: run it in a terminal or pass --yes

@@ -216,6 +216,25 @@ directly, without a registry: for a product without `release.ref`, for
 tests, or to take a document the registry does not have. Both ways end the
 same: the same checks, the same deduplication, the same rejected releases.
 
+## Who can deploy
+
+A release the master accepts is what automation brings to the environments
+with `deploy: auto` (after the environments their `after` names verified
+it), with the params, the hosts (`where`) and the secret names its
+[product file](/product-file) gives. So whoever can publish a release of a
+product decides what its `auto` environments run and how:
+
+- whoever can push to the repository `release.ref` names in the registry
+  (the master takes `latest` from there);
+- whoever holds a publisher token of the product (`onedeploy release
+  push`).
+
+That is the trust boundary of intake. Where it is too wide, use `deploy:
+approve` for the environments that matter (a person applies every plan),
+and give the registry repository of releases its own credentials, separate
+from those of the images. Who can then run what on a host is described for
+the docker module in [who is trusted](/modules/docker#who-is-trusted).
+
 ## From a release to a state
 
 Which service runs which artifact is decided by [deriving a

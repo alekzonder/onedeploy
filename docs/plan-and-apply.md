@@ -502,6 +502,7 @@ failed. See [the command line](/cli#scripts-and-ci).
 
 These parts of the design do not exist in this version:
 
-- taking releases from the registry or a ping (CI pushes them);
 - retention of old plans and deployments: the master removes only old
-  logs and tasks (see [retention](/server#retention)).
+  logs and tasks (see [retention](/server#retention));
+- a web interface: the [command line](/cli) and the [HTTP API](/api) are
+  the ways in.

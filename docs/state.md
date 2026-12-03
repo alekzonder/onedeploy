@@ -69,7 +69,7 @@ services:
 | `format` | integer | yes | Only `1` is accepted: `unsupported state format 2`. |
 | `product` | string | yes | The product, see the [name rules](/product-file#names). |
 | `environment` | string | yes | The environment, following the same rules. |
-| `revision` | integer | no | The number of the revision of the state in the store. Stage 2 gives revisions their meaning; here it is carried. |
+| `revision` | integer | no | The number of the revision of the state in the store that the document was exported from (`onedeploy state get` writes it). A plan made from the file (`plan -f`) warns when it names an older revision than the desired one, or one the master does not have; it is not part of the target. |
 | `source` | string | no | Where the state came from: `release N`, `manual` or `rollback to N`. Free text for people. |
 | `services` | mapping name to service | no | May be empty: an environment in which nothing runs. |
 
