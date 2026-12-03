@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1295,6 +1296,11 @@ func TestAtTargetSupersedesPlansOfAutomation(t *testing.T) {
 		"2 release 1 applied auto=true by=automation", "3 release 1 ready auto=true by=automation",
 		"4 release 1 ready auto=false by=alice"})
 	events := len(w.eventKinds())
+	var moves atomic.Int32
+	w.r.movePlan = func(id int64, from, to string, d int64) error {
+		moves.Add(1)
+		return w.st.MovePlan(id, from, to, d)
+	}
 	if _, err := w.st.DeletePin("shop", "production", "web"); err != nil {
 		t.Fatal(err)
 	}
@@ -1304,5 +1310,51 @@ func TestAtTargetSupersedesPlansOfAutomation(t *testing.T) {
 		"4 release 1 ready auto=false by=alice"})
 	if n := len(w.eventKinds()); n != events {
 		t.Errorf("events after unpin: %q", w.eventKinds()[events:])
+	}
+	// Nothing left to supersede: further passes write nothing.
+	w.trigger("production")
+	w.trigger("production")
+	if n := moves.Load(); n != 1 {
+		t.Errorf("%d plans were moved, want 1", n)
+	}
+}
+
+// TestRepairPlanAtTargetIsKept: a plan without a source that a person
+// builds to repair drift has the desired revision as its target; passes
+// at the target leave it ready, it can be applied, and that sets no
+// hold. Nothing is written by a pass with nothing to supersede.
+func TestRepairPlanAtTargetIsKept(t *testing.T) {
+	w := newWorld(t, map[string]config.Environment{"testing": {Deploy: config.DeployAuto}})
+	w.release("1")
+	w.settle()
+	var moves atomic.Int32
+	w.r.movePlan = func(id int64, from, to string, d int64) error {
+		moves.Add(1)
+		return w.st.MovePlan(id, from, to, d)
+	}
+	w.hosts.drift("t", "web")
+	repair, err := w.pl.Prepare(context.Background(), "shop", "testing", planner.Source{Kind: planner.SourceAuto}, "alice")
+	if err != nil || repair == nil {
+		t.Fatalf("%+v %v", repair, err)
+	}
+	if err := w.pl.Save(repair); err != nil {
+		t.Fatal(err)
+	}
+	for range 5 {
+		w.trigger("testing")
+	}
+	same(t, "plans", w.plansText("testing"), []string{
+		"1 release 1 applied auto=true by=automation", "2 release 1 ready auto=true by=alice"})
+	if n := moves.Load(); n != 0 {
+		t.Errorf("%d plans were moved by passes at the target", n)
+	}
+	if d := w.apply(repair.ID, "alice"); d.Status != "applied" {
+		t.Fatalf("%+v", d)
+	}
+	if es := w.envState("testing"); es.Hold {
+		t.Errorf("applying the repair set hold: %+v", es)
+	}
+	if v := w.hosts.version("t", "web"); v != "1" {
+		t.Errorf("web on t: %q", v)
 	}
 }

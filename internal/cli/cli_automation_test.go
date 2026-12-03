@@ -119,4 +119,19 @@ func TestStatusShowsWhyAutomationWaits(t *testing.T) {
 	if lines := strings.SplitAfter(out.String(), "\n"); len(lines) < 2 || lines[1] != "  automation: off (hold)\n" {
 		t.Errorf("on hold:\n%s", out.String())
 	}
+	// On hold, automation never having acted and the master sending no
+	// reason: the line is there all the same.
+	out.Reset()
+	st = api.EnvironmentStatus{Product: "crafter", Environment: "production", Deploy: "approve", Sync: "empty",
+		Hold: &api.Hold{By: "alice"}}
+	if err := printEnvironmentStatus(&out, st); err != nil {
+		t.Fatal(err)
+	}
+	if lines := strings.SplitAfter(out.String(), "\n"); len(lines) < 2 || lines[1] != "  automation: off (hold)\n" {
+		t.Errorf("on hold, no attempt and no reason:\n%s", out.String())
+	}
+	// A control character in the reason is shown escaped.
+	if got := automationLine(api.EnvironmentStatus{AutomationWaiting: "agent \x1b[31mweb1\u202e"}); got != `waiting; agent \x1b[31mweb1\u202e` {
+		t.Errorf("escaped: %q", got)
+	}
 }

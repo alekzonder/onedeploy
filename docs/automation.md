@@ -26,9 +26,13 @@ person's carry the name of their token (`by automation` in `plans`,
   the old one becomes `superseded`. A plan a person builds without a source
   is a plan of automation like any other: automation's next plan of the
   environment supersedes it while it is not applied. A pass that finds the
-  environment already at its target (a pin removed again, a release rolled
-  back by hand) supersedes the ready plans of automation too, without a
-  notification: they would bring the environment away from its target. A
+  environment already at its target (a pin removed again, an agent back
+  online, a release whose content is that of the desired revision)
+  supersedes, without a notification, every ready plan of automation whose
+  target is not the desired revision: it would bring the environment away
+  from its target. A ready plan whose target is the desired revision, such
+  as the one `onedeploy plan <product> <environment>` builds to repair
+  hosts that drifted, is kept until it is applied or a new target comes. A
   plan a person built with a source (`--release`, `--revision`, `-f`) is
   never superseded.
 

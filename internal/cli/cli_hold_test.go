@@ -174,7 +174,8 @@ func TestCLIStatusShowsHoldAndPins(t *testing.T) {
 	code, out, _ := e.exec("", "status", "crafter", "testing")
 	lines := strings.Split(out, "\n")
 	if code != 0 || lines[0] != `crafter/testing  auto  revision 1 (manual)  OUT OF SYNC  HOLD (by alice: db \u202e migration)` ||
-		strings.Join(strings.Fields(lines[2]), " ") != "dev 14 (9f8e7d6) 14 (9f8e7d6) 0/0 pinned 12; not converged: 0 of 0 serving" {
+		lines[1] != "  automation: off (hold)" ||
+		strings.Join(strings.Fields(lines[3]), " ") != "dev 14 (9f8e7d6) 14 (9f8e7d6) 0/0 pinned 12; not converged: 0 of 0 serving" {
 		t.Errorf("detail: %d\n%s", code, out)
 	}
 	noControl(t, "status", out)

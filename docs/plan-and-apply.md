@@ -201,7 +201,7 @@ stored plans and `onedeploy plans show <id>` shows one again.
 | `applying` | its deployment runs |
 | `applied` | its deployment applied |
 | `stale` | another plan of the environment was applied and recorded a revision after this one was made; build a new plan |
-| `superseded` | a ready plan of automation that a newer plan of automation replaced; a plan a person made without a source counts as one of automation, so automation's next plan of the environment supersedes it too while it is not applied; a pass of automation that finds the environment at its target supersedes them all |
+| `superseded` | a ready plan of automation that a newer plan of automation replaced; a plan a person made without a source counts as one of automation, so automation's next plan of the environment supersedes it too while it is not applied; a pass of automation that finds the environment at its target supersedes those whose target is not its desired revision (a plan that repairs drift is kept) |
 | `cancelled` | cancelled with `onedeploy plans cancel <id>` |
 
 Only a `ready` plan can be applied (`plan 2 is cancelled: only a ready plan

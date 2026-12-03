@@ -82,13 +82,16 @@ const (
 
 // Reconciler is the automation of the master.
 type Reconciler struct {
-	st     *store.Store
-	cfg    *config.Config
-	pl     Planner
-	dp     Deployer
-	online func(product, environment string) string
-	notify func(Event)
-	log    *slog.Logger
+	st *store.Store
+	// movePlan moves a plan between statuses: the store's MovePlan; a
+	// test counts the writes through it.
+	movePlan func(id int64, from, to string, deploymentID int64) error
+	cfg      *config.Config
+	pl       Planner
+	dp       Deployer
+	online   func(product, environment string) string
+	notify   func(Event)
+	log      *slog.Logger
 
 	planBound          time.Duration // a plan of automation may take this long
 	retryMin, retryMax time.Duration
@@ -115,7 +118,7 @@ type Reconciler struct {
 func New(st *store.Store, cfg *config.Config, pl Planner, dp Deployer, onlineAgents func(product, environment string) string,
 	notify func(Event), log *slog.Logger) *Reconciler {
 	return &Reconciler{
-		st: st, cfg: cfg, pl: pl, dp: dp, online: onlineAgents, notify: notify, log: log,
+		st: st, movePlan: st.MovePlan, cfg: cfg, pl: pl, dp: dp, online: onlineAgents, notify: notify, log: log,
 		planBound: cfg.CheckTimeout + planGrace, retryMin: retryMin, retryMax: retryMax,
 		after: func(d time.Duration, f func()) func() {
 			t := time.AfterFunc(d, f)

@@ -113,8 +113,8 @@ func (r *Reconciler) prepareFailed(ctx context.Context, log *slog.Logger, pair a
 }
 
 // nothingToChange notes that the pair is at its target, so a ready plan
-// of automation (of an earlier target: a pin since removed, a release
-// since rolled back) is superseded, without an event; when its desired
+// of automation whose target is another one (see supersedeAway) is
+// superseded, without an event; when its desired
 // revision is the eligible release, that release is verified there
 // (unless hold was set meanwhile), and the environments after the pair
 // are reconciled when the verified release grew.
@@ -123,7 +123,7 @@ func (r *Reconciler) nothingToChange(pair api.Pair, es store.EnvState, eligible 
 	if err != nil || desired == nil {
 		return err
 	}
-	if err := r.st.SupersedePlans(pair.Product, pair.Environment, 0); err != nil {
+	if err := r.supersedeAway(pair, desired.ContentHash); err != nil {
 		return err
 	}
 	if desired.Source == planner.ReleaseSource(eligible) && es.VerifiedRelease < eligible {
@@ -199,11 +199,12 @@ func (r *Reconciler) decide(pair api.Pair, es store.EnvState, plan *api.Plan, ag
 }
 
 // noteAtTarget supersedes the ready plans of automation of the pair, which
-// is at its target, and remembers that (outcome applied) when the
+// is at its target, whose target is another one (see supersedeAway), and
+// remembers that (outcome applied) when the
 // remembered attempt is about another target: the environment got there
 // by hand. No plan, no event.
 func (r *Reconciler) noteAtTarget(pair api.Pair, es store.EnvState, plan *api.Plan, hash, agents string) error {
-	if err := r.st.SupersedePlans(pair.Product, pair.Environment, 0); err != nil {
+	if err := r.supersedeAway(pair, hash); err != nil {
 		return err
 	}
 	if es.AutoTargetHash == hash {
@@ -363,6 +364,31 @@ func (r *Reconciler) noteEnd(d *api.Deployment, plan *api.Plan) (grew bool, err 
 		}
 	}
 	return grew, r.st.SetAutoAttempt(d.Product, d.Environment, attempt)
+}
+
+// supersedeAway supersedes, for a pair at its target (the desired
+// revision, whose content hash is desired), every ready plan of automation
+// whose target is another one: a plan of a pin since removed, or of a
+// target the pair has again (an agent back online, a release whose
+// content is the desired revision). A ready plan whose target is the
+// desired revision, such as one a person built without a source to
+// repair drift, is kept. It writes only the plans it supersedes; a plan
+// that left ready meanwhile is skipped.
+func (r *Reconciler) supersedeAway(pair api.Pair, desired string) error {
+	plans, err := r.st.Plans(pair.Product, pair.Environment, recentPlans)
+	if err != nil {
+		return err
+	}
+	for _, p := range plans {
+		if !p.Auto || p.Status != planner.StatusReady || p.Target == nil || p.Target.ContentHash() == desired {
+			continue
+		}
+		var moved *store.PlanStatusError
+		if err := r.movePlan(p.ID, planner.StatusReady, "superseded", 0); err != nil && !errors.As(err, &moved) {
+			return err
+		}
+	}
+	return nil
 }
 
 // logVerified logs that the verified release of the pair grew to release.

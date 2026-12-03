@@ -517,7 +517,8 @@ the secrets. Applying such a plan does not put the environment on hold.
 Such a plan is automation's: while it waits, automation's next plan of the
 environment (a new release, a pin, a new secret version) supersedes it, and
 so does a pass of automation that finds the environment at its target (a
-pin removed again).
+pin removed again) when the plan's target is not the desired revision; a
+plan that repairs drift (its target is the desired revision) is kept.
 The target may also come from a release (`--release N`, or `--release
 latest` for the latest accepted release, pins applied), from a past
 revision (`--revision`) or from a state file (`-f`, for example one written

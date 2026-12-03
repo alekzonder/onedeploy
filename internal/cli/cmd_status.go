@@ -140,7 +140,7 @@ func printEnvironmentStatus(w io.Writer, st api.EnvironmentStatus) error {
 	}
 	tw := newTable(w)
 	tw.line("%s/%s  %s  %s  %s", st.Product, st.Environment, st.Deploy, head, sync)
-	if st.Automation != nil || st.AutomationWaiting != "" {
+	if st.Automation != nil || st.AutomationWaiting != "" || st.Hold != nil {
 		tw.line("  automation: %s", automationLine(st))
 	}
 	for _, ag := range st.Agents {
@@ -175,14 +175,15 @@ func printEnvironmentStatus(w io.Writer, st api.EnvironmentStatus) error {
 // automationLine is what follows "automation: ": the outcome and what it
 // means, or, when the environment is at automation's target but out of
 // sync, that automation will not repair it; "waiting; <reason>" when it
-// can build no plan; "off (hold)" on hold, where automation does nothing.
+// can build no plan (the reason escaped); "off (hold)" on hold, where
+// automation does nothing, also when it never acted.
 func automationLine(st api.EnvironmentStatus) string {
 	a := st.Automation
 	if st.Hold != nil {
 		return "off (hold)"
 	}
 	if st.AutomationWaiting != "" {
-		return "waiting; " + st.AutomationWaiting
+		return "waiting; " + safe(st.AutomationWaiting)
 	}
 	if a.AtTarget && st.Sync == api.SyncOutOfSync {
 		at := "the target"
