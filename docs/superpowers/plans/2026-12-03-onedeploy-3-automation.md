@@ -247,3 +247,90 @@ Presence: a loop every 10s compares `Online` of every agent with the previous pa
 - [ ] `TestE2E…` in `internal/e2e` gets the secrets path with a fake OpenBao (`httptest`): a service with a secret is planned (versions resolved), released (the file `<secrets dir>/<name>/<version>` exists with mode `0444`), a new version of the secret makes the secrets tick plan again, and `status` stays `synced` between.
 - [ ] Run `make check && make e2e && make demo && make docs-build` — PASS; the demo's output goes into the report.
 - [ ] Write the documentation. Commit `chg: extend the demo and document automation, secrets and notifications`.
+
+## Changes made during execution
+
+The plan was executed task by task with a review after each and a whole-branch
+review at the end. What was built differs from the text above in these places;
+the design carries the decisions in «Уточнения по итогам реализации этапа 3».
+
+- **Task 9 was split.** 9a "fixtures that need no image from outside": the base
+  images `busybox:1.37` and `registry:2` disappeared from the development
+  machine and nothing may be pulled there, so `make demo` and `make e2e` build
+  their base image from the host's static busybox when `busybox:1.37` is not
+  present, and the registry is the repository's own small push-capable registry
+  (`internal/testmods/registry`). 9b is the demo with everything, the secrets
+  path end to end and the documentation. The demo runs a real OpenBao only when
+  the image `openbao/openbao` is already present, otherwise the repository's KV
+  v2 stand-in.
+- **Plans of automation carry a stored mark `auto`** (Task 2); hold and the
+  reconciler read the mark, not the source text. `plan` without a source means
+  "what automation would do" in the API and the CLI (Task 5); `latest` stays an
+  explicit source.
+- **The planner** is `Prepare` (build, no store) + `Save` (Task 5).
+- **Automation acts on a new target only** (Task 5's review): at its target it
+  saves no plan, notifies nobody and starts nothing; drift and new hosts are a
+  person's `plan` + `apply`. A release is verified on an environment when a pass
+  finds it there without hold with nothing to change, whatever the source of the
+  desired revision (final review, C1).
+- **Agents that do not answer a plan's checks** are not a failed plan: retry
+  after 30 s doubling to 5 min, and on any trigger (Task 5).
+- **Ready plans of automation**: one per target on an `approve` environment
+  (Task 5); superseded at the target only when their target differs from the
+  desired revision (Task 9b's review); superseded by a newer target's plan,
+  failed or not (final review, I4).
+- **Secrets**: every module call of a service with secrets carries the
+  directory and the versions (Task 3). The periodic check triggers on a change
+  of what it observes, rechecks failed plans when the provider answers again or
+  a missing secret appears, and never retries a failed deployment; while the
+  provider cannot be read the planner keeps the desired revision's versions
+  (final review, I1–I3).
+- **`state get --release N`** applies pins and says so (Task 4's review).
+- **Registry intake** (Task 7's review): the manifest is read by the digest the
+  watcher remembers; only a regular `release.yaml` counts; an image with a
+  deterministic content error is remembered until the tag moves; at most 16
+  layers; a 2 s floor between checks caused by pings.
+- **Notifications** (Task 8's review): outside text is flattened or indented so
+  it cannot start a line; action lines survive every cut; the send timeout is
+  15 s; an agent disabled by an operator notifies nothing.
+- **`status`** shows why automation builds no plan (`automation: waiting; …`),
+  and `resume` says what automation will do next (Task 9b, final review I5).
+- **Task 10 was added** — "what the re-review of the final fix wave left
+  open": while the secrets provider cannot be read and the target equals the
+  desired revision a pass changes nothing (a waiting plan of a rotation is
+  kept, the remembered outcome stays); a failed re-plan of a target keeps the
+  waiting plan of that same target; a confirmed `resume` says what automation
+  will do. It was executed and reviewed as an ordinary task instead of a second
+  fix wave.
+- **Tests**: two timing faults of the reconciler tests and one of the fake
+  module (a file written non-atomically) were found under load and fixed as
+  their own commits.
+
+## What stage 3 leaves open
+
+- Verified only against the repository's own fakes: the registry client's
+  Bearer token flow and a registry with authentication; the OpenBao client and
+  the demo's real-OpenBao branch; the `busybox:1.37` base path of the fixtures.
+- Automation does not heal drift and does not act for a host added to an
+  environment (by decision; `status` shows it, a person applies).
+- A release that changes nothing on an environment and arrives while the
+  secrets provider cannot be read is not verified there when the provider
+  answers again, until another trigger reaches the environment (a pin, an agent,
+  a release, `onedeploy plan`); the environments after it wait meanwhile.
+- A pinned environment whose content equals the desired revision verifies a new
+  release although it does not run that release's version of the pinned
+  service; the plan of the next environment warns, and an `auto` environment
+  does not stop on a warning.
+- An environment whose plan failed stores one more failed plan per change of
+  the online agents and per recovery of the secrets provider (no notification
+  repeats).
+- On an `approve` environment, a ready plan kept through a failure of its
+  target shows the checks of the time it was built; applying it while the
+  failure lasts fails in `prepare`, visibly.
+- Recorded by the final review as able to wait: the registry client may make a
+  credential-less GET to a host a registry names (a loopback token realm, a
+  blob redirect); a publisher token can store rejected documents without a
+  bound; AGENT OFFLINE is repeated after a master restart for an agent that
+  stays dead; a flapping agent on an environment whose plan failed stores one
+  failed plan per change; plans and deployments have no retention; there is no
+  index on `tasks.finished`.
