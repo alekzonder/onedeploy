@@ -37,6 +37,8 @@ func TestARemoveAloneIsAChange(t *testing.T) {
 	f.agent(t, "b", map[string]string{"role": "db"}, fakeModule())
 	f.revision(t, stateDoc("prod", "1", 0))
 	f.run.set("a", "web", "status", converged())
+	web := parseState(t, stateDoc("prod", "1", 0)).Services["web"]
+	f.reports(t, "a", map[string]*state.Service{"web": &web})
 	legacy := state.Service{Module: "fake", Artifact: state.Artifact{Ref: "img/legacy", Version: "3"}}
 	f.reports(t, "b", map[string]*state.Service{"legacy": &legacy})
 	p := f.build(t, fileSource(stateDoc("prod", "1", 0)))

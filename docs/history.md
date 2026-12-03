@@ -107,7 +107,7 @@ shop     testing      approve  5         rollback to 3  synced  2/2
 
 | Sync | Meaning |
 |---|---|
-| `synced` | every agent the desired revision places a service on has released that service and reports it converged, and no agent of the environment has a service the revision does not place on it |
+| `synced` | every agent the desired revision places a service on has released that service (its record names the same module, artifact, params and secrets; `where` does not count) and reports it converged, and no agent of the environment has a service the revision does not place on it |
 | `applying` | a deployment runs |
 | `empty` | no revision yet |
 | `out of sync` | anything else |
@@ -130,7 +130,11 @@ shop/testing  approve  revision 4 (release 3)  OUT OF SYNC
 ```
 
 Other reasons are `not released`, `not converged: 1 of 2 serving`, `status
-unknown: ...` and `agent offline, last report ...`. Services that no agent
+unknown: ...` and `agent offline, last report ...`. `not released` or
+`released <x>, desired <y>` while the host runs the desired version means
+the agent lost its record (it died during the release, or could not write
+the file): the next plan shows `changed: record` and its apply brings the
+record up to date without touching the service. Services that no agent
 matches are listed, and so are the services still reported by agents that
 no longer serve the environment or are disabled (`left`):
 

@@ -20,7 +20,7 @@ import (
 //
 //	services/<product>/<environment>/<service>/       the module's dir
 //	services/<product>/<environment>/<service>.json   serviceFile
-//	tasks/<id>.running                                 a task runs
+//	tasks/<id>.running                                 a task runs (the task, JSON)
 //	tasks/<id>.json                                    a result not yet accepted
 //	tasks/<id>.refused                                 a result the master refused for good
 //	journal.log, journal.log.1                         the journal
@@ -143,8 +143,14 @@ func RefusedResults(stateDir string) (int, error) {
 	return len(ids), err
 }
 
-func (l local) markRunning(id int64) error {
-	return fsutil.WriteFileAtomic(l.markerPath(id), nil, 0o600)
+// markRunning writes the marker of a task, holding the task, so that a
+// restarted agent knows what was interrupted.
+func (l local) markRunning(t api.Task) error {
+	data, err := json.Marshal(t)
+	if err != nil {
+		return err
+	}
+	return fsutil.WriteFileAtomic(l.markerPath(t.ID), data, 0o600)
 }
 
 // storeResult writes the result of a task and then removes its marker.
@@ -188,8 +194,13 @@ func (l local) taskFiles(suffix string) ([]int64, error) {
 	return ids, nil
 }
 
+// errInterrupted is the error of the journal line of a release or a remove
+// the agent finds interrupted when it starts.
+const errInterrupted = "interrupted: " + errRestarted
+
 // recoverTasks turns every task that was running when the agent stopped,
-// and has no result, into a failed result.
+// and has no result, into a failed result; an interrupted release or
+// remove is written to the journal as failed.
 func (l local) recoverTasks() error {
 	running, err := l.taskFiles(".running")
 	if err != nil {
@@ -202,11 +213,40 @@ func (l local) recoverTasks() error {
 			}
 			continue
 		}
+		l.journalInterrupted(id)
 		if err := l.storeResult(id, api.TaskResult{Error: errRestarted}); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// journalInterrupted writes the journal line of an interrupted release or
+// remove, from the task its marker holds; a marker without a readable task
+// (an older agent's) writes none.
+func (l local) journalInterrupted(id int64) {
+	data, err := os.ReadFile(l.markerPath(id))
+	if err != nil {
+		return
+	}
+	var t api.Task
+	if json.Unmarshal(data, &t) != nil || (t.Kind != "release" && t.Kind != "remove") || checkNames(t) != nil {
+		return
+	}
+	_ = appendJournal(l.root, journalEntry(t, l.releasedBefore(t), api.TaskResult{Error: errInterrupted}))
+}
+
+// releasedBefore is the version of the service released with success
+// before the task; nil when none or unknown.
+func (l local) releasedBefore(t api.Task) *Version {
+	if checkNames(t) != nil {
+		return nil
+	}
+	f, err := l.readService(api.Pair{Product: t.Product, Environment: t.Environment}, t.Service)
+	if err != nil || f == nil || f.Released == nil {
+		return nil
+	}
+	return &Version{Version: f.Released.Artifact.Version, Revision: f.Released.Artifact.Revision}
 }
 
 // readResult reads a stored result.

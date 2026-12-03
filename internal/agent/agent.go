@@ -300,7 +300,7 @@ func (a *Agent) runTask(ctx context.Context, t api.Task) {
 		log.Warn("the task was carried out already; its stored result is delivered instead")
 		return
 	}
-	if err := a.local.markRunning(t.ID); err != nil {
+	if err := a.local.markRunning(t); err != nil {
 		log.Error("cannot record the task; it is refused", "error", err)
 		res := api.TaskResult{Error: cutError("cannot record the task on this host: " + err.Error())}
 		a.unsent = append(a.unsent, unsent{id: t.ID, res: res})

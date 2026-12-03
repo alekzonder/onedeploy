@@ -27,7 +27,8 @@ type syncInput struct {
 
 // environmentSync computes the status of an environment. The environment
 // is synced when every (agent, service) the desired revision places has
-// released the desired service and reports it converged without a status
+// released the desired service (the same release: where does not count)
+// and reports it converged without a status
 // error, every service is placed somewhere, and no agent of the
 // environment has a service the desired revision does not place on it;
 // applying while a deployment runs; empty before the first revision; out
@@ -162,7 +163,7 @@ func syncReason(a api.Agent, online bool, name string, want *state.Service, desi
 		return "not in the desired state"
 	case r == nil || r.Released == nil:
 		return "not released"
-	case !r.Released.Equal(*want):
+	case !r.Released.SameRelease(*want):
 		return releasedOther(name, *r.Released, *want)
 	case r.StatusError != "":
 		return "status unknown: " + r.StatusError
@@ -194,14 +195,14 @@ func lastReport(a api.Agent, r *api.ServiceStatus) string {
 }
 
 // releasedOther says how what the agent released differs from the desired
-// service: the versions, and the other fields when the versions agree.
+// service: the versions, and the other fields of the release when the
+// versions agree (where is placement, not part of a release).
 func releasedOther(name string, got, want state.Service) string {
 	text := fmt.Sprintf("released %s, desired %s", got.Artifact.Version, want.Artifact.Version)
 	if got.Artifact.Version != want.Artifact.Version {
 		return text
 	}
-	ch := state.Diff(map[string]state.Service{name: got}, map[string]state.Service{name: want})[0]
-	fields := slices.DeleteFunc(slices.Clone(ch.Fields), func(f string) bool { return f == "version" })
+	fields := slices.DeleteFunc(state.ReleaseFields(name, got, want), func(f string) bool { return f == "version" })
 	if len(fields) == 0 {
 		return text + ", other fields"
 	}

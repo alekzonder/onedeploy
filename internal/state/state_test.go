@@ -217,3 +217,30 @@ func TestUnknownKeyErrorHasNoGoTypes(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestSameReleaseIgnoresWhereOnly(t *testing.T) {
+	a := Service{Module: "m", Artifact: Artifact{Ref: "img/web", Version: "1", Revision: "abc"},
+		Where: map[string]string{"role": "web"}, Secrets: Secrets{"db": 2}, Params: map[string]any{"port": json.Number("80")}}
+	b := a
+	b.Where = map[string]string{"role": "edge"}
+	b.Artifact.Revision = "def"
+	if !a.SameRelease(b) {
+		t.Fatal("where and the artifact revision are not part of a release")
+	}
+	if a.Equal(b) {
+		t.Fatal("Equal still compares where")
+	}
+	for name, change := range map[string]func(*Service){
+		"module":  func(s *Service) { s.Module = "other" },
+		"ref":     func(s *Service) { s.Artifact.Ref = "img/other" },
+		"version": func(s *Service) { s.Artifact.Version = "2" },
+		"secrets": func(s *Service) { s.Secrets = Secrets{"db": 3} },
+		"params":  func(s *Service) { s.Params = map[string]any{"port": json.Number("81")} },
+	} {
+		c := a
+		change(&c)
+		if a.SameRelease(c) {
+			t.Errorf("%s: a change of what the module is given is another release", name)
+		}
+	}
+}

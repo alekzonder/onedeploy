@@ -81,15 +81,55 @@ func TestUpdateOfAnUnknownReleaseNamesUnknown(t *testing.T) {
 	}
 }
 
-func TestConvergedHostIsNoneWhateverTheAgentRemembers(t *testing.T) {
+// A converged host whose agent recorded another release is an update of
+// the fields that differ: the release is a no-op for the module and makes
+// the agent record it (the status would be out of sync for good otherwise).
+func TestConvergedHostWithAnotherRecordIsUpdate(t *testing.T) {
 	f := newFixture(t)
 	f.agent(t, "a", map[string]string{"role": "web"}, fakeModule())
 	old := parseState(t, stateDoc("prod", "0", 0)).Services["web"]
 	f.reports(t, "a", map[string]*state.Service{"web": &old})
 	f.run.set("a", "web", "status", converged())
 	p := f.build(t, fileSource(stateDoc("prod", "1", 0)))
-	if got := describeActions(p); got != "a/web:none[]" {
+	if got := describeActions(p); got != "a/web:update[version]" {
 		t.Errorf("actions %s", got)
+	}
+	if a := action(t, p, "a", "web"); a.From == nil || a.From.Artifact.Version != "0" || a.To == nil || a.To.Artifact.Version != "1" {
+		t.Errorf("update %+v", a)
+	}
+}
+
+func TestConvergedHostWithoutARecordIsUpdateOfTheRecord(t *testing.T) {
+	f := newFixture(t)
+	f.agent(t, "a", map[string]string{"role": "web"}, fakeModule())
+	f.run.set("a", "web", "status", converged())
+	p := f.build(t, fileSource(stateDoc("prod", "1", 0)))
+	if got := describeActions(p); got != "a/web:update[record]" {
+		t.Errorf("actions %s", got)
+	}
+	if a := action(t, p, "a", "web"); a.From != nil {
+		t.Errorf("from %+v", a.From)
+	}
+}
+
+// where is placement, not part of a release: a host that still matches
+// and runs the release has nothing to do.
+func TestWhereOnlyChangeIsNone(t *testing.T) {
+	f := newFixture(t)
+	f.agent(t, "a", map[string]string{"role": "web", "zone": "a"}, fakeModule())
+	recorded := parseState(t, stateDoc("prod", "1", 0)).Services["web"]
+	f.reports(t, "a", map[string]*state.Service{"web": &recorded})
+	f.revision(t, stateDoc("prod", "1", 0))
+	f.run.set("a", "web", "status", converged())
+	doc := strings.Replace(stateDoc("prod", "1", 0), "where: { role: web }", "where: { role: web, zone: a }", 1)
+	p := f.build(t, fileSource(doc))
+	if p == nil || describeActions(p) != "a/web:none[]" || p.Status != "ready" {
+		t.Fatalf("plan %+v", p)
+	}
+	// Not converged: the fields named are those of the release, not where.
+	f.run.set("a", "web", "status", presentNotConverged())
+	if p = f.build(t, fileSource(doc)); describeActions(p) != "a/web:update[health]" {
+		t.Errorf("actions %s", describeActions(p))
 	}
 }
 
@@ -137,6 +177,8 @@ func TestNothingToChangeIsNilPlan(t *testing.T) {
 	f := newFixture(t)
 	f.agent(t, "a", map[string]string{"role": "web"}, fakeModule())
 	f.revision(t, stateDoc("prod", "1", 0))
+	recorded := parseState(t, stateDoc("prod", "1", 0)).Services["web"]
+	f.reports(t, "a", map[string]*state.Service{"web": &recorded})
 	f.run.set("a", "web", "status", converged())
 	if p := f.build(t, fileSource(stateDoc("prod", "1", 0))); p != nil {
 		t.Errorf("plan %+v, want none", p)
@@ -147,8 +189,8 @@ func TestNothingToChangeIsNilPlan(t *testing.T) {
 
 	// Converged hosts but another desired content: a plan with only none
 	// actions, so that the revision is recorded.
-	noParams := strings.Replace(stateDoc("prod", "1", 0), "    params: { port: 80 }\n", "", 1)
-	other := f.build(t, fileSource(noParams))
+	noWhere := strings.Replace(stateDoc("prod", "1", 0), "    where: { role: web }\n", "", 1)
+	other := f.build(t, fileSource(noWhere))
 	if other == nil || other.Status != "ready" || describeActions(other) != "a/web:none[]" {
 		t.Fatalf("plan %+v", other)
 	}

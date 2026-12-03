@@ -68,10 +68,26 @@ the [master's configuration](/server#keys).
 
 | Action | When | Shown as |
 |---|---|---|
-| none | the module says the service is exactly the target and serves (`converged`) | `=` |
+| none | the module says the service is exactly the target and serves (`converged`), and the agent's record of what it released last is the same release | `=` |
 | create | the module has nothing of the service on the host (`present: false`) | `+` |
-| update | anything else; the fields that differ from what the agent released last are named, `unknown` when the agent remembers no release, `health` when they are equal and the service does not serve as it should | `~` |
+| update | anything else; the fields that differ from what the agent released last are named, `unknown` when the agent remembers no release, `health` when they are equal and the service does not serve as it should, `record` when the service runs the target but the agent recorded no release | `~` |
 | remove | the agent reported the service in its last status report, but the target does not place it on that agent | `-` |
+
+The host decides whether anything must be done to a service, but the
+agent's record (its `<service>.json`, see [the state
+directory](/agent#the-state-directory)) must also say what runs, because
+the [status](/history#status-of-an-environment) compares it with the desired state. So a
+service that is converged while the agent recorded another release, or
+none (the agent died during a release the module finished, or could not
+write its record), is an `update` with the fields of the record that differ,
+or `changed: record` when there is no record. Its release changes nothing on
+the host (a module's `release` of what already runs does nothing) and makes
+the agent record it.
+
+**Where** is placement, not part of what a host has released: a change of
+`where` alone, on a host that still matches, is `none` (the new revision is
+recorded, the services are not touched), and an agent that released a
+service under another `where` is in sync with it.
 
 A host whose status cannot be learned (the module failed, the agent did not
 answer) is never taken as empty: the plan fails its state check. Removals

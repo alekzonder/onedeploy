@@ -74,7 +74,7 @@ func cutError(s string) string {
 // execute carries out one task and returns its result; the module's stderr
 // goes to logw. A release or a remove is written to the journal.
 func (a *Agent) execute(ctx context.Context, t api.Task, logw io.Writer) api.TaskResult {
-	from := a.releasedBefore(t)
+	from := a.local.releasedBefore(t)
 	res, err := a.do(ctx, t, logw)
 	switch {
 	case err == nil:
@@ -90,20 +90,15 @@ func (a *Agent) execute(ctx context.Context, t api.Task, logw io.Writer) api.Tas
 	return res
 }
 
-// releasedBefore is the version of the service released with success
-// before the task; nil when none or unknown.
-func (a *Agent) releasedBefore(t api.Task) *Version {
-	if checkNames(t) != nil {
-		return nil
+func (a *Agent) journal(t api.Task, from *Version, res api.TaskResult) {
+	if err := appendJournal(a.cfg.Paths.State, journalEntry(t, from, res)); err != nil {
+		a.log.Error("cannot write the journal", "error", err)
 	}
-	f, err := a.local.readService(api.Pair{Product: t.Product, Environment: t.Environment}, t.Service)
-	if err != nil || f == nil || f.Released == nil {
-		return nil
-	}
-	return &Version{Version: f.Released.Artifact.Version, Revision: f.Released.Artifact.Revision}
 }
 
-func (a *Agent) journal(t api.Task, from *Version, res api.TaskResult) {
+// journalEntry is the journal line of a release or a remove that ended
+// with the result.
+func journalEntry(t api.Task, from *Version, res api.TaskResult) JournalEntry {
 	e := JournalEntry{
 		Time: time.Now().UTC(), Product: t.Product, Environment: t.Environment, Service: t.Service,
 		Action: t.Kind, From: from, OK: res.OK, Error: res.Error, Deployment: t.DeploymentID,
@@ -111,9 +106,7 @@ func (a *Agent) journal(t api.Task, from *Version, res api.TaskResult) {
 	if t.Spec != nil && t.Kind == "release" {
 		e.To = &Version{Version: t.Spec.Artifact.Version, Revision: t.Spec.Artifact.Revision}
 	}
-	if err := appendJournal(a.cfg.Paths.State, e); err != nil {
-		a.log.Error("cannot write the journal", "error", err)
-	}
+	return e
 }
 
 func checkNames(t api.Task) error {

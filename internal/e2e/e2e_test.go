@@ -639,3 +639,65 @@ func (w *world) stopAll() {
 	}
 	mustContain(t, "the master's log", w.master.log.String(), `msg="the master stopped" running_deployments=0`)
 }
+
+// TestE2ERecordAndWhere: "what is released" has one meaning. A change of
+// where alone, on a host that still matches, ends synced and leaves
+// nothing to change; an agent whose record is missing or old while the
+// module runs the target is out of sync, and a plan brings the record up
+// to date (changed: record) without changing the host.
+func TestE2ERecordAndWhere(t *testing.T) {
+	w := newWorld(t)
+	w.startAgent("a", "shop/testing")
+	w.waitFor("agent a online", func() bool { return w.listAgents()["a"].Online })
+	w.push(releaseDoc(commit(1), "1", "1", ""))
+	if code, out := w.apply(w.ok("plan", "shop", "testing")); code != 0 {
+		t.Fatalf("apply release 1: %d\n%s", code, out)
+	}
+	w.waitStatus("revision 1 (release 1)  SYNCED")
+
+	// where only: worker gets a where that host a still matches.
+	doc := w.ok("state", "get", "shop", "testing")
+	doc = strings.Replace(doc, "  worker:\n", "  worker:\n    where:\n      role: web\n", 1)
+	file := w.write("where.yaml", doc)
+	plan := w.ok("plan", "shop", "testing", "-f", file)
+	if got := actionLines(plan); len(got) != 2 || !strings.HasPrefix(got[0], "= web") || !strings.HasPrefix(got[1], "= worker") {
+		t.Errorf("where-only plan: %q\n%s", got, plan)
+	}
+	if code, out := w.apply(plan); code != 0 {
+		t.Fatalf("apply where-only: %d\n%s", code, out)
+	}
+	w.waitStatus("revision 2 (manual)  SYNCED")
+	mustContain(t, "plan after the where-only change", w.ok("plan", "shop", "testing", "-f", file),
+		"nothing to change: shop/testing is at revision 2")
+
+	// The record of web is lost and that of worker is old, while the
+	// module still runs the target.
+	svcDir := filepath.Join(w.dir, "agents", "a", "state", "services", "shop", "testing")
+	if err := os.Remove(filepath.Join(svcDir, "web.json")); err != nil {
+		t.Fatal(err)
+	}
+	old, err := os.ReadFile(filepath.Join(svcDir, "worker.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old = bytes.Replace(old, []byte(`"version": "1"`), []byte(`"version": "0"`), 1)
+	if err := os.WriteFile(filepath.Join(svcDir, "worker.json"), old, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := w.hostFiles("a")
+	mustContain(t, "status with the records lost", w.waitStatus("released 0, desired 1"), "OUT OF SYNC", "not released")
+	plan = w.ok("plan", "shop", "testing", "-f", file)
+	got := actionLines(plan)
+	if len(got) != 2 || !strings.HasPrefix(got[0], "~ web") || !strings.HasPrefix(got[1], "~ worker  0 (rev-1) -> 1 (rev-1)") {
+		t.Errorf("plan with the records lost: %q\n%s", got, plan)
+	}
+	mustContain(t, "plan with the records lost", plan, "changed: record")
+	if code, out := w.apply(plan); code != 0 {
+		t.Fatalf("apply the records: %d\n%s", code, out)
+	}
+	w.waitStatus("revision 2 (manual)  SYNCED")
+	if after := w.hostFiles("a"); fmt.Sprint(after) != fmt.Sprint(before) {
+		t.Errorf("the host changed:\nbefore %v\nafter  %v", before, after)
+	}
+	mustContain(t, "plan after the records", w.ok("plan", "shop", "testing", "-f", file), "nothing to change")
+}

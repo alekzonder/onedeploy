@@ -216,7 +216,11 @@ func (b *build) actions(reports map[string][]api.ServiceStatus) []api.Action {
 }
 
 // action decides from the status answer what the agent does to a service
-// the target places on it; false when the agent could not be asked.
+// the target places on it; false when the agent could not be asked. The
+// host's answer decides whether anything must be done to the service; a
+// converged service whose agent recorded another release, or none, is
+// still an update, so that the agent records it (for the module it is a
+// release of what already runs, a no-op).
 func (b *build) action(agent, name string, from *state.Service) (api.Action, bool) {
 	got := b.answers[key{agent, name}]
 	if got == nil || got.status == nil {
@@ -228,8 +232,10 @@ func (b *build) action(agent, name string, from *state.Service) (api.Action, boo
 		act.Downtime, act.ReleaseTimeoutMS = got.check.Downtime, got.check.ReleaseTimeoutMS
 	}
 	switch {
-	case got.status.Converged:
+	case got.status.Converged && from != nil && from.SameRelease(to):
 		act.Action = state.None
+	case got.status.Converged:
+		act.Action, act.Fields = state.Update, recordFields(name, from, to)
 	case !got.status.Present:
 		act.Action, act.From = state.Create, nil
 	default:
@@ -238,16 +244,26 @@ func (b *build) action(agent, name string, from *state.Service) (api.Action, boo
 	return act, true
 }
 
-// updateFields names what an update changes: the fields that differ
-// between what the agent released last and the target, "unknown" when the
-// agent released nothing it remembers, "health" when they are equal.
+// recordFields names what an update of a converged service changes in the
+// agent's record: the fields of the release that differ, "record" when the
+// agent recorded no release.
+func recordFields(name string, from *state.Service, to state.Service) []string {
+	if from == nil {
+		return []string{"record"}
+	}
+	return state.ReleaseFields(name, *from, to)
+}
+
+// updateFields names what an update changes: the fields of the release
+// that differ between what the agent released last and the target (where
+// is not one of them), "unknown" when the agent released nothing it
+// remembers, "health" when none differs.
 func updateFields(name string, from *state.Service, to state.Service) []string {
 	if from == nil {
 		return []string{"unknown"}
 	}
-	c := state.Diff(map[string]state.Service{name: *from}, map[string]state.Service{name: to})[0]
-	if c.Action == state.Update {
-		return c.Fields
+	if fields := state.ReleaseFields(name, *from, to); len(fields) > 0 {
+		return fields
 	}
 	return []string{"health"}
 }

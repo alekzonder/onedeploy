@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/alekzonder/onedeploy/internal/api"
 )
 
 func entry(i int) JournalEntry {
@@ -89,5 +91,44 @@ func TestJournalBadLine(t *testing.T) {
 	_, err := ReadJournal(dir, 0)
 	if err == nil || !strings.Contains(err.Error(), "journal.log:1") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// A release the agent finds interrupted when it starts is journaled as
+// failed, so that `agent history` shows it; a check is not journaled.
+func TestRecoverJournalsAnInterruptedRelease(t *testing.T) {
+	dir := t.TempDir()
+	l := local{root: dir}
+	if err := l.init(); err != nil {
+		t.Fatal(err)
+	}
+	pair := api.Pair{Product: "crafter", Environment: "testing"}
+	if err := l.writeService(pair, "web", &serviceFile{Module: "fake", Released: spec("1", nil)}); err != nil {
+		t.Fatal(err)
+	}
+	rel := releaseTask("2", nil)
+	rel.ID, rel.DeploymentID = 7, 3
+	chk := api.Task{ID: 8, Kind: "check", Product: "crafter", Environment: "testing", Service: "web", Spec: spec("2", nil)}
+	for _, task := range []api.Task{rel, chk} {
+		if err := l.markRunning(task); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := l.recoverTasks(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadJournal(dir, 0)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("journal %+v %v", got, err)
+	}
+	e := got[0]
+	if e.OK || e.Error != "interrupted: the agent restarted during the task" || e.Action != "release" || e.Deployment != 3 ||
+		e.Service != "web" || e.From == nil || e.From.Version != "1" || e.To == nil || e.To.Version != "2" {
+		t.Errorf("entry %+v", e)
+	}
+	for _, id := range []int64{7, 8} {
+		if r, err := l.readResult(id); err != nil || r.OK || r.Error != "the agent restarted during the task" {
+			t.Errorf("result of %d: %+v %v", id, r, err)
+		}
 	}
 }

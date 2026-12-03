@@ -1,6 +1,7 @@
 package server
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -173,5 +174,22 @@ func TestStatusLeftServices(t *testing.T) {
 	if st.Sync != "out of sync" || len(st.Agents) != 0 || len(st.Left) != 2 || st.Left[0].Agent != "web1" ||
 		st.Left[0].Reason != "the agent is disabled" || st.AgentsTotal != 0 {
 		t.Errorf("%+v", st)
+	}
+}
+
+// where is placement: an agent that released the desired service under
+// another where, on a host that still matches, is in sync.
+func TestStatusWhereOnlyChangeIsSynced(t *testing.T) {
+	e := newEnv(t)
+	e.register("web1", crafterTesting)
+	e.revision(strings.Replace(devState("12"), "where: { role: web }", "where: { role: web, tier: front }", 1))
+	ok := module.StatusResponse{Present: true, Converged: true, Serving: 1, Wanted: 1}
+	if err := e.st.UpsertAgent(api.Hello{Name: "web1", Version: "1", Serves: []api.Pair{crafterTesting},
+		Labels: map[string]string{"role": "web", "tier": "front"}}, e.clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	e.reports("web1", api.ServiceStatus{Service: "dev", Module: "docker", Released: released(t, "12"), Status: ok})
+	if sync, reason := e.devReason(); sync != "synced" || reason != "" {
+		t.Errorf("sync %q reason %q", sync, reason)
 	}
 }

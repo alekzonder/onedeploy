@@ -253,8 +253,9 @@ func artifactText(svc *state.Service) string {
 }
 
 // changedText names what an update changes besides the version: params,
-// replicas, secrets, where, module, health (only the state of the host
-// differs) or unknown (the agent remembers no release); "" when only the
+// replicas, secrets, module, health (only the state of the host differs),
+// unknown (the agent remembers no release) or record (the host runs the
+// target, the agent recorded no release); "" when only the
 // version changes.
 func changedText(act api.Action) string {
 	if act.Action != state.Update {

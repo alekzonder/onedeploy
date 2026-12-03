@@ -176,8 +176,8 @@ master to know what it released:
 | Path | What it is |
 |---|---|
 | `services/<product>/<environment>/<service>/` | the module's directory of the service (the `dir` of the protocol): the docker module keeps its compose files, `state.json` and a `.lock` there |
-| `services/<product>/<environment>/<service>.json` | the module the service was set up with and the state that was last released with success |
-| `tasks/<id>.running` | a task is running (a marker; a task found with it at a start was interrupted) |
+| `services/<product>/<environment>/<service>.json` | the module the service was set up with and the state that was last released with success: the agent's record, which `onedeploy status` compares with the desired state |
+| `tasks/<id>.running` | a task is running (a marker holding the task; a task found with it at a start was interrupted) |
 | `tasks/<id>.json` | the result of a task not yet accepted by the master |
 | `tasks/<id>.refused` | a result the master refused for good, kept for a person to look at; `agent validate` counts them |
 | `journal.log`, `journal.log.1` | the journal, see below |
@@ -203,7 +203,12 @@ appended to `journal.log` in the state directory, one JSON object per line:
 
 `from` and `to` are the version and commit before and after; `from` is
 `null` for the first release of a service and `to` is `null` for a remove; a
-failed entry has `"ok":false` and the `error`. When the journal exceeds 10 MB
+failed entry has `"ok":false` and the `error`. A `release` or `remove` the
+agent finds interrupted when it starts (the agent died while it ran) is
+written as failed with the error `interrupted: the agent restarted during the
+task`: the module may have finished it, but the agent did not record it, and
+the next plan updates the record (see [how a plan is
+made](/plan-and-apply#how-a-plan-is-made)). When the journal exceeds 10 MB
 it is renamed to `journal.log.1` (one generation is kept). Read it with
 `onedeploy agent history`, newest first; it reads the files, so the agent
 does not have to run:

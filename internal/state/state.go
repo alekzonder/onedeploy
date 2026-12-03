@@ -220,6 +220,25 @@ func (s Service) Equal(o Service) bool {
 		params.Equal(s.Params, o.Params)
 }
 
+// SameRelease reports whether two services are the same release on a host:
+// the same module, artifact ref and version, secrets and params, which is
+// everything a module is given. Where is placement, not part of a release,
+// and does not count; like Equal, the artifact's revision does not count
+// either. A recorded release is compared with a desired service by
+// SameRelease, while Equal and ContentHash keep covering where (a change of
+// where alone is a new revision of the desired state).
+func (s Service) SameRelease(o Service) bool {
+	s.Where, o.Where = nil, nil
+	return s.Equal(o)
+}
+
+// ReleaseFields names the fields of a release that differ between two
+// services, as Diff names them, without where; empty when SameRelease.
+func ReleaseFields(name string, from, to Service) []string {
+	from.Where, to.Where = nil, nil
+	return Diff(map[string]Service{name: from}, map[string]Service{name: to})[0].Fields
+}
+
 func mapsEqual[V comparable](a, b map[string]V) bool {
 	return len(a) == 0 && len(b) == 0 || reflect.DeepEqual(a, b)
 }
