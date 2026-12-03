@@ -14,7 +14,11 @@ type container struct {
 	State           string // docker state
 	Health          string // healthy | unhealthy | starting | none
 	StartedAt       time.Time
-	Restarts        int
+	Created         time.Time
+	// Number is compose's container number: a new container gets one
+	// above the highest of the project, so a higher number is newer.
+	Number   int
+	Restarts int
 }
 
 // hash is the config hash the container was created with.

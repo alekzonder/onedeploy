@@ -88,6 +88,10 @@ func TestDockerCLIContainers(t *testing.T) {
 		a.Restarts != 2 || a.version() != "14" || a.hash() != "0123456789abcdef" || a.Labels["io.onedeploy.revision"] != "9f8e7d6c" {
 		t.Fatalf("first: %+v", a)
 	}
+	created, _ := time.Parse(time.RFC3339Nano, "2026-12-03T03:56:42.329137159Z")
+	if a.Number != 1 || !a.Created.Equal(created) || b.Number != 2 {
+		t.Fatalf("number and creation: %d %s %d", a.Number, a.Created, b.Number)
+	}
 	if b.Name != "shop_prod_api-app-2" || b.State != "exited" || b.Health != "none" || b.version() != "13" {
 		t.Fatalf("second: %+v", b)
 	}

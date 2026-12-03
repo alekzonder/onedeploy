@@ -100,9 +100,10 @@ func missing(stderr string) bool {
 
 // inspectJSON is the part of "docker inspect" of a container the module reads.
 type inspectJSON struct {
-	ID           string `json:"Id"`
-	Name         string `json:"Name"`
-	RestartCount int    `json:"RestartCount"`
+	ID           string    `json:"Id"`
+	Name         string    `json:"Name"`
+	Created      time.Time `json:"Created"`
+	RestartCount int       `json:"RestartCount"`
 	State        struct {
 		Status    string    `json:"Status"`
 		StartedAt time.Time `json:"StartedAt"`
@@ -143,8 +144,10 @@ func (d dockerCLI) Containers(ctx context.Context, project string) ([]container,
 			State:     r.State.Status,
 			Health:    "none",
 			StartedAt: r.State.StartedAt,
+			Created:   r.Created,
 			Restarts:  r.RestartCount,
 		}
+		c.Number, _ = strconv.Atoi(r.Config.Labels["com.docker.compose.container-number"])
 		if r.State.Health != nil && r.State.Health.Status != "" {
 			c.Health = r.State.Health.Status
 		}

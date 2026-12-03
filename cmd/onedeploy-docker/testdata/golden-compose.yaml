@@ -14,7 +14,7 @@ services:
             - ALL
         env_file:
             - format: raw
-              path: ./app.env
+              path: ./app.1b0a08b67c6c.env
         healthcheck:
             interval: 5s
             retries: 3
@@ -29,7 +29,7 @@ services:
         image: registry.example/crafter/dev:1.4.0
         labels:
             crafter.route.path: /dev
-            io.onedeploy.config-hash: 15bcda152b0b64ce
+            io.onedeploy.config-hash: 8603b993f3a9b19e
             io.onedeploy.environment: testing
             io.onedeploy.port: "3000"
             io.onedeploy.product: crafter

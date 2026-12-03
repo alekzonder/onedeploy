@@ -19,7 +19,6 @@ import (
 
 const (
 	labelPrefix   = "io.onedeploy."
-	envFileName   = "app.env"
 	secretsTarget = "/run/secrets/"
 )
 
@@ -28,8 +27,18 @@ var envKeyRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // rendered is the files of one service's compose project.
 type rendered struct {
 	Compose string // compose.yaml text
-	Env     string // app.env text
+	Env     string // the text of the env file
+	// EnvFile is the name of the env file in the service's directory,
+	// app.<12 hex of the sha256 of Env>.env: compose.yaml names it, so
+	// compose.yaml alone says which pair is current.
+	EnvFile string
 	Hash    string // config hash, 16 hex characters
+}
+
+// envFileName is the content-addressed name of an env file.
+func envFileName(env string) string {
+	sum := sha256.Sum256([]byte(env))
+	return "app." + hex.EncodeToString(sum[:])[:12] + ".env"
 }
 
 // project is the compose project name of the service.
@@ -47,7 +56,8 @@ func render(req module.Request, p Params) (rendered, error) {
 	}
 	// The revision belongs to the image version and may be unknown at one
 	// time and known at another; it must not recreate containers.
-	forHash, err := composeText(req, p, "", "")
+	envFile := envFileName(env)
+	forHash, err := composeText(req, p, envFile, "", "")
 	if err != nil {
 		return rendered{}, err
 	}
@@ -60,11 +70,11 @@ func render(req module.Request, p Params) (rendered, error) {
 		fmt.Fprintf(sum, "%s=%d\n", name, req.Secrets[name])
 	}
 	hash := hex.EncodeToString(sum.Sum(nil))[:16]
-	compose, err := composeText(req, p, req.Artifact.Revision, hash)
+	compose, err := composeText(req, p, envFile, req.Artifact.Revision, hash)
 	if err != nil {
 		return rendered{}, err
 	}
-	return rendered{Compose: compose, Env: env, Hash: hash}, nil
+	return rendered{Compose: compose, Env: env, EnvFile: envFile, Hash: hash}, nil
 }
 
 func renderEnv(env map[string]json.RawMessage, secrets map[string]int) (string, error) {
@@ -116,7 +126,7 @@ func envValue(raw json.RawMessage) (string, error) {
 	return s, nil
 }
 
-func composeText(req module.Request, p Params, revision, hash string) (string, error) {
+func composeText(req module.Request, p Params, envFile, revision, hash string) (string, error) {
 	labels := map[string]string{}
 	for k, v := range p.Labels {
 		labels[k] = v
@@ -134,7 +144,7 @@ func composeText(req module.Request, p Params, revision, hash string) (string, e
 	app := map[string]any{
 		"image":             req.Artifact.Ref + ":" + req.Artifact.Version,
 		"restart":           "unless-stopped",
-		"env_file":          []any{map[string]any{"path": "./" + envFileName, "format": "raw"}},
+		"env_file":          []any{map[string]any{"path": "./" + envFile, "format": "raw"}},
 		"stop_grace_period": dur(p.StopGrace),
 		"labels":            labels,
 	}

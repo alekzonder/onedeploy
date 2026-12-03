@@ -15,7 +15,9 @@ import (
 const composeFile = "compose.yaml"
 
 // moduleFiles are the files the module keeps in the service's directory.
-var moduleFiles = []string{composeFile, envFileName, composeNext, envNext, composePrev, envPrev}
+// app.env* are the files of an earlier version of the module; the env
+// files of now are app.<hash>.env.
+var moduleFiles = []string{composeFile, composeNext, composePrev, "app.env", "app.env.next", "app.env.prev"}
 
 // remove takes the service off the host: its containers and its files.
 func remove(ctx context.Context, e engine, req module.Request, log io.Writer) module.Response {
@@ -47,7 +49,15 @@ func remove(ctx context.Context, e engine, req module.Request, log io.Writer) mo
 			return module.Response{Changed: changed, Error: module.Errorf("%v", err)}
 		}
 	}
-	for _, f := range moduleFiles {
+	files := append([]string(nil), moduleFiles...)
+	if entries, err := os.ReadDir(req.Dir); err == nil {
+		for _, e := range entries {
+			if envFileNameRe.MatchString(e.Name()) {
+				files = append(files, e.Name())
+			}
+		}
+	}
+	for _, f := range files {
 		err := os.Remove(filepath.Join(req.Dir, f))
 		switch {
 		case err == nil:

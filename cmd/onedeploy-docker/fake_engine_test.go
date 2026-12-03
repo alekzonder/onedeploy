@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -28,7 +29,12 @@ const unhealthyAfter = 3
 // app=N": it starts the stopped containers of the project, creates the
 // missing ones and removes the newest surplus ones when N is lower than
 // what exists.
+//
+// The fake is safe for concurrent use; a call with a done context fails
+// before it does anything, as the docker CLI would.
 type fakeEngine struct {
+	mu sync.Mutex
+
 	// healthyAfter is how many ticks a starting container of the image needs
 	// to become healthy; 1 when unset.
 	healthyAfter map[string]int
@@ -42,6 +48,13 @@ type fakeEngine struct {
 	local map[string][]string
 
 	pullErr, inspectErr, composeUpErr, execErr error
+	// stopErr fails Stop of the container of that name.
+	stopErr map[string]error
+	// upShort is how many containers fewer than asked ComposeUp creates.
+	upShort int
+	// stopBarrier, when set, holds every Stop until that many are in
+	// flight (or 2s pass); maxStops is the most Stops seen at once.
+	stopBarrier, stops, maxStops int
 
 	calls []string
 	reads int // Containers calls
@@ -56,7 +69,6 @@ type fakeEngine struct {
 type fakeContainer struct {
 	container
 	project     string
-	number      int // compose's container number, the suffix of the name
 	age         int // ticks since creation
 	drained     bool
 	healthcheck bool
@@ -69,6 +81,7 @@ func newFakeEngine() *fakeEngine {
 		exits:        map[string]bool{},
 		inspect:      map[string]remoteImage{},
 		local:        map[string][]string{},
+		stopErr:      map[string]error{},
 		now:          time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC),
 	}
 }
@@ -77,8 +90,17 @@ func (f *fakeEngine) record(format string, a ...any) {
 	f.calls = append(f.calls, fmt.Sprintf(format, a...))
 }
 
+// time is the time of the fake.
+func (f *fakeEngine) time() time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.now
+}
+
 // tick advances time by a second and the health of starting containers.
 func (f *fakeEngine) tick() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.now = f.now.Add(time.Second)
 	for _, c := range f.containers {
 		if c.State != "running" || c.Health != "starting" {
@@ -112,7 +134,12 @@ func (f *fakeEngine) find(id string) (*fakeContainer, error) {
 	return nil, fmt.Errorf("no such container: %s", id)
 }
 
-func (f *fakeEngine) Containers(_ context.Context, project string) ([]container, error) {
+func (f *fakeEngine) Containers(ctx context.Context, project string) ([]container, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	f.reads++
 	var out []container
 	for _, c := range f.containers {
@@ -136,7 +163,12 @@ type composeApp struct {
 	} `yaml:"services"`
 }
 
-func (f *fakeEngine) ComposeUp(_ context.Context, dir, project, file string, scale int, _ io.Writer) error {
+func (f *fakeEngine) ComposeUp(ctx context.Context, dir, project, file string, scale int, _ io.Writer) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	f.record("up %s %d", project, scale)
 	defer f.changed()
 	if f.composeUpErr != nil {
@@ -173,16 +205,17 @@ func (f *fakeEngine) ComposeUp(_ context.Context, dir, project, file string, sca
 	}
 	number := 0 // compose numbers a new container one above the highest
 	for _, c := range have {
-		number = max(number, c.number)
+		number = max(number, c.Number)
 	}
-	for n := len(have); n < scale; n++ {
+	for n := len(have); n < scale-f.upShort; n++ {
 		number++
 		f.ids++
-		labels := map[string]string{"com.docker.compose.project": project, "com.docker.compose.service": "app"}
+		labels := map[string]string{"com.docker.compose.project": project, "com.docker.compose.service": "app",
+			"com.docker.compose.container-number": fmt.Sprint(number)}
 		for k, v := range app.Labels {
 			labels[k] = unescape.Replace(v)
 		}
-		c := &fakeContainer{project: project, number: number, container: container{
+		c := &fakeContainer{project: project, container: container{
 			ID:        fmt.Sprintf("id%04d", f.ids),
 			Name:      fmt.Sprintf("%s-app-%d", project, number),
 			Image:     unescape.Replace(app.Image),
@@ -190,6 +223,8 @@ func (f *fakeEngine) ComposeUp(_ context.Context, dir, project, file string, sca
 			State:     "running",
 			Health:    "none",
 			StartedAt: f.now,
+			Created:   f.now,
+			Number:    number,
 		}}
 		c.healthcheck = app.Healthcheck != nil
 		f.start(c)
@@ -224,6 +259,8 @@ func (f *fakeEngine) drop(c *fakeContainer) {
 }
 
 func (f *fakeEngine) ComposeDown(_ context.Context, _, project, _ string, _ io.Writer) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.record("down %s", project)
 	defer f.changed()
 	kept := f.containers[:0]
@@ -236,7 +273,12 @@ func (f *fakeEngine) ComposeDown(_ context.Context, _, project, _ string, _ io.W
 	return nil
 }
 
-func (f *fakeEngine) Exec(_ context.Context, id, command string) error {
+func (f *fakeEngine) Exec(ctx context.Context, id, command string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	c, err := f.find(id)
 	if err != nil {
 		f.record("exec %s %s", id, command)
@@ -257,19 +299,43 @@ func (f *fakeEngine) Exec(_ context.Context, id, command string) error {
 	return nil
 }
 
-func (f *fakeEngine) Stop(_ context.Context, id string, grace time.Duration) error {
+func (f *fakeEngine) Stop(ctx context.Context, id string, grace time.Duration) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	c, err := f.find(id)
 	if err != nil {
 		f.record("stop %s %g", id, grace.Seconds())
 		return err
 	}
 	f.record("stop %s %g", c.Name, grace.Seconds())
+	if err := f.stopErr[c.Name]; err != nil {
+		return err
+	}
+	if f.stopBarrier > 0 {
+		f.stops++
+		f.maxStops = max(f.maxStops, f.stops)
+		for deadline := time.Now().Add(2 * time.Second); f.stops < f.stopBarrier && time.Now().Before(deadline); {
+			f.mu.Unlock()
+			time.Sleep(time.Millisecond)
+			f.mu.Lock()
+		}
+		f.stopBarrier = 0 // the barrier opens once
+		f.stops--
+	}
 	c.State = "exited"
 	f.changed()
 	return nil
 }
 
-func (f *fakeEngine) Remove(_ context.Context, id string) error {
+func (f *fakeEngine) Remove(ctx context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	c, err := f.find(id)
 	if err != nil {
 		f.record("rm %s", id)
@@ -282,11 +348,15 @@ func (f *fakeEngine) Remove(_ context.Context, id string) error {
 }
 
 func (f *fakeEngine) Pull(_ context.Context, image string, _ io.Writer) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.record("pull %s", image)
 	return f.pullErr
 }
 
 func (f *fakeEngine) Inspect(_ context.Context, image string) (remoteImage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.record("inspect %s", image)
 	if f.inspectErr != nil {
 		return remoteImage{}, f.inspectErr
@@ -299,11 +369,15 @@ func (f *fakeEngine) Inspect(_ context.Context, image string) (remoteImage, erro
 }
 
 func (f *fakeEngine) LocalImages(_ context.Context, ref string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.record("images %s", ref)
 	return append([]string(nil), f.local[ref]...), nil
 }
 
 func (f *fakeEngine) RemoveImage(_ context.Context, image string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.record("rmi %s", image)
 	ref := repository(image)
 	kept := f.local[ref][:0]
@@ -318,6 +392,8 @@ func (f *fakeEngine) RemoveImage(_ context.Context, image string) error {
 
 // names is the names of the project's containers, sorted.
 func (f *fakeEngine) names(project string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	var out []string
 	for _, c := range f.containers {
 		if c.project == project {

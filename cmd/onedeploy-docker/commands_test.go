@@ -200,11 +200,12 @@ func TestRemoveIsIdempotent(t *testing.T) {
 	other := shopRequest(t, "14", withHealthcheck)
 	other.Service = "web"
 	seed(t, f, other, 1)
-	files := []string{"compose.yaml", "app.env", "compose.next.yaml", "app.env.next", "compose.prev.yaml", "app.env.prev"}
+	files := []string{"compose.yaml", "compose.next.yaml", "compose.prev.yaml", "app.0123456789ab.env", "app.env", "app.env.next", "app.env.prev"}
 	for _, name := range files {
 		touch(t, filepath.Join(req.Dir, name), "x")
 	}
 	touch(t, filepath.Join(req.Dir, "keep.txt"), "not ours")
+	touch(t, filepath.Join(req.Dir, "app.local.env"), "not ours")
 
 	var log bytes.Buffer
 	resp := remove(context.Background(), f, req, &log)
@@ -218,6 +219,9 @@ func TestRemoveIsIdempotent(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(req.Dir, name)); !os.IsNotExist(err) {
 			t.Fatalf("%s is still there: %v", name, err)
 		}
+	}
+	if _, err := os.Stat(filepath.Join(req.Dir, "app.local.env")); err != nil {
+		t.Fatal("an env file that is not the module's is kept")
 	}
 	if _, err := os.Stat(filepath.Join(req.Dir, "keep.txt")); err != nil {
 		t.Fatal("a file that is not the module's is kept")

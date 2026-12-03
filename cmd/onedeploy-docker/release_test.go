@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"math"
 	"os"
@@ -24,7 +25,7 @@ const (
 // fakeClock is the time of a fakeEngine: a sleep ticks it once a second.
 type fakeClock struct{ f *fakeEngine }
 
-func (c fakeClock) Now() time.Time { return c.f.now }
+func (c fakeClock) Now() time.Time { return c.f.time() }
 
 func (c fakeClock) Sleep(ctx context.Context, d time.Duration) error {
 	for n := int(math.Ceil(d.Seconds())); n > 0; n-- {
@@ -143,7 +144,7 @@ func callIndex(t *testing.T, calls []string, call string) int {
 
 func noNextFiles(t *testing.T, dir string) {
 	t.Helper()
-	for _, name := range []string{"compose.next.yaml", "app.env.next"} {
+	for _, name := range []string{"compose.next.yaml"} {
 		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
 			t.Errorf("%s is left: %v", name, err)
 		}
@@ -159,8 +160,8 @@ func TestReleaseFirst(t *testing.T) {
 		t.Fatalf("containers %q", f.names(project1))
 	}
 	r := rendered1(t, req)
-	if readFile(t, filepath.Join(req.Dir, "compose.yaml")) != r.Compose || readFile(t, filepath.Join(req.Dir, "app.env")) != r.Env {
-		t.Fatal("compose.yaml and app.env are those of the release")
+	if readFile(t, filepath.Join(req.Dir, "compose.yaml")) != r.Compose || readFile(t, filepath.Join(req.Dir, r.EnvFile)) != r.Env {
+		t.Fatal("compose.yaml and its env file are those of the release")
 	}
 	noNextFiles(t, req.Dir)
 	if !strings.Contains(log, "compose up "+project1+" with 2 containers") {
@@ -365,12 +366,16 @@ func TestReleaseRecreate(t *testing.T) {
 	want := []string{
 		"exec " + project1 + "-app-1 touch /tmp/drain",
 		"exec " + project1 + "-app-2 touch /tmp/drain",
-		"stop " + project1 + "-app-1 10",
+		// the old ones stop at once: in any order
 		"rm " + project1 + "-app-1",
-		"stop " + project1 + "-app-2 10",
 		"rm " + project1 + "-app-2",
+		"stop " + project1 + "-app-1 10",
+		"stop " + project1 + "-app-2 10",
 		"up " + project1 + " 2",
 		"images " + apiRef,
+	}
+	if len(f.calls) == len(want) {
+		slices.Sort(f.calls[2:6])
 	}
 	if strings.Join(f.calls, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("calls:\n%s\nwant:\n%s", strings.Join(f.calls, "\n"), strings.Join(want, "\n"))
@@ -483,8 +488,8 @@ func TestReleaseConfigOnlyChange(t *testing.T) {
 		f.containers[0].hash() != hash || f.containers[1].hash() != hash || f.containers[0].version() != "1" {
 		t.Fatalf("containers %q", f.names(project1))
 	}
-	if !strings.Contains(readFile(t, filepath.Join(a.Dir, "app.env")), "MODE=b") {
-		t.Fatal("app.env is the new one")
+	if !strings.Contains(readFile(t, filepath.Join(a.Dir, rendered1(t, b).EnvFile)), "MODE=b") {
+		t.Fatal("the env file is the new one")
 	}
 }
 
@@ -532,7 +537,7 @@ func TestRemoveAfterRelease(t *testing.T) {
 	if err := (&releaser{req: withVersion(v1, "3"), r: rendered1(t, withVersion(v1, "3"))}).writeNext(); err != nil {
 		t.Fatal(err)
 	}
-	if entries, _ := os.ReadDir(v1.Dir); len(entries) != 6 {
+	if entries, _ := os.ReadDir(v1.Dir); len(entries) != 4 { // compose, prev, next and one env file
 		t.Fatalf("files %v", entries)
 	}
 	if resp := remove(context.Background(), f, v1, io.Discard); resp.Error != nil || !resp.Changed {
@@ -554,7 +559,281 @@ func TestReleaseFailureRestoresTheFilesOfTheRunningVersion(t *testing.T) {
 		t.Fatal("v2 never becomes healthy")
 	}
 	r := rendered1(t, v1)
-	if readFile(t, filepath.Join(v1.Dir, "compose.yaml")) != r.Compose || readFile(t, filepath.Join(v1.Dir, "app.env")) != r.Env {
+	if readFile(t, filepath.Join(v1.Dir, "compose.yaml")) != r.Compose || readFile(t, filepath.Join(v1.Dir, r.EnvFile)) != r.Env {
 		t.Fatal("the files are those of v1, which runs")
+	}
+}
+
+// cancelWhen cancels the returned context at the first change of f after
+// which cond holds.
+func cancelWhen(f *fakeEngine, cond func() bool) context.Context {
+	ctx, cancel := context.WithCancel(context.Background())
+	observe := f.observe
+	f.observe = func() {
+		if observe != nil {
+			observe()
+		}
+		if cond() {
+			cancel()
+		}
+	}
+	return ctx
+}
+
+// count is the number of containers of the project of the version.
+func count(f *fakeEngine, version string) int {
+	n := 0
+	for _, v := range versions(f) {
+		if v == version {
+			n++
+		}
+	}
+	return n
+}
+
+func ticks(f *fakeEngine, n int) {
+	for i := 0; i < n; i++ {
+		f.tick()
+	}
+}
+
+func wantV1Back(t *testing.T, f *fakeEngine, v1 module.Request) {
+	t.Helper()
+	ticks(f, 2)
+	if got := serving(f, project1); len(got) != 2 || strings.Join(versions(f), ",") != "1,1" {
+		t.Fatalf("containers %q versions %q", f.names(project1), versions(f))
+	}
+	r := rendered1(t, v1)
+	if readFile(t, filepath.Join(v1.Dir, "compose.yaml")) != r.Compose || readFile(t, filepath.Join(v1.Dir, r.EnvFile)) != r.Env {
+		t.Fatal("the files are v1's")
+	}
+}
+
+func TestReleaseRecreateInterruptedAfterTheOldAreGone(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		when func(f *fakeEngine) bool
+	}{
+		{"before compose up", func(f *fakeEngine) bool { return len(f.containers) == 0 }},
+		{"while waiting", func(f *fakeEngine) bool { return count(f, "2") > 0 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeEngine()
+			v1 := shopRequest(t, "1", recreateParams)
+			mustOK(t, first(doRelease(t, f, v1)), true)
+			f.neverHealthy[apiRef+":2"] = true
+			v2 := withVersion(v1, "2")
+			if resp, _ := doReleaseCtx(t, cancelWhen(f, func() bool { return tc.when(f) }), f, v2); resp.Error == nil {
+				t.Fatal("the cancelled call succeeded")
+			}
+			if count(f, "1") != 0 {
+				t.Fatalf("versions %q", versions(f))
+			}
+			f.observe = nil
+
+			resp, _ := doRelease(t, f, v2)
+			if resp.Error == nil || !strings.HasSuffix(resp.Error.Message, "; the previous version was started again") {
+				t.Fatalf("%+v", resp.Error)
+			}
+			wantV1Back(t, f, v1)
+		})
+	}
+}
+
+func TestReleaseRollingFailureAfterAnInterruptionRemovesTheTarget(t *testing.T) {
+	f := newFakeEngine()
+	v1 := shopRequest(t, "1", rollingParams)
+	mustOK(t, first(doRelease(t, f, v1)), true)
+	keepServing(t, f, 2)
+	f.neverHealthy[apiRef+":2"] = true
+	v2 := withVersion(v1, "2")
+	if resp, _ := doReleaseCtx(t, cancelWhen(f, func() bool { return count(f, "2") > 0 }), f, v2); resp.Error == nil ||
+		!strings.HasSuffix(resp.Error.Message, keepsServing) {
+		t.Fatalf("%+v", resp.Error)
+	}
+	if count(f, "2") != 2 {
+		t.Fatalf("the interrupted call left its containers: %q", versions(f))
+	}
+	keepServing(t, f, 2)
+
+	resp, _ := doRelease(t, f, v2)
+	if resp.Error == nil || !strings.HasSuffix(resp.Error.Message, keepsServing) {
+		t.Fatalf("%+v", resp.Error)
+	}
+	wantV1Back(t, f, v1)
+}
+
+func TestReleaseFailsWhenComposeStartsTooFew(t *testing.T) {
+	f := newFakeEngine()
+	f.upShort = 2
+	v1 := shopRequest(t, "1", rollingParams)
+	resp, _ := doRelease(t, f, v1)
+	if resp.Error == nil || !strings.Contains(resp.Error.Message, "only 0 of the 2 containers wanted exist") ||
+		!strings.HasSuffix(resp.Error.Message, "; the service is degraded: 0 of 2 instances serve") || len(f.containers) != 0 {
+		t.Fatalf("%+v %q", resp.Error, versions(f))
+	}
+
+	f.upShort = 0
+	mustOK(t, first(doRelease(t, f, v1)), true)
+	keepServing(t, f, 2)
+	f.upShort = 1
+	resp, _ = doRelease(t, f, withVersion(v1, "2"))
+	if resp.Error == nil || !strings.Contains(resp.Error.Message, "only 1 of the 2") || !strings.HasSuffix(resp.Error.Message, keepsServing) {
+		t.Fatalf("%+v", resp.Error)
+	}
+	if strings.Join(versions(f), ",") != "1,1" {
+		t.Fatalf("versions %q", versions(f))
+	}
+}
+
+func TestReleaseResumesAnInterruptedCombinedDrain(t *testing.T) {
+	f := newFakeEngine()
+	v1 := shopRequest(t, "1", rollingParams)
+	mustOK(t, first(doRelease(t, f, v1)), true)
+	v2 := withVersion(v1, "2")
+	seed(t, f, v2, 5) // app-3, app-4, app-5 of v2
+	ctx := context.Background()
+	for _, n := range []string{"1", "2", "5"} { // killed in the drain wait
+		if err := f.Exec(ctx, idOf(t, f, project1+"-app-"+n), "touch /tmp/drain"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keepServing(t, f, 2)
+	mustOK(t, first(doRelease(t, f, v2)), true)
+	if got := f.names(project1); strings.Join(got, ",") != project1+"-app-3,"+project1+"-app-4" {
+		t.Fatalf("containers %q, calls %q", got, f.calls)
+	}
+}
+
+func idOf(t *testing.T, f *fakeEngine, name string) string {
+	t.Helper()
+	for _, c := range f.containers {
+		if c.Name == name {
+			return c.ID
+		}
+	}
+	t.Fatalf("no container %s", name)
+	return ""
+}
+
+func TestReleaseScaleDownKeepsByNumberAndHealth(t *testing.T) {
+	three := strings.Replace(rollingParams, `"replicas": 2`, `"replicas": 3`, 1)
+	one := strings.Replace(rollingParams, `"replicas": 2`, `"replicas": 1`, 1)
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name  string
+		setup func(f *fakeEngine)
+		want  string
+	}{
+		{"a restart does not make app-1 newer", func(f *fakeEngine) {
+			f.containers[0].StartedAt = f.now.Add(time.Hour)
+		}, "app-1"},
+		{"a healthy one beats an older starting one", func(f *fakeEngine) {
+			f.containers[0].Health = "starting"
+		}, "app-2"},
+		{"drained ones go whatever their number", func(f *fakeEngine) {
+			for _, n := range []string{"1", "2"} {
+				if err := f.Exec(ctx, idOf(t, f, project1+"-app-"+n), "touch /tmp/drain"); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}, "app-3"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeEngine()
+			req := shopRequest(t, "1", three)
+			mustOK(t, first(doRelease(t, f, req)), true)
+			tc.setup(f)
+			mustOK(t, first(doRelease(t, f, withParams(req, one))), true)
+			if got := f.names(project1); strings.Join(got, ",") != project1+"-"+tc.want {
+				t.Fatalf("containers %q", got)
+			}
+		})
+	}
+}
+
+func TestReleasePrevIsAPairThatServed(t *testing.T) {
+	f := newFakeEngine()
+	v1 := shopRequest(t, "1", rollingParams)
+	mustOK(t, first(doRelease(t, f, v1)), true)
+	stray := filepath.Join(v1.Dir, "app.000000000000.env")
+	touch(t, stray, "X=1\n")
+
+	// v2 is interrupted before it serves; v3 on top of it keeps v1 as prev.
+	f.healthyAfter[apiRef+":2"] = 100
+	if resp, _ := doReleaseCtx(t, cancelWhen(f, func() bool { return count(f, "2") > 0 }), f, withVersion(v1, "2")); resp.Error == nil {
+		t.Fatal("the cancelled call succeeded")
+	}
+	f.observe = nil
+	f.neverHealthy[apiRef+":3"] = true
+	if resp, _ := doRelease(t, f, withVersion(v1, "3")); resp.Error == nil || !strings.HasSuffix(resp.Error.Message, keepsServing) {
+		t.Fatalf("%+v", resp.Error)
+	}
+	if readFile(t, filepath.Join(v1.Dir, "compose.prev.yaml")) != rendered1(t, v1).Compose {
+		t.Fatal("compose.prev.yaml is v1's")
+	}
+	if readFile(t, filepath.Join(v1.Dir, "compose.yaml")) != rendered1(t, v1).Compose {
+		t.Fatal("compose.yaml is v1's again")
+	}
+
+	// A successful release deletes the env files no compose file names.
+	mustOK(t, first(doRelease(t, f, withVersion(v1, "4"))), true)
+	if _, err := os.Stat(stray); !os.IsNotExist(err) {
+		t.Fatalf("the stray env file is kept: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(v1.Dir, rendered1(t, v1).EnvFile)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReleaseRecreateStopFailureStartsThePrevious(t *testing.T) {
+	f := newFakeEngine()
+	v1 := shopRequest(t, "1", recreateParams)
+	mustOK(t, first(doRelease(t, f, v1)), true)
+	f.stopErr[project1+"-app-2"] = errors.New("docker stop failed: in the fake")
+	resp, _ := doRelease(t, f, withVersion(v1, "2"))
+	if resp.Error == nil || !strings.Contains(resp.Error.Message, "in the fake") ||
+		!strings.HasSuffix(resp.Error.Message, "; the previous version was started again") {
+		t.Fatalf("%+v", resp.Error)
+	}
+	wantV1Back(t, f, v1)
+}
+
+func TestReleaseSaysWhatServes(t *testing.T) {
+	f := newFakeEngine()
+	v1 := shopRequest(t, "1", rollingParams)
+	mustOK(t, first(doRelease(t, f, v1)), true)
+	v2 := withVersion(v1, "2")
+	drained := func() bool {
+		for _, c := range f.containers {
+			if c.drained {
+				return true
+			}
+		}
+		return false
+	}
+	resp, _ := doReleaseCtx(t, cancelWhen(f, drained), f, v2)
+	if resp.Error == nil || strings.Contains(resp.Error.Message, keepsServing) {
+		t.Fatalf("the old ones are drained: %+v", resp.Error)
+	}
+	f.observe = nil
+	f.stopErr[project1+"-app-1"] = errors.New("docker stop failed: in the fake")
+	resp, _ = doRelease(t, f, v2)
+	if resp.Error == nil || resp.Error.Message != "docker stop failed: in the fake" {
+		t.Fatalf("%+v", resp.Error)
+	}
+	if count(f, "2") != 2 || len(serving(f, project1)) != 2 {
+		t.Fatalf("v2 keeps serving: %q", versions(f))
+	}
+}
+
+func TestReleaseStopsABatchAtOnce(t *testing.T) {
+	f := newFakeEngine()
+	v1 := shopRequest(t, "1", rollingParams)
+	mustOK(t, first(doRelease(t, f, v1)), true)
+	f.stopBarrier = 2
+	mustOK(t, first(doRelease(t, f, withVersion(v1, "2"))), true)
+	if f.maxStops != 2 {
+		t.Fatalf("%d stops at once", f.maxStops)
 	}
 }

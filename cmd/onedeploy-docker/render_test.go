@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"os"
@@ -226,5 +228,24 @@ func TestRenderOmitsOptional(t *testing.T) {
 	}
 	if strings.Contains(r.Compose, "start_interval") {
 		t.Errorf("start_interval present:\n%s", r.Compose)
+	}
+}
+
+func TestRenderEnvFileIsContentAddressed(t *testing.T) {
+	r, err := render(testRequest(), mustParams(t, fullParams))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte(r.Env))
+	want := "app." + hex.EncodeToString(sum[:])[:12] + ".env"
+	if r.EnvFile != want || !strings.Contains(r.Compose, "path: ./"+want+"\n") {
+		t.Fatalf("env file %q, want %q, in\n%s", r.EnvFile, want, r.Compose)
+	}
+	other, err := render(testRequest(), mustParams(t, `{"env": {"A": "b"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if other.EnvFile == r.EnvFile {
+		t.Fatal("another env, the same file name")
 	}
 }
