@@ -205,3 +205,15 @@ func (l *lockedBuffer) Write(p []byte) (int, error) {
 	defer l.mu.Unlock()
 	return l.b.Write(p)
 }
+
+func TestAgentValidateWarnsAboutAReadableToken(t *testing.T) {
+	cfg := agentConfig(t, t.TempDir())
+	tok := filepath.Join(filepath.Dir(cfg), "agent.token")
+	if err := os.Chmod(tok, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, _ := run("agent", "validate", "-c", cfg)
+	if code != 0 || !strings.Contains(out, "  warning: "+tok+" holds the token and can be read by others than its owner: chmod 600 "+tok+"\n") {
+		t.Errorf("code=%d out=%q", code, out)
+	}
+}

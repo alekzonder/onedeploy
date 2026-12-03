@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -169,4 +170,24 @@ func TestConfigTokenFile(t *testing.T) {
 			t.Fatalf("err = %v", err)
 		}
 	})
+}
+
+// TestConfigWarnsAboutAReadableToken: a token file that its group or
+// anybody can read is a warning, as for the client.
+func TestConfigWarnsAboutAReadableToken(t *testing.T) {
+	p := writeConfig(t, minimalConfig)
+	c, err := LoadConfig(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := c.Warnings(); len(w) != 0 {
+		t.Errorf("mode 0600: %q", w)
+	}
+	if err := os.Chmod(c.TokenFile, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("%s holds the token and can be read by others than its owner: chmod 600 %s", c.TokenFile, c.TokenFile)
+	if w := c.Warnings(); len(w) != 1 || w[0] != want {
+		t.Errorf("mode 0640: %q", w)
+	}
 }

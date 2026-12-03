@@ -214,6 +214,16 @@ func (c *Config) setDefaults(raw *rawConfig, dir string) error {
 	return nil
 }
 
+// Warnings are what is wrong with the configuration without making it
+// unusable: a token file that its group or anybody can read.
+func (c *Config) Warnings() []string {
+	var out []string
+	if fi, err := os.Stat(c.TokenFile); err == nil && fi.Mode().Perm()&0o077 != 0 {
+		out = append(out, fmt.Sprintf("%s holds the token and can be read by others than its owner: chmod 600 %s", c.TokenFile, c.TokenFile))
+	}
+	return out
+}
+
 // readToken reads the token: a regular file holding one non-empty line.
 // Errors never carry the content.
 func readToken(path string) (string, error) {

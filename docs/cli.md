@@ -306,8 +306,8 @@ the current user) as a strict document and the token file it names, then
 prints OK, the file, the name of the agent, the products and environments
 it serves, and every module found in the modules directory with its
 version. A file in the modules directory that is not a usable module is
-listed as a warning, and so is the number of task results the master
-refused for good (kept as `<paths.state>/tasks/<id>.refused` for a person to
+listed as a warning, and so are a token file that its group or anybody
+can read and the number of task results the master refused for good (kept as `<paths.state>/tasks/<id>.refused` for a person to
 look at). The master is not contacted and the token is never printed.
 
 Exit codes: 0 the configuration is valid, 2 it is not or cannot be read.

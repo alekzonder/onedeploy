@@ -99,7 +99,7 @@ poll_wait: 30s                             # the longest wait of one poll for ta
 |---|---|---|
 | `name` | the name of the agent: the name its token was made with; follows the [name rules](/product-file#names) | required |
 | `master` | the URL of the master, `http://` or `https://` | required |
-| `token_file` | a file holding the agent token on one line; keep it `0600` | required |
+| `token_file` | a file holding the agent token on one line; keep it `0600`: when its group or anybody can read it, the agent logs a warning at its start (`<file> holds the token and can be read by others than its owner: chmod 600 <file>`) and `agent validate` prints it | required |
 | `ca_file` | a PEM CA to trust for the master's certificate | the system's CAs |
 | `serves` | the pairs `{product, environment}` of this host; at least one, none repeated | required |
 | `labels` | a mapping of strings that services select hosts by (`where`) | none |

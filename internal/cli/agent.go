@@ -74,6 +74,9 @@ func (a *app) runAgent(ctx context.Context, path string) error {
 	defer closeLog()
 	log.Info("the agent starts", "name", cfg.Name, "master", cfg.Master, "serves", pairsText(cfg),
 		"modules", cfg.Paths.Modules, "state", cfg.Paths.State)
+	for _, w := range cfg.Warnings() {
+		log.Warn(w)
+	}
 	if err := agent.New(cfg, c, log).Run(ctx); err != nil {
 		log.Error("the agent failed", "error", err)
 		return &exitError{code: exitFailed, msg: err.Error()}
@@ -105,8 +108,8 @@ the current user) as a strict document and the token file it names, then
 prints OK, the file, the name of the agent, the products and environments
 it serves, and every module found in the modules directory with its
 version. A file in the modules directory that is not a usable module is
-listed as a warning, and so is the number of task results the master
-refused for good (kept as <paths.state>/tasks/<id>.refused for a person to
+listed as a warning, and so are a token file that its group or anybody
+can read and the number of task results the master refused for good (kept as <paths.state>/tasks/<id>.refused for a person to
 look at). The master is not contacted and the token is never printed.
 
 Exit codes: 0 the configuration is valid, 2 it is not or cannot be read.`,
@@ -133,6 +136,9 @@ Exit codes: 0 the configuration is valid, 2 it is not or cannot be read.`,
 			}
 			for _, err := range errs {
 				fmt.Fprintf(a.stdout, "  warning: %v\n", err)
+			}
+			for _, w := range cfg.Warnings() {
+				fmt.Fprintf(a.stdout, "  warning: %s\n", w)
 			}
 			if n, err := agent.RefusedResults(cfg.Paths.State); err != nil {
 				fmt.Fprintf(a.stdout, "  warning: the tasks of the state directory: %v\n", err)
