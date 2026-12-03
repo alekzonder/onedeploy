@@ -128,7 +128,9 @@ registry (`TestE2EReleaseFromRegistry`) and follow a secret from a fake
 OpenBao (`internal/secrets/baotest`) to its file on the host through two
 rotations, with notifications to the fake onenotify, and search every log,
 answer of the API, state, notification and file of the master and the
-agent for the values (`TestE2ESecrets`). It waits on
+agent for the values; the master has a token of its own that the fake
+accepts for metadata only, and every read of a value carried the agent's
+(`TestE2ESecrets`). It waits on
 conditions, never on fixed sleeps, and stops every master and agent it
 started. It is part of `make test` and needs nothing but Go.
 
@@ -247,11 +249,16 @@ Docker 29 sends for a push and a pull and read the result with
 OpenBao that `make demo` runs when the image `openbao/openbao` is not
 present (nothing is pulled): one KV version 2 mount in memory
 (`internal/secrets/baotest`, the same code the tests use) on a loopback
-address, plain HTTP, that accepts one token and answers any other with 403.
+address, plain HTTP. It accepts the token of `--token-file` for everything
+(the agent's, which reads values; the demo writes with it too) and the
+token of `--metadata-token-file` for reading metadata only (the master's,
+as the policy in [secrets](/secrets) gives it), and answers anything else
+with 403.
 It is a test helper: not a release asset, not installed by `install.sh`.
 
 ```sh
-onedeploy-test-openbao --token-file <file> [--listen 127.0.0.1:0] [--mount kv] [--addr-file <path>]
+onedeploy-test-openbao --token-file <file> [--metadata-token-file <file>]
+    [--listen 127.0.0.1:0] [--mount kv] [--addr-file <path>]
 ```
 
 It serves what the secrets provider asks (`GET /v1/<mount>/metadata/<path>`,
@@ -259,7 +266,8 @@ It serves what the secrets provider asks (`GET /v1/<mount>/metadata/<path>`,
 `POST /v1/<mount>/data/<path>` with `{"data":{"value":"..."}}`, so the
 demo writes a secret with the same `curl` that works against a real
 OpenBao. A read of data without a version is refused: the agent always
-names one. It logs the method, the path and the status of every request,
+names one. It logs the method, the path, the status and the role of the
+token of every request (`token=full`, `token=metadata` or `token=none`),
 never a body or a header, and ends on SIGTERM or SIGINT. `--listen` must be
 a loopback address; `--addr-file` receives the address once it accepts
 connections.
@@ -270,7 +278,9 @@ connections.
 installed): a real master with automation, two real agents and the docker
 module against the local docker, as a person would run them. What it does
 is described in [Getting started](/getting-started#the-local-demo). It is
-not run in CI and not by `make check`; it takes about three minutes. It
+not run in CI and not by `make check`; it takes about two minutes. It runs
+one replica of the service to keep that short: the rolling release of
+several replicas is proved by `make e2e` (`TestE2ERollout`). It
 needs Go, Docker with the `docker compose` plugin as above, `curl`,
 `sha1sum`, `sha256sum`, `pgrep`, `ps`, `find` and `awk`, and [a base
 image](#the-base-image): a static `busybox` in `PATH` or `busybox:1.37`
@@ -281,7 +291,12 @@ module pulls the demo's own images. The secrets provider is OpenBao's dev
 server when the image `openbao/openbao` is present (it is never pulled),
 else [the OpenBao stand-in](#the-openbao-stand-in), and the demo says which.
 The OpenBao branch has not been run on the machine the demo was written on
-(the image was not there); the stand-in branch is the one tested.
+(the image was not there); the stand-in branch is the one tested. The
+master and the agents get different tokens: with the stand-in the
+master's reads metadata only and the demo checks, in the stand-in's log,
+that every read of a value carried the agents' token and none the
+master's; OpenBao's dev server has only its root token, which both use
+there.
 Notifications go to the fake onenotify,
 `internal/testmods/fakeonenotify/onenotify`, which records every call in
 the demo's directory.

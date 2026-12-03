@@ -687,37 +687,51 @@ The tour above plans and applies by hand. This part makes the master do it
 by itself: releases come from a docker registry, `testing` deploys on its
 own (`deploy: auto`), `production` waits for you (`deploy: approve`, `after:
 testing`), the service reads a secret from [OpenBao](/secrets), and every
-step is told through [onenotify](/notifications). Start from the `$TOUR` of
-the tour, with the master and the agent stopped. The two containers below
-are a registry and OpenBao's dev server for this machine only (docker pulls
-their images; use your own registry and OpenBao when you have them):
+step is told through [onenotify](/notifications). It starts from nothing:
+a directory, a master and an agent of its own (stop those of the tour
+first; their ports are the same).
 
 ```sh
-cd $TOUR
+export AUTO=$HOME/onedeploy-auto
+mkdir -p $AUTO/master $AUTO/agent $AUTO/release
+cd $AUTO
+```
+
+You need a registry and OpenBao. For this machine only, the two containers
+below are a registry and OpenBao's dev server, both on loopback; docker
+pulls their images. The dev server keeps everything in memory, mounts a KV
+version 2 engine at `secret/` and has one root token: these are the
+image's dev-mode settings, and the command names the token
+(`BAO_DEV_ROOT_TOKEN_ID`) and the listen address inside the container
+(`BAO_DEV_LISTEN_ADDRESS`) instead of relying on their defaults. Use your
+own registry and OpenBao when you have them.
+
+```sh
 docker run -d --name tour-registry -p 127.0.0.1:5000:5000 registry:2
 docker run -d --name tour-openbao -p 127.0.0.1:8200:8200 \
-  -e BAO_DEV_ROOT_TOKEN_ID=tour-root openbao/openbao server -dev
+  -e BAO_DEV_ROOT_TOKEN_ID=tour-root -e BAO_DEV_LISTEN_ADDRESS=0.0.0.0:8200 \
+  openbao/openbao server -dev
 echo tour-root > openbao.token && chmod 600 openbao.token
 ```
 
-OpenBao's dev server mounts a KV version 2 engine at `secret/`. Write the
-first version of the secret the service will read, at the path the master
-builds (`onedeploy/<product>/<environment>/<service>/<name>`), for both
-environments:
+Write the first version of the secret the service will read, at the path
+the master builds (`onedeploy/<product>/<environment>/<service>/<name>`),
+for both environments:
 
 ```sh
 for env in testing production; do
   curl -sf -H "X-Vault-Token: tour-root" -d '{"data":{"value":"s3cr3t-1"}}' \
-    http://127.0.0.1:8200/v1/secret/data/onedeploy/onedeploy-tour/$env/web/db_password
+    http://127.0.0.1:8200/v1/secret/data/onedeploy/onedeploy-tour/$env/web/db_password >/dev/null
 done
 ```
 
 The master gets the release image, the two environments, notifications and
 the secrets provider. With [onenotify](https://github.com/alekzonder/onenotify)
 installed and configured, notifications reach your channels; without it
-leave `notify` out (the events are in the master's log either way). The
-root token of a dev server serves the master and the agent alike here; on
-a real OpenBao each gets a token of its own (see [secrets](/secrets#the-masters-token)):
+leave the `notify` section out (the events are in the master's log either
+way). The root token of a dev server serves the master and the agent
+alike here; on a real OpenBao each gets a token of its own, the master's
+reading metadata only (see [the master's token](/secrets#the-masters-token)).
 
 ```sh
 cat > master/server.yaml <<'EOF'
@@ -745,16 +759,25 @@ secrets:
     mount: secret
 EOF
 onedeploy server validate -c master/server.yaml
+onedeploy server token create -c master/server.yaml --kind user --name alice > alice.token
+onedeploy server token create -c master/server.yaml --kind agent --name web-2 \
+  --serve onedeploy-tour/testing --serve onedeploy-tour/production > agent/agent.token
+chmod 600 alice.token agent/agent.token
 onedeploy server -c master/server.yaml 2> master/server.log &
 ```
 
+```text
+OK master/server.yaml
+  product onedeploy-tour: production, testing
+    release: 127.0.0.1:5000/onedeploy-tour/release:latest every 30s
+  secrets: openbao
+  secrets path: onedeploy/{product}/{environment}/{service}/{name}
+```
+
 The agent serves both environments here (on real hosts each environment
-has agents of its own) and reads the values of the secrets. Its token must
-allow the new environment, so make a new one:
+has agents of its own) and reads the values of the secrets:
 
 ```sh
-onedeploy server token create -c master/server.yaml --kind agent --name web-2 \
-  --serve onedeploy-tour/testing --serve onedeploy-tour/production > agent/agent.token
 cat > agent/agent.yaml <<EOF
 name: web-2
 master: http://127.0.0.1:8443
@@ -765,7 +788,7 @@ serves:
 labels: { role: web }
 paths:
   modules: ${ONEDEPLOY_MODULES:-/usr/lib/onedeploy/modules}
-  state: state-2
+  state: state
 secrets:
   provider: openbao
   params:
@@ -774,10 +797,13 @@ secrets:
     mount: secret
 EOF
 onedeploy agent -c agent/agent.yaml 2> agent/agent.log &
-onedeploy status onedeploy-tour production
+export ONEDEPLOY_SERVER=http://127.0.0.1:8443 ONEDEPLOY_TOKEN=$(cat alice.token)
 ```
 
-```text
+Before any release, automation says what it waits for:
+
+```console
+$ onedeploy status onedeploy-tour production
 onedeploy-tour/production  approve  no revision yet  EMPTY
   automation: waiting; no release has been verified on testing yet
   web-2  online
@@ -786,25 +812,59 @@ onedeploy-tour/production  approve  no revision yet  EMPTY
 
 A release is published as a tiny image with the file `/release.yaml` (see
 [how a release reaches the master](/release-document#how-a-release-reaches-the-master)).
-Take `release-1.yaml` of the tour, put `production` beside `testing` and
-let `web` read the secret:
+This one is the release of the tour with `production` beside `testing`,
+and `web` reads the secret `db_password`:
 
 ```sh
-mkdir -p release
-sed -e 's/^        testing: {}$/        testing: {}\n        production: {}/' \
-    -e 's/^      where: { role: web }$/      where: { role: web }\n      secrets: [db_password]/' \
-    release-1.yaml > release/release.yaml
+cat > release/release.yaml <<'EOF'
+format: 1
+product: onedeploy-tour
+revision: 1111111111111111111111111111111111111111
+subject: "say hello"
+created: 2026-12-03T10:00:00Z
+spec:
+  product: onedeploy-tour
+  services:
+    web:
+      module: docker
+      artifact: { ref: busybox, version: "1.37" }
+      where: { role: web }
+      secrets: [db_password]
+      params:
+        port: 8080
+        replicas: 2
+        env: { GREETING: "hello" }
+        healthcheck:
+          test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ >/dev/null"]
+          interval: 2s
+          retries: 1
+          start_period: 5s
+        rollout: { settle: 2s }
+        extra:
+          init: true
+          command: ["sh", "-c", "echo \"$GREETING from $HOSTNAME\" > /tmp/index.html && exec httpd -f -p 8080 -h /tmp"]
+      environments:
+        testing: {}
+        production: {}
+EOF
 onedeploy validate --kind release release/release.yaml
 printf 'FROM scratch\nCOPY release.yaml /release.yaml\n' > release/Dockerfile
-docker build -t 127.0.0.1:5000/onedeploy-tour/release:latest release
-docker push 127.0.0.1:5000/onedeploy-tour/release:latest
+docker build -q -t 127.0.0.1:5000/onedeploy-tour/release:latest release
+docker push -q 127.0.0.1:5000/onedeploy-tour/release:latest
 onedeploy release check onedeploy-tour      # the master looks now, not in 30s
+```
+
+```text
+OK  release/release.yaml  (release)
+sha256:4fa3693666217394f07af5bbf5cd86dbef046a6deeead479146e86bc9baf4d0c
+127.0.0.1:5000/onedeploy-tour/release:latest
+asked the master to check 127.0.0.1:5000/onedeploy-tour/release now
 ```
 
 The master reads the image, accepts the release and, without a command of
 yours, plans and applies it on `testing`. The plan took the latest version
-of the secret, which the agent wrote to a file the container gets as
-`/run/secrets/db_password`:
+of the secret, which the agent wrote to a file the containers get as
+`/run/secrets/db_password`. A moment later:
 
 ```console
 $ onedeploy status onedeploy-tour testing
@@ -817,31 +877,80 @@ $ onedeploy state get onedeploy-tour testing | grep -A1 secrets:
       db_password: 1
 $ onedeploy plans onedeploy-tour production
 ID  CREATED              PRODUCT         ENVIRONMENT  SOURCE     STATUS  BY
-2   2026-12-03 10:20:11  onedeploy-tour  production   release 1  ready   automation
+2   2026-12-03 17:22:05  onedeploy-tour  production   release 1  ready   automation
 ```
 
-`production` got release 1 only because it worked on `testing`, and waits
-for you: `onedeploy apply 2`. Meanwhile onenotify was handed `PLAN
-onedeploy-tour/testing` (ending `applying now`), `APPLIED
-onedeploy-tour/testing` and `PLAN onedeploy-tour/production` with the line
-`apply: onedeploy apply 2`; after your apply, `APPLIED
-onedeploy-tour/production`.
+`production` got a plan of release 1 only because release 1 worked on
+`testing`, and it waits for you. Meanwhile onenotify was handed `AGENT
+ONLINE web-2`, `PLAN onedeploy-tour/testing` (ending `applying now`),
+`APPLIED onedeploy-tour/testing` and `PLAN onedeploy-tour/production`,
+whose last line is `apply: onedeploy apply 2`. Apply the plan of
+`production`; a plan of automation applied by hand does not put the
+environment on hold:
+
+```console
+$ onedeploy apply 2 --yes
+plan 2  onedeploy-tour/production  (release 1)  READY
+  web-2
+    + web  1.37
+  checks: state ok, placement ok, artifact ok, secrets ok
+apply with: onedeploy apply 2
+deployment 2 started
+...
+deployment 2 applied: onedeploy-tour/production is at revision 1
+$ onedeploy status onedeploy-tour production
+onedeploy-tour/production  approve  revision 1 (release 1), verified release 1  SYNCED
+  automation: applied: release 1 is applied
+  web-2  online
+    web  1.37  1.37  2/2
+```
 
 A new version of the secret is a new target too: within `secrets.interval`
-the master sees it and `testing` is deployed again by itself (`secrets:
-db_password 1 -> 2` in the notification), while `production` keeps its
-version: its secret has a path of its own.
+(60 seconds here) the master sees it and `testing` is deployed again by
+itself, with `secrets: db_password 1 -> 2` in the notification; the secret
+of `production` has a path of its own and keeps its version:
 
 ```sh
 curl -sf -H "X-Vault-Token: tour-root" -d '{"data":{"value":"s3cr3t-2"}}' \
-  http://127.0.0.1:8200/v1/secret/data/onedeploy/onedeploy-tour/testing/web/db_password
+  http://127.0.0.1:8200/v1/secret/data/onedeploy/onedeploy-tour/testing/web/db_password >/dev/null
+```
+
+```console
+$ onedeploy state get onedeploy-tour testing | grep -A1 secrets:
+    secrets:
+      db_password: 2
+$ onedeploy state get onedeploy-tour production | grep -A1 secrets:
+    secrets:
+      db_password: 1
+$ onedeploy deployments onedeploy-tour testing
+ID  ENVIRONMENT             PLAN  STATUS   STAGE    REVISION  BY          STARTED              FINISHED
+3   onedeploy-tour/testing  3     applied  release  2         automation  2026-12-03 17:22:58  2026-12-03 17:23:04
+1   onedeploy-tour/testing  1     applied  release  1         automation  2026-12-03 17:22:01  2026-12-03 17:22:04
+```
+
+The notification of that deployment, as onenotify gets it (`APPLIED
+onedeploy-tour/testing`):
+
+```text
+web: 1.37
+  secrets: db_password 1 -> 2
+source: release 1 (1111111 say hello)
+revision: 2
+took: 6s
+by: automation
 ```
 
 From here on, every image pushed as `latest` is a release: testing takes it,
 production waits for an apply. `onedeploy hold` stops automation on an
 environment and `onedeploy resume` gives it back; `onedeploy pin` keeps a
-service at a version: see [automation](/automation). Clean up as in the
-tour, then `docker rm -f tour-registry tour-openbao`.
+service at a version: see [automation](/automation).
+
+To clean up, apply an empty state to both environments as at the end of
+the tour (`deploy: auto` does not undo it: automation acts on a new release
+or secret version only, and an apply with `-f` puts the environment on
+hold), stop the agent and the master (`kill %1 %2`), then `docker rm -f
+tour-registry tour-openbao`, `docker image rm
+127.0.0.1:5000/onedeploy-tour/release:latest` and remove `$AUTO`.
 
 ## The local demo
 
@@ -870,7 +979,8 @@ onenotify and the secrets provider, and two agents, `demo-testing` and
    version, with the secret's file in the container (compared by sha256);
 3. a new version of the secret of testing: the secrets tick deploys it by
    itself; the agent keeps the files of this and the previous release;
-4. a pin of production to version 1 (the plan says so), then unpin;
+4. a pin of production to version 1 (the plan says so), then unpin: the
+   plan of the pin is superseded;
 5. hold on production: release 3 reaches testing only, and the file of the
    oldest version of the secret is gone; `resume --yes`, and the plan of
    release 3 appears and is applied;

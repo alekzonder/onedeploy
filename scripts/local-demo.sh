@@ -270,11 +270,19 @@ random_value() { head -c 32 /dev/urandom | sha256sum | cut -c1-32; }
 sha_of() { printf '%s' "$1" | sha256sum | cut -d' ' -f1; }
 
 # status_head is the head line of the status of an environment.
-status_head() { od status "$PRODUCT" "$1" | head -n 1; }
+status_head() {
+	local out
+	out=$(od status "$PRODUCT" "$1") || return 1
+	printf '%s\n' "${out%%$'\n'*}"
+}
 
 # head_matches checks the head line of the status of env against an
 # extended regular expression.
-head_matches() { status_head "$1" | grep -Eq -- "$2"; }
+head_matches() {
+	local line
+	line=$(status_head "$1") || return 1
+	grep -Eq -- "$2" <<<"$line"
+}
 
 # wait_status waits until the head line of the status of env matches the
 # regular expression, then shows the status.
@@ -290,13 +298,56 @@ wait_status() {
 ready_plan() {
 	od plans "$PRODUCT" "$1" | awk -v src="$2" '
 		{ line = $0; sub(/^[0-9]+ +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+ +/, "", line) }
-		line ~ ("^" src " +ready +automation *$") { print $1; exit }'
+		line ~ ("^" src " +ready +automation *$") && !found { print $1; found = 1 }'
 }
 
 has_ready_plan() { [ -n "$(ready_plan "$1" "$2")" ]; }
 
 # newest_deployment is the newest line of the deployments of env.
 newest_deployment() { od deployments "$PRODUCT" "$1" | sed -n 2p; }
+
+# --- logs ----------------------------------------------------------------------
+
+# The negative checks of the demo ("nothing happened") wait first for a
+# positive sign that the thing that could have happened had its chance: a
+# line of the master's log (at debug) or of the registry's, logged after a
+# position taken before the trigger.
+
+master_log() { printf '%s/master/server.log' "$WORK"; }
+
+lines_of() { wc -l <"$1"; }
+
+# line_after prints the number of the first line of the file after line
+# from that holds every one of the fixed strings; nothing when none does.
+line_after() {
+	local file=$1 from=$2
+	shift 2
+	awk -v from="$from" -v parts="$(printf '%s\034' "$@")" '
+		BEGIN { n = split(parts, p, "\034") - 1 }
+		NR > from {
+			ok = 1
+			for (i = 1; i <= n; i++) if (index($0, p[i]) == 0) ok = 0
+			if (ok) { print NR; exit }
+		}' "$file"
+}
+
+has_line_after() { [ -n "$(line_after "$@")" ]; }
+
+# wait_line_after waits until the file has such a line after line from and
+# sets LINE to its number.
+LINE=0
+wait_line_after() {
+	local seconds=$1 what=$2
+	shift 2
+	wait_for "$seconds" "$what" has_line_after "$@"
+	LINE=$(line_after "$@")
+}
+
+# registry_reads counts the reads of the release image's tag latest in the
+# registry's log: the master's watcher, by its ping or its interval.
+registry_reads() { grep -cE " (GET|HEAD) /v2/${PREFIX}/release/manifests/latest " "$WORK/registry/registry.log" || true; }
+
+reads_grew() { [ "$(registry_reads)" -ge "$(($1 + $2))" ]; }
 
 # --- notifications -----------------------------------------------------------
 
@@ -323,7 +374,7 @@ count_notes() {
 	local title=$1 line=${2:-} f n=0
 	for f in $(new_notes); do
 		[ "$(title_of "$f")" = "$title" ] || continue
-		if [ -n "$line" ] && ! sed '1,/^stdin:$/d' "$f" | grep -qxF -- "$line"; then
+		if [ -n "$line" ] && ! grep -qxF -- "$line" <<<"$(sed '1,/^stdin:$/d' "$f")"; then
 			continue
 		fi
 		n=$((n + 1))
@@ -410,13 +461,17 @@ publish() {
 	printf 'FROM scratch\nCOPY release.yaml /release.yaml\n' >"$dir/Dockerfile"
 	docker build -q --pull=false -t "$RELEASE_REF:r$n" -t "$RELEASE_REF:latest" "$dir" >/dev/null ||
 		die "docker build of the release image r$n failed"
-	docker push -q "$RELEASE_REF:r$n" >/dev/null
-	docker push -q "$RELEASE_REF:latest" >/dev/null
+	docker push -q "$RELEASE_REF:r$n" >/dev/null || die "docker push of $RELEASE_REF:r$n failed"
+	docker push -q "$RELEASE_REF:latest" >/dev/null || die "docker push of $RELEASE_REF:latest failed"
 	info "pushed $RELEASE_REF:r$n and :latest"
 	run_od release check "$PRODUCT"
 }
 
-latest_release_is() { od release show "$PRODUCT" latest 2>/dev/null | head -n 1 | grep -Eq "^release $1 of ${PRODUCT} +accepted"; }
+latest_release_is() {
+	local out
+	out=$(od release show "$PRODUCT" latest 2>/dev/null) || return 1
+	grep -Eq "^release $1 of ${PRODUCT} +accepted" <<<"${out%%$'\n'*}"
+}
 
 # release publishes release n of a version and waits until the master took
 # it.
@@ -447,7 +502,11 @@ bao_write() {
 
 # secret_version_is checks the version of the secret the desired revision
 # of env names.
-secret_version_is() { od state get "$PRODUCT" "$1" | grep -qx -- "  *${SECRET}: $2"; }
+secret_version_is() {
+	local out
+	out=$(od state get "$PRODUCT" "$1") || return 1
+	grep -qx -- "  *${SECRET}: $2" <<<"$out"
+}
 
 secrets_dir_of() { printf '%s/agent-%s/state/services/%s/%s/%s.secrets/%s' "$WORK" "$1" "$PRODUCT" "$1" "$SERVICE" "$SECRET"; }
 
@@ -475,7 +534,7 @@ check_tools() {
 	local applets
 	applets=$("$HOST_BUSYBOX" --list 2>/dev/null) || die "$HOST_BUSYBOX is not BusyBox ($HOST_BUSYBOX --list failed); $NO_BASE"
 	for applet in $APPLETS; do
-		printf '%s\n' "$applets" | grep -qx -- "$applet" || die "$HOST_BUSYBOX has no applet $applet; $NO_BASE"
+		grep -qx -- "$applet" <<<"$applets" || die "$HOST_BUSYBOX has no applet $applet; $NO_BASE"
 	done
 	info "$BUSYBOX_IMAGE is not present: the base image $BUILT_BASE is built from $HOST_BUSYBOX"
 }
@@ -527,28 +586,35 @@ build_images() {
 	for v in 1 2 3; do
 		step "build and push $IMAGE:$v"
 		docker build -q --pull=false --target app --build-arg "BASE=$BASE" --build-arg "VERSION=$v" \
-			--build-arg "REVISION=$(commit_of "$v")" -t "$IMAGE:$v" "$ROOT/cmd/onedeploy-docker/testdata/e2e" >/dev/null
-		docker push -q "$IMAGE:$v" >/dev/null
+			--build-arg "REVISION=$(commit_of "$v")" -t "$IMAGE:$v" "$ROOT/cmd/onedeploy-docker/testdata/e2e" >/dev/null ||
+			die "docker build of $IMAGE:$v failed"
+		docker push -q "$IMAGE:$v" >/dev/null || die "docker push of $IMAGE:$v failed"
 		info "pushed $IMAGE:$v"
 	done
 	info "version 9 is never built: the release that names it fails its checks"
 }
 
 # start_openbao starts the secrets provider: OpenBao in a dev server when
-# its image is present, else the repo's KV v2 stand-in. Both get the same
-# random token, used by the master and the agents alike (a demo; see
-# docs/secrets.md for the policies of a real setup).
+# its image is present, else the repo's KV v2 stand-in. The agents' token
+# (token) reads values, and the demo writes with it; the master's
+# (master-token) reads metadata only with the stand-in, as the policies of
+# docs/secrets.md give it. OpenBao's dev server has one root token, of
+# which master-token is a copy there.
 start_openbao() {
 	step "start the secrets provider"
 	mkdir -p "$WORK/openbao"
 	(umask 077 && random_value >"$WORK/openbao/token")
 	(umask 077 && printf 'X-Vault-Token: %s\n' "$(cat "$WORK/openbao/token")" >"$WORK/openbao/header")
 	if docker image inspect "$BAO_IMAGE" >/dev/null 2>&1; then
+		(umask 077 && cp "$WORK/openbao/token" "$WORK/openbao/master-token")
 		start_real_openbao
 	else
+		(umask 077 && random_value >"$WORK/openbao/master-token")
 		info "secrets: $BAO_IMAGE is not present locally; using the repo's KV v2 stand-in"
+		info "the master's token reads metadata only; the agents' token reads values"
 		# Started directly: $! must be the pid of the stand-in itself.
 		"$WORK/bin/onedeploy-test-openbao" --listen 127.0.0.1:0 --token-file "$WORK/openbao/token" \
+			--metadata-token-file "$WORK/openbao/master-token" \
 			--addr-file "$WORK/openbao/addr" 2>"$WORK/openbao/openbao.log" &
 		BAO_PID=$!
 		wait_for 30 "the OpenBao stand-in to listen" test -s "$WORK/openbao/addr"
@@ -565,15 +631,26 @@ start_openbao() {
 #
 # NOT EXERCISED: the machine this demo was written on has no image
 # openbao/openbao (and nothing is pulled), so this branch never ran there.
-# It is kept small: run with --pull=never, wait for /v1/sys/health, read
-# the port; the rest of the demo is the same for both providers.
+# It is kept small: run with --pull=never, with the root token and the
+# listen address (the image's dev-mode settings, named explicitly) in an
+# --env-file of mode 0600, never on the command line; wait for
+# /v1/sys/health; read the port. The rest of the demo is the same for both
+# providers.
 start_real_openbao() {
 	info "secrets: $BAO_IMAGE is present; running its dev server in $BAO_CONTAINER"
-	docker run -d --pull=never --name "$BAO_CONTAINER" -p 127.0.0.1::8200 \
-		-e "BAO_DEV_ROOT_TOKEN_ID=$(cat "$WORK/openbao/token")" -e BAO_DEV_LISTEN_ADDRESS=0.0.0.0:8200 \
+	(umask 077 && printf 'BAO_DEV_ROOT_TOKEN_ID=%s\nBAO_DEV_LISTEN_ADDRESS=0.0.0.0:8200\n' \
+		"$(cat "$WORK/openbao/token")" >"$WORK/openbao/env")
+	docker run -d --pull=never --name "$BAO_CONTAINER" -p 127.0.0.1::8200 --env-file "$WORK/openbao/env" \
 		"$BAO_IMAGE" server -dev >/dev/null || die "docker run of $BAO_IMAGE failed"
-	local port
-	port=$(docker port "$BAO_CONTAINER" 8200/tcp | grep -E '^127\.0\.0\.1:' | head -n 1)
+	local ports line port=""
+	ports=$(docker port "$BAO_CONTAINER" 8200/tcp) || die "docker port of $BAO_CONTAINER failed"
+	while IFS= read -r line; do
+		case "$line" in 127.0.0.1:*)
+			port=$line
+			break
+			;;
+		esac
+	done <<<"$ports"
 	[ -n "$port" ] || die "$BAO_CONTAINER publishes no loopback port"
 	BAO_ADDR="http://$port"
 	BAO_MOUNT=secret
@@ -598,7 +675,7 @@ tls: off
 paths:
   data: data
 log:
-  level: info
+  level: debug
 agent_timeout: 30s
 products:
   ${PRODUCT}:
@@ -617,7 +694,7 @@ secrets:
   interval: 2s
   params:
     addr: ${BAO_ADDR}
-    token_file: ${WORK}/openbao/token
+    token_file: ${WORK}/openbao/master-token
     mount: ${BAO_MOUNT}
 EOF
 	run_od server validate -c "$WORK/master/server.yaml"
@@ -643,7 +720,11 @@ EOF
 	export ONEDEPLOY_SERVER="http://$MASTER_ADDR" ONEDEPLOY_TOKEN="$USER_TOKEN"
 }
 
-agent_online() { od agents | grep -Eq "^$1 +online"; }
+agent_online() {
+	local out
+	out=$(od agents) || return 1
+	grep -Eq "^$1 +online" <<<"$out"
+}
 
 start_agents() {
 	local env pid
@@ -705,7 +786,7 @@ release_to_both() {
 	release "$n" "$version"
 	step "testing: automation plans and applies release $n by itself (deploy auto)"
 	wait_status testing "\(release $n\), verified release $n +SYNCED" "testing is at release $n, verified, synced"
-	newest_deployment testing | grep -q ' automation' || die "the newest deployment of testing is not by automation"
+	grep -q ' automation' <<<"$(newest_deployment testing)" || die "the newest deployment of testing is not by automation"
 	info "ok: the deployment of testing is by automation, no command of a person"
 	expect_note "PLAN ${PRODUCT}/testing" "applying now"
 	expect_note "APPLIED ${PRODUCT}/testing"
@@ -736,7 +817,7 @@ stage_rotate_secret() {
 	bao_write testing "${SECRET_TESTING[2]}"
 	wait_for 60 "testing to take version 2 of $SECRET" secret_version_is testing 2
 	wait_status testing "\(release 2\).* +SYNCED" "testing is synced with version 2 of the secret"
-	newest_deployment testing | grep -q ' automation' || die "the newest deployment of testing is not by automation"
+	grep -q ' automation' <<<"$(newest_deployment testing)" || die "the newest deployment of testing is not by automation"
 	info "ok: automation applied the new version by itself"
 	expect_note "APPLIED ${PRODUCT}/testing" "  secrets: ${SECRET} 1 -> 2"
 	expect_serving testing 2 "$(sha_of "${SECRET_TESTING[2]}")"
@@ -753,28 +834,48 @@ stage_pin() {
 	id=$(ready_plan production "release 2")
 	run_od plans show "$id"
 	expect_in "$OUT" "pinned to version 1" "the plan says the pin keeps $SERVICE at version 1"
-	expect_in "$OUT" "2 (" "the plan takes $SERVICE from version 2"
+	grep -Eq "^    ~ ${SERVICE}  2 \([0-9a-f]+\) -> 1 \([0-9a-f]+\)$" <<<"$OUT" ||
+		die "the plan does not take $SERVICE from version 2 to version 1"
+	info "ok: the plan takes $SERVICE from version 2 to version 1"
 	notes_since
-	step "unpin: production is at its target again; the plan of the pin is cancelled"
+	step "unpin: production is at its target again; automation supersedes the plan of the pin"
 	run_od unpin "$PRODUCT" production "$SERVICE"
-	run_od plans cancel "$id"
+	wait_for 30 "plan $id to be superseded" plan_status_is production "$id" superseded
+	run_od plans "$PRODUCT" production
+	info "ok: plan $id of the pin is superseded"
 	run_od pins "$PRODUCT" production
 }
 
+# plan_status_is checks the status of a plan of env in the list of plans.
+plan_status_is() { od plans "$PRODUCT" "$1" | awk -v id="$2" -v st="$3" '$1 == id && $0 ~ (" " st " ") { found = 1 } END { exit !found }'; }
+
 no_plan_of() { [ -z "$(od plans "$PRODUCT" "$1" | awk -v src="$2" '$0 ~ (" " src " ")')" ]; }
+
+# held_pass_or_plan: production had a pass on hold after line $1 of the
+# master's log, or got a plan of release 3 (which the check then reports).
+held_pass_or_plan() {
+	has_line_after "$(master_log)" "$1" 'msg="automation: the environment is on hold"' "product=$PRODUCT" "environment=production" ||
+		! no_plan_of production "release 3"
+}
 
 stage_hold() {
 	step "hold production: automation leaves it alone"
 	run_od hold "$PRODUCT" production --reason "the demo shows hold"
+	local from
+	from=$(lines_of "$(master_log)")
 	release 3 3
 	wait_status testing "\(release 3\), verified release 3 +SYNCED" "release 3 reached testing by automation"
+	wait_line_after 30 "the master to log release 3 verified on testing" "$(master_log)" "$from" \
+		'msg="automation: release verified"' "product=$PRODUCT" "environment=testing" "release=3"
+	wait_for 30 "a pass of production after release 3 was verified on testing" held_pass_or_plan "$LINE"
+	info "ok: production had a pass after release 3 was verified on testing (its line in the log, or a plan)"
 	expect_serving testing 3 "$(sha_of "${SECRET_TESTING[2]}")"
 	wait_for 30 "the files of version 2 only" version_files_are testing "2"
 	info "ok: after the next release the file of version 1 is gone, as docs/secrets.md says"
 	run_od status "$PRODUCT" production
 	expect_in "$OUT" "HOLD (by demo: the demo shows hold)" "production is on hold"
 	no_plan_of production "release 3" || die "production got a plan of release 3 while on hold"
-	info "ok: production got no plan of release 3 while on hold"
+	info "ok: production got no plan of release 3 while on hold: its pass logged \"the environment is on hold\""
 	expect_serving production 2 "$(sha_of "${SECRET_PRODUCTION[1]}")"
 	notes_since
 
@@ -786,17 +887,31 @@ stage_hold() {
 	notes_since
 }
 
+# failed_pass_or_note: testing had a pass after line $1 of the master's log
+# that found the failure it had told already, or plan-failed was told
+# again (which the check then reports).
+failed_pass_or_note() {
+	has_line_after "$(master_log)" "$1" 'msg="automation: the plan of the target failed its checks before' \
+		"product=$PRODUCT" "environment=testing" ||
+		[ "$(count_notes "PLAN FAILED ${PRODUCT}/testing")" -gt 1 ]
+}
+
 stage_failures() {
 	step "a release whose document is invalid: rejected, notified once, nothing planned"
-	local plans_before
+	local plans_before from
 	plans_before=$(od plans "$PRODUCT" | wc -l)
 	release_doc 3 "$(commit_of 3)" | sed 's/^format: 1$/format: 2/' >"$WORK/release-4.yaml"
 	publish 4 "$WORK/release-4.yaml"
 	expect_note "RELEASE REJECTED ${PRODUCT}" "reason: unsupported release format 2"
 	run_od releases "$PRODUCT"
 	expect_in "$OUT" "rejected" "the release is stored as rejected"
-	# Another look at the same image: the document is not taken again.
+	# Two more looks at the same image, the ping's and the interval's, seen
+	# in the registry's log: the document is not taken or told again.
+	local reads
+	reads=$(registry_reads)
 	run_od release check "$PRODUCT"
+	wait_for 30 "two more reads of the release image by the master" reads_grew "$reads" 2
+	info "ok: the master read $RELEASE_REF:latest $(($(registry_reads) - reads)) more times after the rejection"
 	[ "$(od plans "$PRODUCT" | wc -l)" = "$plans_before" ] || die "a plan was made after the rejected release"
 	info "ok: nothing was planned"
 	[ "$(count_notes "RELEASE REJECTED ${PRODUCT}")" = 1 ] || die "release-rejected was notified $(count_notes "RELEASE REJECTED ${PRODUCT}") times"
@@ -810,6 +925,15 @@ stage_failures() {
 	expect_note "PLAN FAILED ${PRODUCT}/testing"
 	run_od status "$PRODUCT" testing
 	expect_in "$OUT" "automation: plan-failed: the plan of release 5 failed its checks" "status says the plan failed"
+	step "two more passes of testing (a pin and an unpin of a service no release has): plan-failed is not told again"
+	local args
+	for args in "pin $PRODUCT testing absent 1" "unpin $PRODUCT testing absent"; do
+		from=$(lines_of "$(master_log)")
+		# shellcheck disable=SC2086 # the words of the command
+		run_od $args
+		wait_for 30 "a pass of testing after: $args" failed_pass_or_note "$from"
+	done
+	info "ok: testing had two passes after the pin and the unpin (their lines in the log, or a new notification)"
 	[ "$(count_notes "PLAN FAILED ${PRODUCT}/testing")" = 1 ] || die "plan-failed was notified $(count_notes "PLAN FAILED ${PRODUCT}/testing") times"
 	info "ok: plan-failed was notified once"
 	expect_serving testing 3 "$(sha_of "${SECRET_TESTING[2]}")"
@@ -843,6 +967,24 @@ stage_end() {
 	for f in $(find "$WORK/notify/calls" -type f | sort); do
 		info "$(title_of "$f")"
 	done
+}
+
+# stage_tokens checks, in the stand-in's log, that the master's token read
+# metadata only and that every read of a value carried the agents' token.
+stage_tokens() {
+	if [ -z "$BAO_PID" ]; then
+		info "OpenBao's dev server has one root token, which the master and the agents share here"
+		return
+	fi
+	step "the secrets provider's log: the master's token read metadata only, the agents' token every value"
+	local log="$WORK/openbao/openbao.log" values metadata wrong
+	values=$(grep -cE ' GET "/v1/kv/data/[^"]*" 200 token=full$' "$log" || true)
+	metadata=$(grep -cE ' GET "/v1/kv/metadata/[^"]*" 200 token=metadata$' "$log" || true)
+	wrong=$(grep -E ' token=(metadata|none)$' "$log" | grep -cvE ' GET "/v1/kv/metadata/[^"]*" [0-9]+ token=metadata$' || true)
+	[ "$values" -gt 0 ] || die "no value was read with the agents' token"
+	[ "$metadata" -gt 0 ] || die "the master's token read no metadata"
+	[ "$wrong" = 0 ] || die "$wrong requests carried the master's token outside the metadata, or no token"
+	info "ok: $values reads of a value, all with the agents' token; $metadata reads of metadata with the master's; nothing else with it"
 }
 
 # stage_no_value_anywhere searches the logs of the master, the agents, the
@@ -895,4 +1037,5 @@ stage_hold
 stage_failures
 stage_rollback
 stage_end
+stage_tokens
 stage_no_value_anywhere
