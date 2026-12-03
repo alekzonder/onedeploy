@@ -279,6 +279,11 @@ type Deployment struct {
 	Error string `json:"error,omitempty"`
 	// Steps are the steps of the deployment, in order.
 	Steps []Step `json:"steps,omitempty"`
+	// HoldSet is, in the answer to an apply only, the hold this apply put
+	// on the environment (a plan not made by automation puts it on hold);
+	// absent when the environment was on hold already or the plan is
+	// automation's.
+	HoldSet *Hold `json:"hold_set,omitempty"`
 }
 
 // DeploymentLogLine is one stored line of the log of a deployment.
@@ -508,6 +513,15 @@ type EnvironmentStatus struct {
 	// no longer serving it) still report; only in the status of one
 	// environment.
 	Left []LeftService `json:"left,omitempty"`
+	// Hold says who put the environment on hold and why; absent when
+	// automation may act on it.
+	Hold *Hold `json:"hold,omitempty"`
+	// Pins are the pinned versions of services, by service; absent when
+	// none.
+	Pins map[string]string `json:"pins,omitempty"`
+	// VerifiedRelease is the last release verified on the environment; 0
+	// when none.
+	VerifiedRelease int `json:"verified_release"`
 }
 
 // AgentSync is one agent of an environment with its services.
@@ -561,4 +575,74 @@ type LeftService struct {
 	// Reason is "the agent is disabled" or "the agent no longer serves
 	// <product>/<environment>".
 	Reason string `json:"reason"`
+}
+
+// Hold says who put an environment on hold and why.
+type Hold struct {
+	// By is the name of the token that put it on hold.
+	By string `json:"by"`
+	// Reason is the reason given; may be empty.
+	Reason string `json:"reason"`
+}
+
+// Pin is an environment's rule that a service stays at a version: a
+// target derived from a release gets this version of the service.
+type Pin struct {
+	// Service is the name of the service.
+	Service string `json:"service"`
+	// Version is the artifact version the service is pinned to.
+	Version string `json:"version"`
+	// By is the name of the token that set the pin.
+	By string `json:"by"`
+	// Created is when the pin was set.
+	Created time.Time `json:"created"`
+}
+
+// PinRequest sets a pin.
+type PinRequest struct {
+	// Version is the artifact version: not empty, at most 128 characters,
+	// without whitespace or control characters, not beginning with "-".
+	Version string `json:"version"`
+}
+
+// UnpinResult answers the removal of a pin.
+type UnpinResult struct {
+	// Removed is false when the service was not pinned.
+	Removed bool `json:"removed"`
+}
+
+// HoldRequest puts an environment on hold.
+type HoldRequest struct {
+	// Reason says why; may be empty; at most 256 characters, without
+	// control characters.
+	Reason string `json:"reason"`
+}
+
+// HoldResult answers a hold: who holds the environment and why.
+type HoldResult struct {
+	// By is the name of the token that put the environment on hold.
+	By string `json:"by"`
+	// Reason is the reason it gave.
+	Reason string `json:"reason"`
+	// Already is true when the environment was on hold before the call:
+	// By and Reason are then those of the first hold, unchanged.
+	Already bool `json:"already"`
+}
+
+// ResumeRequest gives an environment on hold back to automation.
+type ResumeRequest struct {
+	// Confirm false only asks what automation would do; true clears hold.
+	Confirm bool `json:"confirm"`
+}
+
+// ResumeResult answers a resume.
+type ResumeResult struct {
+	// Plan is, when Confirm was false, the plan automation would build
+	// now; null when it would change nothing, when Confirm was true, or
+	// when the master runs no automation.
+	Plan *Plan `json:"plan"`
+	// Resumed is true when this call cleared hold.
+	Resumed bool `json:"resumed"`
+	// Hold is true when the environment is on hold after the call.
+	Hold bool `json:"hold"`
 }

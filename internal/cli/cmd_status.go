@@ -21,7 +21,8 @@ func (a *app) statusCmd() *cobra.Command {
 		Short: "Show whether the environments are as their desired revision says",
 		Long: `Without arguments, lists every environment the master knows; with a product,
 the environments of that product: the deploy mode, the desired revision and
-its source, the sync and how many agents of the environment are online.
+its source, the sync ("on hold" added when the environment is on hold) and
+how many agents of the environment are online.
 
 The sync is "synced" when every agent the desired revision places a service
 on has released that service and reports it converged, and no agent of the
@@ -29,13 +30,15 @@ environment has a service the desired revision does not place on it;
 "applying" while a deployment runs; "empty" before the first revision; "out
 of sync" otherwise.
 
-With a product and an environment, shows the detail: per agent, its
-services with the desired and the actual version, how many instances serve
-of how many wanted and, when the service is not in sync, why (not released;
-released 14, desired 12; not converged: 1 of 2 serving; status unknown:
-...; agent offline, last report ...). Then the services no agent matches
-and the services still reported by agents that no longer serve the
-environment or are disabled (left).
+With a product and an environment, shows the detail: the head line with
+the last verified release, when there is one, and "HOLD (by <name>:
+<reason>)" when the environment is on hold; per agent, its services with
+the desired and the actual version, how many instances serve of how many
+wanted, "pinned <version>" for a pinned service and, when the service is
+not in sync, why (not released; released 14, desired 12; not converged: 1
+of 2 serving; status unknown: ...; agent offline, last report ...). Then
+the services no agent matches and the services still reported by agents
+that no longer serve the environment or are disabled (left).
 
 Flags:
   -o, --output   text (default) or json (the API's JSON)
@@ -102,7 +105,11 @@ func (a *app) printStatusList(list []api.EnvironmentStatus) error {
 		if st.Revision > 0 {
 			rev = strconv.Itoa(st.Revision)
 		}
-		tw.row(st.Product, st.Environment, st.Deploy, rev, orDash(st.Source), st.Sync,
+		sync := st.Sync
+		if st.Hold != nil {
+			sync += ", on hold"
+		}
+		tw.row(st.Product, st.Environment, st.Deploy, rev, orDash(st.Source), sync,
 			fmt.Sprintf("%d/%d", st.AgentsOnline, st.AgentsTotal))
 	}
 	return tw.flush()
@@ -118,6 +125,12 @@ func printEnvironmentStatus(w io.Writer, st api.EnvironmentStatus) error {
 	if st.DeploymentID != 0 {
 		sync += fmt.Sprintf(" (deployment %d)", st.DeploymentID)
 	}
+	if st.Hold != nil {
+		sync += "  HOLD (" + holdText(st.Hold.By, st.Hold.Reason) + ")"
+	}
+	if st.VerifiedRelease > 0 {
+		head += fmt.Sprintf(", verified release %d", st.VerifiedRelease)
+	}
 	tw := newTable(w)
 	tw.line("%s/%s  %s  %s  %s", st.Product, st.Environment, st.Deploy, head, sync)
 	for _, ag := range st.Agents {
@@ -131,7 +144,7 @@ func printEnvironmentStatus(w io.Writer, st api.EnvironmentStatus) error {
 		}
 		for _, svc := range ag.Services {
 			tw.row("    "+svc.Service, artifactOrDash(svc.Desired), artifactOrDash(svc.Actual),
-				fmt.Sprintf("%d/%d", svc.Serving, svc.Wanted), svc.Reason)
+				fmt.Sprintf("%d/%d", svc.Serving, svc.Wanted), serviceNote(svc, st.Pins))
 		}
 	}
 	if len(st.Agents) == 0 {
@@ -147,6 +160,19 @@ func printEnvironmentStatus(w io.Writer, st api.EnvironmentStatus) error {
 		}
 	}
 	return tw.flush()
+}
+
+// serviceNote is why a service is not in sync, after "pinned <version>"
+// when the service is pinned.
+func serviceNote(svc api.ServiceSync, pins map[string]string) string {
+	v, pinned := pins[svc.Service]
+	switch {
+	case !pinned:
+		return svc.Reason
+	case svc.Reason == "":
+		return "pinned " + v
+	}
+	return "pinned " + v + "; " + svc.Reason
 }
 
 // artifactOrDash is "<version> (<commit, 7>)", the version alone, or "-".

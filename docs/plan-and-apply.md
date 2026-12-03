@@ -1,6 +1,6 @@
 ---
 title: Plan and apply
-description: How a change reaches the hosts - release, plan, apply; where a target comes from; the checks; how actions are decided; deployments, stages and steps; failures, rollback and retry; the manual mode.
+description: How a change reaches the hosts - release, plan, apply; where a target comes from; the checks; how actions are decided; deployments, stages and steps; failures, rollback and retry; the manual mode; pins and hold.
 ---
 
 Nothing changes on a host until a person applies a plan. The path of every
@@ -40,7 +40,8 @@ the agents report. `onedeploy status` compares the two (see
 | `onedeploy rollback p e [--to N]` | `rollback to N` | the state of a past revision, see [rollback](#rollback) |
 
 The state a release gives an environment is [derived](/state#deriving-a-state-from-a-release)
-from the release's product file and artifacts. A release whose product file
+from the release's product file and artifacts, with the
+[pins](#pins-and-hold) of the environment. A release whose product file
 names an environment the master does not configure gives the warning
 `environment "staging" of the product file is not configured on this
 master`; a rejected release cannot be planned (`release 3 of crafter was
@@ -138,6 +139,9 @@ Warnings do not fail a plan; they are shown with it:
   (rev-3)`, or `the file names revision 9, which this master does not have`;
 - an empty target that removes everything: `the target has no services:
   every service of crafter/testing is removed`;
+- a [pin](#pins-and-hold) the target took: `service web: pinned to version
+  12`, and one that matches no service of the release: `pin of service api
+  (version 3) matches no service of release 118`;
 - what a module warns about in its `check`, for the docker module for
   example a missing healthcheck.
 
@@ -413,10 +417,62 @@ way.
 The next plan from a release goes back to what the release says: a manual
 change lasts until the next release is applied.
 
+## Pins and hold
+
+A **pin** is a rule of an environment, kept by the master and not part of
+any state: this service stays at this version.
+
+```sh
+onedeploy pin crafter production web 12
+onedeploy pins crafter production
+onedeploy unpin crafter production web
+```
+
+Every target derived from a release (a plan without a source or with
+`--release`, and automation) takes the pinned version of the service instead
+of the release's: the artifact's `version` is replaced, its `ref` stays and
+its commit is cleared. The plan says so with the warning `service web:
+pinned to version 12`. A pin of a service the release does not have changes
+nothing and warns: `pin of service api (version 3) matches no service of
+release 118`. Targets that name exact versions (a state file, a revision, a
+rollback, a retry) are not affected. A pin may be set before its service
+appears in a release. Setting or removing a pin makes automation reconcile
+the environment.
+
+**Hold** turns automation off for an environment: releases are still
+accepted and shown, and plans and applies by hand work as always.
+
+```sh
+onedeploy hold crafter production --reason "db migration"
+onedeploy resume crafter production
+```
+
+Applying a plan by hand (`apply`, `rollback`, `retry`, a plan from a
+release, a revision or a file) puts the environment on hold by itself,
+with the reason `manual apply of plan <id>`, in the same step that starts
+the deployment: otherwise automation would take the environment back to its
+release at once. The command says so:
+
+```text
+the environment is now on hold (manual apply of plan 57): run "onedeploy resume crafter production" to give it back to automation
+```
+
+An environment on hold stays on hold, with its first holder and reason,
+until `resume`. `resume` shows the plan automation would build now and asks
+for a confirmation, also on an environment with `deploy: auto`; after a yes
+it clears hold and automation reconciles the environment. `onedeploy
+status` shows `HOLD (by alice: db migration)` and marks pinned services
+with `pinned <version>`.
+
+Automation itself is [not there yet](#not-there-yet): in this version a pin
+already changes every plan from a release, and hold is kept and shown, but
+nothing plans on its own, so `resume` shows `automation would change
+nothing` and only clears hold.
+
 ## In scripts
 
-`apply`, `rollback` and `retry` need `--yes` when the input is not a
-terminal (exit `2` without it). `/dev/null` counts as a terminal: with
+`apply`, `rollback`, `retry` and `resume` need `--yes` when the input is
+not a terminal (exit `2` without it). `/dev/null` counts as a terminal: with
 `< /dev/null` the command asks, reads nothing and exits `1` with `not
 applied`. Exit codes: `0` applied (or started, with `--detach`), `1` it
 failed. See [the command line](/cli#scripts-and-ci).
@@ -429,7 +485,6 @@ planned and applied by a person:
 - automatic deployment: `deploy: auto`, `after`, taking releases from the
   registry or a ping, the failure policy (the keys `deploy` and `after` are
   checked and shown, nothing more);
-- pins of a service to a version, and holding an environment;
 - notifications through onenotify, and events when an agent goes offline or
   comes back;
 - retention of old logs, plans and deployments.

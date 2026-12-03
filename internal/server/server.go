@@ -70,6 +70,9 @@ type Server struct {
 	deployRunner deployer.Runner // runs the tasks of deployments; nil: the queue
 	logPoll      time.Duration   // how often a long poll of a log looks
 	closeOnce    sync.Once
+
+	autoMu     sync.Mutex
+	automation Automation // under autoMu; nil: the master runs no automation
 }
 
 // Option changes a server made by New.
@@ -120,6 +123,9 @@ type call struct {
 	lenient bool
 	// pair is the pair of the audit entry when the path does not name it.
 	pair *api.Pair
+	// unaudited is set by the handler of an audited route for a call that
+	// only asked and changed nothing: it is not written to the audit log.
+	unaudited bool
 }
 
 // rawAnswer is a success answered as it is, not as JSON.
@@ -215,6 +221,11 @@ func (s *Server) routeTable() []route {
 		{"GET /api/v1/products/{product}/environments/{environment}/revisions", user, "", s.listRevisions},
 		{"GET /api/v1/status", user, "", s.listStatus},
 		{"GET /api/v1/products/{product}/environments/{environment}", user, "", s.environmentStatus},
+		{"GET /api/v1/products/{product}/environments/{environment}/pins", user, "", s.listPins},
+		{"PUT /api/v1/products/{product}/environments/{environment}/pins/{service}", user, "pin.set", s.setPin},
+		{"DELETE /api/v1/products/{product}/environments/{environment}/pins/{service}", user, "pin.remove", s.removePin},
+		{"POST /api/v1/products/{product}/environments/{environment}/hold", user, "hold.set", s.hold},
+		{"POST /api/v1/products/{product}/environments/{environment}/resume", user, "hold.resume", s.resume},
 		{"GET /api/v1/agents", user, "", s.listAgents},
 		{"POST /api/v1/agents/{name}/disable", user, "agent.disable", s.disableAgent},
 		{"POST /api/v1/agents/{name}/enable", user, "agent.enable", s.enableAgent},
@@ -335,7 +346,7 @@ func (s *Server) serve(rt route, c *call) int {
 	if err == nil {
 		out, err = s.invoke(rt, c)
 	}
-	if tok != nil && rt.audit != "" {
+	if tok != nil && rt.audit != "" && !c.unaudited {
 		s.audit(rt, c, err)
 	}
 	return s.respond(c, out, err)

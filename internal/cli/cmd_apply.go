@@ -47,6 +47,12 @@ failed release, what the module says serves. Stopping the command (Ctrl-C)
 stops only the following: the deployment goes on, and "onedeploy logs <id>
 -f" follows it again. With --detach the command does not follow.
 
+Applying a plan by hand puts the environment on hold, so that automation
+does not take it back to its release; when this apply did (the environment
+was not on hold), the command says: the environment is now on hold (manual
+apply of plan <id>): run "onedeploy resume <product> <environment>" to give
+it back to automation.
+
 Flags:
   --yes      do not ask
   --detach   print the id of the deployment and do not follow its log
@@ -107,6 +113,10 @@ func (a *app) deploy(s *session, p *api.Plan, yes, detach bool) error {
 		return err
 	}
 	outf(a.stdout, "deployment %d started\n", d.ID)
+	if d.HoldSet != nil {
+		outf(a.stdout, "the environment is now on hold (%s): run \"onedeploy resume %s %s\" to give it back to automation\n",
+			d.HoldSet.Reason, p.Product, p.Environment)
+	}
 	if detach {
 		outf(a.stdout, "follow it with: onedeploy logs %d -f\n", d.ID)
 		return nil
@@ -117,19 +127,26 @@ func (a *app) deploy(s *session, p *api.Plan, yes, detach bool) error {
 	return a.summary(s, d.ID)
 }
 
-// confirm asks on stderr and reads one line of stdin: y or yes, in any
-// case, goes on.
+// confirm asks whether to apply the plan.
 func (a *app) confirm(p *api.Plan) error {
-	outf(a.stderr, "Apply plan %d to %s/%s? [y/N] ", p.ID, p.Product, p.Environment)
+	q := fmt.Sprintf("Apply plan %d to %s/%s?", p.ID, p.Product, p.Environment)
+	return a.ask(q, "not applied")
+}
+
+// ask writes the question with " [y/N] " on stderr and reads one line of
+// stdin: y or yes, in any case, goes on; anything else is exit 1 with the
+// refusal.
+func (a *app) ask(question, refusal string) error {
+	outf(a.stderr, "%s [y/N] ", question)
 	line, err := bufio.NewReader(a.stdin).ReadString('\n')
 	if err != nil && line == "" {
-		return &exitError{code: exitFailed, msg: "not applied"}
+		return &exitError{code: exitFailed, msg: refusal}
 	}
 	switch strings.ToLower(strings.TrimSpace(line)) {
 	case "y", "yes":
 		return nil
 	}
-	return &exitError{code: exitFailed, msg: "not applied"}
+	return &exitError{code: exitFailed, msg: refusal}
 }
 
 // summary prints how a finished deployment ended; a failed one is exit 1.

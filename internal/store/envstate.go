@@ -4,6 +4,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
+
+	"github.com/alekzonder/onedeploy/internal/api"
 )
 
 // Pins returns the pinned version of each service of the pair, by service;
@@ -83,16 +86,23 @@ func (s *Store) EnvState(product, environment string) (EnvState, error) {
 type Hold struct{ By, Reason string }
 
 // setHold puts the pair on hold unless it is already (the first holder and
-// reason stay), or clears hold; the row is created when absent.
-func setHold(tx execer, product, environment string, hold bool, by, reason string) error {
-	if !hold {
-		_, err := tx.Exec(`UPDATE environments SET hold = 0, hold_by = '', hold_reason = '' WHERE product = ? AND environment = ?`, product, environment)
-		return err
+// reason stay), or clears hold; the row is created when absent. changed
+// reports whether hold was set (or cleared) by this call.
+func setHold(tx execer, product, environment string, hold bool, by, reason string) (changed bool, err error) {
+	var res sql.Result
+	if hold {
+		res, err = tx.Exec(`INSERT INTO environments(product, environment, hold, hold_by, hold_reason) VALUES (?, ?, 1, ?, ?)
+			ON CONFLICT(product, environment) DO UPDATE SET hold = 1, hold_by = excluded.hold_by, hold_reason = excluded.hold_reason
+			WHERE hold = 0`, product, environment, by, reason)
+	} else {
+		res, err = tx.Exec(`UPDATE environments SET hold = 0, hold_by = '', hold_reason = '' WHERE product = ? AND environment = ? AND hold = 1`,
+			product, environment)
 	}
-	_, err := tx.Exec(`INSERT INTO environments(product, environment, hold, hold_by, hold_reason) VALUES (?, ?, 1, ?, ?)
-		ON CONFLICT(product, environment) DO UPDATE SET hold = 1, hold_by = excluded.hold_by, hold_reason = excluded.hold_reason
-		WHERE hold = 0`, product, environment, by, reason)
-	return err
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 // execer is what *sql.DB and *sql.Tx share.
@@ -103,10 +113,45 @@ type execer interface {
 // SetHold puts a pair on hold or takes it off. Putting on hold a pair that
 // is on hold keeps the first holder and reason; taking it off clears both.
 func (s *Store) SetHold(product, environment string, hold bool, by, reason string) error {
-	if err := setHold(s.db, product, environment, hold, by, reason); err != nil {
-		return fmt.Errorf("set hold of %s/%s: %w", product, environment, err)
+	_, err := s.ChangeHold(product, environment, hold, by, reason)
+	return err
+}
+
+// ChangeHold is SetHold that reports whether the call changed anything:
+// false when the pair was on hold already (hold true) or was not on hold
+// (hold false).
+func (s *Store) ChangeHold(product, environment string, hold bool, by, reason string) (bool, error) {
+	changed, err := setHold(s.db, product, environment, hold, by, reason)
+	if err != nil {
+		return false, fmt.Errorf("set hold of %s/%s: %w", product, environment, err)
 	}
-	return nil
+	return changed, nil
+}
+
+// PinList lists the pins of the pair, by service, with who set each and
+// when.
+func (s *Store) PinList(product, environment string) ([]api.Pin, error) {
+	rows, err := s.db.Query(`SELECT service, version, by_name, created FROM pins WHERE product = ? AND environment = ? ORDER BY service`,
+		product, environment)
+	if err != nil {
+		return nil, fmt.Errorf("read the pins of %s/%s: %w", product, environment, err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := []api.Pin{}
+	for rows.Next() {
+		var (
+			p       api.Pin
+			created string
+		)
+		if err := rows.Scan(&p.Service, &p.Version, &p.By, &created); err != nil {
+			return nil, err
+		}
+		if p.Created, err = time.Parse(timeFormat, created); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
 }
 
 // SetVerifiedRelease records the last release number verified on the pair;

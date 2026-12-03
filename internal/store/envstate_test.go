@@ -317,26 +317,37 @@ func TestStartDeploymentWithHold(t *testing.T) {
 	s, _ := openTemp(t)
 	hold := &Hold{By: "alice", Reason: "manual apply"}
 	id := addPlan(t, s, "shop", "prod", "ready", 0)
-	if _, err := s.StartDeploymentWithHold(startDepl(id), hold); err != nil {
-		t.Fatal(err)
+	if _, held, err := s.StartDeploymentWithHold(startDepl(id), hold); err != nil || !held {
+		t.Fatalf("held %v, err %v", held, err)
 	}
 	if got, _ := s.EnvState("shop", "prod"); !got.Hold || got.HoldBy != "alice" || got.HoldReason != "manual apply" {
 		t.Fatalf("%+v", got)
 	}
 	// A second start of another pair with nil hold leaves hold alone.
 	id2 := addPlan(t, s, "shop", "stage", "ready", 0)
-	if _, err := s.StartDeploymentWithHold(startDepl(id2), nil); err != nil {
-		t.Fatal(err)
+	if _, held, err := s.StartDeploymentWithHold(startDepl(id2), nil); err != nil || held {
+		t.Fatalf("held %v, err %v", held, err)
 	}
 	if got, _ := s.EnvState("shop", "stage"); got.Hold {
 		t.Fatalf("%+v", got)
 	}
 	// Busy: the hold is not set (a pair that is held already keeps its first holder).
 	busy := addPlan(t, s, "shop", "prod", "ready", 0)
-	if _, err := s.StartDeploymentWithHold(startDepl(busy), &Hold{By: "bob", Reason: "x"}); !errors.Is(err, ErrBusy) {
+	if _, _, err := s.StartDeploymentWithHold(startDepl(busy), &Hold{By: "bob", Reason: "x"}); !errors.Is(err, ErrBusy) {
 		t.Fatalf("err=%v", err)
 	}
 	if got, _ := s.EnvState("shop", "prod"); got.HoldBy != "alice" {
+		t.Fatalf("%+v", got)
+	}
+	// A pair on hold already: the start sets nothing and says so.
+	if err := s.SetHold("shop", "dev", true, "carol", "first"); err != nil {
+		t.Fatal(err)
+	}
+	id3 := addPlan(t, s, "shop", "dev", "ready", 0)
+	if _, held, err := s.StartDeploymentWithHold(startDepl(id3), hold); err != nil || held {
+		t.Fatalf("held %v, err %v", held, err)
+	}
+	if got, _ := s.EnvState("shop", "dev"); got.HoldBy != "carol" || got.HoldReason != "first" {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -350,7 +361,7 @@ func TestStartDeploymentRefusedSetsNoHold(t *testing.T) {
 		t.Fatal(err)
 	}
 	busy := addPlan(t, s, "shop", "prod", "ready", 0)
-	if _, err := s.StartDeploymentWithHold(startDepl(busy), hold); !errors.Is(err, ErrBusy) {
+	if _, _, err := s.StartDeploymentWithHold(startDepl(busy), hold); !errors.Is(err, ErrBusy) {
 		t.Fatalf("err=%v", err)
 	}
 	if got, _ := s.EnvState("shop", "prod"); got.Hold {
@@ -358,7 +369,7 @@ func TestStartDeploymentRefusedSetsNoHold(t *testing.T) {
 	}
 	// Not ready.
 	cancelled := addPlan(t, s, "shop", "stage", "cancelled", 0)
-	if _, err := s.StartDeploymentWithHold(startDepl(cancelled), hold); !errors.Is(err, ErrPlanStatus) {
+	if _, _, err := s.StartDeploymentWithHold(startDepl(cancelled), hold); !errors.Is(err, ErrPlanStatus) {
 		t.Fatalf("err=%v", err)
 	}
 	// Stale.
@@ -367,7 +378,7 @@ func TestStartDeploymentRefusedSetsNoHold(t *testing.T) {
 		t.Fatal(err)
 	}
 	stale := addPlan(t, s, "shop", "stage", "ready", 0)
-	if _, err := s.StartDeploymentWithHold(startDepl(stale), hold); !errors.Is(err, ErrBaseChanged) {
+	if _, _, err := s.StartDeploymentWithHold(startDepl(stale), hold); !errors.Is(err, ErrBaseChanged) {
 		t.Fatalf("err=%v", err)
 	}
 	if got, _ := s.EnvState("shop", "stage"); got.Hold {

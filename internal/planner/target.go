@@ -98,21 +98,40 @@ func (p *Planner) fromRelease(product, environment string, number int) (*target,
 	return p.derive(row, environment)
 }
 
-// derive builds the target of an accepted release.
+// derive builds the target of an accepted release with the pins of the
+// pair: a pinned service gets the pinned version.
 func (p *Planner) derive(row *store.ReleaseRow, environment string) (*target, error) {
 	rel, err := release.Parse(row.Doc)
 	if err != nil {
 		return nil, fmt.Errorf("release %d of %s: %w", row.Number, row.Product, err)
 	}
-	st, err := state.Derive(rel, row.Number, environment, nil)
+	pins, err := p.st.Pins(row.Product, environment)
+	if err != nil {
+		return nil, err
+	}
+	st, err := state.Derive(rel, row.Number, environment, pins)
 	if err != nil {
 		return nil, cannotPlan("release %d of %s: %v", row.Number, row.Product, err)
 	}
 	return &target{
 		state:    st,
 		source:   fmt.Sprintf("release %d", row.Number),
-		warnings: p.unconfiguredEnvironments(rel),
+		warnings: append(p.unconfiguredEnvironments(rel), pinWarnings(pins, st, row.Number)...),
 	}, nil
+}
+
+// pinWarnings says, by service, which pins the target took and which match
+// no service of the release.
+func pinWarnings(pins map[string]string, st *state.State, number int) []string {
+	var out []string
+	for _, name := range slices.Sorted(maps.Keys(pins)) {
+		if _, ok := st.Services[name]; ok {
+			out = append(out, fmt.Sprintf("service %s: pinned to version %s", name, pins[name]))
+		} else {
+			out = append(out, fmt.Sprintf("pin of service %s (version %s) matches no service of release %d", name, pins[name], number))
+		}
+	}
+	return out
 }
 
 // unconfiguredEnvironments warns about every environment the release's

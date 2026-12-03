@@ -43,6 +43,15 @@ func TestStateGet(t *testing.T) {
 	if code != 200 || err != nil || draft.Revision != 0 || draft.Source != "release 1" || len(draft.Services) != 3 {
 		t.Errorf("draft: %d %v\n%s", code, err, body)
 	}
+	// The draft takes the pins of the environment, as a plan from the
+	// release does.
+	if err := e.st.SetPin("crafter", "testing", "dev", "99", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	_, body = e.do("GET", statePath+"?release=1", e.user, nil)
+	if draft, err = state.Parse(body); err != nil || draft.Services["dev"].Artifact.Version != "99" {
+		t.Errorf("draft with a pin: %v\n%s", err, body)
+	}
 
 	cases := []struct {
 		query string

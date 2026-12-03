@@ -65,7 +65,8 @@ func (s *Server) revisionState(pair api.Pair, v string) (*state.State, error) {
 	return row.State, nil
 }
 
-// releaseDraft is the state a release gives the environment.
+// releaseDraft is the state a release gives the environment, with its
+// pins.
 func (s *Server) releaseDraft(pair api.Pair, v string) (*state.State, error) {
 	n, err := positive("release", v)
 	if err != nil {
@@ -85,7 +86,11 @@ func (s *Server) releaseDraft(pair api.Pair, v string) (*state.State, error) {
 	if err != nil {
 		return nil, fmt.Errorf("release %d of %s: %w", n, pair.Product, err)
 	}
-	st, err := state.Derive(rel, n, pair.Environment, nil)
+	pins, err := s.st.Pins(pair.Product, pair.Environment)
+	if err != nil {
+		return nil, err
+	}
+	st, err := state.Derive(rel, n, pair.Environment, pins)
 	if err != nil {
 		return nil, errorf(http.StatusUnprocessableEntity, "release %d of %s: %v", n, pair.Product, err)
 	}

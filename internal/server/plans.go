@@ -117,12 +117,8 @@ func (s *Server) createPlan(c *call) (any, error) {
 	ctx, cancel := context.WithTimeout(c.r.Context(), bound)
 	defer cancel()
 	plan, err := s.planner().Build(ctx, pair.Product, pair.Environment, src, c.tok.Name)
-	var na *planner.NoAnswerError
-	if errors.As(err, &na) && errors.Is(err, context.DeadlineExceeded) {
-		return nil, s.noAnswer(na.Agents, bound)
-	}
 	if err != nil {
-		return nil, planError(err, bound)
+		return nil, s.buildError(err, bound)
 	}
 	if plan == nil {
 		desired, err := s.st.Desired(pair.Product, pair.Environment)
@@ -186,6 +182,17 @@ func (s *Server) rollbackTarget(pair api.Pair) (int, error) {
 		}
 	}
 	return 0, nothing
+}
+
+// buildError maps an error of building a plan within bound to an answer:
+// agents that did not answer in time are named (noAnswer), other errors
+// go through planError.
+func (s *Server) buildError(err error, bound time.Duration) error {
+	var na *planner.NoAnswerError
+	if errors.As(err, &na) && errors.Is(err, context.DeadlineExceeded) {
+		return s.noAnswer(na.Agents, bound)
+	}
+	return planError(err, bound)
 }
 
 // planError maps an error of the planner to an answer.

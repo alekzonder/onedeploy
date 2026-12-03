@@ -83,7 +83,7 @@ type Runner interface {
 // Store is what the deployer reads and writes; *store.Store implements it.
 type Store interface {
 	Plan(id int64) (*api.Plan, error)
-	StartDeployment(d *api.Deployment) (int64, error)
+	StartDeploymentWithHold(d *api.Deployment, hold *store.Hold) (id int64, held bool, err error)
 	RunningDeployments() ([]api.Deployment, error)
 	Deployment(id int64) (*api.Deployment, error)
 	UpdateDeployment(d *api.Deployment) error
@@ -164,6 +164,12 @@ func (d *Deployer) Wait() {
 // against another desired revision becomes stale and is ErrStale; a pair
 // with a running deployment is store.ErrBusy; an unknown plan is
 // store.ErrNotFound.
+//
+// A plan not made by automation (Plan.Auto false) puts the environment on
+// hold, by the one who applies it, in the transaction that starts the
+// deployment: otherwise automation would take the environment back to its
+// release at once. The deployment returned then carries the hold in
+// HoldSet; it does not when the environment was on hold already.
 func (d *Deployer) Start(planID int64, by string) (*api.Deployment, error) {
 	if d.stopped() {
 		return nil, errStopping
@@ -174,8 +180,17 @@ func (d *Deployer) Start(planID int64, by string) (*api.Deployment, error) {
 	}
 	dep := &api.Deployment{PlanID: planID, Status: statusRunning, Stage: stagePrepare, Started: d.now().UTC(), By: by,
 		Steps: buildSteps(p)}
-	if _, err := d.st.StartDeployment(dep); err != nil {
+	var hold *store.Hold
+	if !p.Auto {
+		hold = &store.Hold{By: by, Reason: ManualApplyReason(planID)}
+	}
+	_, held, err := d.st.StartDeploymentWithHold(dep, hold)
+	if err != nil {
 		return nil, d.startError(p, err)
+	}
+	if held {
+		d.log.Info("environment put on hold", "product", dep.Product, "environment", dep.Environment,
+			"by", by, "reason", hold.Reason)
 	}
 	d.log.Info("deployment started", "deployment", dep.ID, "plan", planID, "product", dep.Product,
 		"environment", dep.Environment, "by", by)
@@ -186,7 +201,16 @@ func (d *Deployer) Start(planID int64, by string) (*api.Deployment, error) {
 		run.Steps = slices.Clone(dep.Steps)
 		d.launch(&run, p)
 	}
+	if held {
+		dep.HoldSet = &api.Hold{By: hold.By, Reason: hold.Reason}
+	}
 	return dep, nil
+}
+
+// ManualApplyReason is the reason of the hold a manual apply of the plan
+// puts on its environment: "manual apply of plan <id>".
+func ManualApplyReason(planID int64) string {
+	return fmt.Sprintf("manual apply of plan %d", planID)
 }
 
 // claim makes the deployment this deployer's own and admits the goroutine

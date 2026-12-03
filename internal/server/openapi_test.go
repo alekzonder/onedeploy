@@ -236,7 +236,10 @@ func TestOpenAPISchemasMatchTheTypes(t *testing.T) {
 		"Release": api.Release{}, "PlanRequest": api.PlanRequest{}, "NothingToChange": api.NothingToChange{},
 		"Revision": api.Revision{}, "EnvironmentStatus": api.EnvironmentStatus{}, "AgentSync": api.AgentSync{},
 		"ServiceSync": api.ServiceSync{}, "LeftService": api.LeftService{},
-		"State": state.State{}, "Service": state.Service{}, "Artifact": state.Artifact{},
+		"Hold": api.Hold{}, "Pin": api.Pin{}, "PinRequest": api.PinRequest{}, "UnpinResult": api.UnpinResult{},
+		"HoldRequest": api.HoldRequest{}, "HoldResult": api.HoldResult{}, "ResumeRequest": api.ResumeRequest{},
+		"ResumeResult": api.ResumeResult{},
+		"State":        state.State{}, "Service": state.Service{}, "Artifact": state.Artifact{},
 		"ModuleDescription": module.Description{}, "ModuleArtifact": module.Artifact{}, "ModuleError": module.Error{},
 		"CheckResponse": module.CheckResponse{}, "StatusResponse": module.StatusResponse{}, "Instance": module.Instance{},
 	}

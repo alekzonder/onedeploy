@@ -176,6 +176,14 @@ func (a *app) showNewPlan(raw []byte, output, pair string) error {
 // checks, the warnings and, for a ready plan, how to apply it. plan, plans
 // show and apply print plans with it.
 func renderPlan(w io.Writer, p *api.Plan) {
+	renderPlanBody(w, p)
+	if p.Status == "ready" {
+		outf(w, "apply with: onedeploy apply %d\n", p.ID)
+	}
+}
+
+// renderPlanBody is renderPlan without the line that says how to apply.
+func renderPlanBody(w io.Writer, p *api.Plan) {
 	src := p.Source
 	if p.BaseRevision > 0 {
 		src += fmt.Sprintf(", from revision %d", p.BaseRevision)
@@ -206,9 +214,6 @@ func renderPlan(w io.Writer, p *api.Plan) {
 	renderChecks(w, p.Checks)
 	for _, warning := range p.Warnings {
 		outf(w, "  warning: %s\n", warning)
-	}
-	if p.Status == "ready" {
-		outf(w, "apply with: onedeploy apply %d\n", p.ID)
 	}
 }
 

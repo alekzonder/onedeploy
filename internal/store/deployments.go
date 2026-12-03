@@ -56,18 +56,20 @@ var ErrBaseChanged = errors.New("the desired revision changed since the plan was
 // steps and the plan becomes applying. It sets d.ID, d.Product and
 // d.Environment from the plan. An unknown plan is ErrNotFound.
 func (s *Store) StartDeployment(d *api.Deployment) (int64, error) {
-	return s.StartDeploymentWithHold(d, nil)
+	id, _, err := s.StartDeploymentWithHold(d, nil)
+	return id, err
 }
 
 // StartDeploymentWithHold is StartDeployment that, when hold is not nil
 // and the deployment really starts, puts the pair on hold in the same
 // transaction (a pair already on hold keeps its first holder and reason).
-// A refused start sets no hold.
-func (s *Store) StartDeploymentWithHold(d *api.Deployment, hold *Hold) (int64, error) {
+// A refused start sets no hold. held reports whether this call put the
+// pair on hold: false when hold is nil or the pair was on hold already.
+func (s *Store) StartDeploymentWithHold(d *api.Deployment, hold *Hold) (id int64, held bool, err error) {
 	what := fmt.Sprintf("start a deployment of plan %d", d.PlanID)
 	tx, err := s.db.Begin()
 	if err != nil {
-		return 0, fmt.Errorf("%s: %w", what, err)
+		return 0, false, fmt.Errorf("%s: %w", what, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	var (
@@ -77,45 +79,45 @@ func (s *Store) StartDeploymentWithHold(d *api.Deployment, hold *Hold) (int64, e
 	err = tx.QueryRow(`SELECT product, environment, status, base_revision FROM plans WHERE id = ?`, d.PlanID).
 		Scan(&d.Product, &d.Environment, &status, &base)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, fmt.Errorf("plan %d: %w", d.PlanID, ErrNotFound)
+		return 0, false, fmt.Errorf("plan %d: %w", d.PlanID, ErrNotFound)
 	}
 	if err != nil {
-		return 0, fmt.Errorf("%s: %w", what, err)
+		return 0, false, fmt.Errorf("%s: %w", what, err)
 	}
 	if status != "ready" {
-		return 0, &PlanStatusError{ID: d.PlanID, Status: status}
+		return 0, false, &PlanStatusError{ID: d.PlanID, Status: status}
 	}
 	var desired int
 	err = tx.QueryRow(`SELECT desired_revision FROM environments WHERE product = ? AND environment = ?`, d.Product, d.Environment).Scan(&desired)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return 0, fmt.Errorf("%s: %w", what, err)
+		return 0, false, fmt.Errorf("%s: %w", what, err)
 	}
 	if desired != base {
 		if err := movePlan(tx, d.PlanID, "ready", "stale", 0); err != nil {
-			return 0, err
+			return 0, false, err
 		}
 		if err := tx.Commit(); err != nil {
-			return 0, fmt.Errorf("%s: %w", what, err)
+			return 0, false, fmt.Errorf("%s: %w", what, err)
 		}
-		return 0, fmt.Errorf("plan %d: %w", d.PlanID, ErrBaseChanged)
+		return 0, false, fmt.Errorf("plan %d: %w", d.PlanID, ErrBaseChanged)
 	}
-	id, err := insertDeployment(tx, d)
+	id, err = insertDeployment(tx, d)
 	if err != nil {
-		return 0, fmt.Errorf("%s: %w", what, err)
+		return 0, false, fmt.Errorf("%s: %w", what, err)
 	}
 	if err := movePlan(tx, d.PlanID, "ready", "applying", id); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if hold != nil {
-		if err := setHold(tx, d.Product, d.Environment, true, hold.By, hold.Reason); err != nil {
-			return 0, fmt.Errorf("%s: %w", what, err)
+		if held, err = setHold(tx, d.Product, d.Environment, true, hold.By, hold.Reason); err != nil {
+			return 0, false, fmt.Errorf("%s: %w", what, err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("%s: %w", what, err)
+		return 0, false, fmt.Errorf("%s: %w", what, err)
 	}
 	d.ID = id
-	return id, nil
+	return id, held, nil
 }
 
 // FinishDeployment stores the end of a deployment (status, stage,

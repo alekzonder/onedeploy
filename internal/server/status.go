@@ -246,7 +246,32 @@ func (s *Server) statusOf(src *syncSources, pair api.Pair) (api.EnvironmentStatu
 			in.running = &src.running[i]
 		}
 	}
-	return environmentSync(in), nil
+	out := environmentSync(in)
+	if err := s.addAutomationState(&out, pair); err != nil {
+		return api.EnvironmentStatus{}, err
+	}
+	return out, nil
+}
+
+// addAutomationState adds to a status what the master remembers for
+// automation: hold, the pins and the last verified release.
+func (s *Server) addAutomationState(out *api.EnvironmentStatus, pair api.Pair) error {
+	es, err := s.st.EnvState(pair.Product, pair.Environment)
+	if err != nil {
+		return err
+	}
+	if es.Hold {
+		out.Hold = &api.Hold{By: es.HoldBy, Reason: es.HoldReason}
+	}
+	out.VerifiedRelease = es.VerifiedRelease
+	pins, err := s.st.Pins(pair.Product, pair.Environment)
+	if err != nil {
+		return err
+	}
+	if len(pins) > 0 {
+		out.Pins = pins
+	}
+	return nil
 }
 
 // listStatus is the status of every environment of the configuration, or

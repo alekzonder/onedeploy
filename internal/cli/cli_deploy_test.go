@@ -42,7 +42,8 @@ func TestCLIApplyFollowsLog(t *testing.T) {
 		t.Errorf("the plan is not shown first:\n%s", out)
 	}
 	_, follow, _ := strings.Cut(out, "deployment 1 started\n")
-	want := `T  host-a  dev  step 1 prepare dev on host-a: started
+	want := `the environment is now on hold (manual apply of plan 1): run "onedeploy resume crafter testing" to give it back to automation
+T  host-a  dev  step 1 prepare dev on host-a: started
 T  host-a  dev  pulling \x1b[2J
 T  host-a  dev  step 1 prepare dev on host-a: done
 T  host-a  dev  step 2 release dev on host-a: started
@@ -121,7 +122,9 @@ func TestCLIApplyDetach(t *testing.T) {
 	t.Cleanup(func() { close(e.run.hold) })
 	code, out, _ := e.exec("", "apply", "1", "--yes", "--detach")
 	_, tail, _ := strings.Cut(out, "apply with: onedeploy apply 1\n")
-	if code != 0 || tail != "deployment 1 started\nfollow it with: onedeploy logs 1 -f\n" {
+	if code != 0 || tail != "deployment 1 started\n"+
+		"the environment is now on hold (manual apply of plan 1): run \"onedeploy resume crafter testing\" to give it back to automation\n"+
+		"follow it with: onedeploy logs 1 -f\n" {
 		t.Errorf("code=%d\n%q", code, tail)
 	}
 }

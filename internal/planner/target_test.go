@@ -3,6 +3,7 @@ package planner
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -198,5 +199,45 @@ func TestBuildConcurrently(t *testing.T) {
 		if p.Environment == "prod" && p.Status != "ready" {
 			t.Errorf("plan %d: %s %+v", p.ID, p.Status, p.Checks)
 		}
+	}
+}
+
+func TestPinsApplyToReleaseSources(t *testing.T) {
+	f := newFixture(t)
+	f.agent(t, "a", map[string]string{"role": "web"}, fakeModule())
+	f.release(t, "1")
+	f.release(t, "2")
+	if err := f.st.SetPin("shop", "prod", "web", "7", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.SetPin("shop", "prod", "gone", "3", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.SetPin("shop", "test", "web", "9", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"pin of service gone (version 3) matches no service of release %d",
+		"service web: pinned to version 7",
+	}
+	for _, c := range []struct {
+		src    Source
+		number int
+	}{{Source{Kind: "latest"}, 2}, {Source{Kind: "release", Release: 1}, 1}} {
+		p := f.build(t, c.src)
+		web := p.Target.Services["web"]
+		if web.Artifact.Version != "7" || web.Artifact.Revision != "" || web.Artifact.Ref != "img/web" {
+			t.Errorf("%s: web %+v", c.src.Kind, web.Artifact)
+		}
+		for _, w := range []string{fmt.Sprintf(want[0], c.number), want[1]} {
+			if !slices.Contains(p.Warnings, w) {
+				t.Errorf("%s: no warning %q in %q", c.src.Kind, w, p.Warnings)
+			}
+		}
+	}
+	// A state file names exact versions: pins do not apply.
+	p := f.build(t, fileSource(stateDoc("prod", "9", 0)))
+	if v := p.Target.Services["web"].Artifact.Version; v != "9" || slices.ContainsFunc(p.Warnings, func(w string) bool { return strings.Contains(w, "pin") }) {
+		t.Errorf("file: version %s, warnings %q", v, p.Warnings)
 	}
 }

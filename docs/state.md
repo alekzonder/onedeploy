@@ -180,7 +180,8 @@ and when the module of the service differs from the module of that artifact
 The master derives a state this way for every plan from a release
 (`onedeploy plan`, see [plan and apply](/plan-and-apply#where-the-target-comes-from)),
 and `onedeploy state get <product> <environment> --release N` prints the
-result. Pins are not there yet.
+result; both take the [pins](/plan-and-apply#pins-and-hold) of the
+environment.
 
 For `examples/release.yaml`, environment `production`, with the pin
 `dev: "12"`:

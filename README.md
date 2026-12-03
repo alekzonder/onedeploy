@@ -22,8 +22,8 @@ Under construction. Every change is planned and applied by a person today.
 
 | Works today | Not yet |
 |---|---|
-| the master: store, HTTP API, tokens, audit log, releases, plans with checks, deployments, revisions, rollback, retry | releases taken from the registry, `deploy: auto` and `after` |
-| the agent: tasks, status reports, its own state and journal | pins and hold, the failure policy |
+| the master: store, HTTP API, tokens, audit log, releases, plans with checks, deployments, revisions, rollback, retry, pins and hold | releases taken from the registry, `deploy: auto` and `after` |
+| the agent: tasks, status reports, its own state and journal | the failure policy |
 | the client commands (`release push`, `plan`, `apply`, `rollback`, `retry`, `status`, `history`, ...) and `validate`, `module list` | secrets from OpenBao |
 | the module protocol, the SDK `pkg/module`, the `docker` module with a rolling update | notifications through onenotify |
 

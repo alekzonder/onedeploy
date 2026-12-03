@@ -583,6 +583,16 @@ failed release, what the module says serves. Stopping the command (Ctrl-C)
 stops only the following: the deployment goes on, and `onedeploy logs <id>
 -f` follows it again. With --detach the command does not follow.
 
+Applying a plan by hand puts the environment on [hold](/plan-and-apply#pins-and-hold),
+so that automation does not take it back to its release; when this apply
+did (the environment was not on hold), the command says:
+
+```
+the environment is now on hold (manual apply of plan 57): run "onedeploy resume crafter testing" to give it back to automation
+```
+
+The same holds for `rollback` and `retry`, which apply too.
+
 A client command: the master and the token come from [the usual places](#connecting-to-the-master).
 
 | Flag | Meaning |
@@ -685,6 +695,172 @@ onedeploy retry crafter production
 onedeploy retry crafter testing --yes --detach
 ```
 
+## Pins and hold
+
+What the operator keeps from automation; see
+[pins and hold](/plan-and-apply#pins-and-hold).
+
+### onedeploy pin
+
+```
+onedeploy pin <product> <environment> <service> <version>
+```
+
+Pins a service of an environment to an artifact version: a rule the master
+keeps for the environment, not part of any state. Whenever the target of
+the environment is derived from a release (a plan from the latest release
+or from --release, and automation), the service gets the pinned version
+instead of the release's; the plan says so with a warning `service <name>:
+pinned to version <v>`. A pin of a service the release does not have is
+ignored, with a warning. Plans from a state file, a revision, a retry or a
+rollback name exact versions and are not affected.
+
+A pin replaces the service's earlier pin. The service need not be in any
+release yet. Setting a pin makes automation reconcile the environment, so
+a pin is also a short way to set a version without a file. `onedeploy
+unpin` removes it.
+
+The version is checked as an artifact version: not empty, no whitespace or
+control characters, at most 128 characters; one that begins with "-"
+(refused by the master) must follow `--` to be taken as an argument.
+
+A client command: the master and the token come from [the usual places](#connecting-to-the-master).
+
+| Flag | Meaning |
+|---|---|
+| `-o, --output string` | output format: text or json (the API's JSON, indented) (default "text") |
+
+Exit codes: 0 ok, 1 the call failed (also: a bad version, an environment the master does not know), 2 a usage or configuration error.
+
+```sh
+onedeploy pin crafter production web 12
+onedeploy pin crafter testing web 1.4.2 --output json
+```
+
+### onedeploy unpin
+
+```
+onedeploy unpin <product> <environment> <service>
+```
+
+Removes the pin of a service of an environment: targets derived from a
+release take the release's version of the service again, and automation
+reconciles the environment. A service that was not pinned is not an error:
+the command says so and exits 0.
+
+A client command: the master and the token come from [the usual places](#connecting-to-the-master).
+
+| Flag | Meaning |
+|---|---|
+| `-o, --output string` | output format: text or json (the API's JSON, indented) (default "text") |
+
+Exit codes: 0 ok, 1 the call failed, 2 a usage or configuration error.
+
+```sh
+onedeploy unpin crafter production web
+```
+
+### onedeploy pins
+
+```
+onedeploy pins <product> <environment>
+```
+
+Lists the pins of an environment by service: the version, the name of the
+token that set the pin and when (UTC).
+
+```
+SERVICE  VERSION  BY     PINNED
+web      12       alice  2026-12-03 10:14:02
+```
+
+A client command: the master and the token come from [the usual places](#connecting-to-the-master).
+
+| Flag | Meaning |
+|---|---|
+| `-o, --output string` | output format: text or json (the API's JSON, indented) (default "text") |
+
+Exit codes: 0 ok, 1 the call failed, 2 a usage or configuration error.
+
+```sh
+onedeploy pins crafter production
+onedeploy pins crafter production --output json
+```
+
+### onedeploy hold
+
+```
+onedeploy hold <product> <environment> [--reason text]
+```
+
+Puts an environment on hold: automation builds and applies no plans for it.
+Releases are still accepted and shown, and manual plans and applies work
+as always. The holder is the name of your token. An environment on hold
+already stays as it is, with its first holder and reason: the command says
+so and exits 0.
+
+Applying a plan by hand (plan, apply, rollback, retry) puts the environment
+on hold by itself, with the reason `manual apply of plan <id>`: otherwise
+automation would take the environment back to its release at once.
+`onedeploy resume` gives the environment back to automation; `onedeploy
+status` shows the hold.
+
+```
+crafter/production is on hold (by alice: db migration)
+```
+
+A client command: the master and the token come from [the usual places](#connecting-to-the-master).
+
+| Flag | Meaning |
+|---|---|
+| `-o, --output string` | output format: text or json (the API's JSON, indented) (default "text") |
+| `--reason string` | why the environment is on hold (shown by status); at most 256 characters |
+
+Exit codes: 0 ok (also: on hold already), 1 the call failed, 2 a usage or configuration error.
+
+```sh
+onedeploy hold crafter production --reason "db migration"
+onedeploy hold crafter testing
+```
+
+### onedeploy resume
+
+```
+onedeploy resume <product> <environment> [--yes]
+```
+
+Takes an environment off hold, so that automation plans and applies for it
+again. First the command shows the plan automation would build now
+(rendered as `onedeploy plan` does), or `automation would change nothing`,
+and asks `resume automation of <product>/<environment>? [y/N]` (on stderr;
+the answer is read from stdin); it asks also when the environment deploys
+on its own (`deploy: auto`). Only after a yes is hold cleared, and
+automation then reconciles the environment at once. Without --yes the
+input must be a terminal:
+
+```
+onedeploy: resume asks for confirmation: run it in a terminal or pass --yes
+```
+
+With --yes the command neither shows the plan nor asks. An environment
+that is not on hold has nothing to resume: the command says so and exits
+0. With `--output json` it prints the API's answers: the answer of the
+question, with its plan, then the answer of the confirmation.
+
+A client command: the master and the token come from [the usual places](#connecting-to-the-master).
+
+| Flag | Meaning |
+|---|---|
+| `-o, --output string` | output format: text or json (the API's JSON, indented) (default "text") |
+| `--yes` | do not show the plan and do not ask for a confirmation |
+
+Exit codes: 0 resumed (or nothing to resume), 1 the call failed or the answer was not yes, 2 a usage or configuration error (also: no --yes and the input is not a terminal).
+
+```sh
+onedeploy resume crafter production
+onedeploy resume crafter testing --yes
+```
+
 ## Look at environments and deployments
 
 ### onedeploy status
@@ -695,7 +871,8 @@ onedeploy status [product [environment]]
 
 Without arguments, lists every environment the master knows; with a product,
 the environments of that product: the deploy mode, the desired revision and
-its source, the sync and how many agents of the environment are online.
+its source, the sync ("on hold" added when the environment is on hold) and
+how many agents of the environment are online.
 
 The sync is "synced" when every agent the desired revision places a service
 on has released that service and reports it converged, and no agent of the
@@ -703,13 +880,21 @@ environment has a service the desired revision does not place on it;
 "applying" while a deployment runs; "empty" before the first revision; "out
 of sync" otherwise.
 
-With a product and an environment, shows the detail: per agent, its
-services with the desired and the actual version, how many instances serve
-of how many wanted and, when the service is not in sync, why (not released;
-released 14, desired 12; not converged: 1 of 2 serving; status unknown:
-...; agent offline, last report ...). Then the services no agent matches
-and the services still reported by agents that no longer serve the
-environment or are disabled (left).
+With a product and an environment, shows the detail: the head line with
+the last verified release, when there is one, and `HOLD (by <name>:
+<reason>)` when the environment is on hold; per agent, its services with
+the desired and the actual version, how many instances serve of how many
+wanted, `pinned <version>` for a pinned service and, when the service is
+not in sync, why (not released; released 14, desired 12; not converged: 1
+of 2 serving; status unknown: ...; agent offline, last report ...). Then
+the services no agent matches and the services still reported by agents
+that no longer serve the environment or are disabled (left).
+
+```
+crafter/testing  auto  revision 7 (release 12)  SYNCED  HOLD (by alice: db migration)
+  web-1  online
+    web  12 (4c1a0b2)  12 (4c1a0b2)  2/2  pinned 12
+```
 
 A client command: the master and the token come from [the usual places](#connecting-to-the-master).
 

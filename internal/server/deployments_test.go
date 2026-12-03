@@ -157,7 +157,7 @@ func TestApplyRoute(t *testing.T) {
 		"alice true deployment 2 of plan 3 started",
 		"alice false the environment changed since this plan was built; build a new plan",
 		"alice false plan 1 is applied: only a ready plan can be applied",
-		"alice true deployment 1 of plan 1 started",
+		"alice true deployment 1 of plan 1 started; hold set: manual apply of plan 1",
 	}
 	if strings.Join(applies, "\n") != strings.Join(want, "\n") {
 		t.Errorf("audit:\n%s", strings.Join(applies, "\n"))

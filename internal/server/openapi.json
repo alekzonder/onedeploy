@@ -1614,6 +1614,390 @@
         "security": [],
         "x-onedeploy-token-kinds": []
       }
+    },
+    "/api/v1/products/{product}/environments/{environment}/pins": {
+      "get": {
+        "summary": "List the pins of an environment",
+        "parameters": [
+          {
+            "name": "product",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]*$",
+              "maxLength": 40
+            },
+            "description": "The product.",
+            "required": true
+          },
+          {
+            "name": "environment",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]*$",
+              "maxLength": 40
+            },
+            "description": "The environment.",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The pins, by service.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Pin"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-onedeploy-token-kinds": [
+          "user"
+        ]
+      }
+    },
+    "/api/v1/products/{product}/environments/{environment}/pins/{service}": {
+      "put": {
+        "summary": "Pin a service of an environment to a version",
+        "description": "A target derived from a release (the sources latest and release, and automation) gets this version of the service. Replaces the service's pin. Triggers automation. The environment must be configured (404); the service name must be valid (400), the version is checked as an artifact version and is at most 128 characters (400).",
+        "parameters": [
+          {
+            "name": "product",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]*$",
+              "maxLength": 40
+            },
+            "description": "The product.",
+            "required": true
+          },
+          {
+            "name": "environment",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]*$",
+              "maxLength": 40
+            },
+            "description": "The environment.",
+            "required": true
+          },
+          {
+            "name": "service",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]*$",
+              "maxLength": 40
+            },
+            "description": "The service; it need not exist in any release.",
+            "required": true
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PinRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The pin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pin"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-onedeploy-token-kinds": [
+          "user"
+        ],
+        "x-onedeploy-audit-action": "pin.set"
+      },
+      "delete": {
+        "summary": "Remove the pin of a service",
+        "description": "A service that was not pinned is not an error: removed is false. A removal triggers automation.",
+        "parameters": [
+          {
+            "name": "product",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]*$",
+              "maxLength": 40
+            },
+            "description": "The product.",
+            "required": true
+          },
+          {
+            "name": "environment",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]*$",
+              "maxLength": 40
+            },
+            "description": "The environment.",
+            "required": true
+          },
+          {
+            "name": "service",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]*$",
+              "maxLength": 40
+            },
+            "description": "The service; it need not exist in any release.",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Whether a pin was removed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnpinResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-onedeploy-token-kinds": [
+          "user"
+        ],
+        "x-onedeploy-audit-action": "pin.remove"
+      }
+    },
+    "/api/v1/products/{product}/environments/{environment}/hold": {
+      "post": {
+        "summary": "Put an environment on hold",
+        "description": "Automation does not act on an environment on hold; manual plans and applies still work. The holder is the name of the token. An environment on hold already keeps its first holder and reason: the answer gives them, with already true.",
+        "parameters": [
+          {
+            "name": "product",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]*$",
+              "maxLength": 40
+            },
+            "description": "The product.",
+            "required": true
+          },
+          {
+            "name": "environment",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]*$",
+              "maxLength": 40
+            },
+            "description": "The environment.",
+            "required": true
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HoldRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Who holds the environment and why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HoldResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-onedeploy-token-kinds": [
+          "user"
+        ],
+        "x-onedeploy-audit-action": "hold.set"
+      }
+    },
+    "/api/v1/products/{product}/environments/{environment}/resume": {
+      "post": {
+        "summary": "Give an environment on hold back to automation",
+        "description": "With confirm false nothing changes and the call is not audited: the answer carries the plan automation would build now (null when it would change nothing, when the environment is not on hold, or when the master runs no automation). With confirm true hold is cleared and automation is triggered; resumed is false when the environment was not on hold.",
+        "parameters": [
+          {
+            "name": "product",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]*$",
+              "maxLength": 40
+            },
+            "description": "The product.",
+            "required": true
+          },
+          {
+            "name": "environment",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]*$",
+              "maxLength": 40
+            },
+            "description": "The environment.",
+            "required": true
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResumeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What resume did, and the plan automation would build.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResumeResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-onedeploy-token-kinds": [
+          "user"
+        ],
+        "x-onedeploy-audit-action": "hold.resume"
+      }
     }
   },
   "components": {
@@ -2060,6 +2444,10 @@
               "$ref": "#/components/schemas/Step"
             },
             "description": "The steps, in order; only when one deployment is asked for (and in the answer to apply)."
+          },
+          "hold_set": {
+            "$ref": "#/components/schemas/Hold",
+            "description": "Only in the answer to apply: the hold this apply put on the environment (a plan not made by automation does); absent when the environment was on hold already or the plan is automation's."
           }
         },
         "additionalProperties": false,
@@ -2191,6 +2579,21 @@
               "$ref": "#/components/schemas/LeftService"
             },
             "description": "Only in the status of one environment."
+          },
+          "hold": {
+            "$ref": "#/components/schemas/Hold",
+            "description": "Who put the environment on hold and why; absent when automation may act on it."
+          },
+          "pins": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The pinned versions, by service; absent when none."
+          },
+          "verified_release": {
+            "type": "integer",
+            "description": "The last release verified on the environment; 0 when none."
           }
         },
         "additionalProperties": false,
@@ -2201,7 +2604,8 @@
           "revision",
           "sync",
           "agents_online",
-          "agents_total"
+          "agents_total",
+          "verified_release"
         ]
       },
       "Error": {
@@ -3173,6 +3577,160 @@
         "required": [
           "ok",
           "changed"
+        ]
+      },
+      "Hold": {
+        "type": "object",
+        "description": "Who put an environment on hold and why.",
+        "properties": {
+          "by": {
+            "type": "string",
+            "description": "The name of the token that put it on hold."
+          },
+          "reason": {
+            "type": "string",
+            "description": "The reason given; may be empty."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "by",
+          "reason"
+        ]
+      },
+      "Pin": {
+        "type": "object",
+        "description": "An environment's rule that a service stays at a version.",
+        "properties": {
+          "service": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string",
+            "description": "The artifact version."
+          },
+          "by": {
+            "type": "string",
+            "description": "The name of the token that set the pin."
+          },
+          "created": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the pin was set."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "service",
+          "version",
+          "by",
+          "created"
+        ]
+      },
+      "PinRequest": {
+        "type": "object",
+        "description": "Sets a pin.",
+        "properties": {
+          "version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "The artifact version: no whitespace or control characters, not beginning with \"-\"."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "version"
+        ]
+      },
+      "UnpinResult": {
+        "type": "object",
+        "description": "The answer to the removal of a pin.",
+        "properties": {
+          "removed": {
+            "type": "boolean",
+            "description": "False when the service was not pinned."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "removed"
+        ]
+      },
+      "HoldRequest": {
+        "type": "object",
+        "description": "Puts an environment on hold.",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "Why; may be empty or left out; no control characters."
+          }
+        },
+        "additionalProperties": false
+      },
+      "HoldResult": {
+        "type": "object",
+        "description": "Who holds the environment and why.",
+        "properties": {
+          "by": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "already": {
+            "type": "boolean",
+            "description": "True when the environment was on hold before the call: by and reason are those of the first hold, unchanged."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "by",
+          "reason",
+          "already"
+        ]
+      },
+      "ResumeRequest": {
+        "type": "object",
+        "description": "Gives an environment on hold back to automation.",
+        "properties": {
+          "confirm": {
+            "type": "boolean",
+            "description": "False (also when left out) only asks what automation would do; true clears hold."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ResumeResult": {
+        "type": "object",
+        "description": "The answer to a resume.",
+        "properties": {
+          "plan": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Plan"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With confirm false: the plan automation would build now; null when it would change nothing, when the environment is not on hold, or when the master runs no automation. Null with confirm true."
+          },
+          "resumed": {
+            "type": "boolean",
+            "description": "True when this call cleared hold."
+          },
+          "hold": {
+            "type": "boolean",
+            "description": "True when the environment is on hold after the call."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "plan",
+          "resumed",
+          "hold"
         ]
       }
     },

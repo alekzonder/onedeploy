@@ -121,6 +121,7 @@ type cliEnv struct {
 	url   string
 	token string
 	ts    *httptest.Server
+	srv   *server.Server
 }
 
 // newCLIEnv serves a master over a store in a temporary directory and
@@ -167,7 +168,7 @@ func newCLIEnvWith(t *testing.T, tls bool) *cliEnv {
 	t.Setenv("ONEDEPLOY_TOKEN", tok)
 	t.Setenv("ONEDEPLOY_CA_FILE", "")
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	return &cliEnv{t: t, st: st, run: run, url: ts.URL, token: tok, ts: ts}
+	return &cliEnv{t: t, st: st, run: run, url: ts.URL, token: tok, ts: ts, srv: s}
 }
 
 func (e *cliEnv) exec(stdin string, args ...string) (int, string, string) {

@@ -62,6 +62,9 @@ func (s *Server) applyPlan(c *call) (any, error) {
 	}
 	c.status = http.StatusAccepted
 	c.detail = fmt.Sprintf("deployment %d of plan %d started", d.ID, p.ID)
+	if d.HoldSet != nil {
+		c.detail += "; hold set: " + d.HoldSet.Reason
+	}
 	return d, nil
 }
 

@@ -1,0 +1,149 @@
+package server
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/alekzonder/onedeploy/internal/api"
+)
+
+// Automation is what the server asks of the master's automation: the
+// reconciler.
+type Automation interface {
+	// Preview builds the plan automation would build now for the pair,
+	// without applying it; nil when it would change nothing. Its errors
+	// are those of the planner's Build.
+	Preview(ctx context.Context, product, environment string) (*api.Plan, error)
+	// Trigger asks for a reconciliation of the pair: a pin changed or hold
+	// was cleared. It must not block.
+	Trigger(product, environment string)
+}
+
+// SetAutomation gives the server its automation; until it is called (or
+// with nil) resume shows no plan and nothing is triggered.
+func (s *Server) SetAutomation(a Automation) {
+	s.autoMu.Lock()
+	defer s.autoMu.Unlock()
+	s.automation = a
+}
+
+func (s *Server) auto() Automation {
+	s.autoMu.Lock()
+	defer s.autoMu.Unlock()
+	return s.automation
+}
+
+// trigger asks automation, if any, to reconcile the pair.
+func (s *Server) trigger(pair api.Pair) {
+	if a := s.auto(); a != nil {
+		a.Trigger(pair.Product, pair.Environment)
+	}
+}
+
+// maxHoldReason is the longest reason of a hold, in characters.
+const maxHoldReason = 256
+
+func checkHoldReason(r string) error {
+	if strings.IndexFunc(r, unicode.IsControl) >= 0 {
+		return errorf(http.StatusBadRequest, "reason must not hold control characters")
+	}
+	if utf8.RuneCountInString(r) > maxHoldReason {
+		return errorf(http.StatusBadRequest, "reason is longer than %d characters", maxHoldReason)
+	}
+	return nil
+}
+
+// holdText is "by <name>: <reason>", or "by <name>" without a reason.
+func holdText(by, reason string) string {
+	if reason == "" {
+		return "by " + by
+	}
+	return "by " + by + ": " + reason
+}
+
+// hold puts a pair on hold by the token's name. A pair on hold already
+// keeps its first holder and reason: the answer gives them, with already.
+func (s *Server) hold(c *call) (any, error) {
+	pair, err := s.pair(c)
+	if err != nil {
+		return nil, err
+	}
+	var req api.HoldRequest
+	if err := c.decode(&req); err != nil {
+		return nil, err
+	}
+	if err := checkHoldReason(req.Reason); err != nil {
+		return nil, err
+	}
+	set, err := s.st.ChangeHold(pair.Product, pair.Environment, true, c.tok.Name, req.Reason)
+	if err != nil {
+		return nil, err
+	}
+	es, err := s.st.EnvState(pair.Product, pair.Environment)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case !set:
+		c.detail = "already on hold " + holdText(es.HoldBy, es.HoldReason)
+	case req.Reason != "":
+		c.detail = "hold: " + req.Reason
+	default:
+		c.detail = "hold"
+	}
+	return api.HoldResult{By: es.HoldBy, Reason: es.HoldReason, Already: !set}, nil
+}
+
+// resume gives a pair on hold back to automation. Without confirm it
+// changes nothing, is not audited, and answers the plan automation would
+// build (when the pair is on hold and the master runs automation); with
+// confirm it clears hold and triggers automation.
+func (s *Server) resume(c *call) (any, error) {
+	pair, err := s.pair(c)
+	if err != nil {
+		return nil, err
+	}
+	var req api.ResumeRequest
+	if err := c.decode(&req); err != nil {
+		return nil, err
+	}
+	if !req.Confirm {
+		c.unaudited = true
+		es, err := s.st.EnvState(pair.Product, pair.Environment)
+		if err != nil {
+			return nil, err
+		}
+		res := api.ResumeResult{Hold: es.Hold}
+		if a := s.auto(); a != nil && es.Hold {
+			if res.Plan, err = s.preview(c, a, pair); err != nil {
+				return nil, err
+			}
+		}
+		return res, nil
+	}
+	cleared, err := s.st.ChangeHold(pair.Product, pair.Environment, false, "", "")
+	if err != nil {
+		return nil, err
+	}
+	c.detail = "not on hold"
+	if cleared {
+		c.detail = "hold cleared"
+		s.trigger(pair)
+	}
+	return api.ResumeResult{Resumed: cleared}, nil
+}
+
+// preview asks automation for its plan within the bound of a plan.
+func (s *Server) preview(c *call, a Automation, pair api.Pair) (*api.Plan, error) {
+	bound := s.cfg.CheckTimeout + s.planGrace
+	ctx, cancel := context.WithTimeout(c.r.Context(), bound)
+	defer cancel()
+	p, err := a.Preview(ctx, pair.Product, pair.Environment)
+	if err != nil {
+		return nil, s.buildError(err, bound)
+	}
+	return p, nil
+}

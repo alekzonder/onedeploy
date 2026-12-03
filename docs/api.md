@@ -42,7 +42,7 @@ may call it ([the table](#routes)):
 
 | Kind | Who uses it | What it may call |
 |---|---|---|
-| `user` | a person, through the client commands | everything below `/api/v1/` except the routes of the agents: releases, plans, deployments, states, status, agents, audit; it may also push releases |
+| `user` | a person, through the client commands | everything below `/api/v1/` except the routes of the agents: releases, plans, deployments, states, status, pins, hold, agents, audit; it may also push releases |
 | `publisher` | the CI of one product | only `POST /api/v1/products/{product}/releases`, and only for its own product: `the publisher token of crafter may push releases of crafter only, not of flat683` |
 | `agent` | one agent | only the routes below `/api/v1/agent/`, and in its hello only the pairs `<product>/<environment>` given when the token was made |
 
@@ -191,6 +191,65 @@ The deployment's `status` ends as `applied` or `failed`; a failed one names
 its `stage` and `error`, and its failed step the `serves` the module
 reported.
 
+Applying a plan not made by automation puts the environment on
+[hold](/plan-and-apply#pins-and-hold), in the same transaction that starts
+the deployment. When this apply set the hold, the answer carries it in
+`hold_set`; it is absent when the environment was on hold already:
+
+```json
+{"id":1,"plan_id":1,"status":"running","hold_set":{"by":"alice","reason":"manual apply of plan 1"}}
+```
+
+### Pins and hold
+
+```sh
+curl -s -X PUT -H "Authorization: Bearer $TOKEN" -d '{"version":"12"}' \
+  http://127.0.0.1:8443/api/v1/products/crafter/environments/testing/pins/web
+curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8443/api/v1/products/crafter/environments/testing/pins
+curl -s -X DELETE -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8443/api/v1/products/crafter/environments/testing/pins/web
+```
+
+A [pin](/plan-and-apply#pins-and-hold) makes a target derived from a release
+take the pinned version of the service. `PUT` answers 200 with the pin
+(`service`, `version`, `by`, `created`) and replaces a pin the service had;
+the service need not be in any release yet. The version is checked as the
+artifact version of a state is (not empty, no whitespace or control
+characters, not beginning with `-`) and is at most 128 characters; a bad
+version or service name is 400, an environment the master does not know
+404. `DELETE` answers `{"removed":true}`, or `{"removed":false}` when the
+service was not pinned. `GET` lists the pins by service.
+
+```sh
+curl -s -X POST -H "Authorization: Bearer $TOKEN" -d '{"reason":"db migration"}' \
+  http://127.0.0.1:8443/api/v1/products/crafter/environments/testing/hold
+curl -s -X POST -H "Authorization: Bearer $TOKEN" -d '{"confirm":false}' \
+  http://127.0.0.1:8443/api/v1/products/crafter/environments/testing/resume
+```
+
+`hold` puts the environment on hold with the token's name as the holder and
+the `reason` (may be empty; at most 256 characters, no control characters).
+On an environment on hold already nothing changes: the answer gives the
+first holder and reason with `already: true`:
+
+```json
+{"by":"alice","reason":"db migration","already":false}
+```
+
+`resume` with `confirm: false` changes nothing and is not audited: `plan` is
+the plan automation would build now, `null` when it would change nothing or
+the environment is not on hold; `hold` says whether the environment is on
+hold. With `confirm: true` hold is cleared and automation reconciles the
+environment; `resumed` is `false` when there was no hold to clear:
+
+```json
+{"plan":null,"resumed":true,"hold":false}
+```
+
+The status of an environment (`GET /api/v1/status` and the status of one
+environment) carries `hold` (`by`, `reason`; absent when not on hold),
+`pins` (version by service; absent when none) and `verified_release` (0
+when none).
+
 ### Look
 
 ```sh
@@ -203,7 +262,7 @@ The first answers the status of the environment: the desired revision, the
 `sync` (`synced`, `applying`, `empty`, `out of sync`) and, per agent, every
 service with the desired and the actual artifact. The second answers the
 desired state as a YAML [state document](/state) (`?revision=N` a past one,
-`?release=N` the draft a release would give). Listings answer `[]` when they
+`?release=N` the draft a release would give, with the pins). Listings answer `[]` when they
 are empty, never `null`.
 
 ### The agents' side
@@ -278,7 +337,8 @@ when the master refuses it: who (the token's name and kind), the action, the
 product and environment, ok or refused, and a detail. This covers every call
 of user and publisher tokens that changes something, and an agent's hello.
 Reading (any `GET`) is not audited, and neither are an agent's polls, log
-lines, results and status reports. Read it with `GET /api/v1/audit` or
+lines, results and status reports, nor a `resume` with `confirm: false`,
+which only asks. Read it with `GET /api/v1/audit` or
 [`onedeploy audit`](/history#the-audit-log).
 
 ## Routes
@@ -308,6 +368,11 @@ action written to the audit log, `-` when the call is not audited.
 | `GET /api/v1/products/{product}/environments/{environment}/revisions` | user | - | The revisions, newest first, with the changes of each; `limit`, `service` |
 | `GET /api/v1/status` | user | - | The status of every environment; `product` |
 | `GET /api/v1/products/{product}/environments/{environment}` | user | - | The status of one environment, per agent and service |
+| `GET /api/v1/products/{product}/environments/{environment}/pins` | user | - | The pins of an environment, by service |
+| `PUT /api/v1/products/{product}/environments/{environment}/pins/{service}` | user | `pin.set` | Pin a service to a version; triggers automation |
+| `DELETE /api/v1/products/{product}/environments/{environment}/pins/{service}` | user | `pin.remove` | Remove the pin of a service; `removed` false when there was none |
+| `POST /api/v1/products/{product}/environments/{environment}/hold` | user | `hold.set` | Put an environment on hold; `already` when it was |
+| `POST /api/v1/products/{product}/environments/{environment}/resume` | user | `hold.resume` | Show what automation would do (`confirm: false`, not audited) or clear hold (`confirm: true`) |
 | `GET /api/v1/agents` | user | - | List the agents |
 | `POST /api/v1/agents/{name}/disable` | user | `agent.disable` | Disable an agent |
 | `POST /api/v1/agents/{name}/enable` | user | `agent.enable` | Enable an agent |
