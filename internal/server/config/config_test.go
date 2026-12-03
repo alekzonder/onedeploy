@@ -128,7 +128,49 @@ func TestLoadRejects(t *testing.T) {
 }
 
 func TestLoadMissingFile(t *testing.T) {
-	if _, err := Load(filepath.Join(t.TempDir(), "nope.yaml")); err == nil {
-		t.Error("want an error")
+	p := filepath.Join(t.TempDir(), "nope.yaml")
+	if _, err := Load(p); err == nil || !strings.Contains(err.Error(), p) {
+		t.Errorf("err = %v, want the path", err)
+	}
+}
+
+func TestLoadDurations(t *testing.T) {
+	c, err := Load(write(t, "tls: off\nagent_timeout: 5s\nstep_timeout: 1h30m\ncheck_timeout: 250ms\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.AgentTimeout != 5*time.Second || c.StepTimeout != 90*time.Minute || c.CheckTimeout != 250*time.Millisecond {
+		t.Errorf("durations: %v %v %v", c.AgentTimeout, c.StepTimeout, c.CheckTimeout)
+	}
+}
+
+// TestErrorsCarryTheLineOfTheFile puts the offending key deep in the file:
+// the line must be the file's, and no yaml library or Go type text may leak.
+func TestErrorsCarryTheLineOfTheFile(t *testing.T) {
+	tests := []struct{ name, body, want string }{
+		{"top level", "# c\n\n\ntls: off\n\nlistn: x\n", `line 6: unknown key "listn"`},
+		{"tls", "# c\n\nlisten: x\ntls:\n  cert: a\n  ca: c\n  key: b\n", `line 6: unknown key "ca"`},
+		{"log", "# c\n\n\ntls: off\nlog:\n  level: info\n  colour: x\n", `line 7: unknown key "colour"`},
+		{"paths", "# c\n\n\ntls: off\npaths:\n  data: x\n  tmp: y\n", `line 7: unknown key "tmp"`},
+		{"product", "# c\n\ntls: off\nproducts:\n  p:\n    environments: {e: {}}\n    colour: x\n", `line 7: unknown key "colour"`},
+		{"environment", "# c\n\ntls: off\nproducts:\n  p:\n    environments:\n      e:\n        deploy: auto\n        when: x\n", `line 9: unknown key "when"`},
+		{"notify not a mapping", "# c\n\ntls: off\nnotify: 5\n", "line 4:"},
+		{"secrets not a mapping", "# c\n\ntls: off\nsecrets: [a]\n", "line 4:"},
+		{"release not a mapping", "# c\n\ntls: off\nproducts:\n  p:\n    release: 5\n    environments: {e: {}}\n", "line 6:"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			p := write(t, tc.body)
+			_, err := Load(p)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want %q", err, tc.want)
+			}
+			msg := strings.TrimPrefix(err.Error(), p+": ")
+			for _, bad := range []string{"unmarshal errors", "yaml: ", "map[", "!!", "config.", "rawConfig", "interface {}"} {
+				if strings.Contains(msg, bad) {
+					t.Errorf("%q leaked: %v", bad, err)
+				}
+			}
+		})
 	}
 }

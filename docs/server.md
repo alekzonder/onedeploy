@@ -3,7 +3,7 @@ title: The master
 description: The master's configuration file, server.yaml, onedeploy server validate and the tokens.
 ---
 
-The master's other commands are described on this page as they arrive.
+This page describes the master; its commands are added here as they arrive.
 
 The master is configured by a YAML file. By default it is
 `/etc/onedeploy/server.yaml` for root and

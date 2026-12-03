@@ -9,7 +9,9 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -75,12 +77,17 @@ func (t *TLS) UnmarshalYAML(n *yaml.Node) error {
 		*t = TLS{Off: true}
 		return nil
 	case yaml.MappingNode:
-		var raw struct {
-			Cert string `yaml:"cert"`
-			Key  string `yaml:"key"`
-		}
-		if err := decodeStrict(n, &raw); err != nil {
-			return err
+		var raw struct{ Cert, Key string }
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			k, v := n.Content[i], n.Content[i+1]
+			switch k.Value {
+			case "cert":
+				raw.Cert = v.Value
+			case "key":
+				raw.Key = v.Value
+			default:
+				return fmt.Errorf("line %d: unknown key %q", k.Line, k.Value)
+			}
 		}
 		if raw.Cert == "" || raw.Key == "" {
 			return fmt.Errorf("line %d: %s", n.Line, hint)
@@ -91,18 +98,28 @@ func (t *TLS) UnmarshalYAML(n *yaml.Node) error {
 	return fmt.Errorf("line %d: %s", n.Line, hint)
 }
 
-// decodeStrict decodes a node rejecting unknown keys.
-func decodeStrict(n *yaml.Node, v any) error {
-	data, err := yaml.Marshal(n)
-	if err != nil {
+var wrongKindRe = regexp.MustCompile("^(line \\d+: )cannot unmarshal !!\\w+( `[^`]*`)? into (.*)$")
+
+// readError turns a decoding error into lines that name the line of the
+// file and say what is wrong, without the yaml library's preamble or Go types.
+func readError(err error) error {
+	err = spec.YAMLError(err)
+	var te *yaml.TypeError
+	if !errors.As(err, &te) {
 		return err
 	}
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(true)
-	if err := dec.Decode(v); err != nil {
-		return spec.YAMLError(err)
+	lines := make([]string, len(te.Errors))
+	for i, m := range te.Errors {
+		if g := wrongKindRe.FindStringSubmatch(m); g != nil {
+			want := "a scalar"
+			if strings.HasPrefix(g[3], "map[") || strings.Contains(g[3], "config.") {
+				want = "a mapping"
+			}
+			m = g[1] + "wrong kind of value: " + want + " is expected"
+		}
+		lines[i] = m
 	}
-	return nil
+	return errors.New(strings.Join(lines, "\n"))
 }
 
 // Product is one product the master deploys.
@@ -188,7 +205,7 @@ func parse(data []byte, dir string) (*Config, error) {
 		if errors.Is(err, io.EOF) {
 			return nil, errors.New("the file is empty")
 		}
-		return nil, spec.YAMLError(err)
+		return nil, readError(err)
 	}
 	if err := spec.NoMoreDocuments(dec, "the file"); err != nil {
 		return nil, err
