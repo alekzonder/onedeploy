@@ -7,8 +7,8 @@ sidebar:
 `onedeploy-docker` runs a service as a docker compose project and replaces
 its containers with those of a new version without downtime: it starts the
 new containers next to the old ones, waits until they are healthy, drains the
-old ones and only then stops them. A failed release leaves the previous
-version serving.
+old ones and only then stops them. A failed release never removes a
+container that serves unless the previous version serves in full.
 
 ```yaml
 services:
@@ -75,8 +75,8 @@ either, a container counts as healthy after it has run for `rollout.settle`;
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `command` | string | none | Run in every old container that still serves, with `sh -c`, before the old containers are stopped. |
-| `wait` | duration | `10s` | How long to wait after the commands, once for all of them. Waited only when there is a `command` and at least one container served. |
+| `command` | string | none | Run in every old container that still serves, with `sh -c`, before the old containers are stopped. It must be idempotent: a release that was interrupted may run it again in the same container. |
+| `wait` | duration | `10s` | How long to wait after the commands, once for all of them. Waited only when there is a `command` and at least one container was drained. A call that resumes an interrupted drain waits only what is left of it. |
 
 ### rollout
 
@@ -270,6 +270,13 @@ together.
 
 A failing `drain.command` is logged and does not stop the rollout.
 
+The drain command must be **idempotent**: `state.json` records a container
+before its drain command runs and again, with the time, after it returned.
+If the module is killed in between, the next call cannot know whether the
+command ran, so it runs it again and waits the full `drain.wait`. When the
+time is recorded, the next call does not run the command again and waits
+only what is left of `drain.wait`. `touch /tmp/drain` is idempotent.
+
 ## How a proxy follows health
 
 The module knows nothing about proxies. A proxy (or its config generator)
@@ -317,8 +324,9 @@ Step by step, for a new version when containers of the old one run:
    containers).
 7. **Drain.** The old containers are recorded in `state.json` as `drained`
    (from now on they do not count as serving, whatever docker says of their
-   health). `drain.command` runs in each old container that serves, then the
-   module waits `drain.wait` once for all of them.
+   health). `drain.command` runs in each old container that serves, the
+   time it returned is recorded, then the module waits `drain.wait` once for
+   all of them.
 8. **Stop and remove.** All old containers are stopped at the same time,
    each with `docker stop -t <stop_grace>`, then removed with `docker rm -f`.
 9. **Complete.** `state.json` records the new version as `completed` and
@@ -374,43 +382,90 @@ counted; it is replaced by a new one and removed.
 
 ### When something fails
 
-The error text of a failed release ends in what serves now:
-`; the previous version keeps serving`, or `; the service is degraded: 1 of 2
-instances serve`, or nothing when all `replicas` of the new version serve.
-What the module does depends on how far the release got:
+The rule behind every case: **a failed release removes a container that
+serves only when the completed version serves with all its `replicas`.**
+Otherwise the containers that serve stay, whatever version they are, and
+the error says what serves. "Serves" means: running, not drained, and
+`healthy` (or without a healthcheck). The completed version is the one in
+`completed` of `state.json`.
 
-| Where it failed | What the module does |
-|---|---|
-| Before anything started: a secret file is missing, params or `env` are invalid, docker cannot be reached | Nothing was changed. |
-| After the new containers started, before they all became healthy: they do not become healthy in `rollout.timeout`, one exits or restarts, `compose up` fails, docker fails | The new containers are removed (those that served, after a drain), `target` is dropped from `state.json`. The old containers serve all the time. Containers of another interrupted release that are neither the completed version nor the target are removed as well, once the completed version serves. Error: `...; the previous version keeps serving`. |
-| The same, but no old container serves any more (always the case for `recreate`) and a completed version is known | Every container of the project is removed and **the completed version is started again** with its replicas and waited until healthy. Error: `...; the previous version was started again`, or `...; starting the previous version failed: ...`. |
-| The same, and there is no completed version (the first release) | The new containers are removed. |
-| After the new containers were healthy, while old ones are stopped or removed | The new containers that serve stay, the ones that do not are removed. What is left of the old containers is removed by the next call. |
-| A request for the version that already completed (a rescale or a repair) fails | Only the containers this call started are removed. The completed version is never replaced by another one. |
-| The call is cancelled: `timeout_ms` is over, or the module gets `SIGTERM` or `SIGINT` | No cleanup: there is no time for it. The error says `stopped while ...`; the next call continues from what `state.json` and the containers say. |
+A failure before anything started (a secret file is missing, the params or
+`env` are invalid, docker cannot be reached) changes nothing. After that,
+what the module does depends on what serves when the release fails:
 
-The module takes no action on its own after it returned: it is a command,
-not a daemon. Docker restarts crashed containers by `restart:
-unless-stopped`.
+1. **The request is for the version that completed** (a re-release, a
+   rescale or a repair). Only the containers this call started that do not
+   serve are removed; nothing else is touched, and another version is never
+   started in its place. The error ends with what serves, for example
+   `; the service is degraded: 1 instance of version 14 serves`, or with
+   nothing when all `replicas` serve.
+2. **The completed version serves with all its replicas.** Every other
+   container of the project goes: the new ones and those of an earlier
+   interrupted release, serving or not. The error ends with
+   `; the previous version keeps serving`. The next `release` call starts
+   the rollout again.
+3. **The completed version serves, but with fewer than its replicas.**
+   Containers of the new version and of earlier interrupted releases that
+   do not serve go; those that serve stay. The error says the service is
+   degraded and counts what serves per version: `; the service is degraded:
+   1 instance of version 14 and 1 of version 15 serve`.
+4. **Nothing of the completed version serves, but other containers do**,
+   for example because an earlier call had already drained the old
+   containers when it was killed:
+   - when **all `replicas` of the new version serve** (the release failed
+     only while cleaning up, such as a `docker stop` of an old container),
+     nothing is rolled back: the new version stays, the error ends with
+     `; the new version serves with all <n> instances, the next release call
+     removes the rest`, and the next call with the same request completes the
+     release;
+   - with `rolling`, the module rolls back the way it rolls forward: it
+     starts the completed version with its replicas **next to** what serves,
+     waits until it is healthy (at most `rollout.timeout`), then drains and
+     removes everything else. The error ends with
+     `; the previous version was started again`. If the completed version
+     does not become healthy, the containers it started that do not serve
+     are removed, the serving ones stay, and the error says
+     `; starting the previous version failed: ...; the service is degraded:
+     ...` with the counts;
+   - with `recreate`, every container is removed and the completed version
+     is started, as two versions may never run side by side there.
+5. **Nothing serves.** Every container of the project is removed and the
+   completed version is started again with its replicas and waited until
+   healthy: `; the previous version was started again`, or
+   `; starting the previous version failed: ...`. If removing a container
+   fails, the module stops there with that error and starts nothing. For
+   the first release of a service (no completed version) the new
+   containers are removed: `; the service is degraded: no instance serves`.
+6. **The call is cancelled** (`timeout_ms` is over, or the module gets
+   `SIGTERM` or `SIGINT`): no cleanup, there is no time for it. The error
+   says `stopped while ...` and what serves; the next call continues from
+   what `state.json` and the containers say.
+
+After cases 2, 3 and 4 (except when the new version serves in full) and 5,
+`target` is dropped from `state.json`. The module takes no action on its own
+after it returned: it is a command, not a daemon. Docker restarts crashed
+containers by `restart: unless-stopped`.
 
 ### A release that was interrupted
 
 If the module is killed in the middle of a release (the core killed its
 process group when the time was up, the host rebooted, `kill -9`), nothing is
-cleaned up. The service may have containers of two versions, and
-`state.json` has the `target` and the `drained` containers. Call `release`
-again:
+cleaned up; the docker commands it ran die with it. The service may have
+containers of two versions, and `state.json` has the `target` and the
+`drained` containers. Call `release` again:
 
 - With the **same request**, the release continues: target containers that
   are healthy and not drained are used as they are, missing ones are
   created, and everything else (old containers, drained or unhealthy ones)
-  is drained and removed.
+  is drained and removed. A drain that was interrupted is not repeated where
+  its command returned: the call waits only what is left of `drain.wait`;
+  where the command may not have run, it runs again.
 - With the **request of the previous version**, the service converges to
   that version: the containers of the interrupted version go.
 
-Either way the answer is a normal release, and calling it again changes
-nothing. The module relies on no memory of the process, only on
-`state.json` and on what docker shows.
+If that call fails, the rules above apply. Either way the answer is a
+normal release, and calling it again changes nothing. The module relies on
+no memory of the process, only on `state.json` and on what docker shows.
 
 ## Files in the service directory
 
@@ -440,7 +495,10 @@ when a release completes. `state.json`:
     "hash": "5a1d0b7e92c34f10",
     "compose": "compose.5a1d0b7e92c3.yaml"
   },
-  "drained": ["4edd3ad088dfecc986ef0210ef66ac081ec5bf7787495c2678fff02ddeb10e6a"]
+  "drained": [
+    {"id": "4edd3ad088dfecc986ef0210ef66ac081ec5bf7787495c2678fff02ddeb10e6a", "at": "2026-12-03T10:15:04Z"},
+    {"id": "9b2c41f0d7a3e6b85c1f2a9d4e7b0c3f6a8d1e4b7c0f3a6d9e2b5c8f1a4d7e0b"}
+  ]
 }
 ```
 
@@ -449,7 +507,7 @@ when a release completes. `state.json`:
 | `format` | `1`. A file with another format, or with an unknown key, is refused. |
 | `completed` | The last release that finished: the config `hash`, its `compose` file, the number of `replicas` and the `version`. Missing before the first release. This is what is started again after a failed release. |
 | `target` | The release in progress when it brings a version other than the completed one; missing otherwise. It is set before the first container starts and dropped when the release completes or has been rolled back. |
-| `drained` | The full ids of the containers that were drained or whose stop began. They do not count as serving, whatever docker says. Ids of containers that no longer exist are dropped. |
+| `drained` | The containers that were drained or whose stop began: `id` is the full container id, `at` the time the drain command returned. An entry without `at` was written before the command ran; the next call runs the command in that container again. They do not count as serving, whatever docker says. Entries of containers that no longer exist are dropped. A plain id (an entry without `at`) is read as well. |
 
 `state.json` has no secrets and is not a source of truth for anyone but the
 module: what runs is what docker says.
@@ -474,7 +532,7 @@ whichever service uses them.
 | `check` | Validates the params and renders the files, then asks the registry about `<ref>:<version>` without pulling it (`docker buildx imagetools inspect`; without buildx: `docker manifest inspect`, then a pull and `docker image inspect`). Answers with the digest and the commit from the image label `org.opencontainers.image.revision`. A missing tag is `missing: true` (together with an error message); a refusal of the registry (`denied`, `unauthorized`) is an error, never "missing". Warns when `params` has no `healthcheck`. |
 | `prepare` | Checks the secret files and the params, then `docker pull <ref>:<version>`. Touches nothing that runs. |
 | `status` | Lists every container of the project, also stopped ones: id, name, version, config hash, state, health, start time, restarts. `present` is true when there is any. `version`, `revision` and `config_hash` are those of the container that started last. |
-| `remove` | `docker compose down --remove-orphans` with any compose file of the service, then stops (`stop_grace`) and removes any container of the project that is left, then deletes `state.json` and the compose and env files. It does not drain, and keeps the service directory, the secrets and the images. Without anything to remove it answers `changed: false`. |
+| `remove` | `docker compose down --remove-orphans` with any compose file of the service (a failure is logged, the next steps run anyway), then stops (`stop_grace`) and removes any container of the project that is left, then deletes the compose files, the env files and `state.json`, in that order. It does not drain, and keeps the service directory, the secrets and the images. Without anything to remove it answers `changed: false`. |
 
 ## Known limits
 

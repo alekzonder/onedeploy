@@ -7,23 +7,35 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/alekzonder/onedeploy/pkg/module"
 )
 
-// moduleFiles is the files of the module in dir: state.json, the
-// compose and env files of every version and the files of earlier
-// versions of the module.
+// moduleFiles is the files of the module in dir in the order they are
+// deleted: compose files before env files, so that a compose file is never
+// left without the env file it names, then state.json. The files of
+// earlier versions of the module go with them.
 func moduleFiles(dir string) []string {
-	files := append([]string{stateFile}, legacyFiles...)
-	entries, _ := os.ReadDir(dir)
-	for _, e := range entries {
-		if composeNameRe.MatchString(e.Name()) || envNameRe.MatchString(e.Name()) {
-			files = append(files, e.Name())
+	var compose, env []string
+	for _, f := range legacyFiles {
+		if strings.HasPrefix(f, "compose.") {
+			compose = append(compose, f)
+		} else {
+			env = append(env, f)
 		}
 	}
-	return files
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		switch {
+		case composeNameRe.MatchString(e.Name()):
+			compose = append(compose, e.Name())
+		case envNameRe.MatchString(e.Name()):
+			env = append(env, e.Name())
+		}
+	}
+	return append(append(compose, env...), stateFile)
 }
 
 // composeDownFile is a compose file of the service to run compose down
@@ -45,8 +57,9 @@ func remove(ctx context.Context, e engine, req module.Request, log io.Writer) mo
 	if file := composeDownFile(req.Dir); file != "" {
 		changed = true
 		fmt.Fprintf(log, "compose down %s\n", name)
+		// The containers are stopped and removed below anyway.
 		if err := e.ComposeDown(ctx, req.Dir, name, file, log); err != nil {
-			return module.Response{Changed: changed, Error: module.Errorf("%v", err)}
+			fmt.Fprintf(log, "compose down %s: %v\n", name, err)
 		}
 	}
 	cs, err := e.Containers(ctx, name)

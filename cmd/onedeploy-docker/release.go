@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -59,9 +60,6 @@ type releaser struct {
 	// re-release, a rescale or a repair.
 	same    bool
 	created map[string]bool // containers this call created
-	// switched is set once all of the target are healthy and the other
-	// containers are being removed: from then on the target serves.
-	switched bool
 }
 
 // release replaces the containers of the service by containers of the
@@ -191,7 +189,7 @@ func (rel *releaser) complete() error {
 	rel.st.Completed = &stateRef{
 		Hash: rel.r.Hash, Compose: rel.r.ComposeFile, Replicas: rel.p.Replicas, Version: rel.req.Artifact.Version,
 	}
-	rel.st.Target, rel.st.Drained = nil, []string{}
+	rel.st.Target, rel.st.Drained = nil, []drainedEntry{}
 	if err := rel.saveState(); err != nil {
 		return err
 	}
@@ -299,33 +297,57 @@ func (rel *releaser) pending(want, cs []container) ([]string, error) {
 	return pending, nil
 }
 
-// drainAndRemove records the containers as drained, runs drain.command in
-// those that serve, waits drain.wait once, then stops and removes all of
-// them at once.
+// drainAndRemove drains the containers, waits drain.wait, then stops and
+// removes all of them at once. state.json records every container before
+// its drain command runs and again, with the time, once the commands
+// returned: a later call runs the command again where it may not have run,
+// and waits only what is left of drain.wait where it did.
 func (rel *releaser) drainAndRemove(cs []container) error {
 	if len(cs) == 0 {
 		return nil
 	}
 	rel.changed = true
-	var serving []container
+	command, wait := rel.p.Drain.Command, time.Duration(rel.p.Drain.Wait)
+	now := rel.clock.Now()
+	var toDrain []container
+	var rest time.Duration // what is left of the drains of earlier calls
 	for _, c := range cs {
-		if rel.serves(c) {
-			serving = append(serving, c)
+		e := rel.st.entry(c.ID)
+		switch {
+		case command != "" && c.State == "running" && ((e == nil && rel.serves(c)) || (e != nil && e.At == nil)):
+			toDrain = append(toDrain, c)
+			rel.st.setDrained(c.ID, nil)
+		case e != nil && e.At != nil:
+			rest = max(rest, wait-now.Sub(*e.At))
+		default:
+			// It does not serve, or there is no drain command: there is
+			// nothing to wait for, as if it was drained drain.wait ago.
+			done := now.Add(-wait)
+			rel.st.setDrained(c.ID, &done)
 		}
-		rel.st.addDrained(c.ID)
 	}
 	if err := rel.saveState(); err != nil {
 		return err
 	}
-	if command := rel.p.Drain.Command; command != "" && len(serving) > 0 {
-		for _, c := range serving {
+	if len(toDrain) > 0 {
+		for _, c := range toDrain {
 			fmt.Fprintf(rel.log, "drain %s\n", c.Name)
 			if err := rel.e.Exec(rel.ctx, c.ID, command); err != nil {
 				fmt.Fprintf(rel.log, "drain %s: %v\n", c.Name, err)
 			}
 		}
-		fmt.Fprintf(rel.log, "wait %s for the drain\n", rel.p.Drain.Wait)
-		if err := rel.clock.Sleep(rel.ctx, time.Duration(rel.p.Drain.Wait)); err != nil {
+		at := rel.clock.Now()
+		for _, c := range toDrain {
+			rel.st.setDrained(c.ID, &at)
+		}
+		if err := rel.saveState(); err != nil {
+			return err
+		}
+		rest = wait
+	}
+	if rest > 0 {
+		fmt.Fprintf(rel.log, "wait %s for the drain\n", rest)
+		if err := rel.clock.Sleep(rel.ctx, rest); err != nil {
 			return fmt.Errorf("stopped while draining: %w", err)
 		}
 	}
@@ -418,7 +440,6 @@ func (rel *releaser) converge(other, target []container) error {
 			return fmt.Errorf("stopped while settling: %w", err)
 		}
 	}
-	rel.switched = true
 	return rel.drainAndRemove(append(append(other, broken...), surplus...))
 }
 
@@ -431,65 +452,147 @@ func (rel *releaser) recreate(other, target []container) error {
 }
 
 // recover leaves the service in the best state it can after err. A
-// cancelled call has no time for that and leaves it to the next one,
-// which finds the target in state.json.
+// serving container is removed only when the completed version serves with
+// all its replicas:
+//  1. The target is the completed version: only the containers this call
+//     created that do not serve go.
+//  2. The completed version serves in full: every other container goes;
+//     "the previous version keeps serving".
+//  3. The completed version serves partly: what does not serve of the
+//     target and of earlier targets goes; the error counts what serves.
+//  4. Nothing of the completed version serves, other containers do: when
+//     all replicas of the target serve, nothing goes back (the next call
+//     completes it); else with rolling the completed version starts beside
+//     what serves and then the rest goes, with recreate everything goes and
+//     the completed version starts.
+//  5. Nothing serves: everything goes and the completed version starts; a
+//     first release removes its target.
+//  6. The call is cancelled: nothing is cleaned up, the next call goes on.
 func (rel *releaser) recover(err error) error {
-	if rel.ctx.Err() != nil {
+	if rel.ctx.Err() != nil { // 6
 		return fmt.Errorf("%w%s", err, rel.describe())
 	}
 	cs, e := rel.e.Containers(rel.ctx, rel.name)
 	if e != nil {
 		return fmt.Errorf("%w; cannot see the containers: %w", err, e)
 	}
-	var target, servingTarget, created, stale []container
-	otherServing, completedServing := false, false
-	for _, c := range cs {
-		completed := rel.st.Completed != nil && c.hash() == rel.st.Completed.Hash
-		switch {
-		case c.hash() != rel.r.Hash:
-			otherServing = otherServing || rel.serves(c)
-			completedServing = completedServing || (completed && rel.serves(c))
-			if !completed {
-				stale = append(stale, c) // of an interrupted release before
-			}
-		case rel.serves(c):
-			servingTarget = append(servingTarget, c)
-			target = append(target, c)
-		default:
-			target = append(target, c)
-		}
-		if rel.created[c.ID] && c.hash() == rel.r.Hash {
-			created = append(created, c)
-		}
+	completed := rel.st.Completed
+	if completed != nil && !rel.exists(completed.Compose) {
+		completed = nil
 	}
+	v := rel.classify(cs, completed)
 	switch {
-	case rel.same:
-		// Never another version in place of the completed one.
-		rel.discard(created)
-	case rel.switched:
-		// The target served in full: serving containers are never removed
-		// in favour of ones that do not serve.
-		rel.discard(subtract(target, servingTarget))
-	case otherServing:
-		// What is not the completed version goes, once that one serves:
-		// never two versions next to it.
-		if completedServing {
-			target = append(target, stale...)
-		}
-		rel.discard(target)
+	case rel.same: // 1
+		rel.discard(v.idleCreated)
+	case completed != nil && v.completedServing >= completed.Replicas: // 2
+		rel.discard(v.others)
 		rel.dropTarget()
-	case rel.st.Completed != nil && rel.exists(rel.st.Completed.Compose):
+		return fmt.Errorf("%w%s", err, keepsServing)
+	case v.completedServing > 0: // 3
+		rel.discard(v.idleOthers)
+		rel.dropTarget()
+	case v.serving > 0 && v.targetServing >= rel.p.Replicas: // 4, the target serves in full
+		return fmt.Errorf("%w; the new version serves with all %d instances, the next release call removes the rest", err, v.targetServing)
+	case v.serving > 0 && completed != nil && rel.p.Rollout.Strategy == "recreate": // 4
 		return rel.startCompleted(err, cs)
-	default:
-		rel.discard(target)
+	case v.serving > 0 && completed != nil: // 4
+		return rel.rollBack(err, cs)
+	case v.serving > 0: // 4, no completed version to go back to
+		rel.discard(v.idleTarget)
+		rel.dropTarget()
+	case completed != nil: // 5
+		return rel.startCompleted(err, cs)
+	default: // 5, a first release
+		rel.discard(v.idleTarget)
 		rel.dropTarget()
 	}
 	return fmt.Errorf("%w%s", err, rel.describe())
 }
 
+// failureView is the containers of the project as recover sees them.
+type failureView struct {
+	others      []container // not of the completed version
+	idleOthers  []container // of those, the ones that do not serve
+	idleTarget  []container // of the target, not serving
+	idleCreated []container // created by this call, not serving
+	// how many serve: of the completed version, of the target, in all
+	completedServing, targetServing, serving int
+}
+
+func (rel *releaser) classify(cs []container, completed *stateRef) failureView {
+	var v failureView
+	for _, c := range cs {
+		isCompleted := completed != nil && c.hash() == completed.Hash
+		isTarget := c.hash() == rel.r.Hash
+		if !isCompleted {
+			v.others = append(v.others, c)
+		}
+		if !rel.serves(c) {
+			if !isCompleted {
+				v.idleOthers = append(v.idleOthers, c)
+			}
+			if isTarget {
+				v.idleTarget = append(v.idleTarget, c)
+			}
+			if isTarget && rel.created[c.ID] {
+				v.idleCreated = append(v.idleCreated, c)
+			}
+			continue
+		}
+		v.serving++
+		switch {
+		case isCompleted:
+			v.completedServing++
+		case isTarget:
+			v.targetServing++
+		}
+	}
+	return v
+}
+
 func (rel *releaser) exists(name string) bool {
 	_, err := os.Stat(rel.path(name))
 	return err == nil
+}
+
+// rollBack brings the completed version up beside the containers that
+// serve, as a release rolls forward, then removes everything else. When it
+// does not come up, what it created and does not serve goes.
+func (rel *releaser) rollBack(err error, cs []container) error {
+	var idle []container
+	for _, c := range cs {
+		if !rel.serves(c) {
+			idle = append(idle, c)
+		}
+	}
+	rel.discard(idle)
+	current, e := rel.e.Containers(rel.ctx, rel.name)
+	if e != nil {
+		return fmt.Errorf("%w; cannot see the containers: %w", err, e)
+	}
+	c := rel.st.Completed
+	fmt.Fprintf(rel.log, "start the previous version %s beside what serves\n", c.Version)
+	created, e := rel.up(c.Compose, len(current)+max(c.Replicas, 1))
+	if e == nil {
+		e = rel.waitHealthy(created)
+	}
+	rel.dropTarget()
+	if e != nil {
+		if now, e2 := rel.e.Containers(rel.ctx, rel.name); e2 == nil {
+			var idleCreated []container
+			for _, x := range now {
+				if rel.created[x.ID] && !rel.serves(x) {
+					idleCreated = append(idleCreated, x)
+				}
+			}
+			rel.discard(idleCreated)
+		}
+		return fmt.Errorf("%w; starting the previous version failed: %w%s", err, e, rel.describe())
+	}
+	if e := rel.removeAll(subtract(current, created)); e != nil {
+		return fmt.Errorf("%w; the previous version was started again, but removing the others failed: %w", err, e)
+	}
+	return fmt.Errorf("%w; the previous version was started again", err)
 }
 
 func subtract(cs, minus []container) []container {
@@ -521,8 +624,9 @@ func (rel *releaser) discard(cs []container) {
 	}
 }
 
-// startCompleted removes every container of the project (none serves) and
-// starts the completed version with its replicas.
+// startCompleted removes every container of the project and starts the
+// completed version with its replicas: when nothing serves, or with
+// recreate, where two versions never run side by side.
 func (rel *releaser) startCompleted(err error, cs []container) error {
 	if e := rel.removeAll(cs); e != nil {
 		return fmt.Errorf("%w; cannot remove the containers to start the previous version: %w", err, e)
@@ -549,20 +653,57 @@ func (rel *releaser) describe() string {
 	if err != nil {
 		return ""
 	}
-	serving := 0
+	byVersion := map[string]int{}
+	completedServing, targetServing, serving := 0, 0, 0
 	for _, c := range cs {
 		if !rel.serves(c) {
 			continue
 		}
-		if c.hash() != rel.r.Hash {
-			return keepsServing
-		}
 		serving++
+		byVersion[c.version()]++
+		if rel.st.Completed != nil && c.hash() == rel.st.Completed.Hash {
+			completedServing++
+		}
+		if c.hash() == rel.r.Hash {
+			targetServing++
+		}
 	}
-	if serving < rel.p.Replicas {
-		return fmt.Sprintf("; the service is degraded: %d of %d instances serve", serving, rel.p.Replicas)
+	switch {
+	case !rel.same && rel.st.Completed != nil && completedServing >= rel.st.Completed.Replicas:
+		return keepsServing
+	case targetServing >= rel.p.Replicas && targetServing == serving:
+		return ""
 	}
-	return ""
+	return "; the service is degraded: " + servingText(byVersion, serving)
+}
+
+// servingText words the serving instances by version: "1 instance of
+// version 14 and 1 of version 15 serve".
+func servingText(byVersion map[string]int, total int) string {
+	if total == 0 {
+		return "no instance serves"
+	}
+	versions := sortedKeys(byVersion)
+	parts := make([]string, len(versions))
+	for i, v := range versions {
+		n := byVersion[v]
+		switch {
+		case i > 0:
+			parts[i] = fmt.Sprintf("%d of version %s", n, v)
+		case n == 1:
+			parts[i] = fmt.Sprintf("1 instance of version %s", v)
+		default:
+			parts[i] = fmt.Sprintf("%d instances of version %s", n, v)
+		}
+	}
+	text := parts[0]
+	if len(parts) > 1 {
+		text = strings.Join(parts[:len(parts)-1], ", ") + " and " + parts[len(parts)-1]
+	}
+	if total == 1 {
+		return text + " serves"
+	}
+	return text + " serve"
 }
 
 // pruneImages removes the local images of the ref beyond the keep_images
@@ -609,14 +750,18 @@ func (rel *releaser) pruneFiles() {
 	if err != nil {
 		return
 	}
-	for _, e := range entries {
-		name := e.Name()
-		if keep[name] || (!composeNameRe.MatchString(name) && !envNameRe.MatchString(name)) {
-			continue
-		}
-		fmt.Fprintf(rel.log, "delete %s\n", name)
-		if err := os.Remove(rel.path(name)); err != nil {
-			fmt.Fprintf(rel.log, "delete %s: %v\n", name, err)
+	// Compose files go before env files: a compose file is never left
+	// without the env file it names.
+	for _, re := range []*regexp.Regexp{composeNameRe, envNameRe} {
+		for _, e := range entries {
+			name := e.Name()
+			if keep[name] || !re.MatchString(name) {
+				continue
+			}
+			fmt.Fprintf(rel.log, "delete %s\n", name)
+			if err := os.Remove(rel.path(name)); err != nil {
+				fmt.Fprintf(rel.log, "delete %s: %v\n", name, err)
+			}
 		}
 	}
 }

@@ -47,7 +47,12 @@ type fakeEngine struct {
 	// local is the local images of a ref, newest first, as LocalImages returns them.
 	local map[string][]string
 
-	pullErr, inspectErr, composeUpErr, execErr error
+	pullErr, inspectErr, composeUpErr, composeDownErr, execErr error
+	// unhealthyNames are containers that stay starting, then turn
+	// unhealthy, whatever their image.
+	unhealthyNames map[string]bool
+	// sleeps is every sleep of the fake clock.
+	sleeps []time.Duration
 	// stopErr and removeErr fail Stop and Remove of the container of that name.
 	stopErr, removeErr map[string]error
 	// drainKeepsHealth makes the drain command leave the health as it is,
@@ -82,14 +87,15 @@ type fakeContainer struct {
 
 func newFakeEngine() *fakeEngine {
 	return &fakeEngine{
-		healthyAfter: map[string]int{},
-		neverHealthy: map[string]bool{},
-		exits:        map[string]bool{},
-		inspect:      map[string]remoteImage{},
-		local:        map[string][]string{},
-		stopErr:      map[string]error{},
-		removeErr:    map[string]error{},
-		now:          time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC),
+		healthyAfter:   map[string]int{},
+		neverHealthy:   map[string]bool{},
+		exits:          map[string]bool{},
+		inspect:        map[string]remoteImage{},
+		local:          map[string][]string{},
+		stopErr:        map[string]error{},
+		removeErr:      map[string]error{},
+		unhealthyNames: map[string]bool{},
+		now:            time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC),
 	}
 }
 
@@ -115,7 +121,7 @@ func (f *fakeEngine) tick() {
 		}
 		c.age++
 		switch {
-		case f.neverHealthy[c.Image]:
+		case f.neverHealthy[c.Image] || f.unhealthyNames[c.Name]:
 			if c.age >= unhealthyAfter {
 				c.Health = "unhealthy"
 			}
@@ -272,6 +278,9 @@ func (f *fakeEngine) ComposeDown(_ context.Context, _, project, _ string, _ io.W
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record("down %s", project)
+	if f.composeDownErr != nil {
+		return f.composeDownErr
+	}
 	defer f.changed()
 	kept := f.containers[:0]
 	for _, c := range f.containers {

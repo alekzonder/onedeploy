@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"time"
 
 	"github.com/alekzonder/onedeploy/internal/fsutil"
 )
@@ -43,7 +44,36 @@ type modState struct {
 	Target *stateRef `json:"target,omitempty"`
 	// Drained is the containers a call drained or began to stop: they do
 	// not serve, whatever docker says of their health.
-	Drained []string `json:"drained"`
+	Drained []drainedEntry `json:"drained"`
+}
+
+// drainedEntry is a drained container. At is when its drain command
+// returned; an entry without At was written before the command ran, which
+// may never have happened.
+type drainedEntry struct {
+	ID string     `json:"id"`
+	At *time.Time `json:"at,omitempty"`
+}
+
+// UnmarshalJSON reads an entry, or a plain id: an entry without At.
+func (d *drainedEntry) UnmarshalJSON(b []byte) error {
+	var id string
+	if json.Unmarshal(b, &id) == nil {
+		*d = drainedEntry{ID: id}
+		return nil
+	}
+	type plain drainedEntry
+	var p plain
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&p); err != nil {
+		return err
+	}
+	if p.ID == "" {
+		return errors.New("a drained entry without an id")
+	}
+	*d = drainedEntry(p)
+	return nil
 }
 
 // stateRef is one version of the service.
@@ -60,7 +90,7 @@ func readState(dir string) (modState, error) {
 	path := filepath.Join(dir, stateFile)
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return modState{Format: stateFormat, Drained: []string{}}, nil
+		return modState{Format: stateFormat, Drained: []drainedEntry{}}, nil
 	}
 	if err != nil {
 		return modState{}, err
@@ -80,40 +110,47 @@ func readState(dir string) (modState, error) {
 		}
 	}
 	if st.Drained == nil {
-		st.Drained = []string{}
+		st.Drained = []drainedEntry{}
 	}
 	return st, nil
 }
 
 // drained reports whether the container is in Drained.
-func (st modState) drained(id string) bool {
-	for _, d := range st.Drained {
-		if d == id {
-			return true
+func (st modState) drained(id string) bool { return st.entry(id) != nil }
+
+// entry is the Drained entry of the container, or nil.
+func (st modState) entry(id string) *drainedEntry {
+	for i := range st.Drained {
+		if st.Drained[i].ID == id {
+			return &st.Drained[i]
 		}
 	}
-	return false
+	return nil
 }
 
-// addDrained adds ids to Drained.
-func (st *modState) addDrained(ids ...string) {
-	for _, id := range ids {
-		if !st.drained(id) {
-			st.Drained = append(st.Drained, id)
-		}
+// setDrained adds the container to Drained or sets the time of its entry.
+func (st *modState) setDrained(id string, at *time.Time) {
+	if at != nil {
+		t := at.UTC()
+		at = &t
 	}
+	if e := st.entry(id); e != nil {
+		e.At = at
+		return
+	}
+	st.Drained = append(st.Drained, drainedEntry{ID: id, At: at})
 }
 
 // writeState writes st into dir atomically; Drained keeps only the
 // containers of exist (nil keeps all), sorted.
 func writeState(dir string, st modState, exist map[string]bool) error {
-	kept := []string{}
-	for _, id := range st.Drained {
-		if exist == nil || exist[id] {
-			kept = append(kept, id)
+	kept := []drainedEntry{}
+	for _, d := range st.Drained {
+		if exist == nil || exist[d.ID] {
+			kept = append(kept, d)
 		}
 	}
-	sort.Strings(kept)
+	sort.Slice(kept, func(i, j int) bool { return kept[i].ID < kept[j].ID })
 	st.Format, st.Drained = stateFormat, kept
 	data, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
