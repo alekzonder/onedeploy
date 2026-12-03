@@ -389,6 +389,33 @@ func (w *world) trigger(env string) {
 	w.settle()
 }
 
+// busyBound is how long a plan of automation may take while an agent is
+// busy: the agent never answers, so the plan ends when the bound does.
+const busyBound = 20 * time.Millisecond
+
+// setBusy makes the agent busy (it answers no check until the plan's
+// bound ends) or not. While an agent is busy the plans of automation get
+// busyBound; otherwise the reconciler's own bound, so that a plan whose
+// agents do answer is never cut short on a loaded machine (a plan cut
+// short is retried only by a timer the test fires itself). It settles
+// the world first: no pass reads the bound while it changes.
+func (w *world) setBusy(agent string, busy bool) {
+	w.t.Helper()
+	w.settle()
+	w.hosts.setBusy(agent, busy)
+	w.r.planBound = w.cfg.CheckTimeout + planGrace
+	if busy {
+		w.r.planBound = busyBound
+	}
+}
+
+// retryCount is how many retries the reconciler asked for so far.
+func (w *world) retryCount() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return len(w.delays)
+}
+
 func (w *world) eventKinds() []string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -566,18 +593,24 @@ func TestApproveWaitsAndSupersedes(t *testing.T) {
 // applied a release, with testing's versions.
 func TestPromotionAfterTesting(t *testing.T) {
 	w := newWorld(t, nil)
-	w.hosts.setBusy("t", true)
-	w.r.planBound = 50 * time.Millisecond
+	w.setBusy("t", true)
 	w.release("1")
 	w.settle()
 	if len(w.plans("production")) != 0 {
 		t.Fatalf("production was planned before testing: %q", w.plansText("production"))
 	}
-	w.hosts.setBusy("t", false)
+	w.setBusy("t", false)
+	retries := w.retryCount()
 	w.trigger("testing")
-	w.settle()
 	same(t, "production", w.plansText("production"), []string{"2 release 1 ready auto=true by=automation"})
-	p := w.plans("production")[0]
+	if n := w.retryCount() - retries; n != 0 {
+		t.Errorf("%d passes did not get an answer after the agents answered again", n)
+	}
+	plans := w.plans("production")
+	if len(plans) != 1 {
+		t.FailNow()
+	}
+	p := plans[0]
 	if v := p.Target.Services["web"].Artifact.Version; v != w.desiredVersion("testing") || v != "1" {
 		t.Errorf("production gets %s, testing has %s", v, w.desiredVersion("testing"))
 	}
@@ -818,14 +851,20 @@ func TestReconcileCoalescesTriggers(t *testing.T) {
 
 func TestBusyAgentsAreRetriedNotFailed(t *testing.T) {
 	w := newWorld(t, map[string]config.Environment{"testing": {Deploy: config.DeployAuto}})
-	w.r.planBound = 20 * time.Millisecond
-	w.hosts.setBusy("t", true)
+	w.setBusy("t", true)
 	w.release("1")
 	w.settle()
 	fire := func() {
 		w.mu.Lock()
-		f := w.retries[len(w.retries)-1]
+		n := len(w.retries)
+		var f func()
+		if n > 0 {
+			f = w.retries[n-1]
+		}
 		w.mu.Unlock()
+		if f == nil {
+			t.Fatal("no retry was asked for")
+		}
 		f()
 		w.settle()
 	}
@@ -843,14 +882,18 @@ func TestBusyAgentsAreRetriedNotFailed(t *testing.T) {
 		t.Errorf("%q %q %+v", w.plansText("testing"), w.eventKinds(), w.envState("testing"))
 	}
 	// A trigger tries at once; success resets the wait.
-	w.hosts.setBusy("t", false)
+	w.setBusy("t", false)
 	w.trigger("testing")
 	if v := w.hosts.version("t", "web"); v != "1" {
 		t.Fatalf("web on t: %q", v)
 	}
-	w.hosts.setBusy("t", true)
+	w.setBusy("t", true)
+	retries := w.retryCount()
 	w.release("2")
 	w.settle()
+	if w.retryCount() == retries {
+		t.Fatal("no retry was asked for release 2")
+	}
 	w.mu.Lock()
 	last := w.delays[len(w.delays)-1]
 	w.mu.Unlock()
