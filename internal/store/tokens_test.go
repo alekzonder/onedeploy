@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/alekzonder/onedeploy/internal/api"
 )
@@ -100,5 +101,38 @@ func TestRevokeAgentTokenDeletesAgent(t *testing.T) {
 	var n int
 	if err := s.db.QueryRow(`SELECT (SELECT COUNT(*) FROM agents) + (SELECT COUNT(*) FROM agent_services)`).Scan(&n); err != nil || n != 0 {
 		t.Errorf("rows left: %d %v", n, err)
+	}
+}
+
+func TestDuplicateLiveTokenNameIsReadable(t *testing.T) {
+	s, _ := openTemp(t)
+	if _, _, err := s.CreateToken(KindUser, "alice", nil); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := s.CreateToken(KindUser, "alice", nil)
+	want := `a user token named "alice" already exists; revoke it first`
+	if err == nil || err.Error() != want {
+		t.Fatalf("got %v, want %q", err, want)
+	}
+	if _, _, err := s.CreateToken(KindAgent, "alice", nil); err != nil {
+		t.Fatalf("another kind: %v", err)
+	}
+}
+
+func TestTokenTimesUseTheClock(t *testing.T) {
+	s, _ := openTemp(t)
+	clock := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	s.now = func() time.Time { return clock }
+	_, tok, err := s.CreateToken(KindUser, "alice", nil)
+	if err != nil || !tok.Created.Equal(clock) {
+		t.Fatalf("%+v %v", tok, err)
+	}
+	clock = clock.Add(time.Hour)
+	if err := s.RevokeToken(tok.ID); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := s.ListTokens()
+	if list[0].Revoked == nil || !list[0].Revoked.Equal(clock) {
+		t.Fatalf("%+v", list[0])
 	}
 }

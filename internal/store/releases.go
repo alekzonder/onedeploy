@@ -1,0 +1,166 @@
+package store
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/alekzonder/onedeploy/internal/release"
+)
+
+// Statuses of a release.
+const (
+	ReleaseAccepted = "accepted"
+	ReleaseRejected = "rejected"
+)
+
+// ReleaseRow is a row of releases.
+type ReleaseRow struct {
+	Product           string
+	Number            int
+	Revision, Digest  string
+	Subject           string
+	Created, Received time.Time // Created is the time in the document, Received is when the master got it
+	Status            string    // accepted | rejected
+	Reason            string
+	Doc               []byte // the YAML as received
+}
+
+const releaseColumns = `product, number, revision, digest, subject, created, received, status, reason, doc`
+
+func scanRelease(r scanner) (ReleaseRow, error) {
+	var (
+		row               ReleaseRow
+		created, received string
+		doc               string
+	)
+	if err := r.Scan(&row.Product, &row.Number, &row.Revision, &row.Digest, &row.Subject,
+		&created, &received, &row.Status, &row.Reason, &doc); err != nil {
+		return ReleaseRow{}, err
+	}
+	var err error
+	if row.Created, err = time.Parse(timeFormat, created); err != nil {
+		return ReleaseRow{}, fmt.Errorf("release %s %d: created: %w", row.Product, row.Number, err)
+	}
+	if row.Received, err = time.Parse(timeFormat, received); err != nil {
+		return ReleaseRow{}, fmt.Errorf("release %s %d: received: %w", row.Product, row.Number, err)
+	}
+	row.Doc = []byte(doc)
+	return row, nil
+}
+
+// AddRelease stores an accepted release under the next number of its
+// product. The same digest again returns the existing row and added=false.
+func (s *Store) AddRelease(rel *release.Release, doc []byte) (row ReleaseRow, added bool, err error) {
+	digest := rel.Digest()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return ReleaseRow{}, false, fmt.Errorf("store the release of %s: %w", rel.Product, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	existing, err := scanRelease(tx.QueryRow(`SELECT `+releaseColumns+` FROM releases WHERE product = ? AND digest = ? AND status = ?`,
+		rel.Product, digest, ReleaseAccepted))
+	if err == nil {
+		return existing, false, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return ReleaseRow{}, false, fmt.Errorf("look up the release of %s: %w", rel.Product, err)
+	}
+	row = ReleaseRow{
+		Product: rel.Product, Revision: rel.Revision, Digest: digest, Subject: rel.Subject,
+		Created: rel.Created.UTC(), Received: s.now().UTC().Truncate(time.Second),
+		Status: ReleaseAccepted, Doc: doc,
+	}
+	if row.Number, err = insertRelease(tx, row); err != nil {
+		return ReleaseRow{}, false, fmt.Errorf("store the release of %s: %w", rel.Product, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return ReleaseRow{}, false, fmt.Errorf("store the release of %s: %w", rel.Product, err)
+	}
+	return row, true, nil
+}
+
+// AddRejectedRelease records a release document that was refused, with the
+// reason, under the next number of the product.
+func (s *Store) AddRejectedRelease(product, reason string, doc []byte) (ReleaseRow, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return ReleaseRow{}, fmt.Errorf("record the rejected release of %s: %w", product, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	now := s.now().UTC().Truncate(time.Second)
+	row := ReleaseRow{Product: product, Created: now, Received: now, Status: ReleaseRejected, Reason: reason, Doc: doc}
+	if row.Number, err = insertRelease(tx, row); err != nil {
+		return ReleaseRow{}, fmt.Errorf("record the rejected release of %s: %w", product, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return ReleaseRow{}, fmt.Errorf("record the rejected release of %s: %w", product, err)
+	}
+	return row, nil
+}
+
+// insertRelease numbers and inserts a row inside a transaction that holds
+// the write lock, and returns the number.
+func insertRelease(tx *sql.Tx, row ReleaseRow) (int, error) {
+	var n int
+	if err := tx.QueryRow(`SELECT COALESCE(MAX(number), 0) + 1 FROM releases WHERE product = ?`, row.Product).Scan(&n); err != nil {
+		return 0, err
+	}
+	_, err := tx.Exec(`INSERT INTO releases(`+releaseColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		row.Product, n, row.Revision, row.Digest, row.Subject, row.Created.UTC().Format(timeFormat),
+		row.Received.UTC().Format(timeFormat), row.Status, row.Reason, string(row.Doc))
+	return n, err
+}
+
+func (s *Store) oneRelease(what, query string, args ...any) (*ReleaseRow, error) {
+	row, err := scanRelease(s.db.QueryRow(query, args...))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", what, err)
+	}
+	return &row, nil
+}
+
+// Release returns one release; nil, nil when absent.
+func (s *Store) Release(product string, number int) (*ReleaseRow, error) {
+	return s.oneRelease(fmt.Sprintf("release %s %d", product, number),
+		`SELECT `+releaseColumns+` FROM releases WHERE product = ? AND number = ?`, product, number)
+}
+
+// LatestRelease returns the last accepted release; nil, nil when there is none.
+func (s *Store) LatestRelease(product string) (*ReleaseRow, error) {
+	return s.oneRelease("the latest release of "+product,
+		`SELECT `+releaseColumns+` FROM releases WHERE product = ? AND status = ? ORDER BY number DESC LIMIT 1`,
+		product, ReleaseAccepted)
+}
+
+// Releases lists the releases of a product, rejected ones included, newest
+// first. A limit of 0 or less means no limit.
+func (s *Store) Releases(product string, limit int) ([]ReleaseRow, error) {
+	rows, err := s.db.Query(`SELECT `+releaseColumns+` FROM releases WHERE product = ? ORDER BY number DESC LIMIT ?`,
+		product, sqlLimit(limit))
+	if err != nil {
+		return nil, fmt.Errorf("list the releases of %s: %w", product, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []ReleaseRow
+	for rows.Next() {
+		row, err := scanRelease(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+// sqlLimit turns a limit of 0 or less into SQLite's "no limit", -1.
+func sqlLimit(limit int) int {
+	if limit <= 0 {
+		return -1
+	}
+	return limit
+}

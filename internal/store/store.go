@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 
 	_ "modernc.org/sqlite" // pure Go driver, registered as "sqlite"
 )
@@ -22,7 +24,8 @@ var migrations = []string{schema1}
 
 // Store is an open database.
 type Store struct {
-	db *sql.DB
+	db  *sql.DB
+	now func() time.Time // the clock; tests replace it
 }
 
 // Open opens the database at path and creates it, with mode 0600 and its
@@ -39,9 +42,12 @@ func Open(path string) (*Store, error) {
 	_ = f.Close()
 
 	q := url.Values{}
+	q.Add("_pragma", "busy_timeout(5000)") // first: switching to WAL below may have to wait for another process
 	q.Add("_pragma", "journal_mode(WAL)")
 	q.Add("_pragma", "foreign_keys(1)")
-	q.Add("_pragma", "busy_timeout(5000)")
+	// Every transaction takes the write lock when it begins, so that a
+	// number or a version read inside it cannot go stale before it writes.
+	q.Add("_txlock", "immediate")
 	u := url.URL{Scheme: "file", Opaque: (&url.URL{Path: path}).EscapedPath(), RawQuery: q.Encode()}
 	db, err := sql.Open("sqlite", u.String())
 	if err != nil {
@@ -51,8 +57,8 @@ func Open(path string) (*Store, error) {
 	// pragmas above are per connection; a single connection rules out
 	// SQLITE_BUSY between pooled connections.
 	db.SetMaxOpenConns(1)
-	s := &Store{db: db}
-	if err := s.migrate(); err != nil {
+	s := &Store{db: db, now: func() time.Time { return time.Now().UTC() }}
+	if err := s.migrateRetrying(); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("database %s: %w", path, err)
 	}
@@ -62,12 +68,34 @@ func Open(path string) (*Store, error) {
 // Close closes the database.
 func (s *Store) Close() error { return s.db.Close() }
 
+// migrateRetrying runs migrate again while another process holds the file:
+// SQLite reports a lock conflict met while switching a new file to WAL at
+// once, without waiting for busy_timeout.
+func (s *Store) migrateRetrying() error {
+	var err error
+	for attempt := 0; attempt < 100; attempt++ {
+		if err = s.migrate(); err == nil || !strings.Contains(err.Error(), "SQLITE_BUSY") {
+			return err
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return err
+}
+
 func (s *Store) migrate() error {
 	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)`); err != nil {
 		return err
 	}
+	// The version is read inside a transaction that already holds the write
+	// lock: of two processes opening a new file, the second sees the version
+	// the first wrote.
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
 	var cur int
-	err := s.db.QueryRow(`SELECT version FROM schema_version`).Scan(&cur)
+	err = tx.QueryRow(`SELECT version FROM schema_version`).Scan(&cur)
 	if errors.Is(err, sql.ErrNoRows) {
 		cur = 0
 	} else if err != nil {
@@ -77,29 +105,17 @@ func (s *Store) migrate() error {
 		return fmt.Errorf("the schema version is %d, this program knows up to %d: use a newer onedeploy", cur, len(migrations))
 	}
 	for v := cur + 1; v <= len(migrations); v++ {
-		if err := s.apply(v, cur == 0 && v == 1); err != nil {
+		if _, err := tx.Exec(migrations[v-1]); err != nil {
 			return fmt.Errorf("migration %d: %w", v, err)
 		}
-	}
-	return nil
-}
-
-func (s *Store) apply(v int, first bool) error {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.Exec(migrations[v-1]); err != nil {
-		return err
-	}
-	if first {
-		_, err = tx.Exec(`INSERT INTO schema_version(version) VALUES (?)`, v)
-	} else {
-		_, err = tx.Exec(`UPDATE schema_version SET version = ?`, v)
-	}
-	if err != nil {
-		return err
+		if cur == 0 && v == 1 {
+			_, err = tx.Exec(`INSERT INTO schema_version(version) VALUES (?)`, v)
+		} else {
+			_, err = tx.Exec(`UPDATE schema_version SET version = ?`, v)
+		}
+		if err != nil {
+			return fmt.Errorf("migration %d: %w", v, err)
+		}
 	}
 	return tx.Commit()
 }

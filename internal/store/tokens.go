@@ -56,8 +56,21 @@ func (s *Store) CreateToken(kind TokenKind, name string, pairs []api.Pair) (stri
 	if err != nil {
 		return "", Token{}, err
 	}
-	now := time.Now().UTC().Truncate(time.Second)
-	res, err := s.db.Exec(`INSERT INTO tokens(kind, name, hash, pairs, created) VALUES (?, ?, ?, ?, ?)`,
+	now := s.now().UTC().Truncate(time.Second)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return "", Token{}, fmt.Errorf("create the token %s %q: %w", kind, name, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var taken int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM tokens WHERE kind = ? AND name = ? AND revoked IS NULL`,
+		string(kind), name).Scan(&taken); err != nil {
+		return "", Token{}, fmt.Errorf("create the token %s %q: %w", kind, name, err)
+	}
+	if taken > 0 {
+		return "", Token{}, fmt.Errorf("a %s token named %q already exists; revoke it first", kind, name)
+	}
+	res, err := tx.Exec(`INSERT INTO tokens(kind, name, hash, pairs, created) VALUES (?, ?, ?, ?, ?)`,
 		string(kind), name, hashToken(plain), string(pj), now.Format(timeFormat))
 	if err != nil {
 		return "", Token{}, fmt.Errorf("create the token %s %q: %w", kind, name, err)
@@ -65,6 +78,9 @@ func (s *Store) CreateToken(kind TokenKind, name string, pairs []api.Pair) (stri
 	id, err := res.LastInsertId()
 	if err != nil {
 		return "", Token{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return "", Token{}, fmt.Errorf("create the token %s %q: %w", kind, name, err)
 	}
 	return plain, Token{ID: id, Kind: kind, Name: name, Pairs: pairs, Created: now}, nil
 }
@@ -150,7 +166,7 @@ func (s *Store) RevokeToken(id int64) error {
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE tokens SET revoked = ? WHERE id = ?`, time.Now().UTC().Format(timeFormat), id); err != nil {
+	if _, err := tx.Exec(`UPDATE tokens SET revoked = ? WHERE id = ?`, s.now().UTC().Format(timeFormat), id); err != nil {
 		return err
 	}
 	if TokenKind(kind) == KindAgent {

@@ -3,6 +3,7 @@ package store
 import (
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 )
 
@@ -97,5 +98,30 @@ func TestRunningDeploymentIsUniquePerPair(t *testing.T) {
 	}
 	if _, err := s.db.Exec(ins, "running"); err == nil {
 		t.Fatal("two running deployments for one pair")
+	}
+}
+
+func TestOpenRacingOnANewFile(t *testing.T) {
+	for i := 0; i < 30; i++ {
+		path := filepath.Join(t.TempDir(), "onedeploy.db")
+		var wg sync.WaitGroup
+		errs := make([]error, 2)
+		for j := range errs {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				s, err := Open(path)
+				if err == nil {
+					err = s.Close()
+				}
+				errs[j] = err
+			}()
+		}
+		wg.Wait()
+		for _, err := range errs {
+			if err != nil {
+				t.Fatalf("iteration %d: %v", i, err)
+			}
+		}
 	}
 }
