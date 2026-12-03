@@ -182,6 +182,19 @@ type flakyStore struct {
 	calls map[string]int
 	fails map[string]map[int]bool
 	down  map[string]bool // every call of the method fails
+	// writes scripts the calls that write, of any method, one character
+	// each: 'x' fails, any other passes; once it is used up, they pass.
+	writes string
+}
+
+// writeMethods are the methods of the store the deployer writes with.
+var writeMethods = []string{"SetStep", "AppendLog", "AddRevision", "StalePlans", "UpdateDeployment", "FinishDeployment"}
+
+// scriptWrites sets the script of the following writes (see writes).
+func (f *flakyStore) scriptWrites(script string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.writes = script
 }
 
 func newFlakyStore(st *store.Store) *flakyStore {
@@ -212,7 +225,21 @@ func (f *flakyStore) call(method string) error {
 	if f.down[method] || f.fails[method][f.calls[method]] {
 		return errFlaky
 	}
+	if slices.Contains(writeMethods, method) && f.writes != "" {
+		fail := f.writes[0] == 'x'
+		f.writes = f.writes[1:]
+		if fail {
+			return errFlaky
+		}
+	}
 	return nil
+}
+
+func (f *flakyStore) StalePlans(product, environment string, except int64) error {
+	if err := f.call("StalePlans"); err != nil {
+		return err
+	}
+	return f.Store.StalePlans(product, environment, except)
 }
 
 func (f *flakyStore) SetStep(id int64, st api.Step, taskID int64) error {
@@ -675,6 +702,101 @@ func TestADeploymentIsDrivenWhileTheStoreIsDown(t *testing.T) {
 
 // TestAPlanWithoutATargetFails: such a deployment ends failed in prepare
 // and runs nothing.
+// syncBuffer is a buffer for a log written from several goroutines.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// TestStoreRetryBacksOffAcrossCycles: while the store can be read but not
+// written, every cycle of the deployment fails before it gets further; the
+// wait doubles from one cycle to the next, the ERROR and the INFO are
+// logged once per outage, and the count starts again after progress.
+func TestStoreRetryBacksOffAcrossCycles(t *testing.T) {
+	f := newFixture(t)
+	logs := &syncBuffer{}
+	f.d.log = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	var (
+		mu    sync.Mutex
+		waits []time.Duration
+	)
+	f.d.sleep = func(w time.Duration) bool {
+		mu.Lock()
+		waits = append(waits, w)
+		mu.Unlock()
+		return f.d.ctx.Err() == nil
+	}
+	// The first outage: three writes fail, three cycles in a row. Then three
+	// writes pass (step 1 started, its task stored) and the second outage
+	// fails two (step 1 done, then the task of the running step stored
+	// again).
+	f.flaky.scriptWrites("xxx...xx")
+	dep, err := f.d.Start(f.plan(0, create("a", "api", "1")), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := f.finish(f.d, dep.ID)
+	if got.Status != "applied" || got.Revision != 1 {
+		t.Fatalf("%+v", got)
+	}
+	sameLines(t, "tasks", f.run.keys(), []string{"prepare a/api", "release a/api"})
+	m := f.d.retryMin
+	mu.Lock()
+	if !slices.Equal(waits, []time.Duration{m, 2 * m, 4 * m, m, 2 * m}) {
+		t.Errorf("waits %v, want 1, 2, 4, then 1, 2 times %v", waits, m)
+	}
+	mu.Unlock()
+	text := logs.String()
+	for _, msg := range []string{
+		"the store failed; the deployment is continued when the store answers again",
+		"the store answers again; the deployment continues",
+	} {
+		if n := strings.Count(text, msg); n != 2 {
+			t.Errorf("%q logged %d times, want once per outage (2):\n%s", msg, n, text)
+		}
+	}
+	errAt := strings.Index(text, "level=ERROR msg=\"the store failed")
+	infoAt := strings.Index(text, "level=INFO msg=\"the store answers again")
+	if errAt < 0 || infoAt < errAt {
+		t.Errorf("the ERROR and then the INFO:\n%s", text)
+	}
+}
+
+// TestStalePlansAfterARetriedRevision: the revision was recorded but the
+// plans could not be made stale; the next cycle finds the revision
+// recorded and still makes the pair's other ready plans stale.
+func TestStalePlansAfterARetriedRevision(t *testing.T) {
+	f := newFixture(t)
+	f.flaky.failOn("StalePlans", 1)
+	plan := f.plan(0, create("a", "api", "1"))
+	other := f.plan(0, create("a", "api", "2"))
+	dep, err := f.d.Start(plan, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.finish(f.d, dep.ID); got.Status != "applied" || got.Revision != 1 {
+		t.Fatalf("%+v", got)
+	}
+	if revs, _ := f.st.Revisions("crafter", "testing", 0); len(revs) != 1 {
+		t.Errorf("%d revisions", len(revs))
+	}
+	if s := f.planStatus(other); s != "stale" {
+		t.Errorf("the other plan is %s, want stale", s)
+	}
+}
+
 func TestAPlanWithoutATargetFails(t *testing.T) {
 	f := newFixture(t)
 	id, err := f.st.AddPlan(&api.Plan{Product: "crafter", Environment: "testing", Source: "release 7", Status: "ready",

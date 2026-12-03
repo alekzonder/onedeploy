@@ -113,6 +113,9 @@ type Deployer struct {
 	// continued after a failure of the store; it doubles from one to the
 	// other.
 	retryMin, retryMax time.Duration
+	// sleep waits the given time before the store is tried again; false
+	// when the lifetime ended first. A test replaces it.
+	sleep func(time.Duration) bool
 
 	wg        sync.WaitGroup
 	mu        sync.Mutex
@@ -126,11 +129,13 @@ type Deployer struct {
 // request's. stepTimeout is the time a module is given for a step whose
 // module named none; now is the clock of deployments and steps.
 func New(ctx context.Context, st Store, run Runner, stepTimeout time.Duration, now func() time.Time, log *slog.Logger) *Deployer {
-	return &Deployer{
+	d := &Deployer{
 		ctx: ctx, st: st, run: run, stepTimeout: stepTimeout, grace: defaultGrace, now: now, log: log,
 		retryMin: time.Second, retryMax: 30 * time.Second,
 		done: map[int64]chan struct{}{}, active: map[int64]bool{},
 	}
+	d.sleep = d.timerSleep
+	return d
 }
 
 // Wait blocks until every goroutine of the deployer returned. Call it
@@ -226,39 +231,58 @@ func (d *Deployer) launch(dep *api.Deployment, p *api.Plan) {
 
 // drive carries the deployment out until it finished (true) or the
 // lifetime ended (false). After a failure of the store it does not give
-// up: it waits, with a backoff from retryMin to retryMax, reads the
-// deployment and its plan again and continues from what is stored, until
-// the store answers or the lifetime ends. A deployment is never left
-// running with nobody driving it while the master is up.
+// up: it waits, reads the deployment and its plan again and continues from
+// what is stored, until the store answers or the lifetime ends. A
+// deployment is never left running with nobody driving it while the
+// master is up.
+//
+// The tries of one outage share one count: the wait doubles from retryMin
+// to retryMax with every try, the cycles of the deployment included, and
+// the count starts again only after a cycle that got further (a step
+// changed status, the revision was recorded, the deployment ended). The
+// outage is logged once when it begins (ERROR) and once when it is over
+// (INFO).
 func (d *Deployer) drive(dep *api.Deployment, p *api.Plan) bool {
+	tries := 0 // the waits of the current outage; 0: no outage
 	for {
 		r := newRun(d, dep, p)
-		if r.execute() {
+		finished := r.execute()
+		if tries > 0 && (finished || r.advanced.Load()) {
+			d.log.Info("the store answers again; the deployment continues", "deployment", dep.ID)
+			tries = 0
+		}
+		if finished {
 			return true
 		}
 		if d.ctx.Err() != nil {
 			return false
 		}
-		d.log.Error("the store failed; the deployment is continued when the store answers again",
-			"deployment", dep.ID, "error", r.failure())
+		if tries == 0 {
+			d.log.Error("the store failed; the deployment is continued when the store answers again",
+				"deployment", dep.ID, "error", r.failure())
+		} else {
+			d.log.Debug("the store still fails", "deployment", dep.ID, "error", r.failure())
+		}
 		var ok bool
-		if dep, p, ok = d.reload(dep.ID); !ok {
+		if dep, p, ok = d.reload(dep.ID, &tries); !ok {
 			return false
 		}
 		if dep.Status != statusRunning {
+			d.log.Info("the store answers again; the deployment continues", "deployment", dep.ID)
 			return true
 		}
-		d.log.Info("the store answers again; the deployment continues", "deployment", dep.ID)
 	}
 }
 
-// reload reads a deployment and its plan, trying again after a wait while
-// the store fails; false when the lifetime ended first.
-func (d *Deployer) reload(id int64) (*api.Deployment, *api.Plan, bool) {
-	for n := 0; ; n++ {
-		if !d.sleep(d.retryWait(n)) {
+// reload reads a deployment and its plan, trying again while the store
+// fails; before every try it waits by the count of tries, which it
+// increments. False when the lifetime ended first.
+func (d *Deployer) reload(id int64, tries *int) (*api.Deployment, *api.Plan, bool) {
+	for {
+		if !d.sleep(d.retryWait(*tries)) {
 			return nil, nil, false
 		}
+		*tries++
 		dep, err := d.st.Deployment(id)
 		if err == nil {
 			var p *api.Plan
@@ -279,8 +303,8 @@ func (d *Deployer) retryWait(n int) time.Duration {
 	return min(w, d.retryMax)
 }
 
-// sleep waits w; false when the lifetime ended first.
-func (d *Deployer) sleep(w time.Duration) bool {
+// timerSleep waits w; false when the lifetime ended first.
+func (d *Deployer) timerSleep(w time.Duration) bool {
 	t := time.NewTimer(w)
 	defer t.Stop()
 	select {

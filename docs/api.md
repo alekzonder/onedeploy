@@ -226,17 +226,22 @@ A call of an agent that has not sent a hello yet, or was deleted, is 409
 session, or with the session of an earlier hello, is 409 `the session of
 agent web-2 is missing or was replaced by another hello: send hello first`.
 The agent then sends its hello again. Every accepted hello starts a new
-session and ends the one before, so two processes that share one agent's
-name, token and state directory keep replacing each other's session: the
+session and ends the one before. A hello that carries the session it
+replaces (the agent says hello again after a 409 or a lost connection) is an
+ordinary reconnect. A hello without it, while that session was live (seen
+within a heartbeat), comes from another process with the same instance: the
 master logs `the session of agent web-2 was replaced while it was live` at
-WARN each time.
+WARN. Once after an agent restart is normal; two processes that share one
+agent's name, token and state directory keep replacing each other's session
+and log it again and again.
 
 The **instance** is a random id the agent made once and keeps in its state
 directory. A hello with another instance than the agent's current one (a
 second host started with a copy of the agent's configuration and token) is
 409 `agent web-2 is already connected from another host; give every host
-its own name and token` while the current one is online, logged at WARN and
-audited. When the current one is offline, the new instance takes over (a
+its own name and token (a host that replaces it is accepted once the old one
+has been silent for 1m30s)` while the current one is online (the duration is
+the master's `agent_timeout`), logged at WARN and audited. When the current one is offline, the new instance takes over (a
 replaced host): logged at WARN and audited with `instance changed`.
 
 Every request of an agent counts as a sign of life; see [online and
@@ -254,8 +259,9 @@ this agent speaks 1: upgrade the agent`, and keeps trying with its backoff
 
 The rule of compatibility: **adding an optional field** to a body of the
 agent routes **does not change the number**, because on these routes both
-sides ignore fields they do not know (the user and publisher routes refuse
-them: `request body: json: unknown field "colour"`). Anything else (a new
+sides ignore fields they do not know, and no schema of their bodies in the
+[OpenAPI document](#the-reference) forbids them (the user and publisher
+routes refuse them: `request body: json: unknown field "colour"`). Anything else (a new
 required field, a field whose meaning changes, a new rule) is a new number.
 Upgrade the master first, then the agents.
 

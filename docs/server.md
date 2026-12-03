@@ -264,11 +264,17 @@ so a restart does not make every agent offline; the agents keep polling and
 reconnect on their own.
 
 If the database fails in the middle of a deployment (a full disk, a lock
-held too long), the deployment is not failed and not abandoned: the master
-logs one `ERROR` (`the store failed; the deployment is continued when the
-store answers again`), waits (1 s, doubling up to 30 s) and continues it from
-what is stored, again and again until the database answers; then it logs
-`the store answers again; the deployment continues`. Meanwhile the deployment
+held too long, a file system remounted read-only), the deployment is not
+failed and not abandoned: the master logs one `ERROR` (`the store failed; the
+deployment is continued when the store answers again`), waits and continues
+it from what is stored, again and again until the database answers. The
+wait is 1 s and doubles with every try up to 30 s; it counts across the
+tries of one outage, also when the database can be read but not written, and
+starts again from 1 s only after a try that got further than the one before
+(a step changed its status, the revision was recorded, the deployment
+ended). Once such a try succeeds the master logs one `INFO`, `the store
+answers again; the deployment continues`: one `ERROR` and one `INFO` per
+outage, however long it lasts. Meanwhile the deployment
 stays `running` and the environment is busy (`deployment N is running for
 p/e`). A task is not queued twice and a step whose result could not be read
 is not failed for it: its task is waited for again. A line of the

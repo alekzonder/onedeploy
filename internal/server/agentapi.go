@@ -52,7 +52,7 @@ func (s *Server) hello(c *call) (any, error) {
 		serves = append(serves, pairText(p))
 	}
 	now := s.queue.Now()
-	changed, err := s.helloInstance(h, now)
+	changed, err := s.helloInstance(h, c.session, now)
 	if err != nil {
 		return nil, err
 	}
@@ -73,8 +73,12 @@ func (s *Server) hello(c *call) (any, error) {
 // helloInstance compares the instance of a hello with the agent's current
 // one: another instance while the current one is online is refused (409);
 // another one when it is offline takes over (changed). Both are logged at
-// WARN, and so is a hello that replaces a session seen within a heartbeat.
-func (s *Server) helloInstance(h api.Hello, now time.Time) (changed bool, err error) {
+// WARN. A hello of the same instance that replaces a session seen within a
+// heartbeat is logged at WARN when it does not carry that session (another
+// process with the same state directory, or the agent restarted), at DEBUG
+// when it does (the same process says hello again: its client keeps
+// sending its session).
+func (s *Server) helloInstance(h api.Hello, session string, now time.Time) (changed bool, err error) {
 	cur, err := s.st.AgentSession(h.Name)
 	if errors.Is(err, store.ErrNotFound) {
 		return false, nil
@@ -86,14 +90,18 @@ func (s *Server) helloInstance(h api.Hello, now time.Time) (changed bool, err er
 	case cur.Instance != "" && cur.Instance != h.Instance && s.queue.Online(api.Agent{LastSeen: cur.LastSeen}):
 		s.log.Warn("a hello from another host was refused: the agent is connected", "agent", h.Name,
 			"instance", h.Instance, "connected_instance", cur.Instance)
-		return false, errorf(http.StatusConflict, "agent %s is already connected from another host; give every host its own name and token", h.Name)
+		return false, errorf(http.StatusConflict, "agent %s is already connected from another host; give every host "+
+			"its own name and token (a host that replaces it is accepted once the old one has been silent for %s)",
+			h.Name, s.cfg.AgentTimeout)
 	case cur.Instance != "" && cur.Instance != h.Instance:
 		s.log.Warn("the agent says hello from another host; it replaces the one that went offline", "agent", h.Name,
 			"instance", h.Instance, "previous_instance", cur.Instance)
 		return true, nil
-	case cur.Session != "" && now.Sub(cur.LastSeen) <= s.queue.Heartbeat():
+	case cur.Session != "" && now.Sub(cur.LastSeen) <= s.queue.Heartbeat() && session != cur.Session:
 		s.log.Warn(fmt.Sprintf("the session of agent %s was replaced while it was live", h.Name), "agent", h.Name,
 			"instance", h.Instance)
+	case cur.Session != "" && session == cur.Session:
+		s.log.Debug("the agent says hello again", "agent", h.Name, "instance", h.Instance)
 	}
 	return false, nil
 }

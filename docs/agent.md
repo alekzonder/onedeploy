@@ -122,13 +122,36 @@ onedeploy server token create --kind agent --name web-1 --serve crafter/testing 
 and token to a second host (a cloned VM image, a copied configuration):
 while the first host is online, the master refuses the second one's hello,
 `agent web-1 is already connected from another host; give every host its own
-name and token`, and logs it at WARN. Each agent has an instance id, made
-once in its state directory (the file `instance`); a host that replaces one
-that went offline, with the same name and token but a new state directory,
-takes over its name (logged and audited as `instance changed`). Do not copy
-the state directory either: two processes with one instance keep replacing
-each other's session, which the master logs at WARN as `the session of agent
-web-1 was replaced while it was live`.
+name and token (a host that replaces it is accepted once the old one has been
+silent for 1m30s)`, and logs it at WARN; the duration is the master's
+`agent_timeout`. Each agent has an instance id, made once in its state
+directory (the file `instance`).
+
+Two ordinary cases also get this refusal for a while, and need nothing but
+waiting:
+
+- **A replaced host.** A new host takes over the name and token of one that
+  is gone, with a new state directory. The master accepts it once the old
+  host has been silent for `agent_timeout`; until then the new agent logs
+  `the hello failed; trying again` with the refusal and keeps trying. Then
+  it comes in, and the master logs and audits `instance changed`.
+- **A wiped state directory.** The same host lost its `instance` file (a
+  reinstall, a cleaned `paths.state`) and made a new one: to the master it is
+  a replacing host, accepted once the old instance has been silent for
+  `agent_timeout`.
+
+Right after a restart of the master no agent counts as offline until
+`agent_timeout` has passed (see [online and offline](#online-and-offline)),
+so a replacing host that says hello then waits that long from the master's
+start.
+
+Do not copy the state directory either. An agent that restarts within a
+heartbeat of its last call replaces a session the master still counts as
+live: the master logs `the session of agent web-1 was replaced while it was
+live` at WARN, once, which is harmless. An ordinary reconnect of a running
+agent sends its session along and is not logged. When the WARN repeats, two
+processes share one state directory (one instance) and keep replacing each
+other's session.
 
 ## What an agent serves
 

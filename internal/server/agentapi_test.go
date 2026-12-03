@@ -203,8 +203,59 @@ func TestASupersededSessionIsRefused(t *testing.T) {
 		t.Fatalf("result with the current session: %d %s", code, body)
 	}
 	r.wait(t)
-	if !strings.Contains(e.logText(), "the session of agent web1 was replaced while it was live") {
-		t.Errorf("no warning in the log:\n%s", e.logText())
+}
+
+const replacedLive = "the session of agent web1 was replaced while it was live"
+
+// TestSameProcessReconnectDoesNotWarn: an agent that says hello again
+// sends the session it had (its client keeps the header): an ordinary
+// reconnect of the same process, not worth a WARN.
+func TestSameProcessReconnectDoesNotWarn(t *testing.T) {
+	e := newEnv(t)
+	e.hello()
+	e.hello() // with the session of the first hello
+	if strings.Contains(e.logText(), replacedLive) || strings.Contains(e.logText(), "level=WARN") {
+		t.Errorf("a warning in the log:\n%s", e.logText())
+	}
+}
+
+// TestAnotherProcessWithTheSameInstanceWarns: a hello of the same instance
+// without the live session it replaces comes from another process (a
+// cloned state directory, or the agent restarted): WARN, once per hello.
+func TestAnotherProcessWithTheSameInstanceWarns(t *testing.T) {
+	e := newEnv(t)
+	e.hello()
+	code, body := e.doSession("POST", "/api/v1/agent/hello", e.agent, "", helloOf("web1", crafterTesting))
+	if code != 200 {
+		t.Fatalf("%d %s", code, body)
+	}
+	if n := strings.Count(e.logText(), replacedLive); n != 1 || !strings.Contains(e.logText(), "level=WARN") {
+		t.Errorf("the warning %d times, want 1:\n%s", n, e.logText())
+	}
+	// A stale session is not the live one either.
+	code, body = e.doSession("POST", "/api/v1/agent/hello", e.agent, "0123456789abcdef", helloOf("web1", crafterTesting))
+	if code != 200 {
+		t.Fatalf("%d %s", code, body)
+	}
+	if n := strings.Count(e.logText(), replacedLive); n != 2 {
+		t.Errorf("the warning %d times, want 2:\n%s", n, e.logText())
+	}
+}
+
+// TestInstanceRefusalSaysHowLongToWait: the refusal of another host names
+// the agent timeout after which a replacing host is accepted.
+func TestInstanceRefusalSaysHowLongToWait(t *testing.T) {
+	cfg := testConfig()
+	cfg.AgentTimeout = 90 * time.Second
+	e := newEnvWith(t, cfg)
+	e.hello()
+	other := helloOf("web1", crafterTesting)
+	other.Instance = "a-replacing-host"
+	code, body := e.doSession("POST", "/api/v1/agent/hello", e.agent, "", other)
+	want := "agent web1 is already connected from another host; give every host its own name and token " +
+		"(a host that replaces it is accepted once the old one has been silent for 1m30s)"
+	if code != 409 || errorOf(t, body).Error != want {
+		t.Fatalf("%d %s\nwant %s", code, body, want)
 	}
 }
 
@@ -217,7 +268,8 @@ func TestTwoHostsWithOneToken(t *testing.T) {
 	other := helloOf("web1", crafterTesting)
 	other.Instance = "a-cloned-host"
 	code, body := e.doSession("POST", "/api/v1/agent/hello", e.agent, "", other)
-	want := "agent web1 is already connected from another host; give every host its own name and token"
+	want := "agent web1 is already connected from another host; give every host its own name and token " +
+		"(a host that replaces it is accepted once the old one has been silent for 3s)"
 	if code != 409 || errorOf(t, body).Error != want {
 		t.Fatalf("second host: %d %s", code, body)
 	}

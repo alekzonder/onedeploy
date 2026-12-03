@@ -75,6 +75,9 @@ type run struct {
 
 	mu       sync.Mutex
 	storeErr error // the failure of the store that interrupted the run
+	// advanced is set when the run stored progress: a step that changed
+	// status, or the revision recorded.
+	advanced atomic.Bool
 }
 
 func newRun(d *Deployer, dep *api.Deployment, p *api.Plan) *run {
@@ -201,13 +204,23 @@ func (r *run) record() bool {
 	if err != nil {
 		return r.storeFailed(err)
 	}
-	if desired != nil && desired.ContentHash == p.Target.ContentHash() {
+	recorded := desired != nil && desired.DeploymentID == r.dep.ID
+	switch {
+	case desired != nil && desired.ContentHash == p.Target.ContentHash() && !recorded:
 		r.dep.Revision = desired.Number
-	} else {
+	case recorded:
+		// An earlier cycle recorded it; making the plans stale may be what
+		// failed then.
+		r.dep.Revision = desired.Number
+		if err := r.d.st.StalePlans(p.Product, p.Environment, p.ID); err != nil {
+			return r.storeFailed(err)
+		}
+	default:
 		row, err := r.d.st.AddRevision(p.Target, p.Source, r.dep.By, r.dep.ID)
 		if err != nil {
 			return r.storeFailed(err)
 		}
+		r.advanced.Store(true)
 		r.dep.Revision = row.Number
 		if err := r.d.st.StalePlans(p.Product, p.Environment, p.ID); err != nil {
 			return r.storeFailed(err)
@@ -217,6 +230,7 @@ func (r *run) record() bool {
 	if err := r.d.st.UpdateDeployment(r.dep); err != nil {
 		return r.storeFailed(err)
 	}
+	r.advanced.Store(true)
 	return true
 }
 
@@ -272,6 +286,9 @@ func (r *run) failure() error {
 func (r *run) save(i int, st api.Step, taskID int64) bool {
 	if err := r.d.st.SetStep(r.dep.ID, st, taskID); err != nil {
 		return r.storeFailed(err)
+	}
+	if st.Status != r.dep.Steps[i].Status {
+		r.advanced.Store(true)
 	}
 	r.dep.Steps[i] = st
 	return true

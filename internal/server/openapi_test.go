@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -131,22 +132,75 @@ func TestOpenAPIRefsResolve(t *testing.T) {
 
 // resolves follows a local JSON pointer such as #/components/schemas/Plan.
 func resolves(doc map[string]any, ref string) bool {
+	return resolve(doc, ref) != nil
+}
+
+// resolve is what a local JSON pointer points at; nil when nothing.
+func resolve(doc map[string]any, ref string) any {
 	path, ok := strings.CutPrefix(ref, "#/")
 	if !ok {
-		return false
+		return nil
 	}
 	var cur any = doc
 	for _, part := range strings.Split(path, "/") {
 		part = strings.ReplaceAll(strings.ReplaceAll(part, "~1", "/"), "~0", "~")
 		m, ok := cur.(map[string]any)
 		if !ok {
-			return false
+			return nil
 		}
 		if cur, ok = m[part]; !ok {
-			return false
+			return nil
 		}
 	}
-	return cur != nil
+	return cur
+}
+
+// TestOpenAPIAgentSchemasAllowUnknownFields: an agent and a master of
+// protocol 1 may add optional fields, so no schema of a body of an agent
+// route, nested ones included, forbids unknown fields. The walk follows
+// every $ref and every subschema (properties, items, additionalProperties,
+// oneOf, anyOf, allOf) of the requests and the responses.
+func TestOpenAPIAgentSchemasAllowUnknownFields(t *testing.T) {
+	doc := openAPIDoc(t)
+	seen := map[string]bool{}
+	var walk func(where string, v any)
+	walk = func(where string, v any) {
+		switch x := v.(type) {
+		case map[string]any:
+			if ref, ok := x["$ref"].(string); ok && !seen[ref] {
+				seen[ref] = true
+				walk(ref, resolve(doc, ref))
+			}
+			if ap, ok := x["additionalProperties"].(bool); ok && !ap {
+				t.Errorf("%s forbids unknown fields (additionalProperties: false)", where)
+			}
+			for k, c := range x {
+				walk(where+"/"+k, c)
+			}
+		case []any:
+			for i, c := range x {
+				walk(fmt.Sprintf("%s/%d", where, i), c)
+			}
+		}
+	}
+	n := 0
+	operations(doc, func(name string, op map[string]any) {
+		if !strings.Contains(name, " /api/v1/agent/") {
+			return
+		}
+		n++
+		walk(name+" requestBody", op["requestBody"])
+		walk(name+" responses", op["responses"])
+	})
+	if n != 5 {
+		t.Errorf("%d agent routes", n)
+	}
+	for _, name := range []string{"Hello", "HelloResult", "Pair", "ModuleDescription", "Task", "Service", "TaskResult",
+		"CheckResponse", "StatusResponse", "ModuleError", "StatusReport", "Error"} {
+		if !seen["#/components/schemas/"+name] {
+			t.Errorf("schema %s was not reached from the agent routes", name)
+		}
+	}
 }
 
 // jsonFields are the JSON names of the fields of a struct type.
