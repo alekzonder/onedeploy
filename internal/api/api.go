@@ -316,7 +316,20 @@ type Error struct {
 	// Number is, for a release push that was rejected, the number the
 	// rejected release was stored under; 0 otherwise.
 	Number int `json:"number,omitempty"`
+	// Reason tells a program what kind of failure it is, where Error alone
+	// would need reading; empty for most errors. A plan that was not built
+	// because agents did not answer in time: agents_busy when at least one
+	// of them runs a task, agents_silent otherwise. A log batch of a task
+	// that has ended: task_ended.
+	Reason string `json:"reason,omitempty"`
 }
+
+// The values of Error.Reason.
+const (
+	ReasonAgentsBusy   = "agents_busy"
+	ReasonAgentsSilent = "agents_silent"
+	ReasonTaskEnded    = "task_ended"
+)
 
 // PushResult answers a release push that was accepted.
 type PushResult struct {

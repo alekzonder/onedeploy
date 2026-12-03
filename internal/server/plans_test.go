@@ -26,6 +26,9 @@ func (r *fakeRunner) Run(ctx context.Context, agent string, t api.Task, _ func([
 	r.mu.Lock()
 	st, blk := r.status[agent+"/"+t.Service], r.block[agent]
 	r.mu.Unlock()
+	if ctx.Err() != nil {
+		return api.TaskResult{}, fmt.Errorf("wait: %w", ctx.Err())
+	}
 	if blk {
 		<-ctx.Done()
 		return api.TaskResult{}, fmt.Errorf("wait: %w", ctx.Err())
@@ -198,6 +201,46 @@ func TestPlanThatTakesTooLongIsUnavailable(t *testing.T) {
 	}
 	if plans, _ := e.st.Plans("", "", 0); len(plans) != 0 {
 		t.Errorf("plans stored: %+v", plans)
+	}
+}
+
+// TestPlanBehindABusyAgent: the 503 names the agents that did not answer
+// and what each runs, with a reason a program can tell apart.
+func TestPlanBehindABusyAgent(t *testing.T) {
+	cfg := testConfig()
+	cfg.CheckTimeout = 20 * time.Millisecond
+	e := newEnvWith(t, cfg)
+	run := e.withRunner()
+	run.block["web1"], run.block["web2"] = true, true
+	e.s.planGrace = 0
+	e.register("web1", crafterTesting)
+	e.register("web2", crafterTesting)
+	// web1 runs the release of a deployment of another product.
+	d := &api.Deployment{PlanID: 1, Product: "flat683", Environment: "production", Status: "running", Stage: "release",
+		Started: e.clock.Now(), By: "alice"}
+	if _, err := e.st.AddDeployment(d); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.AddTask("web1", api.Task{Kind: "release", Product: "flat683", Environment: "production", Service: "web",
+		DeploymentID: d.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if task, err := e.st.NextTask("web1"); err != nil || task == nil {
+		t.Fatalf("%+v %v", task, err)
+	}
+	code, body := e.do("POST", plansPath, e.user, api.PlanRequest{Source: "file", State: devState("12")})
+	got := errorOf(t, body)
+	want := fmt.Sprintf("the plan was not built: no answer within 20ms from: agent web1 (busy with deployment %d: release web), agent web2 (no task running)", d.ID)
+	if code != 503 || got.Error != want || got.Reason != "agents_busy" {
+		t.Errorf("%d %+v\nwant %q", code, got, want)
+	}
+	run.mu.Lock()
+	run.block["web1"] = false
+	run.mu.Unlock()
+	code, body = e.do("POST", plansPath, e.user, api.PlanRequest{Source: "file", State: devState("12")})
+	got = errorOf(t, body)
+	if code != 503 || got.Error != "the plan was not built: no answer within 20ms from: agent web2 (no task running)" || got.Reason != "agents_silent" {
+		t.Errorf("%d %+v", code, got)
 	}
 }
 

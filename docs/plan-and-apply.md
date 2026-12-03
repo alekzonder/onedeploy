@@ -61,7 +61,17 @@ agent, for each service placed on it, two things through its module:
 release stop the service, how long may it take) and `status` (what runs on
 the host now). The agents answer concurrently; one agent answers for its
 services one after another. The whole plan waits at most `check_timeout` of
-the [master's configuration](/server#keys).
+the [master's configuration](/server#keys) plus 30 seconds.
+
+An agent runs **one task at a time**. A host that serves two products, or
+two environments, answers the checks of a plan only after the task it runs:
+a plan of one product waits behind a long release of the other on the same
+host (an urgent rollback included). When an agent did not answer in time, no
+plan is made and the error names every such agent and what it runs, `the
+plan was not built: no answer within 2m30s from: agent a (busy with
+deployment 12: release web), agent b (no task running)` (exit `1`): try
+again when that deployment ended; an agent with no task running is broken or
+cut off.
 
 **The action of every agent and service is decided from that fresh
 `status`, not from what the master stored**:

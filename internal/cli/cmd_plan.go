@@ -30,7 +30,10 @@ agent would do to every service (+ create, ~ update, - remove, = nothing;
 "(stops the service)" when the module says the release stops it) and the
 checks the plan went through (state, placement, artifact, secrets). The
 master asks the agents to check the artifacts and the state of the hosts,
-so a plan may take up to check_timeout.
+so a plan may take up to check_timeout plus 30 seconds. An agent runs one
+task at a time: a plan waits behind a long release the agent runs for
+another environment, and when an agent does not answer in time the error
+names it and what it runs.
 
 The target comes from the latest accepted release of the product (no flag),
 from a release (--release), from a past revision (--revision) or from a

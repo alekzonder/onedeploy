@@ -547,7 +547,7 @@
     "/api/v1/products/{product}/environments/{environment}/plans": {
       "post": {
         "summary": "Make a plan of an environment",
-        "description": "The agents check the target, so the call may take up to check_timeout. 409 nothing to roll back to: a rollback without revision found no revision to go to. 503 when the agents did not answer in time.",
+        "description": "The agents check the target, so the call may take up to check_timeout plus 30 seconds. 409 nothing to roll back to: a rollback without revision found no revision to go to. 503 when the agents did not answer in time: the error names each agent that did not answer and what it runs (an agent runs one task at a time), and its reason is agents_busy when one of them runs a task, else agents_silent.",
         "parameters": [
           {
             "name": "product",
@@ -2217,6 +2217,15 @@
           "number": {
             "type": "integer",
             "description": "For a release push that was rejected, the number the rejected release was stored under; absent otherwise."
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "agents_busy",
+              "agents_silent",
+              "task_ended"
+            ],
+            "description": "What kind of failure it is, for a program; absent for most errors. A plan not built because agents did not answer in time (503): agents_busy when at least one of them runs a task, agents_silent otherwise. Log lines of a task that has ended (409): task_ended."
           }
         },
         "additionalProperties": false,

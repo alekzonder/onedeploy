@@ -185,3 +185,19 @@ func TestClientSendsItsHeaders(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+func TestClientErrorReason(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"error":"the plan was not built","reason":"agents_busy"}`))
+	}))
+	defer ts.Close()
+	c, err := New(ts.URL, "od_x", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ce *Error
+	if err := c.Do(context.Background(), "GET", "/", nil, nil); !errors.As(err, &ce) || ce.Reason != "agents_busy" || ce.Message != "the plan was not built" {
+		t.Errorf("%+v", err)
+	}
+}

@@ -91,6 +91,21 @@ func (s *Store) Task(id int64) (*TaskRow, error) {
 	return &row, nil
 }
 
+// RunningTask returns the oldest task sent to the agent that has not
+// ended: what the agent runs now (an agent runs one task at a time); nil
+// when there is none.
+func (s *Store) RunningTask(agent string) (*TaskRow, error) {
+	var id int64
+	err := s.db.QueryRow(`SELECT id FROM tasks WHERE agent = ? AND status = ? ORDER BY id LIMIT 1`, agent, TaskSent).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the running task of agent %s: %w", agent, err)
+	}
+	return s.Task(id)
+}
+
 // FinishTask stores the result of a task. first is false when the task was
 // already finished (done, or failed by expiry): the stored result stays. An
 // unknown id is ErrNotFound.

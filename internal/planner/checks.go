@@ -110,22 +110,34 @@ func (b *build) moduleOK(a api.Agent, name string, svc state.Service) bool {
 }
 
 // ask runs the check and status tasks: the agents concurrently, the tasks
-// of one agent one after another in service order.
-func (b *build) ask(ctx context.Context, run TaskRunner) {
-	var wg sync.WaitGroup
+// of one agent one after another in service order. It returns the agents
+// that were not done when ctx ended, by name.
+func (b *build) ask(ctx context.Context, run TaskRunner) []string {
+	var (
+		wg     sync.WaitGroup
+		mu     sync.Mutex
+		silent []string
+	)
 	for agent, services := range b.runnable {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for _, name := range services {
+				if ctx.Err() == nil {
+					b.askOne(ctx, run, agent, name)
+				}
 				if ctx.Err() != nil {
+					mu.Lock()
+					silent = append(silent, agent)
+					mu.Unlock()
 					return
 				}
-				b.askOne(ctx, run, agent, name)
 			}
 		}()
 	}
 	wg.Wait()
+	slices.Sort(silent)
+	return silent
 }
 
 func (b *build) askOne(ctx context.Context, run TaskRunner, agent, name string) {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/alekzonder/onedeploy/internal/api"
@@ -116,6 +117,10 @@ func (s *Server) createPlan(c *call) (any, error) {
 	ctx, cancel := context.WithTimeout(c.r.Context(), bound)
 	defer cancel()
 	plan, err := s.planner().Build(ctx, pair.Product, pair.Environment, src, c.tok.Name)
+	var na *planner.NoAnswerError
+	if errors.As(err, &na) && errors.Is(err, context.DeadlineExceeded) {
+		return nil, s.noAnswer(na.Agents, bound)
+	}
 	if err != nil {
 		return nil, planError(err, bound)
 	}
@@ -197,6 +202,41 @@ func planError(err error, bound time.Duration) error {
 		return errorf(http.StatusServiceUnavailable, "the plan was not built: the call was cancelled")
 	}
 	return err
+}
+
+// noAnswer is the 503 of a plan whose agents did not answer within the
+// bound: it names them and what each runs (an agent runs one task at a
+// time, so a check waits behind a long release), with the reason
+// agents_busy when one of them runs a task, else agents_silent.
+func (s *Server) noAnswer(agents []string, bound time.Duration) error {
+	if len(agents) == 0 {
+		return errorf(http.StatusServiceUnavailable, "the plan was not built within %s", bound)
+	}
+	reason := api.ReasonAgentsSilent
+	parts := make([]string, 0, len(agents))
+	for _, a := range agents {
+		t, err := s.st.RunningTask(a)
+		if err != nil {
+			return err
+		}
+		doing := "no task running"
+		if t != nil {
+			reason = api.ReasonAgentsBusy
+			doing = busyWith(t)
+		}
+		parts = append(parts, fmt.Sprintf("agent %s (%s)", a, doing))
+	}
+	return &httpError{status: http.StatusServiceUnavailable, reason: reason,
+		message: fmt.Sprintf("the plan was not built: no answer within %s from: %s", bound, strings.Join(parts, ", "))}
+}
+
+// busyWith says what a running task is: "busy with deployment 12: release
+// web", or "busy with a plan of crafter/testing: check web".
+func busyWith(t *store.TaskRow) string {
+	if t.Task.DeploymentID != 0 {
+		return fmt.Sprintf("busy with deployment %d: %s %s", t.Task.DeploymentID, t.Task.Kind, t.Task.Service)
+	}
+	return fmt.Sprintf("busy with a plan of %s/%s: %s %s", t.Task.Product, t.Task.Environment, t.Task.Kind, t.Task.Service)
 }
 
 // listPlans lists plans, newest first; ?product= and ?environment= filter.

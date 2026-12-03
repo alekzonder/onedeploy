@@ -149,7 +149,17 @@ there is nothing to change:
 {"plan":null,"message":"nothing to change","revision":1}
 ```
 
-The request waits while the master asks the agents, at most `check_timeout`.
+The request waits while the master asks the agents, at most `check_timeout`
+plus 30 seconds. When agents did not answer by then, the answer is 503 and
+names them and what each runs, with a `reason` a program can act on:
+
+```json
+{"error":"the plan was not built: no answer within 2m30s from: agent web-1 (busy with deployment 12: release web), agent web-2 (no task running)","reason":"agents_busy"}
+```
+
+`agents_busy` when at least one of them runs a task (try again later; an
+agent runs one task at a time), `agents_silent` when none does (the agent or
+its host is broken).
 
 ### Apply and follow
 

@@ -57,6 +57,19 @@ func cannotPlan(format string, a ...any) error {
 	return &Error{kind: ErrCannotPlan, msg: fmt.Sprintf(format, a...)}
 }
 
+// NoAnswerError is the error of Build when its context ended before the
+// agents answered; errors.Is finds the context's error in it.
+type NoAnswerError struct {
+	// Agents are the agents that had not answered every task, by name.
+	Agents []string
+	err    error
+}
+
+func (e *NoAnswerError) Error() string { return e.err.Error() }
+
+// Unwrap returns the error that wraps the context's.
+func (e *NoAnswerError) Unwrap() error { return e.err }
+
 // TaskRunner runs a task on an agent and waits for its result; it is
 // implemented by tasks.Queue.
 type TaskRunner interface {
@@ -82,7 +95,7 @@ func New(st *store.Store, cfg *config.Config, run TaskRunner, online func(api.Ag
 // Build builds and stores a plan. plan == nil with no error means "nothing
 // to change". An error of the source is an *Error (ErrNotFound or
 // ErrCannotPlan); when ctx ends before the agents answered, Build returns
-// an error wrapping ctx.Err() and stores nothing.
+// a *NoAnswerError wrapping ctx.Err() and stores nothing.
 func (p *Planner) Build(ctx context.Context, product, environment string, src Source, by string) (*api.Plan, error) {
 	if _, ok := p.cfg.Products[product].Environments[environment]; !ok {
 		return nil, notFound("%s/%s is not configured on this master", product, environment)
@@ -101,9 +114,9 @@ func (p *Planner) Build(ctx context.Context, product, environment string, src So
 	}
 	b.checkModules()
 	b.checkPlacement()
-	b.ask(ctx, p.run)
+	silent := b.ask(ctx, p.run)
 	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("build the plan of %s/%s: %w", product, environment, err)
+		return nil, &NoAnswerError{Agents: silent, err: fmt.Errorf("build the plan of %s/%s: %w", product, environment, err)}
 	}
 	b.checkRevisions()
 	b.checkSecretsProvider()

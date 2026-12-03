@@ -49,6 +49,7 @@ func (c *Client) SetHeader(name, value string) {
 type Error struct {
 	Status  int    // the HTTP status
 	Message string // the master's message
+	Reason  string // the master's reason (api.Error.Reason); empty when none
 	Body    []byte // the whole answer, for fields beyond the message
 }
 
@@ -164,10 +165,11 @@ func (c *Client) Send(ctx context.Context, method, path, contentType string, bod
 func answerError(status int, data []byte) *Error {
 	e := &Error{Status: status, Body: data}
 	var body struct {
-		Error string `json:"error"`
+		Error  string `json:"error"`
+		Reason string `json:"reason"`
 	}
 	if err := json.Unmarshal(data, &body); err == nil && body.Error != "" {
-		e.Message = body.Error
+		e.Message, e.Reason = body.Error, body.Reason
 		return e
 	}
 	e.Message = http.StatusText(status)

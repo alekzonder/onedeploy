@@ -13,7 +13,8 @@ import (
 type httpError struct {
 	status  int
 	message string
-	number  int // a rejected release's number; 0 otherwise
+	number  int    // a rejected release's number; 0 otherwise
+	reason  string // api.Error.Reason
 }
 
 func (e *httpError) Error() string { return e.message }
@@ -38,5 +39,5 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func writeError(w http.ResponseWriter, e *httpError) {
-	writeJSON(w, e.status, api.Error{Error: e.message, Number: e.number})
+	writeJSON(w, e.status, api.Error{Error: e.message, Number: e.number, Reason: e.reason})
 }
