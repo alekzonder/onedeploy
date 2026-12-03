@@ -1,0 +1,46 @@
+# A release: what onebuilder publishes after a run with a new commit.
+format: 1
+product: crafter
+revision: a1b2c3d4e5f60718293a4b5c6d7e8f9012345678   # the full commit the spec was read from
+subject: "fix login redirect"                        # the subject of the commit
+created: 2026-12-03T10:00:00Z
+spec:                                                # the parsed .onedeploy.yaml of that commit
+  product: crafter
+  defaults:
+    module: docker
+    params:
+      port: 3000
+      networks: [crafter]
+  services:
+    dev:
+      module: docker
+      build: dev
+      params:
+        port: 3000
+      secrets: [db_password]
+      environments:
+        testing:
+          where: { role: web }
+          params:
+            replicas: 1
+            env: { BASE_URL: "https://test.crafter.example" }
+            volumes: ["/srv/crafter/data/dev:/data:ro"]
+            labels:
+              crafter.route.hosts: "test.crafter.example"
+              crafter.route.path: /dev
+        production:
+          params:
+            replicas: 2
+            env: { BASE_URL: "https://crafter.example" }
+    probe:
+      environments:
+        testing: {}
+    redis:
+      artifact: { ref: redis, version: "7.4" }
+      params:
+        rollout: { strategy: recreate }
+      environments:
+        testing: {}
+artifacts:                                           # the current version of every build
+  dev:   { module: docker, ref: registry.example.internal/crafter/dev,   version: "14", revision: 9f8e7d6c5b4a39281706f5e4d3c2b1a098765432 }
+  probe: { module: docker, ref: registry.example.internal/crafter/probe, version: "5",  revision: a1b2c3d4e5f60718293a4b5c6d7e8f9012345678 }

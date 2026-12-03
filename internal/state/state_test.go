@@ -1,0 +1,142 @@
+package state
+
+import (
+	"bytes"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func exampleBytes(t *testing.T) []byte {
+	t.Helper()
+	data, err := os.ReadFile("../../examples/state.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func TestParseStateExample(t *testing.T) {
+	s, err := Parse(exampleBytes(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev := s.Services["dev"]
+	if s.Product != "crafter" || s.Environment != "testing" || s.Revision != 41 || s.Source != "release 118" {
+		t.Fatalf("header: %+v", s)
+	}
+	if dev.Artifact.Version != "14" || dev.Secrets["db_password"] != 3 || dev.Where["role"] != "web" {
+		t.Fatalf("dev: %+v", dev)
+	}
+	if len(s.Services) != 3 {
+		t.Fatalf("%d services", len(s.Services))
+	}
+}
+
+const head = "format: 1\nproduct: p\nenvironment: e\nservices:\n  s:\n    module: docker\n    artifact: {ref: r, version: \"1\"}\n"
+
+func TestSecretsListAndMap(t *testing.T) {
+	s, err := Parse([]byte(head + "    secrets: [a, b]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (Secrets{"a": 0, "b": 0}); !reflect.DeepEqual(s.Services["s"].Secrets, want) {
+		t.Fatalf("list: %v", s.Services["s"].Secrets)
+	}
+	s, err = Parse([]byte(head + "    secrets: {a: 3, b: }\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (Secrets{"a": 3, "b": 0}); !reflect.DeepEqual(s.Services["s"].Secrets, want) {
+		t.Fatalf("map: %v", s.Services["s"].Secrets)
+	}
+	out, err := s.YAML()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "secrets:\n      a: 3\n      b: 0\n") {
+		t.Fatalf("secrets are not a block map:\n%s", out)
+	}
+}
+
+func TestYAMLRoundTrip(t *testing.T) {
+	s, err := Parse(exampleBytes(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := s.YAML()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := s.YAML()
+	if !bytes.Equal(a, b) {
+		t.Fatal("two calls differ")
+	}
+	back, err := Parse(a)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, a)
+	}
+	if !reflect.DeepEqual(s, back) {
+		t.Fatalf("round trip differs:\n%s", a)
+	}
+}
+
+func TestContentHashIgnoresRevisionAndSource(t *testing.T) {
+	a, err := Parse(exampleBytes(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := Parse(exampleBytes(t))
+	b.Revision, b.Source = 99, "manual"
+	dev := b.Services["dev"]
+	dev.Artifact.Revision = "other"
+	b.Services["dev"] = dev
+	if a.ContentHash() != b.ContentHash() {
+		t.Fatal("hash depends on revision, source or artifact revision")
+	}
+	if !a.Services["dev"].Equal(b.Services["dev"]) {
+		t.Fatal("services differ only in artifact revision")
+	}
+	dev.Artifact.Version = "15"
+	b.Services["dev"] = dev
+	if a.ContentHash() == b.ContentHash() || a.Services["dev"].Equal(dev) {
+		t.Fatal("a changed version must change hash and equality")
+	}
+}
+
+func TestEqualNormalisesParams(t *testing.T) {
+	a := Service{Module: "m", Params: map[string]any{"n": 3, "m": map[string]any{"x": 1}}}
+	b := Service{Module: "m", Params: map[string]any{"n": 3.0, "m": map[any]any{"x": int64(1)}}}
+	if !a.Equal(b) {
+		t.Fatal("3 and 3.0, or map types, must not matter")
+	}
+	b.Params["n"] = 4
+	if a.Equal(b) {
+		t.Fatal("different params are equal")
+	}
+}
+
+func TestParseStateRejects(t *testing.T) {
+	cases := []struct{ name, doc, want string }{
+		{"unknown key", head + "    bogus: 1\n", "bogus"},
+		{"format", strings.Replace(head, "format: 1", "format: 2", 1), "unsupported state format 2"},
+		{"no module", strings.Replace(head, "    module: docker\n", "", 1), "module"},
+		{"no ref", strings.Replace(head, "ref: r, ", "", 1), "ref"},
+		{"unquoted version", strings.Replace(head, `"1"`, "1", 1), "quoted"},
+		{"bad product", strings.Replace(head, "product: p", "product: P", 1), "product"},
+		{"bad environment", strings.Replace(head, "environment: e", "environment: _e", 1), "environment"},
+		{"bad service", strings.Replace(head, "  s:", "  S:", 1), "service"},
+		{"bad secret", head + "    secrets: [DB]\n", "DB"},
+		{"bad secret map", head + "    secrets: {DB: 1}\n", "DB"},
+		{"secret version", head + "    secrets: {db: x}\n", "db"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := Parse([]byte(c.doc))
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("got %v, want it to contain %q", err, c.want)
+			}
+		})
+	}
+}

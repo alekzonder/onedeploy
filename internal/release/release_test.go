@@ -1,0 +1,89 @@
+package release
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+func exampleBytes(t *testing.T) []byte {
+	t.Helper()
+	data, err := os.ReadFile("../../examples/release.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func TestParseReleaseExample(t *testing.T) {
+	r, err := Parse(exampleBytes(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Product != "crafter" || r.Artifacts["dev"].Version != "14" {
+		t.Fatalf("product %q, dev %+v", r.Product, r.Artifacts["dev"])
+	}
+	if _, ok := r.Spec.Services["dev"]; !ok {
+		t.Fatal("spec has no dev service")
+	}
+	if r.Created.IsZero() || r.Subject == "" {
+		t.Fatal("created or subject not read")
+	}
+}
+
+func TestParseReleaseRejects(t *testing.T) {
+	ex := string(exampleBytes(t))
+	cases := []struct{ name, doc, want string }{
+		{"format", strings.Replace(ex, "format: 1", "format: 2", 1), "unsupported release format 2"},
+		{"no revision", strings.Replace(ex, "revision: a1b2c3d4e5f60718293a4b5c6d7e8f9012345678   #", "#", 1), "revision"},
+		{"product mismatch", strings.Replace(ex, "\n  product: crafter", "\n  product: other", 1), "other"},
+		{"unknown key", ex + "extra: 1\n", "extra"},
+		{"invalid spec", strings.Replace(ex, "defaults:\n    module: docker\n", "defaults:\n", 1), "spec: "},
+		{"unquoted version", strings.Replace(ex, `version: "14"`, "version: 14", 1), "quoted"},
+		{"artifact without ref", strings.Replace(ex, "ref: registry.example.internal/crafter/probe, ", "", 1), "ref"},
+		{"no spec", ex[:strings.Index(ex, "spec:")] + ex[strings.Index(ex, "artifacts:"):], "spec"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := Parse([]byte(c.doc))
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("got %v, want it to contain %q", err, c.want)
+			}
+			if c.name == "invalid spec" && !strings.HasPrefix(err.Error(), "spec: ") {
+				t.Fatalf("error %q does not start with %q", err, "spec: ")
+			}
+		})
+	}
+}
+
+func TestDigestIsStable(t *testing.T) {
+	a, err := Parse(exampleBytes(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reordered := `artifacts:
+    probe: {revision: a1b2c3d4e5f60718293a4b5c6d7e8f9012345678, version: "5", ref: registry.example.internal/crafter/probe, module: docker}
+    dev:
+      version: "14"
+      revision: 9f8e7d6c5b4a39281706f5e4d3c2b1a098765432
+      ref: registry.example.internal/crafter/dev
+      module: docker
+`
+	ex := string(exampleBytes(t))
+	body := ex[strings.Index(ex, "format:"):strings.Index(ex, "artifacts:")]
+	b, err := Parse([]byte(reordered + body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Digest() != b.Digest() {
+		t.Fatalf("digests differ: %s %s", a.Digest(), b.Digest())
+	}
+	changed := strings.Replace(ex, `version: "14"`, `version: "15"`, 1)
+	c, err := Parse([]byte(changed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Digest() == c.Digest() {
+		t.Fatal("digest did not change with the artifact version")
+	}
+}

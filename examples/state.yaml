@@ -1,0 +1,41 @@
+# The desired state of one environment of one product.
+format: 1
+product: crafter
+environment: testing
+revision: 41                  # on export: the revision number; on submit: the revision it was exported from
+source: release 118           # release N | manual | rollback to N
+services:
+  dev:
+    module: docker
+    artifact:
+      ref: registry.example.internal/crafter/dev
+      version: "14"
+      revision: 9f8e7d6c5b4a39281706f5e4d3c2b1a098765432   # may be omitted on submit
+    where: { role: web }
+    secrets: { db_password: 3 }                             # name: version in the secret store
+    params:
+      port: 3000
+      networks: [crafter]
+      replicas: 1
+      env: { BASE_URL: "https://test.crafter.example" }
+      volumes: ["/srv/crafter/data/dev:/data:ro"]
+      labels:
+        crafter.route.hosts: "test.crafter.example"
+        crafter.route.path: /dev
+  probe:
+    module: docker
+    artifact:
+      ref: registry.example.internal/crafter/probe
+      version: "5"
+    params:
+      port: 3000
+      networks: [crafter]
+  redis:
+    module: docker
+    artifact:
+      ref: redis
+      version: "7.4"
+    params:
+      port: 3000
+      networks: [crafter]
+      rollout: { strategy: recreate }
