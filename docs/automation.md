@@ -25,7 +25,12 @@ person's carry the name of their token (`by automation` in `plans`,
   waits; a newer plan of automation (a new release, a pin) replaces it, and
   the old one becomes `superseded`. A plan a person builds without a source
   is a plan of automation like any other: automation's next plan of the
-  environment supersedes it while it is not applied.
+  environment supersedes it while it is not applied. A pass that finds the
+  environment already at its target (a pin removed again, a release rolled
+  back by hand) supersedes the ready plans of automation too, without a
+  notification: they would bring the environment away from its target. A
+  plan a person built with a source (`--release`, `--revision`, `-f`) is
+  never superseded.
 
 Applying a plan of automation by hand, or a plan made by `onedeploy plan`
 without a source, does not put the environment on hold: it is what
@@ -59,15 +64,15 @@ lowers the versions of production by itself. Whenever the verified release
 of testing grows, the environments after it are reconciled at once.
 
 A plan for an environment with `after` warns about every service whose
-version is not the one that ran on the `after` environment, on any target
-from a release or a file. What ran there is its newest revision that a
-deployment applied: a deployment that failed records its revision too
-(the desired revision), but its versions did not run, so they do not
-count:
+version is not the one in the desired revision of the `after`
+environment, on any target from a release or a file: not what that
+environment runs now. The version may have run there before (a rollback,
+a pin to an older version since); the warning only says it is not what
+runs there now:
 
 ```text
-  warning: service web: version 14 has not run on testing (testing has 12)
-  warning: service api: version 3 has not run on testing (testing does not have it)
+  warning: service web: version 14 is not what testing runs now (testing runs 12)
+  warning: service api: version 3 is not what testing runs now (testing does not run api)
 ```
 
 `onedeploy status <product> <environment>` shows the verified release in its
@@ -201,10 +206,13 @@ automation will not act on it:
   automation: at release 14; the hosts differ from revision 9; automation acts on a new release only: onedeploy plan crafter testing
 ```
 
-When automation can build no plan at all, the line says why, in one line:
-no release is eligible yet (on an environment with `after`, nothing has
-been verified on that environment yet), or the planner cannot build the
-target, in the planner's words. It takes the place of the outcome above,
+When automation can build no plan at all, the line says what keeps it from
+building one now, in one line: no release is eligible yet (on an
+environment with `after`, nothing has been verified on that environment
+yet), the eligible release cannot be found, the agents did not answer
+(`the plan was not built: no answer within 2m30s from: agent web1`; it is
+tried again), or the planner cannot build the target, in the planner's
+words. It takes the place of the outcome above,
 also before automation ever acted on the environment:
 
 ```text
@@ -213,8 +221,11 @@ crafter/production  approve  no revision yet  EMPTY
 ```
 
 The line goes away at the first pass that has a target again (a release
-verified on testing, a pin removed). On hold the line is `automation: off
-(hold)` whatever the reason.
+verified on testing, a pin removed, the agents answering), and while a
+deployment of the environment runs. On hold the line is `automation: off
+(hold)` whatever the reason, from the moment hold is set. The reason is
+kept in the master's memory: right after a master start `status` shows no
+reason until the first pass of the environment ran, a moment later.
 
 The API gives the same as `automation` in the [status of an
 environment](/api#pins-and-hold) (`at_target` true for the line above), and

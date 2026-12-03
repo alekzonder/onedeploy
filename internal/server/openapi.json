@@ -2701,7 +2701,7 @@
           },
           "automation_waiting": {
             "type": "string",
-            "description": "Why automation builds no plan for the environment: no release is eligible there yet, or the planner cannot build the target (its message); absent when automation has a target."
+            "description": "What keeps automation from building a plan for the environment now, in one line: no release is eligible there yet, the eligible release cannot be found, the agents did not answer (named), or the planner cannot build the target (its message). Absent when its last pass got a target, while a deployment of the environment runs, when the environment is on hold, and right after a master start until the first pass of the environment ran."
           }
         },
         "additionalProperties": false,

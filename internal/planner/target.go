@@ -120,15 +120,14 @@ func (p *Planner) fromAuto(product, environment string) (*target, error) {
 }
 
 // unverified warns, for an environment with after, about every service
-// whose target version differs from the version that ran on the after
-// environment: that of its newest revision a deployment applied (see
-// ranOn).
+// whose target version is not the one the desired revision of the after
+// environment has: not what that environment runs now.
 func (p *Planner) unverified(product, environment string, target *state.State) ([]string, error) {
 	after := p.cfg.Products[product].Environments[environment].After
 	if after == "" {
 		return nil, nil
 	}
-	ran, err := p.ranOn(product, after)
+	desired, err := p.st.Desired(product, after)
 	if err != nil {
 		return nil, err
 	}
@@ -136,49 +135,20 @@ func (p *Planner) unverified(product, environment string, target *state.State) (
 	for _, name := range slices.Sorted(maps.Keys(target.Services)) {
 		version := target.Services[name].Artifact.Version
 		var there *state.Service
-		if ran != nil {
-			if svc, ok := ran.State.Services[name]; ok {
+		if desired != nil {
+			if svc, ok := desired.State.Services[name]; ok {
 				there = &svc
 			}
 		}
 		switch {
 		case there == nil:
-			out = append(out, fmt.Sprintf("service %s: version %s has not run on %s (%s does not have it)", name, version, after, after))
+			out = append(out, fmt.Sprintf("service %s: version %s is not what %s runs now (%s does not run %s)", name, version, after, after, name))
 		case there.Artifact.Version != version:
-			out = append(out, fmt.Sprintf("service %s: version %s has not run on %s (%s has %s)", name, version, after, after,
+			out = append(out, fmt.Sprintf("service %s: version %s is not what %s runs now (%s runs %s)", name, version, after, after,
 				there.Artifact.Version))
 		}
 	}
 	return out, nil
-}
-
-// ranRevisions is how many of the newest revisions of the after
-// environment are looked at for one that ran.
-const ranRevisions = 50
-
-// ranOn is the newest revision of the pair that ran there: one whose
-// deployment applied, or one no deployment made. A revision is recorded
-// when its deployment reaches the release stage, so the desired revision
-// may be that of a deployment that failed (or still runs): its versions
-// did not run. nil when none of the newest revisions ran.
-func (p *Planner) ranOn(product, environment string) (*store.RevisionRow, error) {
-	revs, err := p.st.Revisions(product, environment, ranRevisions)
-	if err != nil {
-		return nil, err
-	}
-	for i := range revs {
-		if revs[i].DeploymentID == 0 {
-			return &revs[i], nil
-		}
-		d, err := p.st.Deployment(revs[i].DeploymentID)
-		if err != nil {
-			return nil, err
-		}
-		if d != nil && d.Status == "applied" {
-			return &revs[i], nil
-		}
-	}
-	return nil, nil
 }
 
 // releasePrefix starts the source of a target derived from a release.

@@ -515,7 +515,9 @@ an environment with `after`, the last release verified on that
 environment) with the pins of the environment and the latest versions of
 the secrets. Applying such a plan does not put the environment on hold.
 Such a plan is automation's: while it waits, automation's next plan of the
-environment (a new release, a pin, a new secret version) supersedes it.
+environment (a new release, a pin, a new secret version) supersedes it, and
+so does a pass of automation that finds the environment at its target (a
+pin removed again).
 The target may also come from a release (`--release N`, or `--release
 latest` for the latest accepted release, pins applied), from a past
 revision (`--revision`) or from a state file (`-f`, for example one written
@@ -525,12 +527,12 @@ environment on [hold](#onedeploy-hold).
 A plan that passed its checks is ready and is applied with `onedeploy apply
 <id>`; one that failed is kept, with what failed. When the target is what
 the environment has, no plan is made: "nothing to change". For an
-environment with `after`, a service whose version is not the one that ran
-on the `after` environment (its last revision a deployment applied; a
-deployment that failed there does not count) is warned about:
+environment with `after`, a service whose version is not the one in the
+desired revision of the `after` environment (what it runs now) is warned
+about:
 
 ```
-  warning: service web: version 14 has not run on testing (testing has 12)
+  warning: service web: version 14 is not what testing runs now (testing runs 12)
 ```
 
 A client command: the master and the token come from [the usual places](#connecting-to-the-master).

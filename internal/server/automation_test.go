@@ -205,6 +205,26 @@ func TestStatusSaysWhyAutomationWaits(t *testing.T) {
 	waitFor(t, "the reason on production", func() bool {
 		return status("production").AutomationWaiting == "no release has been verified on testing yet"
 	})
+	// On hold there is no reason: at once, before a pass of production ...
+	if err := e.st.SetHold("crafter", "production", true, "alice", "r"); err != nil {
+		t.Fatal(err)
+	}
+	if st := status("production"); st.AutomationWaiting != "" || st.Hold == nil {
+		t.Errorf("on hold before a pass: %+v", st)
+	}
+	// ... and after one, which hold through the API triggers.
+	if code, raw := e.do("POST", "/api/v1/products/crafter/environments/production/hold", e.user, api.HoldRequest{}); code != 200 {
+		t.Fatalf("%d %s", code, raw)
+	}
+	if st := status("production"); st.AutomationWaiting != "" {
+		t.Errorf("on hold after a pass: %+v", st)
+	}
+	if code, raw := e.do("POST", "/api/v1/products/crafter/environments/production/resume", e.user, api.ResumeRequest{Confirm: true}); code != 200 {
+		t.Fatalf("%d %s", code, raw)
+	}
+	waitFor(t, "the reason back on production", func() bool {
+		return status("production").AutomationWaiting == "no release has been verified on testing yet"
+	})
 	e.pushDev("14")
 	waitFor(t, "release 1 verified on testing", func() bool { return e.envState().VerifiedRelease == 1 })
 	waitFor(t, "the reason gone on production", func() bool { return status("production").AutomationWaiting == "" })

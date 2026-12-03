@@ -50,9 +50,9 @@ reads stdin); applying one of those puts the environment on hold.
 A plan that passed its checks is ready and is applied with "onedeploy apply
 <id>"; one that failed is kept, with what failed. When the target is what
 the environment has, no plan is made: "nothing to change". For an
-environment with after, a service whose version is not the one that ran on
-the after environment (its last revision a deployment applied) is warned
-about ("version 14 has not run on testing").
+environment with after, a service whose version is not the one in the
+desired revision of the after environment is warned about ("version 14 is
+not what testing runs now").
 
 Flags:
   -f, --file F        the target is the state file F; - reads stdin

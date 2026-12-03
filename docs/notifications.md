@@ -83,7 +83,7 @@ dev: 12 (4c1a0b2) -> 14 (9f8e7d6)
 old: 12 (4c1a0b2) -> -
 worker: record of 14 is refreshed
 source: release 118 (a1b2c3d fix login redirect)
-warning: service dev: version 14 has not run on testing (testing has 12)
+warning: service dev: version 14 is not what testing runs now (testing runs 12)
 apply: onedeploy apply 57
 ```
 
@@ -98,7 +98,7 @@ dev: 12 (4c1a0b2) -> 14 (9f8e7d6)
 old: 12 (4c1a0b2) -> -
 worker: record of 14 is refreshed
 source: release 118 (a1b2c3d fix login redirect)
-warning: service dev: version 14 has not run on testing (testing has 12)
+warning: service dev: version 14 is not what testing runs now (testing runs 12)
 applying now
 ```
 

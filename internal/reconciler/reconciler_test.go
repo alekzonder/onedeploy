@@ -630,7 +630,7 @@ func TestUnverifiedWarning(t *testing.T) {
 		t.Fatalf("testing has %q", v)
 	}
 	plans := w.plans("production")
-	if len(plans) != 1 || !slices.Contains(plans[0].Warnings, "service web: version 1 has not run on testing (testing has 0.9)") {
+	if len(plans) != 1 || !slices.Contains(plans[0].Warnings, "service web: version 1 is not what testing runs now (testing runs 0.9)") {
 		t.Fatalf("%+v", plans)
 	}
 }
@@ -1167,32 +1167,104 @@ func TestWaitingSaysWhyNoTargetIsBuilt(t *testing.T) {
 	}
 }
 
-// TestUnverifiedWarningAfterAFailedDeployment: a failed deployment of
-// release 2 on testing records its revision, but version 2 did not run
-// there: the plan of production for release 1 warns about nothing, and
-// one for version 2 says testing has 1.
-func TestUnverifiedWarningAfterAFailedDeployment(t *testing.T) {
+// TestUnverifiedWarningSaysWhatRunsNow: the warning compares with the
+// desired revision of testing only; version 1 ran on testing, but it is
+// not what testing runs now.
+func TestUnverifiedWarningSaysWhatRunsNow(t *testing.T) {
 	w := newWorld(t, nil)
 	w.release("1")
 	w.settle()
-	w.hosts.setFail("2")
 	w.release("2")
 	w.settle()
 	if v := w.desiredVersion("testing"); v != "2" {
 		t.Fatalf("testing's desired revision has %q", v)
 	}
-	p, err := w.pl.Prepare(context.Background(), "shop", "production", planner.Source{Kind: planner.SourceAuto}, "alice")
+	p, err := w.pl.Prepare(context.Background(), "shop", "production", planner.Source{Kind: planner.SourceRelease, Release: 1}, "alice")
 	if err != nil || p == nil {
 		t.Fatalf("%+v %v", p, err)
 	}
-	if p.Source != "release 1" || len(p.Warnings) != 0 {
-		t.Errorf("release 1 on production: %s %q", p.Source, p.Warnings)
-	}
-	p, err = w.pl.Prepare(context.Background(), "shop", "production", planner.Source{Kind: planner.SourceRelease, Release: 2}, "alice")
+	same(t, "release 1 on production", p.Warnings, []string{"service web: version 1 is not what testing runs now (testing runs 2)"})
+	p, err = w.pl.Prepare(context.Background(), "shop", "production", planner.Source{Kind: planner.SourceAuto}, "alice")
 	if err != nil || p == nil {
 		t.Fatalf("%+v %v", p, err)
 	}
-	if want := "service web: version 2 has not run on testing (testing has 1)"; !slices.Contains(p.Warnings, want) {
-		t.Errorf("release 2 on production: %q", p.Warnings)
+	if p.Source != "release 2" || len(p.Warnings) != 0 {
+		t.Errorf("release 2 on production: %s %q", p.Source, p.Warnings)
+	}
+}
+
+// TestWaitingIsWhatKeepsAutomationNow: hold and a pass that gets a
+// target clear the reason; agents that do not answer are named.
+func TestWaitingIsWhatKeepsAutomationNow(t *testing.T) {
+	w := newWorld(t, map[string]config.Environment{"testing": {Deploy: config.DeployAuto}})
+	w.trigger("testing")
+	if got := w.r.Waiting("shop", "testing"); got != "no release of shop has been accepted yet" {
+		t.Fatalf("before a release: %q", got)
+	}
+	if err := w.st.SetHold("shop", "testing", true, "alice", "r"); err != nil {
+		t.Fatal(err)
+	}
+	w.trigger("testing")
+	if got := w.r.Waiting("shop", "testing"); got != "" {
+		t.Errorf("on hold: %q", got)
+	}
+	if err := w.st.SetHold("shop", "testing", false, "alice", ""); err != nil {
+		t.Fatal(err)
+	}
+	w.setBusy("t", true)
+	w.release("1")
+	w.settle()
+	if got := w.r.Waiting("shop", "testing"); got != "the plan was not built: no answer within 20ms from: agent t" {
+		t.Errorf("agents silent: %q", got)
+	}
+	w.setBusy("t", false)
+	w.trigger("testing")
+	if got := w.r.Waiting("shop", "testing"); got != "" {
+		t.Errorf("the agents answer again: %q", got)
+	}
+	if v := w.hosts.version("t", "web"); v != "1" {
+		t.Errorf("web on t: %q", v)
+	}
+}
+
+// TestAtTargetSupersedesPlansOfAutomation: a ready plan of automation for
+// a pin is superseded by the pass after unpin, which finds production at
+// its target; a person's plan stays ready.
+func TestAtTargetSupersedesPlansOfAutomation(t *testing.T) {
+	w := newWorld(t, nil)
+	w.release("1")
+	w.settle()
+	plans := w.plans("production")
+	if len(plans) != 1 {
+		t.Fatalf("%q", w.plansText("production"))
+	}
+	if d := w.apply(plans[0].ID, "alice"); d.Status != "applied" {
+		t.Fatalf("%+v", d)
+	}
+	w.settle()
+	if err := w.st.SetPin("shop", "production", "web", "0.5", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	w.trigger("production")
+	mine, err := w.pl.Prepare(context.Background(), "shop", "production", planner.Source{Kind: planner.SourceRelease, Release: 1}, "alice")
+	if err != nil || mine == nil {
+		t.Fatalf("%+v %v", mine, err)
+	}
+	if err := w.pl.Save(mine); err != nil {
+		t.Fatal(err)
+	}
+	same(t, "plans while pinned", w.plansText("production"), []string{
+		"2 release 1 applied auto=true by=automation", "3 release 1 ready auto=true by=automation",
+		"4 release 1 ready auto=false by=alice"})
+	events := len(w.eventKinds())
+	if _, err := w.st.DeletePin("shop", "production", "web"); err != nil {
+		t.Fatal(err)
+	}
+	w.trigger("production")
+	same(t, "plans after unpin", w.plansText("production"), []string{
+		"2 release 1 applied auto=true by=automation", "3 release 1 superseded auto=true by=automation",
+		"4 release 1 ready auto=false by=alice"})
+	if n := len(w.eventKinds()); n != events {
+		t.Errorf("events after unpin: %q", w.eventKinds()[events:])
 	}
 }

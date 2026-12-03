@@ -31,6 +31,7 @@ func (r *Reconciler) pass(ctx context.Context, pair api.Pair) bool {
 	}
 	if es.Hold {
 		log.Debug("automation: the environment is on hold")
+		r.setWaiting(pair, "")
 		return false
 	}
 	busy, err := r.deploying(pair)
@@ -40,11 +41,13 @@ func (r *Reconciler) pass(ctx context.Context, pair api.Pair) bool {
 	}
 	if busy {
 		log.Debug("automation: a deployment runs")
+		r.setWaiting(pair, "")
 		return false
 	}
 	eligible, err := r.pl.Eligible(pair.Product, pair.Environment)
 	if err != nil {
 		log.Error("automation: find the eligible release", "error", err)
+		r.setWaiting(pair, oneLine(err.Error()))
 		return true
 	}
 	if eligible == 0 {
@@ -88,8 +91,8 @@ func (r *Reconciler) deploying(pair api.Pair) (bool, error) {
 
 // prepareFailed handles an error of building the plan: agents that did
 // not answer and failures of the store are tried again after a wait; a
-// target that cannot be planned waits for a trigger, and Waiting says
-// why.
+// target that cannot be planned waits for a trigger. For both of the
+// first Waiting says why.
 func (r *Reconciler) prepareFailed(ctx context.Context, log *slog.Logger, pair api.Pair, err error) bool {
 	var na *planner.NoAnswerError
 	var pe *planner.Error
@@ -98,23 +101,29 @@ func (r *Reconciler) prepareFailed(ctx context.Context, log *slog.Logger, pair a
 		return false
 	case errors.As(err, &na):
 		log.Info("automation: the agents did not answer; the plan is tried again", "agents", strings.Join(na.Agents, ","))
+		r.setWaiting(pair, r.noAnswer(na.Agents))
 		return true
 	case errors.As(err, &pe):
 		log.Warn("automation: the target cannot be planned", "error", err)
-		r.setWaiting(pair, err.Error())
+		r.setWaiting(pair, oneLine(err.Error()))
 		return false
 	}
 	log.Error("automation: build the plan", "error", err)
 	return true
 }
 
-// nothingToChange notes that the pair is at its target; when its desired
+// nothingToChange notes that the pair is at its target, so a ready plan
+// of automation (of an earlier target: a pin since removed, a release
+// since rolled back) is superseded, without an event; when its desired
 // revision is the eligible release, that release is verified there
 // (unless hold was set meanwhile), and the environments after the pair
 // are reconciled when the verified release grew.
 func (r *Reconciler) nothingToChange(pair api.Pair, es store.EnvState, eligible int, agents string) error {
 	desired, err := r.st.Desired(pair.Product, pair.Environment)
 	if err != nil || desired == nil {
+		return err
+	}
+	if err := r.st.SupersedePlans(pair.Product, pair.Environment, 0); err != nil {
 		return err
 	}
 	if desired.Source == planner.ReleaseSource(eligible) && es.VerifiedRelease < eligible {
@@ -188,10 +197,14 @@ func (r *Reconciler) decide(pair api.Pair, es store.EnvState, plan *api.Plan, ag
 	return r.start(pair, plan)
 }
 
-// noteAtTarget remembers that the pair is at the target of the plan
-// (outcome applied) when the remembered attempt is about another target:
-// the environment got there by hand. One write, no plan, no event.
+// noteAtTarget supersedes the ready plans of automation of the pair, which
+// is at its target, and remembers that (outcome applied) when the
+// remembered attempt is about another target: the environment got there
+// by hand. No plan, no event.
 func (r *Reconciler) noteAtTarget(pair api.Pair, es store.EnvState, plan *api.Plan, hash, agents string) error {
+	if err := r.st.SupersedePlans(pair.Product, pair.Environment, 0); err != nil {
+		return err
+	}
 	if es.AutoTargetHash == hash {
 		return nil
 	}

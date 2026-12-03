@@ -9,9 +9,11 @@ package reconciler
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -288,11 +290,13 @@ func (r *Reconciler) Eligible(product, environment string) (int, error) {
 	return r.pl.Eligible(product, environment)
 }
 
-// Waiting says why automation builds no plan for the pair: no release is
-// eligible there yet, or the planner cannot build its target (the
-// planner's message); "" when its last pass got a target. It is what the
-// last pass found, kept in memory: a master that starts reconciles every
-// pair, so it is found again.
+// Waiting says what keeps automation from building a plan for the pair
+// now: no release is eligible there yet, the eligible release cannot be
+// found, the agents did not answer, or the planner cannot build its
+// target (the message of the error); "" when its last pass got a target,
+// found the pair on hold or a deployment of the pair running. It is what
+// the last pass found, kept in memory: a master that starts reconciles
+// every pair, so it is found again.
 func (r *Reconciler) Waiting(product, environment string) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -307,6 +311,25 @@ func (r *Reconciler) setWaiting(pair api.Pair, reason string) {
 	} else {
 		r.waiting[pair] = reason
 	}
+}
+
+// noAnswer is why a plan of automation was not built: these agents did
+// not answer within the bound of a plan.
+func (r *Reconciler) noAnswer(agents []string) string {
+	if len(agents) == 0 {
+		return fmt.Sprintf("the plan was not built within %s", r.planBound)
+	}
+	parts := make([]string, len(agents))
+	for i, a := range agents {
+		parts[i] = "agent " + a
+	}
+	return fmt.Sprintf("the plan was not built: no answer within %s from: %s", r.planBound, strings.Join(parts, ", "))
+}
+
+// oneLine is the first line of a message.
+func oneLine(s string) string {
+	line, _, _ := strings.Cut(s, "\n")
+	return line
 }
 
 // noEligible is why a pair has no eligible release.

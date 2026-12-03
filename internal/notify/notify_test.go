@@ -260,7 +260,7 @@ func testPlan(env string) *api.Plan {
 			{Agent: "host-b", Service: "web", Action: state.None, From: svc("14", revNew, nil), To: svc("14", revNew, nil)},
 			{Agent: "host-b", Service: "worker", Action: state.Update, Fields: []string{"record"}, To: svc("14", revNew, nil)},
 		},
-		Warnings: []string{"service dev: version 14 has not run on testing (testing has 12)"},
+		Warnings: []string{"service dev: version 14 is not what testing runs now (testing runs 12)"},
 	}
 }
 

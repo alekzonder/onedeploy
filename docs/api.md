@@ -292,10 +292,16 @@ only on a new target, also when the hosts are out of sync):
 {"automation":{"outcome":"deploy-failed","target_release":14}}
 ```
 
-`automation_waiting` says why automation builds no plan for the environment
-(absent when it has a target): no release is eligible there yet (`no
+`automation_waiting` says, in one line, what keeps automation from building
+a plan for the environment now: no release is eligible there yet (`no
 release has been verified on testing yet`, `no release of crafter has been
-accepted yet`), or the planner cannot build the target, in its words.
+accepted yet`), the eligible release cannot be found (the error), the
+agents did not answer (`the plan was not built: no answer within 2m30s
+from: agent web1`), or the planner cannot build the target, in its words.
+It is absent when the last pass of automation got a target, while a
+deployment of the environment runs, when the environment is on hold (also
+when hold was set after the last pass), and right after a master start
+until the first pass of the environment ran.
 `onedeploy status` shows it as `automation: waiting; <reason>`:
 
 ```json

@@ -108,14 +108,14 @@ func TestUnverifiedWarningOfThePlanner(t *testing.T) {
 	f.agent(t, "a", map[string]string{"role": "web"}, fakeModule())
 	f.after(t)
 	f.release(t, "14")
-	none := "service web: version 14 has not run on test (test does not have it)"
+	none := "service web: version 14 is not what test runs now (test does not run web)"
 	if p := f.build(t, Source{Kind: SourceRelease, Release: 1}); !slices.Contains(p.Warnings, none) {
 		t.Errorf("no desired revision on test: %q", p.Warnings)
 	}
 	if _, err := f.st.AddRevision(parseState(t, stateDoc("test", "12", 0)), "manual", "x", 0); err != nil {
 		t.Fatal(err)
 	}
-	has := "service web: version 14 has not run on test (test has 12)"
+	has := "service web: version 14 is not what test runs now (test runs 12)"
 	for _, src := range []Source{{Kind: SourceLatest}, {Kind: SourceRelease, Release: 1}} {
 		if p := f.build(t, src); !slices.Contains(p.Warnings, has) {
 			t.Errorf("source %s: %q", src.Kind, p.Warnings)
