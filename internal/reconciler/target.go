@@ -49,14 +49,16 @@ func (r *Reconciler) pass(ctx context.Context, pair api.Pair) bool {
 	}
 	if eligible == 0 {
 		log.Debug("automation: no eligible release")
+		r.setWaiting(pair, r.noEligible(pair))
 		return false
 	}
 	pctx, cancel := context.WithTimeout(ctx, r.planBound)
 	plan, err := r.pl.Prepare(pctx, pair.Product, pair.Environment, planner.Source{Kind: planner.SourceAuto}, By)
 	cancel()
 	if err != nil {
-		return r.prepareFailed(ctx, log, err)
+		return r.prepareFailed(ctx, log, pair, err)
 	}
+	r.setWaiting(pair, "")
 	agents := r.online(pair.Product, pair.Environment)
 	if plan == nil {
 		return r.nothingToChange(pair, es, eligible, agents) != nil
@@ -86,8 +88,9 @@ func (r *Reconciler) deploying(pair api.Pair) (bool, error) {
 
 // prepareFailed handles an error of building the plan: agents that did
 // not answer and failures of the store are tried again after a wait; a
-// target that cannot be planned waits for a trigger.
-func (r *Reconciler) prepareFailed(ctx context.Context, log *slog.Logger, err error) bool {
+// target that cannot be planned waits for a trigger, and Waiting says
+// why.
+func (r *Reconciler) prepareFailed(ctx context.Context, log *slog.Logger, pair api.Pair, err error) bool {
 	var na *planner.NoAnswerError
 	var pe *planner.Error
 	switch {
@@ -98,6 +101,7 @@ func (r *Reconciler) prepareFailed(ctx context.Context, log *slog.Logger, err er
 		return true
 	case errors.As(err, &pe):
 		log.Warn("automation: the target cannot be planned", "error", err)
+		r.setWaiting(pair, err.Error())
 		return false
 	}
 	log.Error("automation: build the plan", "error", err)

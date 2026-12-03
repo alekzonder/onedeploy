@@ -514,6 +514,8 @@ the eligible release (the latest accepted release of the product, or, for
 an environment with `after`, the last release verified on that
 environment) with the pins of the environment and the latest versions of
 the secrets. Applying such a plan does not put the environment on hold.
+Such a plan is automation's: while it waits, automation's next plan of the
+environment (a new release, a pin, a new secret version) supersedes it.
 The target may also come from a release (`--release N`, or `--release
 latest` for the latest accepted release, pins applied), from a past
 revision (`--revision`) or from a state file (`-f`, for example one written
@@ -523,8 +525,9 @@ environment on [hold](#onedeploy-hold).
 A plan that passed its checks is ready and is applied with `onedeploy apply
 <id>`; one that failed is kept, with what failed. When the target is what
 the environment has, no plan is made: "nothing to change". For an
-environment with `after`, a service whose version is not the one the
-`after` environment has is warned about:
+environment with `after`, a service whose version is not the one that ran
+on the `after` environment (its last revision a deployment applied; a
+deployment that failed there does not count) is warned about:
 
 ```
   warning: service web: version 14 has not run on testing (testing has 12)
@@ -952,8 +955,10 @@ last (applied, waiting for an apply, plan-failed, deploy-failed), so that
 you can see why it does nothing, or `automation: at release <n>; the hosts
 differ from revision <r> ...` when the environment is at automation's target
 but out of sync ([automation acts on a new release
-only](/automation#what-automation-does-not-do)), or `automation: off (hold)`
-when the environment is on hold; per agent, its services with
+only](/automation#what-automation-does-not-do)), `automation: waiting;
+<reason>` when automation can build no plan (no release verified yet on the
+environment its `after` names, a target the planner refuses), or
+`automation: off (hold)` when the environment is on hold; per agent, its services with
 the desired and the actual version, how many instances serve of how many
 wanted, `pinned <version>` for a pinned service and, when the service is
 not in sync, why (not released; released 14, desired 12; not converged: 1

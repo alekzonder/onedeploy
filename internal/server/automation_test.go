@@ -183,3 +183,36 @@ func TestAutomationRunsWithTheServer(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestStatusSaysWhyAutomationWaits: the status of an environment that has
+// nothing verified on the environment its after names carries the reason;
+// it is gone once automation has a target there.
+func TestStatusSaysWhyAutomationWaits(t *testing.T) {
+	e := newEnvWithOptions(t, testConfig(), WithAutomation())
+	e.withRunner()
+	e.withDeployRunner()
+	e.hello()
+	_, stopped, cancel := e.start()
+	status := func(env string) api.EnvironmentStatus {
+		code, raw := e.do("GET", "/api/v1/products/crafter/environments/"+env, e.user, nil)
+		var st api.EnvironmentStatus
+		decode(t, raw, &st)
+		if code != 200 {
+			t.Fatalf("%d %s", code, raw)
+		}
+		return st
+	}
+	waitFor(t, "the reason on production", func() bool {
+		return status("production").AutomationWaiting == "no release has been verified on testing yet"
+	})
+	e.pushDev("14")
+	waitFor(t, "release 1 verified on testing", func() bool { return e.envState().VerifiedRelease == 1 })
+	waitFor(t, "the reason gone on production", func() bool { return status("production").AutomationWaiting == "" })
+	if st := status("testing"); st.AutomationWaiting != "" {
+		t.Errorf("testing: %+v", st)
+	}
+	cancel()
+	if err := <-stopped; err != nil {
+		t.Fatal(err)
+	}
+}

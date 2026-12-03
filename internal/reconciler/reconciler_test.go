@@ -1132,3 +1132,63 @@ func TestFailedAtTargetKeepsDeployFailed(t *testing.T) {
 		t.Errorf("%+v, starts %d", es, w.cd.count())
 	}
 }
+
+// TestWaitingSaysWhyNoTargetIsBuilt: an environment automation can build
+// no target for says why, and stops saying it once it can.
+func TestWaitingSaysWhyNoTargetIsBuilt(t *testing.T) {
+	w := newWorld(t, nil)
+	if got := w.r.Waiting("shop", "testing"); got != "no release of shop has been accepted yet" {
+		t.Errorf("testing before a release: %q", got)
+	}
+	if got := w.r.Waiting("shop", "production"); got != "no release has been verified on testing yet" {
+		t.Errorf("production before a release: %q", got)
+	}
+	w.hosts.setFail("1")
+	w.release("1")
+	w.settle()
+	if got := w.r.Waiting("shop", "testing"); got != "" {
+		t.Errorf("testing with a release: %q", got)
+	}
+	if got := w.r.Waiting("shop", "production"); got != "no release has been verified on testing yet" {
+		t.Errorf("production after a failed release on testing: %q", got)
+	}
+	w.hosts.setFail("")
+	w.release("2")
+	w.settle()
+	if got := w.r.Waiting("shop", "production"); got != "" {
+		t.Errorf("production after release 2 was verified on testing: %q", got)
+	}
+	if got := w.r.Waiting("shop", "staging"); got != "" {
+		t.Errorf("an unknown environment: %q", got)
+	}
+}
+
+// TestUnverifiedWarningAfterAFailedDeployment: a failed deployment of
+// release 2 on testing records its revision, but version 2 did not run
+// there: the plan of production for release 1 warns about nothing, and
+// one for version 2 says testing has 1.
+func TestUnverifiedWarningAfterAFailedDeployment(t *testing.T) {
+	w := newWorld(t, nil)
+	w.release("1")
+	w.settle()
+	w.hosts.setFail("2")
+	w.release("2")
+	w.settle()
+	if v := w.desiredVersion("testing"); v != "2" {
+		t.Fatalf("testing's desired revision has %q", v)
+	}
+	p, err := w.pl.Prepare(context.Background(), "shop", "production", planner.Source{Kind: planner.SourceAuto}, "alice")
+	if err != nil || p == nil {
+		t.Fatalf("%+v %v", p, err)
+	}
+	if p.Source != "release 1" || len(p.Warnings) != 0 {
+		t.Errorf("release 1 on production: %s %q", p.Source, p.Warnings)
+	}
+	p, err = w.pl.Prepare(context.Background(), "shop", "production", planner.Source{Kind: planner.SourceRelease, Release: 2}, "alice")
+	if err != nil || p == nil {
+		t.Fatalf("%+v %v", p, err)
+	}
+	if want := "service web: version 2 has not run on testing (testing has 1)"; !slices.Contains(p.Warnings, want) {
+		t.Errorf("release 2 on production: %q", p.Warnings)
+	}
+}

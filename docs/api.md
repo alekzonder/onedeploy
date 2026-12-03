@@ -292,6 +292,16 @@ only on a new target, also when the hosts are out of sync):
 {"automation":{"outcome":"deploy-failed","target_release":14}}
 ```
 
+`automation_waiting` says why automation builds no plan for the environment
+(absent when it has a target): no release is eligible there yet (`no
+release has been verified on testing yet`, `no release of crafter has been
+accepted yet`), or the planner cannot build the target, in its words.
+`onedeploy status` shows it as `automation: waiting; <reason>`:
+
+```json
+{"verified_release":0,"automation_waiting":"no release has been verified on testing yet"}
+```
+
 ### Look
 
 ```sh
@@ -358,8 +368,9 @@ second host started with a copy of the agent's configuration and token) is
 409 `agent web-2 is already connected from another host; give every host
 its own name and token (a host that replaces it is accepted once the old one
 has been silent for 1m30s)` while the current one is online (the duration is
-the master's `agent_timeout`), logged at WARN and audited. When the current one is offline, the new instance takes over (a
-replaced host): logged at WARN and audited with `instance changed`.
+the master's `agent_timeout`), logged at WARN and audited. When the
+current one is offline, the new instance takes over (a replaced host):
+logged at WARN and audited with `instance changed`.
 
 Every request of an agent counts as a sign of life; see [online and
 offline](/agent#online-and-offline).

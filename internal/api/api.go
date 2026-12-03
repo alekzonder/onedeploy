@@ -553,6 +553,11 @@ type EnvironmentStatus struct {
 	// Automation is what automation did last on the environment; absent
 	// when it has not acted on it.
 	Automation *AutomationStatus `json:"automation,omitempty"`
+	// AutomationWaiting says why automation builds no plan for the
+	// environment: no release is eligible there yet (nothing verified on
+	// the environment its after names), or the planner cannot build the
+	// target (its message); absent when automation has a target.
+	AutomationWaiting string `json:"automation_waiting,omitempty"`
 }
 
 // AutomationStatus is the last attempt of automation on an environment.

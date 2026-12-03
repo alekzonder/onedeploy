@@ -2698,6 +2698,10 @@
           "automation": {
             "$ref": "#/components/schemas/AutomationStatus",
             "description": "What automation did last on the environment; absent when it has not acted on it."
+          },
+          "automation_waiting": {
+            "type": "string",
+            "description": "Why automation builds no plan for the environment: no release is eligible there yet, or the planner cannot build the target (its message); absent when automation has a target."
           }
         },
         "additionalProperties": false,

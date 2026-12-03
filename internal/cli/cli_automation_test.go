@@ -94,3 +94,29 @@ func TestStatusOnHoldShowsAutomationOff(t *testing.T) {
 		}
 	}
 }
+
+// TestStatusShowsWhyAutomationWaits: an environment automation can build
+// no plan for says why on one line, escaped, also before any attempt.
+func TestStatusShowsWhyAutomationWaits(t *testing.T) {
+	for _, a := range []*api.AutomationStatus{nil, {Outcome: "applied", TargetRelease: 14}} {
+		var out bytes.Buffer
+		st := api.EnvironmentStatus{Product: "crafter", Environment: "production", Deploy: "approve", Sync: "empty",
+			Automation: a, AutomationWaiting: "no release has been verified on testing yet\n  apply: x"}
+		if err := printEnvironmentStatus(&out, st); err != nil {
+			t.Fatal(err)
+		}
+		want := "  automation: waiting; no release has been verified on testing yet\\n  apply: x\n"
+		if lines := strings.SplitAfter(out.String(), "\n"); len(lines) < 2 || lines[1] != want {
+			t.Errorf("%+v:\n%s", a, out.String())
+		}
+	}
+	var out bytes.Buffer
+	st := api.EnvironmentStatus{Product: "crafter", Environment: "production", Deploy: "approve", Sync: "empty",
+		Hold: &api.Hold{By: "alice"}, AutomationWaiting: "no release has been verified on testing yet"}
+	if err := printEnvironmentStatus(&out, st); err != nil {
+		t.Fatal(err)
+	}
+	if lines := strings.SplitAfter(out.String(), "\n"); len(lines) < 2 || lines[1] != "  automation: off (hold)\n" {
+		t.Errorf("on hold:\n%s", out.String())
+	}
+}

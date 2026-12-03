@@ -59,8 +59,11 @@ lowers the versions of production by itself. Whenever the verified release
 of testing grows, the environments after it are reconciled at once.
 
 A plan for an environment with `after` warns about every service whose
-version is not the one the `after` environment's desired revision has, on
-any target from a release or a file:
+version is not the one that ran on the `after` environment, on any target
+from a release or a file. What ran there is its newest revision that a
+deployment applied: a deployment that failed records its revision too
+(the desired revision), but its versions did not run, so they do not
+count:
 
 ```text
   warning: service web: version 14 has not run on testing (testing has 12)
@@ -198,5 +201,21 @@ automation will not act on it:
   automation: at release 14; the hosts differ from revision 9; automation acts on a new release only: onedeploy plan crafter testing
 ```
 
+When automation can build no plan at all, the line says why, in one line:
+no release is eligible yet (on an environment with `after`, nothing has
+been verified on that environment yet), or the planner cannot build the
+target, in the planner's words. It takes the place of the outcome above,
+also before automation ever acted on the environment:
+
+```text
+crafter/production  approve  no revision yet  EMPTY
+  automation: waiting; no release has been verified on testing yet
+```
+
+The line goes away at the first pass that has a target again (a release
+verified on testing, a pin removed). On hold the line is `automation: off
+(hold)` whatever the reason.
+
 The API gives the same as `automation` in the [status of an
-environment](/api#pins-and-hold) (`at_target` true for the line above).
+environment](/api#pins-and-hold) (`at_target` true for the line above), and
+the reason as `automation_waiting`.

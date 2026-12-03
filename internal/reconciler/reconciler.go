@@ -103,6 +103,7 @@ type Reconciler struct {
 	backoff map[api.Pair]time.Duration
 	timers  map[api.Pair]func()
 	order   map[api.Pair]*sync.Mutex // see announcing
+	waiting map[api.Pair]string      // see Waiting
 	wake    chan struct{}
 }
 
@@ -120,7 +121,8 @@ func New(st *store.Store, cfg *config.Config, pl Planner, dp Deployer, onlineAge
 		},
 		queued: map[api.Pair]bool{}, running: map[api.Pair]bool{}, again: map[api.Pair]bool{},
 		backoff: map[api.Pair]time.Duration{}, timers: map[api.Pair]func(){}, order: map[api.Pair]*sync.Mutex{},
-		wake: make(chan struct{}, 1),
+		waiting: map[api.Pair]string{},
+		wake:    make(chan struct{}, 1),
 	}
 }
 
@@ -284,6 +286,35 @@ func (r *Reconciler) idle() bool {
 // last release verified on that environment.
 func (r *Reconciler) Eligible(product, environment string) (int, error) {
 	return r.pl.Eligible(product, environment)
+}
+
+// Waiting says why automation builds no plan for the pair: no release is
+// eligible there yet, or the planner cannot build its target (the
+// planner's message); "" when its last pass got a target. It is what the
+// last pass found, kept in memory: a master that starts reconciles every
+// pair, so it is found again.
+func (r *Reconciler) Waiting(product, environment string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.waiting[api.Pair{Product: product, Environment: environment}]
+}
+
+func (r *Reconciler) setWaiting(pair api.Pair, reason string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if reason == "" {
+		delete(r.waiting, pair)
+	} else {
+		r.waiting[pair] = reason
+	}
+}
+
+// noEligible is why a pair has no eligible release.
+func (r *Reconciler) noEligible(pair api.Pair) string {
+	if after := r.cfg.Products[pair.Product].Environments[pair.Environment].After; after != "" {
+		return "no release has been verified on " + after + " yet"
+	}
+	return "no release of " + pair.Product + " has been accepted yet"
 }
 
 // Preview builds, without storing it, the plan automation would build now

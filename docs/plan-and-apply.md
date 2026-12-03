@@ -145,8 +145,9 @@ Warnings do not fail a plan; they are shown with it:
   12`, and one that matches no service of the release: `pin of service api
   (version 3) matches no service of release 118 in production` (also when
   the release has the service in another environment);
-- for an environment with `after`, a service whose version the `after`
-  environment does not have (on a target from a release or a file):
+- for an environment with `after`, a service whose version did not run on
+  the `after` environment, that is, is not in its last revision a
+  deployment applied (on a target from a release or a file):
   `service web: version 14 has not run on testing (testing has 12)`, or
   `(testing does not have it)`;
 - what a module warns about in its `check`, for the docker module for
@@ -200,7 +201,7 @@ stored plans and `onedeploy plans show <id>` shows one again.
 | `applying` | its deployment runs |
 | `applied` | its deployment applied |
 | `stale` | another plan of the environment was applied and recorded a revision after this one was made; build a new plan |
-| `superseded` | a ready plan of automation that a newer plan of automation replaced |
+| `superseded` | a ready plan of automation that a newer plan of automation replaced; a plan a person made without a source counts as one of automation, so automation's next plan of the environment supersedes it too while it is not applied |
 | `cancelled` | cancelled with `onedeploy plans cancel <id>` |
 
 Only a `ready` plan can be applied (`plan 2 is cancelled: only a ready plan

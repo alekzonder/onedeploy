@@ -39,7 +39,9 @@ Without a flag the target is the one automation would bring: the eligible
 release (the latest accepted release of the product, or, for an
 environment with after, the last release verified on that environment)
 with the pins of the environment and the latest versions of the secrets.
-Applying such a plan does not put the environment on hold. The target may
+Applying such a plan does not put the environment on hold. Such a plan is
+automation's: while it waits, automation's next plan of the environment
+(a new release, a pin, a new secret version) supersedes it. The target may
 also come from a release (--release N, or --release latest for the latest
 accepted release, pins applied), from a past revision (--revision) or from
 a state file (-f, for example one written by "onedeploy state get"; -
@@ -48,8 +50,9 @@ reads stdin); applying one of those puts the environment on hold.
 A plan that passed its checks is ready and is applied with "onedeploy apply
 <id>"; one that failed is kept, with what failed. When the target is what
 the environment has, no plan is made: "nothing to change". For an
-environment with after, a service whose version is not the one the after
-environment has is warned about ("version 14 has not run on testing").
+environment with after, a service whose version is not the one that ran on
+the after environment (its last revision a deployment applied) is warned
+about ("version 14 has not run on testing").
 
 Flags:
   -f, --file F        the target is the state file F; - reads stdin

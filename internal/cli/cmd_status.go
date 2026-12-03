@@ -37,7 +37,9 @@ the last verified release, when there is one, and "HOLD (by <name>:
 plan-failed, deploy-failed), so that you can see why it does nothing, or
 "automation: at release <n>; the hosts differ from revision <r> ..." when the
 environment is at automation's target but out of sync (automation acts on a
-new release only), or "automation: off (hold)" on hold; per agent, its services with
+new release only), "automation: waiting; <reason>" when automation can
+build no plan (no release verified yet on the environment its after names,
+a target the planner refuses), or "automation: off (hold)" on hold; per agent, its services with
 the desired and the actual version, how many instances serve of how many
 wanted, "pinned <version>" for a pinned service and, when the service is
 not in sync, why (not released; released 14, desired 12; not converged: 1
@@ -138,7 +140,7 @@ func printEnvironmentStatus(w io.Writer, st api.EnvironmentStatus) error {
 	}
 	tw := newTable(w)
 	tw.line("%s/%s  %s  %s  %s", st.Product, st.Environment, st.Deploy, head, sync)
-	if st.Automation != nil {
+	if st.Automation != nil || st.AutomationWaiting != "" {
 		tw.line("  automation: %s", automationLine(st))
 	}
 	for _, ag := range st.Agents {
@@ -172,12 +174,15 @@ func printEnvironmentStatus(w io.Writer, st api.EnvironmentStatus) error {
 
 // automationLine is what follows "automation: ": the outcome and what it
 // means, or, when the environment is at automation's target but out of
-// sync, that automation will not repair it; "off (hold)" on hold, where
-// automation does nothing.
+// sync, that automation will not repair it; "waiting; <reason>" when it
+// can build no plan; "off (hold)" on hold, where automation does nothing.
 func automationLine(st api.EnvironmentStatus) string {
 	a := st.Automation
 	if st.Hold != nil {
 		return "off (hold)"
+	}
+	if st.AutomationWaiting != "" {
+		return "waiting; " + st.AutomationWaiting
 	}
 	if a.AtTarget && st.Sync == api.SyncOutOfSync {
 		at := "the target"

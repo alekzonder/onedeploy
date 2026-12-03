@@ -255,8 +255,8 @@ func (s *Server) statusOf(src *syncSources, pair api.Pair) (api.EnvironmentStatu
 }
 
 // addAutomationState adds to a status what the master remembers for
-// automation: hold, the pins, the last verified release and the last
-// attempt of automation.
+// automation: hold, the pins, the last verified release, the last
+// attempt of automation and why it builds no plan, when it cannot.
 func (s *Server) addAutomationState(out *api.EnvironmentStatus, pair api.Pair, desired *store.RevisionRow) error {
 	es, err := s.st.EnvState(pair.Product, pair.Environment)
 	if err != nil {
@@ -269,6 +269,9 @@ func (s *Server) addAutomationState(out *api.EnvironmentStatus, pair api.Pair, d
 	if es.AutoOutcome != "" {
 		out.Automation = &api.AutomationStatus{Outcome: es.AutoOutcome, TargetRelease: es.AutoTargetRelease,
 			AtTarget: es.AutoOutcome == reconciler.OutcomeApplied && desired != nil && desired.ContentHash == es.AutoTargetHash}
+	}
+	if s.rec != nil {
+		out.AutomationWaiting = s.rec.Waiting(pair.Product, pair.Environment)
 	}
 	pins, err := s.st.Pins(pair.Product, pair.Environment)
 	if err != nil {
