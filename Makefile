@@ -29,8 +29,9 @@ fmt: ## Format the code
 fmt-check: ## Fail if any file is not gofmt-formatted
 	@out=$$(gofmt -l .); if [ -n "$$out" ]; then echo "not formatted:"; echo "$$out"; exit 1; fi
 
-vet: ## Run go vet
+vet: ## Run go vet (also on the e2e tests, which it compiles but does not run)
 	go vet ./...
+	go vet -tags e2e ./cmd/onedeploy-docker/
 
 $(GOLANGCI):
 	GOBIN=$(CURDIR)/bin CGO_ENABLED=1 go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_VERSION)
@@ -52,7 +53,7 @@ release-assets: ## Cross-build release assets and checksums into dist/release/
 	done
 	@cd dist/release && sha256sum onedeploy* > checksums.txt
 
-e2e: ## Rollout test on a real docker
+e2e: ## Rollout test on a real docker: TestE2ERollout (/rolling, /unhealthy), TestE2EResume, TestE2ERecreate
 	go test -tags e2e -count=1 ./cmd/onedeploy-docker/ -run E2E -v
 
 clean: ## Remove build output

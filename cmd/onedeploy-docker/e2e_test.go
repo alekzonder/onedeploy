@@ -11,6 +11,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -29,10 +30,17 @@ import (
 
 const (
 	e2eRef       = "onedeploy-e2e/app"
+	e2eBase      = "busybox:1.37"
 	e2eSecret    = "api_token"
 	e2eSecretVal = "top $ecret #1 value"
 	e2eEnvVal    = "a $HOME b #not-a-comment"
 	e2eCall      = 2 * time.Minute
+
+	// proxyEvery is how often the proxy reads the containers; a real proxy
+	// reloads no faster.
+	proxyEvery = 500 * time.Millisecond
+	// proxyFailFor is how long the proxy may fail to read the containers.
+	proxyFailFor = 5 * time.Second
 )
 
 // e2eVersions are the images the tests build: the target of the
@@ -80,7 +88,8 @@ func mustDocker(t *testing.T, args ...string) string {
 	return out
 }
 
-// e2eSetup skips without docker, builds the images and the module once.
+// e2eSetup skips without docker or without the base image (the build must
+// not pull), and builds the images and the module once.
 func e2eSetup(t *testing.T) *modules.Info {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -88,10 +97,13 @@ func e2eSetup(t *testing.T) *modules.Info {
 	if _, err := docker(ctx, "info"); err != nil {
 		t.Skipf("no docker: %v", err)
 	}
+	if _, err := docker(ctx, "image", "inspect", e2eBase); err != nil {
+		t.Skipf("the base image %s is not local and the test does not pull: %v", e2eBase, err)
+	}
 	e2eBuildOnce.Do(func() {
 		e2eBuilt = true
 		for v, target := range e2eVersions {
-			if _, err := docker(context.Background(), "build", "-q", "--target", target,
+			if _, err := docker(context.Background(), "build", "-q", "--pull=false", "--target", target,
 				"--build-arg", "VERSION="+v, "-t", e2eRef+":"+v, "testdata/e2e"); err != nil {
 				e2eBuildErr = err
 				return
@@ -126,7 +138,6 @@ func randomHex(t *testing.T) string {
 
 // e2eService is one service of a product of its own on a network of its own.
 type e2eService struct {
-	t                *testing.T
 	info             *modules.Info
 	product, service string
 	network          string
@@ -135,12 +146,11 @@ type e2eService struct {
 	params           map[string]any
 }
 
-func newE2EService(t *testing.T, service string) *e2eService {
+func newE2EService(t *testing.T, service string, params func(network string) map[string]any) *e2eService {
 	info := e2eSetup(t)
 	suffix := randomHex(t)
 	tmp := t.TempDir()
 	s := &e2eService{
-		t:          t,
 		info:       info,
 		product:    "onedeploy-e2e-" + suffix,
 		service:    service,
@@ -149,6 +159,7 @@ func newE2EService(t *testing.T, service string) *e2eService {
 		secretsDir: filepath.Join(tmp, "secrets"),
 	}
 	s.project = s.product + "_test_" + service
+	s.params = params(s.network)
 	if err := os.MkdirAll(s.secretsDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +177,7 @@ func newE2EService(t *testing.T, service string) *e2eService {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		if resp, err := modules.Remove(ctx, s.info, s.request("1", nil), s.call(time.Minute)); err != nil {
+		if resp, err := modules.Remove(ctx, s.info, s.request(t, "1", nil), s.call(t, time.Minute)); err != nil {
 			t.Logf("cleanup: remove: %v", err)
 		} else if resp.Error != nil {
 			t.Logf("cleanup: remove: %s", resp.Error.Message)
@@ -186,7 +197,7 @@ func newE2EService(t *testing.T, service string) *e2eService {
 }
 
 // request is the request of a version with s.params, overridden by extra.
-func (s *e2eService) request(version string, extra map[string]any) module.Request {
+func (s *e2eService) request(t *testing.T, version string, extra map[string]any) module.Request {
 	params := map[string]any{}
 	for k, v := range s.params {
 		params[k] = v
@@ -196,7 +207,7 @@ func (s *e2eService) request(version string, extra map[string]any) module.Reques
 	}
 	raw, err := json.Marshal(params)
 	if err != nil {
-		s.t.Fatal(err)
+		t.Fatal(err)
 	}
 	return module.Request{
 		Product:     s.product,
@@ -210,48 +221,94 @@ func (s *e2eService) request(version string, extra map[string]any) module.Reques
 	}
 }
 
-func (s *e2eService) call(timeout time.Duration) modules.Call {
-	return modules.Call{Log: &lineLog{t: s.t, prefix: s.service + ": "}, Timeout: timeout}
+func (s *e2eService) call(t *testing.T, timeout time.Duration) modules.Call {
+	return modules.Call{Log: &lineLog{t: t, prefix: s.service + ": "}, Timeout: timeout}
 }
 
 // release releases the version and returns the module's error, if any.
-func (s *e2eService) release(version string, extra map[string]any, timeout time.Duration) error {
-	s.t.Helper()
-	s.t.Logf("release %s", version)
-	resp, err := modules.Release(context.Background(), s.info, s.request(version, extra), s.call(timeout))
+func (s *e2eService) release(t *testing.T, version string, extra map[string]any) error {
+	t.Helper()
+	t.Logf("release %s", version)
+	resp, err := modules.Release(context.Background(), s.info, s.request(t, version, extra), s.call(t, e2eCall))
 	switch {
 	case err != nil:
 		return err
 	case resp.Error != nil:
-		return fmt.Errorf("%s", resp.Error.Message)
+		return errors.New(resp.Error.Message)
 	}
 	return nil
 }
 
-func (s *e2eService) mustRelease(version string) {
-	s.t.Helper()
-	if err := s.release(version, nil, e2eCall); err != nil {
-		s.t.Fatalf("release %s: %v", version, err)
+func (s *e2eService) mustRelease(t *testing.T, version string) {
+	t.Helper()
+	if err := s.release(t, version, nil); err != nil {
+		t.Fatalf("release %s: %v", version, err)
 	}
 }
 
-func (s *e2eService) status() *module.StatusResponse {
-	s.t.Helper()
-	resp, err := modules.Status(context.Background(), s.info, s.request("1", nil), s.call(time.Minute))
+// running is a release call running in the background.
+type running struct {
+	log    *lineLog
+	cancel context.CancelFunc
+	done   chan struct{}
+	err    error
+}
+
+// startRelease starts a release call that the test kills with kill.
+func (s *e2eService) startRelease(t *testing.T, version string, extra map[string]any) *running {
+	t.Logf("release %s in the background", version)
+	ctx, cancel := context.WithCancel(context.Background())
+	r := &running{log: &lineLog{t: t, prefix: s.service + ": "}, cancel: cancel, done: make(chan struct{})}
+	req := s.request(t, version, extra)
+	go func() {
+		defer close(r.done)
+		resp, err := modules.Release(ctx, s.info, req, modules.Call{Log: r.log, Timeout: e2eCall})
+		switch {
+		case err != nil:
+			r.err = err
+		case resp.Error != nil:
+			r.err = errors.New(resp.Error.Message)
+		}
+	}()
+	t.Cleanup(func() { cancel(); <-r.done })
+	return r
+}
+
+// kill cancels the call, which makes internal/modules kill the module's
+// process group with SIGKILL, and waits until the call has returned.
+func (r *running) kill(t *testing.T) error {
+	t.Helper()
+	r.cancel()
+	<-r.done
+	return r.err
+}
+
+func (r *running) finished() bool {
+	select {
+	case <-r.done:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *e2eService) status(t *testing.T) *module.StatusResponse {
+	t.Helper()
+	resp, err := modules.Status(context.Background(), s.info, s.request(t, "1", nil), s.call(t, time.Minute))
 	if err != nil {
-		s.t.Fatal(err)
+		t.Fatal(err)
 	}
 	if resp.Error != nil {
-		s.t.Fatalf("status: %s", resp.Error.Message)
+		t.Fatalf("status: %s", resp.Error.Message)
 	}
 	return resp
 }
 
 // wantStatus asserts the service runs exactly n healthy instances of the
 // version and nothing else.
-func (s *e2eService) wantStatus(version string, n int) {
-	s.t.Helper()
-	st := s.status()
+func (s *e2eService) wantStatus(t *testing.T, version string, n int) {
+	t.Helper()
+	st := s.status(t)
 	var b strings.Builder
 	healthy := 0
 	for _, in := range st.Instances {
@@ -261,22 +318,109 @@ func (s *e2eService) wantStatus(version string, n int) {
 		}
 	}
 	if st.Version != version || healthy != n || len(st.Instances) != n {
-		s.t.Fatalf("status: version %q, want %d healthy instances of version %s:%s", st.Version, n, version, b.String())
+		t.Fatalf("status: version %q, want exactly %d healthy instances of version %s:%s", st.Version, n, version, b.String())
 	}
 }
 
-// containerIDs is the containers of the project, also stopped ones.
-func (s *e2eService) containerIDs() []string {
-	s.t.Helper()
-	return strings.Fields(mustDocker(s.t, "ps", "-a", "-q", "--filter", "label=com.docker.compose.project="+s.project))
+// ctr is one container of the project as docker inspect shows it.
+type ctr struct {
+	ID, Name, Version, State, Health, IP string
 }
 
-// lineLog writes the module's log into the test log, a line at a time.
+func (c ctr) healthy() bool { return c.State == "running" && c.Health == "healthy" }
+
+func (c ctr) String() string {
+	return fmt.Sprintf("%s version %s %s %s", c.Name, c.Version, c.State, c.Health)
+}
+
+// snapshot is the project's containers, also stopped ones.
+func (s *e2eService) snapshot(ctx context.Context) ([]ctr, error) {
+	ids, err := docker(ctx, "ps", "-a", "-q", "--filter", "label=com.docker.compose.project="+s.project)
+	if err != nil {
+		return nil, err
+	}
+	fields := strings.Fields(ids)
+	if len(fields) == 0 {
+		return nil, nil
+	}
+	// A container removed since ps makes inspect fail; the others are
+	// still on stdout.
+	out, err := docker(ctx, append([]string{"inspect"}, fields...)...)
+	var raw []struct {
+		ID    string `json:"Id"`
+		Name  string
+		State struct {
+			Status string
+			Health *struct{ Status string }
+		}
+		Config          struct{ Labels map[string]string }
+		NetworkSettings struct {
+			Networks map[string]struct{ IPAddress string }
+		}
+	}
+	if jerr := json.Unmarshal([]byte(out), &raw); jerr != nil {
+		if err != nil {
+			return nil, err
+		}
+		return nil, jerr
+	}
+	cs := make([]ctr, 0, len(raw))
+	for _, r := range raw {
+		c := ctr{
+			ID:      r.ID,
+			Name:    strings.TrimPrefix(r.Name, "/"),
+			Version: r.Config.Labels[labelPrefix+"version"],
+			State:   r.State.Status,
+			Health:  "none",
+			IP:      r.NetworkSettings.Networks[s.network].IPAddress,
+		}
+		if r.State.Health != nil {
+			c.Health = r.State.Health.Status
+		}
+		cs = append(cs, c)
+	}
+	return cs, nil
+}
+
+func mustSnapshot(t *testing.T, s *e2eService) []ctr {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cs, err := s.snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cs
+}
+
+// countCtr is the containers of the version (any version with "") that
+// satisfy ok (any with nil).
+func countCtr(cs []ctr, version string, ok func(ctr) bool) int {
+	n := 0
+	for _, c := range cs {
+		if (version == "" || c.Version == version) && (ok == nil || ok(c)) {
+			n++
+		}
+	}
+	return n
+}
+
+func describeCtrs(cs []ctr) string {
+	var b strings.Builder
+	for _, c := range cs {
+		b.WriteString("\n  " + c.String())
+	}
+	return b.String()
+}
+
+// lineLog writes the module's log into the test log, a line at a time,
+// and keeps the lines.
 type lineLog struct {
 	t      *testing.T
 	prefix string
 	mu     sync.Mutex
 	buf    []byte
+	lines  []string
 }
 
 func (l *lineLog) Write(p []byte) (int, error) {
@@ -288,67 +432,92 @@ func (l *lineLog) Write(p []byte) (int, error) {
 		if i < 0 {
 			return len(p), nil
 		}
-		l.t.Log(l.prefix + string(l.buf[:i]))
+		line := string(l.buf[:i])
+		l.lines = append(l.lines, line)
+		l.t.Log(l.prefix + line)
 		l.buf = l.buf[i+1:]
 	}
 }
 
-// inspected is the part of docker inspect the proxy reads.
-type inspected struct {
-	State struct {
-		Status string
-		Health *struct{ Status string }
+// seen reports whether the module logged a line that starts with prefix.
+func (l *lineLog) seen(prefix string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, line := range l.lines {
+		if strings.HasPrefix(line, prefix) {
+			return true
+		}
 	}
-	NetworkSettings struct {
-		Networks map[string]struct{ IPAddress string }
-	}
+	return false
 }
 
 // proxy follows the health of the project's containers as a proxy would:
-// a container is a backend while it runs and is healthy.
+// a container is a backend while it runs and is healthy. It also records
+// a backend that stopped or went away without turning unhealthy first (it
+// was not drained), and the fewest backends while a watch is on.
 type proxy struct {
-	s        *e2eService
-	mu       sync.Mutex
-	backends []string // host:port
-	err      error
+	s         *e2eService
+	refreshMu sync.Mutex // one refresh at a time
+
+	mu           sync.Mutex
+	backends     map[string]string // container ID: host:port
+	undrained    []string
+	watching     bool
+	fewest       int
+	failingSince time.Time
+	err          error // the refresh failed for longer than proxyFailFor
 }
 
 func (p *proxy) refresh(ctx context.Context) error {
-	ids, err := docker(ctx, "ps", "-a", "-q", "--filter", "label=com.docker.compose.project="+p.s.project)
+	p.refreshMu.Lock()
+	defer p.refreshMu.Unlock()
+	cs, err := p.s.snapshot(ctx)
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	if err != nil {
+		if p.failingSince.IsZero() {
+			p.failingSince = time.Now()
+		} else if time.Since(p.failingSince) > proxyFailFor && p.err == nil {
+			p.err = fmt.Errorf("the proxy could not read the containers for %s: %w", proxyFailFor, err)
+		}
 		return err
 	}
-	var backends []string
-	if fields := strings.Fields(ids); len(fields) > 0 {
-		// A container removed since ps makes inspect fail; the others are
-		// still on stdout.
-		out, err := docker(ctx, append([]string{"inspect"}, fields...)...)
-		var cs []inspected
-		if jerr := json.Unmarshal([]byte(out), &cs); jerr != nil {
-			if err != nil {
-				return err
-			}
-			return jerr
-		}
-		for _, c := range cs {
-			if c.State.Status != "running" || c.State.Health == nil || c.State.Health.Status != "healthy" {
-				continue
-			}
-			if ip := c.NetworkSettings.Networks[p.s.network].IPAddress; ip != "" {
-				backends = append(backends, ip+":3000")
-			}
+	p.failingSince = time.Time{}
+	byID := map[string]ctr{}
+	backends := map[string]string{}
+	for _, c := range cs {
+		byID[c.ID] = c
+		if c.healthy() && c.IP != "" {
+			backends[c.ID] = c.IP + ":3000"
 		}
 	}
-	p.mu.Lock()
+	for id := range p.backends {
+		if _, still := backends[id]; still {
+			continue
+		}
+		if c, ok := byID[id]; !ok || c.State != "running" {
+			name := id[:12]
+			if ok {
+				name = c.String()
+			}
+			p.undrained = append(p.undrained, time.Now().Format("15:04:05.000")+" "+name+": stopped while a backend")
+		}
+	}
 	p.backends = backends
-	p.mu.Unlock()
+	if p.watching {
+		p.fewest = min(p.fewest, len(backends))
+	}
 	return nil
 }
 
 func (p *proxy) current() []string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return append([]string(nil), p.backends...)
+	out := make([]string, 0, len(p.backends))
+	for _, addr := range p.backends {
+		out = append(out, addr)
+	}
+	return out
 }
 
 // client sends a request to a backend of the proxy every 20 ms.
@@ -372,8 +541,7 @@ func (c *client) result(version string, failure error) {
 	c.last = version
 }
 
-// traffic starts the proxy and the client; stop ends both and returns the
-// client's record.
+// traffic is the proxy and the client.
 type traffic struct {
 	p      *proxy
 	c      *client
@@ -382,21 +550,21 @@ type traffic struct {
 	once   sync.Once
 }
 
-func startTraffic(s *e2eService, wantBackends int) *traffic {
-	s.t.Helper()
+func startTraffic(t *testing.T, s *e2eService, wantBackends int) *traffic {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	tr := &traffic{p: &proxy{s: s}, c: &client{versions: map[string]int{}}, cancel: cancel}
-	s.t.Cleanup(func() { tr.stop() })
+	t.Cleanup(tr.stop)
 	deadline := time.Now().Add(30 * time.Second)
 	for {
 		if err := tr.p.refresh(ctx); err != nil {
-			s.t.Fatal(err)
+			t.Fatal(err)
 		}
 		if len(tr.p.current()) >= wantBackends {
 			break
 		}
 		if time.Now().After(deadline) {
-			s.t.Fatalf("the proxy found %d backends, want %d", len(tr.p.current()), wantBackends)
+			t.Fatalf("the proxy found %d backends, want %d", len(tr.p.current()), wantBackends)
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
@@ -408,7 +576,7 @@ func startTraffic(s *e2eService, wantBackends int) *traffic {
 
 func (tr *traffic) proxyLoop(ctx context.Context) {
 	defer tr.wg.Done()
-	tick := time.NewTicker(200 * time.Millisecond)
+	tick := time.NewTicker(proxyEvery)
 	defer tick.Stop()
 	for {
 		select {
@@ -416,11 +584,7 @@ func (tr *traffic) proxyLoop(ctx context.Context) {
 			return
 		case <-tick.C:
 		}
-		if err := tr.p.refresh(ctx); err != nil && ctx.Err() == nil {
-			tr.p.mu.Lock()
-			tr.p.err = err
-			tr.p.mu.Unlock()
-		}
+		_ = tr.p.refresh(ctx)
 	}
 }
 
@@ -472,23 +636,53 @@ func (tr *traffic) stop() {
 	})
 }
 
-// check asserts that no request failed and that requests were sent.
+// capacity runs fn and asserts that the proxy had at least want backends
+// all the time, from a refresh before fn to one after it.
+func (tr *traffic) capacity(t *testing.T, want int, fn func()) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := tr.p.refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	tr.p.mu.Lock()
+	tr.p.watching, tr.p.fewest = true, len(tr.p.backends)
+	tr.p.mu.Unlock()
+	fn()
+	if err := tr.p.refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	tr.p.mu.Lock()
+	fewest := tr.p.fewest
+	tr.p.watching = false
+	tr.p.mu.Unlock()
+	t.Logf("fewest healthy backends: %d", fewest)
+	if fewest < want {
+		t.Errorf("the proxy had %d healthy backends at one time, want at least %d", fewest, want)
+	}
+}
+
+// check asserts that requests were sent, none failed, no backend was
+// stopped without being drained and the proxy could read the containers.
 func (tr *traffic) check(t *testing.T) {
 	t.Helper()
 	tr.p.mu.Lock()
-	perr := tr.p.err
+	perr, undrained := tr.p.err, append([]string(nil), tr.p.undrained...)
 	tr.p.mu.Unlock()
 	tr.c.mu.Lock()
 	defer tr.c.mu.Unlock()
 	t.Logf("requests: %d sent, %d failed, by version %v", tr.c.sent, len(tr.c.failures), tr.c.versions)
 	if perr != nil {
-		t.Logf("proxy: %v", perr)
+		t.Error(perr)
+	}
+	if len(undrained) > 0 {
+		t.Errorf("backends stopped without a drain:\n%s", strings.Join(undrained, "\n"))
 	}
 	if tr.c.sent == 0 {
-		t.Fatal("the client sent no request")
+		t.Error("the client sent no request")
 	}
 	if len(tr.c.failures) > 0 {
-		t.Fatalf("%d of %d requests failed:\n%s", len(tr.c.failures), tr.c.sent, strings.Join(tr.c.failures, "\n"))
+		t.Errorf("%d of %d requests failed:\n%s", len(tr.c.failures), tr.c.sent, strings.Join(tr.c.failures, "\n"))
 	}
 }
 
@@ -502,6 +696,18 @@ func (tr *traffic) seen(version string) int {
 	tr.c.mu.Lock()
 	defer tr.c.mu.Unlock()
 	return tr.c.versions[version]
+}
+
+// waitFor polls cond every 100 ms up to timeout.
+func waitFor(t *testing.T, timeout time.Duration, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("not within %s: %s", timeout, what)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 func e2eRollingParams(network string) map[string]any {
@@ -519,15 +725,15 @@ func e2eRollingParams(network string) map[string]any {
 }
 
 // TestE2ERollout releases v1, then v2 under traffic without one failed
-// request, then v3 that never becomes healthy, then removes the service.
+// request and never fewer than 2 healthy backends, then v3 that never
+// becomes healthy (TestE2ERollout/unhealthy), then removes the service.
 func TestE2ERollout(t *testing.T) {
-	s := newE2EService(t, "app")
-	s.params = e2eRollingParams(s.network)
+	s := newE2EService(t, "app", e2eRollingParams)
 
-	s.mustRelease("1")
-	s.wantStatus("1", 2)
+	s.mustRelease(t, "1")
+	s.wantStatus(t, "1", 2)
 	t.Run("secret and env arrive verbatim", func(t *testing.T) {
-		id := s.containerIDs()[0]
+		id := mustSnapshot(t, s)[0].ID
 		got := mustDocker(t, "exec", id, "sh", "-c", "cat /run/secrets/"+e2eSecret+"; printf '|'; printenv E2E_VALUE; printenv API_TOKEN_FILE")
 		want := e2eSecretVal + "|" + e2eEnvVal + "\n/run/secrets/" + e2eSecret + "\n"
 		if got != want {
@@ -535,9 +741,9 @@ func TestE2ERollout(t *testing.T) {
 		}
 	})
 
-	tr := startTraffic(s, 2)
+	tr := startTraffic(t, s, 2)
 	t.Run("rolling", func(t *testing.T) {
-		s.mustRelease("2")
+		tr.capacity(t, 2, func() { s.mustRelease(t, "2") })
 		time.Sleep(time.Second) // let the client hit the new containers only
 		tr.check(t)
 		if tr.seen("1") == 0 || tr.seen("2") == 0 {
@@ -546,14 +752,17 @@ func TestE2ERollout(t *testing.T) {
 		if last := tr.last(); last != "2" {
 			t.Errorf("the last response is version %q, want 2", last)
 		}
-		s.wantStatus("2", 2)
+		s.wantStatus(t, "2", 2)
 	})
 	if t.Failed() {
 		return
 	}
 
-	t.Run("TestE2EUnhealthy", func(t *testing.T) {
-		err := s.release("3", map[string]any{"rollout": map[string]any{"timeout": "15s", "settle": "2s"}}, e2eCall)
+	t.Run("unhealthy", func(t *testing.T) {
+		var err error
+		tr.capacity(t, 2, func() {
+			err = s.release(t, "3", map[string]any{"rollout": map[string]any{"timeout": "15s", "settle": "2s"}})
+		})
 		if err == nil {
 			t.Fatal("release of an unhealthy version succeeded")
 		}
@@ -562,7 +771,7 @@ func TestE2ERollout(t *testing.T) {
 			t.Errorf("the error does not say the previous version keeps serving: %v", err)
 		}
 		tr.check(t)
-		s.wantStatus("2", 2)
+		s.wantStatus(t, "2", 2)
 		compose, err := os.ReadFile(filepath.Join(s.dir, composeFile))
 		if err != nil {
 			t.Fatal(err)
@@ -574,64 +783,130 @@ func TestE2ERollout(t *testing.T) {
 	tr.stop()
 
 	t.Run("remove", func(t *testing.T) {
-		resp, err := modules.Remove(context.Background(), s.info, s.request("2", nil), s.call(time.Minute))
+		resp, err := modules.Remove(context.Background(), s.info, s.request(t, "2", nil), s.call(t, time.Minute))
 		if err != nil {
 			t.Fatal(err)
 		}
 		if resp.Error != nil {
 			t.Fatalf("remove: %s", resp.Error.Message)
 		}
-		if ids := s.containerIDs(); len(ids) > 0 {
-			t.Fatalf("containers left after remove: %v", ids)
+		if cs := mustSnapshot(t, s); len(cs) > 0 {
+			t.Fatalf("containers left after remove:%s", describeCtrs(cs))
 		}
-		if st := s.status(); st.Present {
+		if st := s.status(t); st.Present {
 			t.Fatalf("status after remove: present with %d instances", len(st.Instances))
 		}
 	})
 }
 
-// TestE2EResume interrupts a rollout by the module's timeout and makes the
-// call again: it converges, and no request fails meanwhile.
+// killPoint is a state of a rollout from 2 to 4 at which the module is
+// killed.
+type killPoint struct {
+	name  string
+	extra map[string]any // params of the killed call
+	// ready says the rollout has reached the state.
+	ready func(r *running, cs []ctr) bool
+	// after asserts the state left by the kill.
+	after func(t *testing.T, cs []ctr)
+}
+
+var killPoints = []killPoint{
+	{
+		name: "starting",
+		ready: func(_ *running, cs []ctr) bool {
+			return len(cs) == 4 && countCtr(cs, "4", nil) == 2 && countCtr(cs, "4", ctr.healthy) == 0
+		},
+		after: func(t *testing.T, cs []ctr) {
+			if len(cs) != 4 || countCtr(cs, "2", ctr.healthy) != 2 || countCtr(cs, "4", nil) != 2 {
+				t.Fatalf("want 2 healthy of version 2 and 2 new of version 4:%s", describeCtrs(cs))
+			}
+		},
+	},
+	{
+		name:  "settling",
+		extra: map[string]any{"rollout": map[string]any{"timeout": "60s", "settle": "10s"}},
+		ready: func(r *running, cs []ctr) bool {
+			return r.log.seen("settle 10s") && countCtr(cs, "2", ctr.healthy) == 2 && countCtr(cs, "4", ctr.healthy) == 2
+		},
+		after: func(t *testing.T, cs []ctr) {
+			if len(cs) != 4 || countCtr(cs, "2", ctr.healthy) != 2 || countCtr(cs, "4", ctr.healthy) != 2 {
+				t.Fatalf("want 2 healthy of each version:%s", describeCtrs(cs))
+			}
+		},
+	},
+	{
+		name:  "draining",
+		extra: map[string]any{"drain": map[string]any{"command": "touch /tmp/drain", "wait": "10s"}},
+		ready: func(r *running, cs []ctr) bool {
+			drained := func(c ctr) bool { return c.State == "running" && c.Health == "unhealthy" }
+			return r.log.seen("wait 10s for the drain") && countCtr(cs, "2", drained) == 2 && countCtr(cs, "4", ctr.healthy) == 2
+		},
+		after: func(t *testing.T, cs []ctr) {
+			drained := func(c ctr) bool { return c.State == "running" && c.Health == "unhealthy" }
+			if len(cs) != 4 || countCtr(cs, "2", drained) != 2 || countCtr(cs, "4", ctr.healthy) != 2 {
+				t.Fatalf("want 2 drained of version 2 and 2 healthy of version 4:%s", describeCtrs(cs))
+			}
+		},
+	},
+}
+
+// TestE2EResume kills the module (SIGKILL) at three points of a rollout
+// and makes the call again: it converges, no request fails and never fewer
+// than 2 backends serve.
 func TestE2EResume(t *testing.T) {
-	s := newE2EService(t, "app")
-	s.params = e2eRollingParams(s.network)
-	s.mustRelease("2")
-	s.wantStatus("2", 2)
-	tr := startTraffic(s, 2)
-
-	err := s.release("4", map[string]any{"rollout": map[string]any{"timeout": "60s", "settle": "5s"}}, 3*time.Second)
-	if err == nil {
-		t.Fatal("the release with a 3s timeout and a 5s settle succeeded")
+	for _, kp := range killPoints {
+		t.Run(kp.name, func(t *testing.T) {
+			s := newE2EService(t, "app", e2eRollingParams)
+			s.mustRelease(t, "2")
+			s.wantStatus(t, "2", 2)
+			tr := startTraffic(t, s, 2)
+			tr.capacity(t, 2, func() {
+				r := s.startRelease(t, "4", kp.extra)
+				waitFor(t, time.Minute, "the rollout reaches "+kp.name, func() bool {
+					if r.finished() {
+						t.Fatalf("the release finished before it was killed: %v", r.err)
+					}
+					return kp.ready(r, mustSnapshot(t, s))
+				})
+				err := r.kill(t)
+				t.Logf("killed: %v", err)
+				if !errors.Is(err, modules.ErrInterrupted) {
+					t.Fatalf("the killed call returned %v, want %v", err, modules.ErrInterrupted)
+				}
+				// A docker command the module ran may outlive it for a moment.
+				waitFor(t, 15*time.Second, "every container runs", func() bool {
+					cs := mustSnapshot(t, s)
+					return countCtr(cs, "", func(c ctr) bool { return c.State != "running" }) == 0
+				})
+				kp.after(t, mustSnapshot(t, s))
+				s.mustRelease(t, "4")
+			})
+			time.Sleep(time.Second)
+			tr.stop()
+			tr.check(t)
+			if last := tr.last(); last != "4" {
+				t.Errorf("the last response is version %q, want 4", last)
+			}
+			s.wantStatus(t, "4", 2)
+		})
 	}
-	t.Logf("release 4 with a 3s timeout: %v", err)
-	for _, in := range s.status().Instances {
-		t.Logf("after the interruption: %s version %s %s %s", in.Name, in.Version, in.State, in.Health)
-	}
-
-	s.mustRelease("4")
-	time.Sleep(time.Second)
-	tr.stop()
-	tr.check(t)
-	if last := tr.last(); last != "4" {
-		t.Errorf("the last response is version %q, want 4", last)
-	}
-	s.wantStatus("4", 2)
 }
 
 // TestE2ERecreate replaces a single container: never two at a time.
 func TestE2ERecreate(t *testing.T) {
-	s := newE2EService(t, "single")
-	s.params = map[string]any{
-		"replicas":    1,
-		"networks":    []string{s.network},
-		"drain":       map[string]any{"command": "touch /tmp/drain", "wait": "1s"},
-		"stop_grace":  "5s",
-		"rollout":     map[string]any{"strategy": "recreate", "timeout": "60s", "settle": "1s"},
-		"keep_images": 10,
-		"extra":       map[string]any{"init": true},
-	}
-	s.mustRelease("1")
-	s.wantStatus("1", 1)
+	s := newE2EService(t, "single", func(network string) map[string]any {
+		return map[string]any{
+			"replicas":    1,
+			"networks":    []string{network},
+			"drain":       map[string]any{"command": "touch /tmp/drain", "wait": "1s"},
+			"stop_grace":  "5s",
+			"rollout":     map[string]any{"strategy": "recreate", "timeout": "60s", "settle": "1s"},
+			"keep_images": 10,
+			"extra":       map[string]any{"init": true},
+		}
+	})
+	s.mustRelease(t, "1")
+	s.wantStatus(t, "1", 1)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
@@ -648,7 +923,7 @@ func TestE2ERecreate(t *testing.T) {
 			time.Sleep(50 * time.Millisecond)
 		}
 	}()
-	err := s.release("2", nil, e2eCall)
+	err := s.release(t, "2", nil)
 	cancel()
 	wg.Wait()
 	if err != nil {
@@ -658,5 +933,5 @@ func TestE2ERecreate(t *testing.T) {
 	if most > 1 {
 		t.Errorf("%d containers of the project at a time, want at most 1", most)
 	}
-	s.wantStatus("2", 1)
+	s.wantStatus(t, "2", 1)
 }
