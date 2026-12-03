@@ -1,0 +1,253 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/alekzonder/onedeploy/internal/api"
+	"github.com/alekzonder/onedeploy/internal/params"
+	"github.com/alekzonder/onedeploy/internal/state"
+)
+
+func removeTask() api.Task {
+	return api.Task{Kind: "remove", Product: "crafter", Environment: "testing", Service: "web", TimeoutMS: 5000, DeploymentID: 1}
+}
+
+func TestAgentModuleMissing(t *testing.T) {
+	m := newMaster(t)
+	ta := startAgent(t, m, testConfig(t, t.TempDir()))
+	m.online()
+	task := releaseTask("1", nil)
+	task.Spec.Module = "nope"
+	r := m.run(task, nil)
+	if r.OK || r.Error != `module "nope" is not installed` {
+		t.Errorf("result: %+v", r)
+	}
+	if _, err := os.Stat(ta.serviceDir() + ".json"); !os.IsNotExist(err) {
+		t.Errorf("a service file for a module that is not there: %v", err)
+	}
+	entries, err := ReadJournal(ta.cfg.Paths.State, 0)
+	if err != nil || len(entries) != 1 || entries[0].OK || entries[0].Error != r.Error {
+		t.Errorf("journal: %+v %v", entries, err)
+	}
+}
+
+func TestFailedReleaseCarriesServes(t *testing.T) {
+	m := newMaster(t)
+	ta := startAgent(t, m, testConfig(t, t.TempDir()))
+	m.online()
+	if r := m.run(releaseTask("1", nil), nil); !r.OK {
+		t.Fatalf("first release: %+v", r)
+	}
+	r := m.run(releaseTask("2", params.Map{"fail": "release"}), nil)
+	if r.OK || r.Serves != "previous" || r.Error != "release failed as scripted" || r.ConfigHash != "" {
+		t.Errorf("result: %+v", r)
+	}
+	f := ta.serviceFile(t)
+	if f.Released == nil || f.Released.Artifact.Version != "1" {
+		t.Errorf("a failed release changed the service file: %+v", f)
+	}
+	entries, err := ReadJournal(ta.cfg.Paths.State, 0)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("journal: %+v %v", entries, err)
+	}
+	if e := entries[0]; e.OK || e.From == nil || e.From.Version != "1" || e.To.Version != "2" {
+		t.Errorf("newest entry: %+v", e)
+	}
+}
+
+func TestAgentRemove(t *testing.T) {
+	m := newMaster(t)
+	ta := startAgent(t, m, testConfig(t, t.TempDir()))
+	m.online()
+	if r := m.run(releaseTask("1", nil), nil); !r.OK {
+		t.Fatalf("release: %+v", r)
+	}
+	r := m.run(removeTask(), nil)
+	if !r.OK || !r.Changed {
+		t.Fatalf("remove: %+v", r)
+	}
+	if _, err := os.Stat(ta.serviceDir()); !os.IsNotExist(err) {
+		t.Errorf("the service directory is still there: %v", err)
+	}
+	if _, err := os.Stat(ta.serviceDir() + ".json"); !os.IsNotExist(err) {
+		t.Errorf("the service file is still there: %v", err)
+	}
+	entries, err := ReadJournal(ta.cfg.Paths.State, 0)
+	if err != nil || len(entries) != 2 || entries[0].Action != "remove" || !entries[0].OK ||
+		entries[0].From == nil || entries[0].From.Version != "1" || entries[0].To != nil || entries[0].Deployment != 1 {
+		t.Errorf("journal: %+v %v", entries, err)
+	}
+	waitFor(t, "a report without web", func() bool {
+		svcs, err := m.st.AgentServices("crafter", "testing")
+		return err == nil && len(svcs["web1"]) == 0
+	})
+}
+
+func TestAgentRemoveFailsKeepsTheService(t *testing.T) {
+	m := newMaster(t)
+	ta := startAgent(t, m, testConfig(t, t.TempDir()))
+	m.online()
+	if r := m.run(releaseTask("1", params.Map{"fail": "remove"}), nil); !r.OK {
+		t.Fatalf("release: %+v", r)
+	}
+	r := m.run(removeTask(), nil)
+	if r.OK || r.Error != "remove failed as scripted" {
+		t.Fatalf("remove: %+v", r)
+	}
+	if _, err := os.Stat(ta.serviceDir() + ".json"); err != nil {
+		t.Errorf("the service file is gone after a failed remove: %v", err)
+	}
+}
+
+func TestAgentRemoveWithoutServiceFile(t *testing.T) {
+	m := newMaster(t)
+	ta := startAgent(t, m, testConfig(t, t.TempDir()))
+	m.online()
+	if err := os.MkdirAll(ta.serviceDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ta.serviceDir(), "leftover"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := m.run(removeTask(), nil)
+	if !r.OK || !r.Changed {
+		t.Fatalf("remove: %+v", r)
+	}
+	if _, err := os.Stat(ta.serviceDir()); !os.IsNotExist(err) {
+		t.Errorf("the service directory is still there: %v", err)
+	}
+	if r := m.run(removeTask(), nil); !r.OK || r.Changed {
+		t.Errorf("remove of nothing: %+v", r)
+	}
+}
+
+func TestAgentRefusesSecrets(t *testing.T) {
+	m := newMaster(t)
+	ta := startAgent(t, m, testConfig(t, t.TempDir()))
+	m.online()
+	task := releaseTask("1", nil)
+	task.Spec.Secrets = state.Secrets{"zz_key": 1, "db_password": 2}
+	r := m.run(task, nil)
+	if r.OK || r.Error != "secret db_password: this agent has no secrets provider" {
+		t.Errorf("result: %+v", r)
+	}
+	if _, err := os.Stat(filepath.Join(ta.serviceDir(), "calls")); !os.IsNotExist(err) {
+		t.Errorf("the module was called: %v", err)
+	}
+}
+
+func TestAgentRefusesAnotherModule(t *testing.T) {
+	m := newMaster(t)
+	ta := startAgent(t, m, testConfig(t, t.TempDir()))
+	m.online()
+	if r := m.run(releaseTask("1", nil), nil); !r.OK {
+		t.Fatalf("release: %+v", r)
+	}
+	data, _ := json.Marshal(serviceFile{Module: "docker", Released: spec("1", nil)})
+	if err := os.WriteFile(ta.serviceDir()+".json", data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	task := releaseTask("2", nil)
+	task.Kind = "prepare"
+	r := m.run(task, nil)
+	if r.OK || r.Error != `service web was set up with module "docker"; remove it before using module "fake"` {
+		t.Errorf("result: %+v", r)
+	}
+}
+
+func TestAgentCheckTask(t *testing.T) {
+	m := newMaster(t)
+	startAgent(t, m, testConfig(t, t.TempDir()))
+	m.online()
+	task := releaseTask("3", params.Map{"downtime": true, "release_timeout_ms": json.Number("90000")})
+	task.Kind = "check"
+	r := m.run(task, nil)
+	if !r.OK || r.Check == nil || r.Check.Artifact == nil || r.Check.Artifact.Revision != "rev-3" ||
+		!r.Check.Downtime || r.Check.ReleaseTimeoutMS != 90000 {
+		t.Errorf("check: %+v %+v", r, r.Check)
+	}
+	task.Spec.Params = params.Map{"fail": "check"}
+	r = m.run(task, nil)
+	if r.OK || r.Error != "check failed as scripted" || r.Check == nil {
+		t.Errorf("failed check: %+v", r)
+	}
+}
+
+func TestExecuteRefusesAPairItDoesNotServe(t *testing.T) {
+	cfg := testConfig(t, t.TempDir())
+	cfg.Serves = []api.Pair{{Product: "other", Environment: "testing"}}
+	a := New(cfg, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	r := a.execute(context.Background(), releaseTask("1", nil), io.Discard)
+	if r.OK || r.Error != "this agent does not serve crafter/testing" {
+		t.Errorf("result: %+v", r)
+	}
+	task := releaseTask("1", nil)
+	task.Service = "../x"
+	cfg.Serves = []api.Pair{{Product: "crafter", Environment: "testing"}}
+	if r := a.execute(context.Background(), task, io.Discard); r.OK || !strings.Contains(r.Error, `service name "../x"`) {
+		t.Errorf("result: %+v", r)
+	}
+	task = releaseTask("1", nil)
+	task.Kind = "restart"
+	if r := a.execute(context.Background(), task, io.Discard); r.OK || r.Error != `unknown task kind "restart"` {
+		t.Errorf("result: %+v", r)
+	}
+	task.Kind = "release"
+	task.Spec = nil
+	if r := a.execute(context.Background(), task, io.Discard); r.OK || r.Error != "a release task needs a spec" {
+		t.Errorf("result: %+v", r)
+	}
+}
+
+func TestLogBufferCutsLongLines(t *testing.T) {
+	b := newLogBuffer()
+	long := strings.Repeat("x", maxLine+100)
+	if _, err := b.Write([]byte("first\n" + long[:5000])); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Write([]byte(long[5000:] + "\nlast")); err != nil {
+		t.Fatal(err)
+	}
+	b.end()
+	batch, putBack := b.take(50)
+	if len(batch) != 3 || batch[0].Text != "first" || len(batch[1].Text) != maxLine || batch[2].Text != "last" || batch[0].Time.IsZero() {
+		t.Fatalf("batch: %d lines", len(batch))
+	}
+	if again, _ := b.take(50); len(again) != 0 {
+		t.Errorf("taken twice: %+v", again)
+	}
+	putBack()
+	if again, _ := b.take(50); len(again) != 3 || again[0].Text != "first" {
+		t.Errorf("after putBack: %+v", again)
+	}
+}
+
+func TestLogBufferKeepsTheNewestLines(t *testing.T) {
+	b := newLogBuffer()
+	for i := range maxPending + 10 {
+		fmt.Fprintf(b, "line %d\n", i)
+	}
+	batch, putBack := b.take(50)
+	if len(batch) != 50 || !strings.HasPrefix(batch[0].Text, "10 earlier lines of the log were dropped") || batch[1].Text != "line 10" {
+		t.Fatalf("batch: %+v", batch[:2])
+	}
+	// The master could not be reached: more lines come meanwhile.
+	fmt.Fprintf(b, "line %d\n", maxPending+10)
+	putBack()
+	batch, _ = b.take(50)
+	if !strings.HasPrefix(batch[0].Text, "11 earlier lines") || batch[1].Text != "line 11" {
+		t.Errorf("after putBack: %+v", batch[:2])
+	}
+	batch, _ = b.take(50)
+	if batch[0].Text != "line 60" {
+		t.Errorf("third batch starts with %q", batch[0].Text)
+	}
+}

@@ -1,0 +1,434 @@
+package agent
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/alekzonder/onedeploy/pkg/module"
+
+	"github.com/alekzonder/onedeploy/internal/api"
+	"github.com/alekzonder/onedeploy/internal/modules"
+	"github.com/alekzonder/onedeploy/internal/names"
+	"github.com/alekzonder/onedeploy/internal/state"
+)
+
+// The errors of tasks the agent could not finish.
+const (
+	errRestarted = "the agent restarted during the task"
+	errStopped   = "the agent was stopped during the task"
+)
+
+// The limits of the log of a task.
+const (
+	maxLine    = 8 << 10 // a longer line is cut
+	maxPending = 1000    // lines kept while the master cannot be reached
+	batchLines = 50      // a batch is sent when this many lines wait
+)
+
+// execute carries out one task and returns its result; the module's stderr
+// goes to logw. A release or a remove is written to the journal.
+func (a *Agent) execute(ctx context.Context, t api.Task, logw io.Writer) api.TaskResult {
+	from := a.releasedBefore(t)
+	res, err := a.do(ctx, t, logw)
+	switch {
+	case err == nil:
+		res.OK = true
+	case errors.Is(err, modules.ErrInterrupted) || (ctx.Err() != nil && errors.Is(err, ctx.Err())):
+		res = api.TaskResult{Error: errStopped}
+	default:
+		res.OK, res.Error = false, err.Error()
+	}
+	if t.Kind == "release" || t.Kind == "remove" {
+		a.journal(t, from, res)
+	}
+	return res
+}
+
+// releasedBefore is the version of the service released with success
+// before the task; nil when none or unknown.
+func (a *Agent) releasedBefore(t api.Task) *Version {
+	if checkNames(t) != nil {
+		return nil
+	}
+	f, err := a.local.readService(api.Pair{Product: t.Product, Environment: t.Environment}, t.Service)
+	if err != nil || f == nil || f.Released == nil {
+		return nil
+	}
+	return &Version{Version: f.Released.Artifact.Version, Revision: f.Released.Artifact.Revision}
+}
+
+func (a *Agent) journal(t api.Task, from *Version, res api.TaskResult) {
+	e := JournalEntry{
+		Time: time.Now().UTC(), Product: t.Product, Environment: t.Environment, Service: t.Service,
+		Action: t.Kind, From: from, OK: res.OK, Error: res.Error, Deployment: t.DeploymentID,
+	}
+	if t.Spec != nil && t.Kind == "release" {
+		e.To = &Version{Version: t.Spec.Artifact.Version, Revision: t.Spec.Artifact.Revision}
+	}
+	if err := appendJournal(a.cfg.Paths.State, e); err != nil {
+		a.log.Error("cannot write the journal", "error", err)
+	}
+}
+
+func checkNames(t api.Task) error {
+	for _, n := range [][2]string{{"product", t.Product}, {"environment", t.Environment}, {"service", t.Service}} {
+		if err := names.Check(n[0], n[1]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// do runs the task; an error says why it failed, the result carries what
+// the module answered.
+func (a *Agent) do(ctx context.Context, t api.Task, logw io.Writer) (api.TaskResult, error) {
+	if err := checkNames(t); err != nil {
+		return api.TaskResult{}, err
+	}
+	pair := api.Pair{Product: t.Product, Environment: t.Environment}
+	if !slices.Contains(a.cfg.Serves, pair) {
+		return api.TaskResult{}, fmt.Errorf("this agent does not serve %s/%s", t.Product, t.Environment)
+	}
+	if err := os.MkdirAll(a.local.pairDir(pair), 0o700); err != nil {
+		return api.TaskResult{}, err
+	}
+	call := modules.Call{Log: logw, Timeout: time.Duration(t.TimeoutMS) * time.Millisecond}
+	switch t.Kind {
+	case "check", "prepare", "release", "status":
+		if t.Spec == nil {
+			return api.TaskResult{}, fmt.Errorf("a %s task needs a spec", t.Kind)
+		}
+		return a.withSpec(ctx, t, pair, call)
+	case "remove":
+		return a.remove(ctx, t, pair, call)
+	}
+	return api.TaskResult{}, fmt.Errorf("unknown task kind %q", t.Kind)
+}
+
+// withSpec runs check, prepare, release or status with the task's spec.
+func (a *Agent) withSpec(ctx context.Context, t api.Task, pair api.Pair, call modules.Call) (api.TaskResult, error) {
+	if len(t.Spec.Secrets) > 0 {
+		first := slices.Sorted(maps.Keys(t.Spec.Secrets))[0]
+		return api.TaskResult{}, fmt.Errorf("secret %s: this agent has no secrets provider", first)
+	}
+	f, err := a.local.readService(pair, t.Service)
+	if err != nil {
+		return api.TaskResult{}, err
+	}
+	changes := t.Kind == "prepare" || t.Kind == "release"
+	if changes && f != nil && f.Module != t.Spec.Module {
+		return api.TaskResult{}, fmt.Errorf("service %s was set up with module %q; remove it before using module %q",
+			t.Service, f.Module, t.Spec.Module)
+	}
+	info, err := a.loadModule(ctx, t.Spec.Module)
+	if err != nil {
+		return api.TaskResult{}, err
+	}
+	req, err := a.request(pair, t.Service, t.Spec)
+	if err != nil {
+		return api.TaskResult{}, err
+	}
+	switch t.Kind {
+	case "check":
+		resp, err := modules.Check(ctx, info, req, call)
+		if err != nil {
+			return api.TaskResult{}, err
+		}
+		return api.TaskResult{Check: resp}, moduleError(resp.Error)
+	case "status":
+		resp, err := modules.Status(ctx, info, req, call)
+		if err != nil {
+			return api.TaskResult{}, err
+		}
+		return api.TaskResult{Status: resp}, moduleError(resp.Error)
+	}
+	if f == nil {
+		f = &serviceFile{Module: t.Spec.Module}
+		if err := a.local.writeService(pair, t.Service, f); err != nil {
+			return api.TaskResult{}, err
+		}
+	}
+	if err := os.MkdirAll(req.Dir, 0o700); err != nil {
+		return api.TaskResult{}, err
+	}
+	if t.Kind == "prepare" {
+		resp, err := modules.Prepare(ctx, info, req, call)
+		if err != nil {
+			return api.TaskResult{}, err
+		}
+		return api.TaskResult{Changed: resp.Changed}, moduleError(resp.Error)
+	}
+	return a.release(ctx, t, pair, f, info, req, call)
+}
+
+func (a *Agent) release(ctx context.Context, t api.Task, pair api.Pair, f *serviceFile, info *modules.Info,
+	req module.Request, call modules.Call) (api.TaskResult, error) {
+	resp, err := modules.Release(ctx, info, req, call)
+	if err != nil {
+		return api.TaskResult{}, err
+	}
+	res := api.TaskResult{Changed: resp.Changed}
+	if resp.Error != nil {
+		res.Serves = resp.Serves
+		return res, moduleError(resp.Error)
+	}
+	res.ConfigHash = resp.ConfigHash
+	f.Released = t.Spec
+	if err := a.local.writeService(pair, t.Service, f); err != nil {
+		return res, fmt.Errorf("the release succeeded but the agent could not record it: %w", err)
+	}
+	return res, nil
+}
+
+// remove asks the module of <service>.json to remove the service, then
+// deletes the file and the directory. Without the file there is nothing to
+// ask: only the directory is deleted.
+func (a *Agent) remove(ctx context.Context, t api.Task, pair api.Pair, call modules.Call) (api.TaskResult, error) {
+	dir := a.local.serviceDir(pair, t.Service)
+	f, err := a.local.readService(pair, t.Service)
+	if err != nil {
+		return api.TaskResult{}, err
+	}
+	if f == nil {
+		_, statErr := os.Stat(dir)
+		if err := os.RemoveAll(dir); err != nil {
+			return api.TaskResult{}, err
+		}
+		return api.TaskResult{Changed: statErr == nil}, nil
+	}
+	info, err := a.loadModule(ctx, f.Module)
+	if err != nil {
+		return api.TaskResult{}, err
+	}
+	s := t.Spec
+	if s == nil {
+		s = f.Released
+	}
+	req, err := a.request(pair, t.Service, s)
+	if err != nil {
+		return api.TaskResult{}, err
+	}
+	resp, err := modules.Remove(ctx, info, req, call)
+	if err != nil {
+		return api.TaskResult{}, err
+	}
+	res := api.TaskResult{Changed: resp.Changed}
+	if resp.Error != nil {
+		return res, moduleError(resp.Error)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return res, err
+	}
+	return res, removeIfThere(a.local.servicePath(pair, t.Service))
+}
+
+func moduleError(e *module.Error) error {
+	if e == nil {
+		return nil
+	}
+	return errors.New(e.Message)
+}
+
+// loadModule finds a usable module of the name.
+func (a *Agent) loadModule(ctx context.Context, name string) (*modules.Info, error) {
+	info, err := modules.Load(ctx, a.cfg.Paths.Modules, name)
+	if errors.Is(err, modules.ErrNotInstalled) {
+		return nil, fmt.Errorf("module %q is not installed", name)
+	}
+	return info, err
+}
+
+// request is the module request about a service; without a spec it carries
+// only the names and the directory.
+func (a *Agent) request(pair api.Pair, service string, s *state.Service) (module.Request, error) {
+	req := module.Request{
+		Product: pair.Product, Environment: pair.Environment, Service: service,
+		Dir: a.local.serviceDir(pair, service),
+	}
+	if s == nil {
+		return req, nil
+	}
+	p, err := json.Marshal(s.Params)
+	if err != nil {
+		return req, fmt.Errorf("params of service %s: %w", service, err)
+	}
+	req.Artifact = module.Artifact{Ref: s.Artifact.Ref, Version: s.Artifact.Version, Revision: s.Artifact.Revision}
+	req.Params = p
+	return req, nil
+}
+
+// logBuffer collects the module's stderr as lines, each with the time it
+// arrived, until they are sent.
+type logBuffer struct {
+	mu      sync.Mutex
+	lines   []api.LogLine
+	dropped int    // lines dropped because maxPending were waiting
+	partial []byte // the line being written
+	cut     bool   // the line being written was cut: the rest is skipped
+	full    chan struct{}
+}
+
+func newLogBuffer() *logBuffer { return &logBuffer{full: make(chan struct{}, 1)} }
+
+func (b *logBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n := len(p)
+	for len(p) > 0 {
+		i := bytes.IndexByte(p, '\n')
+		chunk := p
+		if i >= 0 {
+			chunk = p[:i]
+		}
+		if !b.cut {
+			if room := maxLine - len(b.partial); len(chunk) > room {
+				b.partial, b.cut = append(b.partial, chunk[:room]...), true
+			} else {
+				b.partial = append(b.partial, chunk...)
+			}
+		}
+		if i < 0 {
+			break
+		}
+		b.addLocked()
+		p = p[i+1:]
+	}
+	return n, nil
+}
+
+// end takes a last line without a line break.
+func (b *logBuffer) end() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.partial) > 0 || b.cut {
+		b.addLocked()
+	}
+}
+
+func (b *logBuffer) addLocked() {
+	text := strings.TrimSuffix(string(b.partial), "\r")
+	if b.cut {
+		text = strings.ToValidUTF8(text, "") // a rune may have been cut
+	}
+	b.lines = append(b.lines, api.LogLine{Time: time.Now().UTC(), Text: text})
+	b.partial, b.cut = b.partial[:0], false
+	b.trimLocked()
+	if len(b.lines) >= batchLines {
+		select {
+		case b.full <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (b *logBuffer) trimLocked() {
+	if over := len(b.lines) - maxPending; over > 0 {
+		b.lines = slices.Clone(b.lines[over:])
+		b.dropped += over
+	}
+}
+
+// take removes up to max lines to send, preceded by a line that says how
+// many were dropped, if any were. putBack returns them when the sending
+// failed.
+func (b *logBuffer) take(max int) (batch []api.LogLine, putBack func()) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	dropped := b.dropped
+	b.dropped = 0
+	if dropped > 0 {
+		batch = append(batch, api.LogLine{Time: time.Now().UTC(),
+			Text: fmt.Sprintf("%d earlier lines of the log were dropped: the master could not be reached", dropped)})
+	}
+	k := min(len(b.lines), max-len(batch))
+	taken := slices.Clone(b.lines[:k])
+	b.lines = b.lines[k:]
+	batch = append(batch, taken...)
+	return batch, func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.lines = append(taken, b.lines...)
+		b.dropped += dropped
+		b.trimLocked()
+	}
+}
+
+// streamLog sends the buffer's lines to the master until stop is called:
+// every logFlush or when batchLines wait, and an empty batch when nothing
+// was sent for a heartbeat, so that the master sees the agent alive. stop
+// sends what is left, waiting at most stopWait.
+func (a *Agent) streamLog(ctx context.Context, id int64, buf *logBuffer) (stop func()) {
+	done := make(chan struct{})
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		flush := time.NewTicker(a.logFlush)
+		defer flush.Stop()
+		alive := time.NewTimer(a.heartbeat)
+		defer alive.Stop()
+		for {
+			sent := false
+			select {
+			case <-done:
+				return
+			case <-flush.C:
+				sent = a.flushLog(ctx, id, buf)
+			case <-buf.full:
+				sent = a.flushLog(ctx, id, buf)
+			case <-alive.C:
+				sent = a.flushLog(ctx, id, buf) || a.postLog(ctx, id, nil) == nil
+				if !sent {
+					alive.Reset(a.heartbeat)
+				}
+			}
+			if sent {
+				alive.Reset(a.heartbeat)
+			}
+		}
+	}()
+	return func() {
+		close(done)
+		<-finished
+		buf.end()
+		fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.stopWait)
+		defer cancel()
+		a.flushLog(fctx, id, buf)
+	}
+}
+
+// flushLog sends every waiting line, in batches; it reports whether a
+// batch was accepted. A failed batch stays in the buffer for the next try.
+func (a *Agent) flushLog(ctx context.Context, id int64, buf *logBuffer) bool {
+	sent := false
+	for {
+		batch, putBack := buf.take(batchLines)
+		if len(batch) == 0 {
+			return sent
+		}
+		if err := a.postLog(ctx, id, batch); err != nil {
+			putBack()
+			a.log.Debug("cannot send the log of the task; it is kept for the next try", "task", id, "error", err)
+			return sent
+		}
+		sent = true
+	}
+}
+
+func (a *Agent) postLog(ctx context.Context, id int64, lines []api.LogLine) error {
+	if lines == nil {
+		lines = []api.LogLine{}
+	}
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	return a.c.Do(ctx, "POST", fmt.Sprintf("/api/v1/agent/tasks/%d/log", id), api.LogBatch{Lines: lines}, nil)
+}

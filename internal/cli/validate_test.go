@@ -219,28 +219,6 @@ func TestValidateDirectoryAsFile(t *testing.T) {
 	}
 }
 
-func TestModulesDirDefaults(t *testing.T) {
-	none := func(string) string { return "" }
-	home := func() (string, error) { return "/home/u", nil }
-	if got := modulesDirFor("linux", none, home); got != "/usr/lib/onedeploy/modules" {
-		t.Errorf("linux: %s", got)
-	}
-	if got := modulesDirFor("darwin", none, home); got != "/home/u/.local/lib/onedeploy/modules" {
-		t.Errorf("darwin: %s", got)
-	}
-	env := func(k string) string {
-		if k == "ONEDEPLOY_MODULES" {
-			return "/opt/mods"
-		}
-		return ""
-	}
-	for _, goos := range []string{"linux", "darwin"} {
-		if got := modulesDirFor(goos, env, home); got != "/opt/mods" {
-			t.Errorf("%s with the variable: %s", goos, got)
-		}
-	}
-}
-
 func TestModulesFlagBeatsVariable(t *testing.T) {
 	dir := fakeModulesDir(t)
 	t.Setenv("ONEDEPLOY_MODULES", filepath.Join(t.TempDir(), "missing"))

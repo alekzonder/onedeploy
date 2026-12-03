@@ -2,22 +2,18 @@
 package config
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
-	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/alekzonder/onedeploy/internal/configfile"
 	"github.com/alekzonder/onedeploy/internal/names"
-	"github.com/alekzonder/onedeploy/internal/spec"
 )
 
 // Defaults of the keys that may be left out.
@@ -98,30 +94,6 @@ func (t *TLS) UnmarshalYAML(n *yaml.Node) error {
 	return fmt.Errorf("line %d: %s", n.Line, hint)
 }
 
-var wrongKindRe = regexp.MustCompile("^(line \\d+: )cannot unmarshal !!\\w+( `[^`]*`)? into (.*)$")
-
-// readError turns a decoding error into lines that name the line of the
-// file and say what is wrong, without the yaml library's preamble or Go types.
-func readError(err error) error {
-	err = spec.YAMLError(err)
-	var te *yaml.TypeError
-	if !errors.As(err, &te) {
-		return err
-	}
-	lines := make([]string, len(te.Errors))
-	for i, m := range te.Errors {
-		if g := wrongKindRe.FindStringSubmatch(m); g != nil {
-			want := "a scalar"
-			if strings.HasPrefix(g[3], "map[") || strings.Contains(g[3], "config.") {
-				want = "a mapping"
-			}
-			m = g[1] + "wrong kind of value: " + want + " is expected"
-		}
-		lines[i] = m
-	}
-	return errors.New(strings.Join(lines, "\n"))
-}
-
 // Product is one product the master deploys.
 type Product struct {
 	Release      map[string]any // kept raw; read in stage 3
@@ -157,30 +129,15 @@ type rawPaths struct {
 	Data string `yaml:"data"`
 }
 
-func isRoot() bool { return os.Geteuid() == 0 }
-
-func home() string {
-	h, err := os.UserHomeDir()
-	if err != nil {
-		return "."
-	}
-	return h
-}
-
 // DefaultPath is /etc/onedeploy/server.yaml for root, else
 // $HOME/.config/onedeploy/server.yaml.
-func DefaultPath() string {
-	if isRoot() {
-		return "/etc/onedeploy/server.yaml"
-	}
-	return filepath.Join(home(), ".config", "onedeploy", "server.yaml")
-}
+func DefaultPath() string { return configfile.DefaultPath("server.yaml") }
 
 func defaultData() string {
-	if isRoot() {
+	if configfile.IsRoot() {
 		return "/var/lib/onedeploy"
 	}
-	return filepath.Join(home(), ".local", "state", "onedeploy")
+	return filepath.Join(configfile.Home(), ".local", "state", "onedeploy")
 }
 
 // Load reads and validates the file. Unknown keys are errors; relative paths
@@ -198,16 +155,8 @@ func Load(path string) (*Config, error) {
 }
 
 func parse(data []byte, dir string) (*Config, error) {
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(true)
 	var raw rawConfig
-	if err := dec.Decode(&raw); err != nil {
-		if errors.Is(err, io.EOF) {
-			return nil, errors.New("the file is empty")
-		}
-		return nil, readError(err)
-	}
-	if err := spec.NoMoreDocuments(dec, "the file"); err != nil {
+	if err := configfile.Decode(data, &raw); err != nil {
 		return nil, err
 	}
 	c := &Config{
@@ -238,17 +187,8 @@ func (c *Config) setDefaults(raw *rawConfig) error {
 	if c.Paths.Data == "" {
 		c.Paths.Data = defaultData()
 	}
-	if c.Log.Level == "" {
-		c.Log.Level = "info"
-	}
-	if !slices.Contains([]string{"debug", "info", "warn", "error"}, c.Log.Level) {
-		return fmt.Errorf("log.level %q: must be debug, info, warn or error", c.Log.Level)
-	}
-	if c.Log.Format == "" {
-		c.Log.Format = "text"
-	}
-	if !slices.Contains([]string{"text", "json"}, c.Log.Format) {
-		return fmt.Errorf("log.format %q: must be text or json", c.Log.Format)
+	if err := configfile.LogDefaults(&c.Log.Level, &c.Log.Format); err != nil {
+		return err
 	}
 	for _, d := range []struct {
 		key  string
@@ -260,16 +200,9 @@ func (c *Config) setDefaults(raw *rawConfig) error {
 		{"step_timeout", raw.StepTimeout, DefaultStepTimeout, &c.StepTimeout},
 		{"check_timeout", raw.CheckTimeout, DefaultCheckTimeout, &c.CheckTimeout},
 	} {
-		if d.text == "" {
-			*d.to = d.def
-			continue
-		}
-		v, err := time.ParseDuration(d.text)
+		v, err := configfile.Duration(d.key, d.text, d.def)
 		if err != nil {
-			return fmt.Errorf("%s %q: must be a duration such as 90s or 15m", d.key, d.text)
-		}
-		if v <= 0 {
-			return fmt.Errorf("%s %q: must be positive", d.key, d.text)
+			return err
 		}
 		*d.to = v
 	}
@@ -277,12 +210,7 @@ func (c *Config) setDefaults(raw *rawConfig) error {
 }
 
 func (c *Config) resolvePaths(dir string) {
-	abs := func(p string) string {
-		if p == "" || filepath.IsAbs(p) {
-			return p
-		}
-		return filepath.Join(dir, p)
-	}
+	abs := func(p string) string { return configfile.Abs(dir, p) }
 	c.TLS.Cert = abs(c.TLS.Cert)
 	c.TLS.Key = abs(c.TLS.Key)
 	c.Paths.Data = abs(c.Paths.Data)

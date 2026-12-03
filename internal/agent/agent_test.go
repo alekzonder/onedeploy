@@ -1,0 +1,497 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/alekzonder/onedeploy/internal/api"
+	"github.com/alekzonder/onedeploy/internal/client"
+	"github.com/alekzonder/onedeploy/internal/params"
+	"github.com/alekzonder/onedeploy/internal/server"
+	"github.com/alekzonder/onedeploy/internal/server/config"
+	"github.com/alekzonder/onedeploy/internal/state"
+	"github.com/alekzonder/onedeploy/internal/store"
+	"github.com/alekzonder/onedeploy/internal/testmods"
+)
+
+// TestMain removes the fake module, which is built on first use.
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if err := testmods.Cleanup(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+	}
+	os.Exit(code)
+}
+
+// agentTimeout of the test master: its heartbeat is a third of it. The
+// master keeps last_seen in whole seconds, so an agent seen every heartbeat
+// can look a heartbeat plus a second old: the timeout must exceed that.
+const agentTimeout = 1800 * time.Millisecond
+
+// master is a real master over a store in a temporary directory, behind a
+// handler that counts hellos and can refuse result posts.
+type master struct {
+	t     *testing.T
+	cfg   *config.Config
+	st    *store.Store
+	s     *server.Server
+	ts    *httptest.Server
+	url   string
+	token string // the token of agent web1 for crafter/testing
+
+	hellos      atomic.Int32
+	failResults atomic.Int32 // result posts still to refuse with 500
+	results     atomic.Int32 // result posts seen
+}
+
+func newMaster(t *testing.T) *master {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "onedeploy.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	m := &master{t: t, st: st, cfg: &config.Config{
+		TLS: config.TLS{Off: true}, AgentTimeout: agentTimeout,
+		Products: map[string]config.Product{
+			"crafter": {Environments: map[string]config.Environment{"testing": {Deploy: config.DeployAuto}}},
+		},
+	}}
+	m.token, _, err = st.CreateToken(store.KindAgent, "web1", []api.Pair{{Product: "crafter", Environment: "testing"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Deployment 1, so that the log of a task of a deployment can be stored.
+	if _, err := st.AddDeployment(&api.Deployment{PlanID: 1, Product: "crafter", Environment: "testing",
+		Status: "running", Stage: "release", Started: time.Now(), By: "alice"}); err != nil {
+		t.Fatal(err)
+	}
+	m.ts = httptest.NewServer(m.handler())
+	m.url = m.ts.URL
+	t.Cleanup(func() { m.ts.Close() })
+	return m
+}
+
+// handler is a new server over the store, wrapped.
+func (m *master) handler() http.Handler {
+	m.s = server.New(m.cfg, m.st, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	m.s.Tasks().SetTick(5 * time.Millisecond)
+	inner := m.s.Handler()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/v1/agent/hello":
+			m.hellos.Add(1)
+		case strings.HasSuffix(r.URL.Path, "/result"):
+			m.results.Add(1)
+			if m.failResults.Add(-1) >= 0 {
+				http.Error(w, `{"error":"refused by the test"}`, http.StatusInternalServerError)
+				return
+			}
+		}
+		inner.ServeHTTP(w, r)
+	})
+}
+
+// restart stops the master, waits, and starts a new one over the same store
+// on the same address.
+func (m *master) restart(down time.Duration) {
+	m.t.Helper()
+	addr := m.ts.Listener.Addr().String()
+	m.ts.Close()
+	time.Sleep(down)
+	l, err := net.Listen("tcp", addr)
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	m.ts = httptest.NewUnstartedServer(m.handler())
+	m.ts.Listener = l
+	m.ts.Start()
+}
+
+func (m *master) online() {
+	m.t.Helper()
+	waitFor(m.t, "the agent registers", func() bool {
+		a, err := m.st.Agent("web1")
+		return err == nil && m.s.Tasks().Online(*a)
+	})
+}
+
+// run queues a task for web1 and waits for its result.
+func (m *master) run(t api.Task, onLog func([]api.LogLine)) api.TaskResult {
+	m.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	r, err := m.s.Tasks().Run(ctx, "web1", t, onLog)
+	if err != nil {
+		m.t.Fatalf("task %s: %v", t.Kind, err)
+	}
+	return r
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out: %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func fakeDir(t *testing.T) string {
+	t.Helper()
+	dir, err := testmods.BuildFake()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// testAgent is an agent run as a goroutine.
+type testAgent struct {
+	a      *Agent
+	cfg    *Config
+	cancel context.CancelFunc
+	done   chan error
+	once   sync.Once
+}
+
+func testConfig(t *testing.T, stateDir string) *Config {
+	return &Config{
+		Name: "web1", Serves: []api.Pair{{Product: "crafter", Environment: "testing"}},
+		Labels:         map[string]string{"role": "web"},
+		Paths:          Paths{Modules: fakeDir(t), State: stateDir},
+		StatusInterval: time.Hour, PollWait: time.Second,
+	}
+}
+
+// startAgent runs an agent of web1 on the state directory until the test ends.
+func startAgent(t *testing.T, m *master, cfg *Config, opts ...func(*Agent)) *testAgent {
+	t.Helper()
+	c, err := client.New(m.url, m.token, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := New(cfg, c, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	a.backoffMin, a.backoffMax = 10*time.Millisecond, 50*time.Millisecond
+	a.logFlush = 50 * time.Millisecond
+	for _, o := range opts {
+		o(a)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	ta := &testAgent{a: a, cfg: cfg, cancel: cancel, done: make(chan error, 1)}
+	go func() { ta.done <- a.Run(ctx) }()
+	t.Cleanup(func() { ta.stop(t) })
+	return ta
+}
+
+func (ta *testAgent) stop(t *testing.T) {
+	t.Helper()
+	ta.once.Do(func() {
+		ta.cancel()
+		select {
+		case err := <-ta.done:
+			if err != nil {
+				t.Errorf("Run: %v", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("the agent did not stop")
+		}
+	})
+}
+
+func spec(version string, p params.Map) *state.Service {
+	return &state.Service{Module: "fake", Artifact: state.Artifact{Ref: "reg/web", Version: version, Revision: "r" + version}, Params: p}
+}
+
+func releaseTask(version string, p params.Map) api.Task {
+	return api.Task{Kind: "release", Product: "crafter", Environment: "testing", Service: "web",
+		Spec: spec(version, p), TimeoutMS: 10000, DeploymentID: 1}
+}
+
+func (ta *testAgent) serviceDir() string {
+	return filepath.Join(ta.cfg.Paths.State, "services", "crafter", "testing", "web")
+}
+
+func (ta *testAgent) serviceFile(t *testing.T) serviceFile {
+	t.Helper()
+	data, err := os.ReadFile(ta.serviceDir() + ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f serviceFile
+	if err := json.Unmarshal(data, &f); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func TestAgentRegisters(t *testing.T) {
+	m := newMaster(t)
+	startAgent(t, m, testConfig(t, t.TempDir()))
+	m.online()
+	a, err := m.st.Agent("web1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(a.Modules) != 1 || a.Modules[0].Name != "fake" || a.Labels["role"] != "web" ||
+		len(a.Serves) != 1 || a.Serves[0].Product != "crafter" || a.Version == "" {
+		t.Errorf("agent: %+v", a)
+	}
+}
+
+func TestAgentRunsReleaseTask(t *testing.T) {
+	m := newMaster(t)
+	ta := startAgent(t, m, testConfig(t, t.TempDir()))
+	m.online()
+	r := m.run(releaseTask("1", params.Map{"release_timeout_ms": json.Number("80")}), nil)
+	if !r.OK || !r.Changed || r.ConfigHash == "" || r.Error != "" {
+		t.Fatalf("result: %+v", r)
+	}
+	released, err := os.ReadFile(filepath.Join(ta.serviceDir(), "released"))
+	if err != nil || !strings.Contains(string(released), `"version":"1"`) || !strings.Contains(string(released), `"release_timeout_ms":80`) {
+		t.Errorf("released = %s %v", released, err)
+	}
+	f := ta.serviceFile(t)
+	if f.Module != "fake" || f.Released == nil || !f.Released.Equal(*spec("1", params.Map{"release_timeout_ms": json.Number("80")})) {
+		t.Errorf("service file: %+v", f)
+	}
+	fi, err := os.Stat(ta.serviceDir())
+	if err != nil || fi.Mode().Perm() != 0o700 {
+		t.Errorf("service dir: %v %v", fi.Mode(), err)
+	}
+	entries, err := ReadJournal(ta.cfg.Paths.State, 0)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("journal: %+v %v", entries, err)
+	}
+	e := entries[0]
+	if e.Action != "release" || !e.OK || e.Service != "web" || e.From != nil || e.To == nil ||
+		*e.To != (Version{Version: "1", Revision: "r1"}) || e.Deployment != 1 {
+		t.Errorf("journal entry: %+v", e)
+	}
+	waitFor(t, "the result file is removed", func() bool {
+		left, _ := filepath.Glob(filepath.Join(ta.cfg.Paths.State, "tasks", "*"))
+		return len(left) == 0
+	})
+}
+
+func TestAgentStreamsLog(t *testing.T) {
+	m := newMaster(t)
+	startAgent(t, m, testConfig(t, t.TempDir()))
+	m.online()
+	var mu sync.Mutex
+	var lines []api.LogLine
+	var firstAt time.Time
+	r := m.run(releaseTask("1", params.Map{"sleep_ms": json.Number("600")}), func(ls []api.LogLine) {
+		mu.Lock()
+		defer mu.Unlock()
+		if len(ls) > 0 && firstAt.IsZero() {
+			firstAt = time.Now()
+		}
+		lines = append(lines, ls...)
+	})
+	done := time.Now()
+	if !r.OK {
+		t.Fatalf("result: %+v", r)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(lines) == 0 || lines[0].Text != "fake: release web 1" || lines[0].Time.IsZero() {
+		t.Fatalf("lines: %+v", lines)
+	}
+	if done.Sub(firstAt) < 200*time.Millisecond {
+		t.Errorf("the line came %s before the result: not while the module ran", done.Sub(firstAt))
+	}
+}
+
+func TestAgentReportsStatus(t *testing.T) {
+	m := newMaster(t)
+	startAgent(t, m, testConfig(t, t.TempDir()))
+	m.online()
+	if r := m.run(releaseTask("1", nil), nil); !r.OK {
+		t.Fatalf("result: %+v", r)
+	}
+	var got api.ServiceStatus
+	waitFor(t, "the status of web", func() bool {
+		svcs, err := m.st.AgentServices("crafter", "testing")
+		if err != nil || len(svcs["web1"]) != 1 {
+			return false
+		}
+		got = svcs["web1"][0]
+		return got.Released != nil
+	})
+	if got.Service != "web" || got.Module != "fake" || got.Released.Artifact.Version != "1" ||
+		got.Status.Version != "1" || !got.Status.Converged || got.StatusError != "" || got.At.IsZero() {
+		t.Errorf("status: %+v", got)
+	}
+}
+
+func TestAgentReportsStatusPeriodically(t *testing.T) {
+	m := newMaster(t)
+	cfg := testConfig(t, t.TempDir())
+	cfg.StatusInterval = 50 * time.Millisecond
+	ta := startAgent(t, m, cfg)
+	m.online()
+	if r := m.run(releaseTask("1", nil), nil); !r.OK {
+		t.Fatalf("result: %+v", r)
+	}
+	// The host changes behind the agent's back: the next periodic report says so.
+	if err := os.WriteFile(filepath.Join(ta.serviceDir(), "broken"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "a report of the broken service", func() bool {
+		svcs, err := m.st.AgentServices("crafter", "testing")
+		return err == nil && len(svcs["web1"]) == 1 && svcs["web1"][0].Released != nil &&
+			!svcs["web1"][0].Status.Converged && svcs["web1"][0].Status.Serving == 0
+	})
+}
+
+func TestAgentStatusTaskUsesTheTaskSpec(t *testing.T) {
+	m := newMaster(t)
+	startAgent(t, m, testConfig(t, t.TempDir()))
+	m.online()
+	if r := m.run(releaseTask("1", nil), nil); !r.OK {
+		t.Fatalf("result: %+v", r)
+	}
+	st := api.Task{Kind: "status", Product: "crafter", Environment: "testing", Service: "web", Spec: spec("2", nil), TimeoutMS: 5000}
+	r := m.run(st, nil)
+	if !r.OK || r.Status == nil || r.Status.Converged || r.Status.Version != "1" || !r.Status.Present {
+		t.Errorf("status of another version: %+v %+v", r, r.Status)
+	}
+	st.Spec = spec("1", nil)
+	r = m.run(st, nil)
+	if !r.OK || r.Status == nil || !r.Status.Converged {
+		t.Errorf("status of the released version: %+v %+v", r, r.Status)
+	}
+}
+
+func TestAgentStaysOnlineDuringLongTask(t *testing.T) {
+	m := newMaster(t)
+	cfg := testConfig(t, t.TempDir())
+	// Only the heartbeat's empty batches keep it online.
+	startAgent(t, m, cfg, func(a *Agent) { a.logFlush = time.Second })
+	m.online()
+	sleep := 3 * agentTimeout
+	r := m.run(releaseTask("1", params.Map{"sleep_ms": json.Number(fmt.Sprint(sleep.Milliseconds()))}), nil)
+	if !r.OK {
+		t.Fatalf("result: %+v", r)
+	}
+}
+
+func TestAgentRedeliversResult(t *testing.T) {
+	m := newMaster(t)
+	ta := startAgent(t, m, testConfig(t, t.TempDir()))
+	m.online()
+	m.failResults.Store(1)
+	r := m.run(releaseTask("1", nil), nil)
+	if !r.OK {
+		t.Fatalf("result: %+v", r)
+	}
+	if m.results.Load() < 2 {
+		t.Errorf("result posts: %d", m.results.Load())
+	}
+	waitFor(t, "the result file is removed", func() bool {
+		left, _ := filepath.Glob(filepath.Join(ta.cfg.Paths.State, "tasks", "*"))
+		return len(left) == 0
+	})
+}
+
+func TestAgentRestartMarksRunningTaskFailed(t *testing.T) {
+	m := newMaster(t)
+	stateDir := t.TempDir()
+	first := startAgent(t, m, testConfig(t, stateDir))
+	m.online()
+	first.stop(t)
+
+	// The agent died while it ran a task: the marker is there, no result.
+	id, err := m.st.AddTask("web1", releaseTask("1", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.st.NextTask("web1"); err != nil {
+		t.Fatal(err)
+	}
+	tasks := filepath.Join(stateDir, "tasks")
+	if err := os.MkdirAll(tasks, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tasks, fmt.Sprintf("%d.running", id)), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	startAgent(t, m, testConfig(t, stateDir))
+	var res *api.TaskResult
+	waitFor(t, "the result of the interrupted task", func() bool {
+		res, _, err = m.st.TaskResult(id)
+		return err == nil && res != nil
+	})
+	if res.OK || res.Error != "the agent restarted during the task" {
+		t.Errorf("result: %+v", res)
+	}
+	waitFor(t, "the task files are removed", func() bool {
+		left, _ := filepath.Glob(filepath.Join(tasks, "*"))
+		return len(left) == 0
+	})
+}
+
+func TestAgentStoppedDuringTask(t *testing.T) {
+	m := newMaster(t)
+	ta := startAgent(t, m, testConfig(t, t.TempDir()))
+	m.online()
+	id, err := m.st.AddTask("web1", releaseTask("1", params.Map{"sleep_ms": json.Number("5000")}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the task runs", func() bool {
+		_, err := os.Stat(filepath.Join(ta.cfg.Paths.State, "tasks", fmt.Sprintf("%d.running", id)))
+		return err == nil
+	})
+	ta.stop(t)
+	res, _, err := m.st.TaskResult(id)
+	if err != nil || res == nil || res.OK || res.Error != "the agent was stopped during the task" {
+		t.Fatalf("result: %+v %v", res, err)
+	}
+	left, _ := filepath.Glob(filepath.Join(ta.cfg.Paths.State, "tasks", "*"))
+	if len(left) != 0 {
+		t.Errorf("task files left: %v", left)
+	}
+}
+
+func TestAgentReconnects(t *testing.T) {
+	m := newMaster(t)
+	startAgent(t, m, testConfig(t, t.TempDir()))
+	m.online()
+	before := m.hellos.Load()
+	m.restart(100 * time.Millisecond) // the agent's next poll finds the master gone
+	waitFor(t, "a new hello", func() bool { return m.hellos.Load() > before })
+	m.online()
+	if r := m.run(releaseTask("1", nil), nil); !r.OK {
+		t.Fatalf("result after the restart: %+v", r)
+	}
+}
+
+func TestAgentHelloAgainOnConflict(t *testing.T) {
+	m := newMaster(t)
+	startAgent(t, m, testConfig(t, t.TempDir()))
+	m.online()
+	before := m.hellos.Load()
+	// The master forgets the agent: its next poll is answered 409.
+	if err := m.st.DeleteAgent("web1"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "a new hello", func() bool { return m.hellos.Load() > before })
+	m.online()
+}

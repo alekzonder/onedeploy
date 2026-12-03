@@ -1,0 +1,23 @@
+# /etc/onedeploy/agent.yaml: the agent of one host.
+name: crafter-testing                      # the name of the agent and of its token
+master: https://deploy.example.org:8443    # the URL of the master
+token_file: /etc/onedeploy/agent.token     # one line: the token the master issued
+ca_file: ""                                # a CA of the master's certificate, if it has its own
+
+serves:                                    # the products and environments of this host
+  - { product: crafter, environment: testing }
+  - { product: flat683, environment: production }
+
+labels: { role: web }                      # services select hosts by these
+
+paths:
+  modules: /usr/lib/onedeploy/modules      # where the modules are
+  state: /var/lib/onedeploy-agent          # the agent's own files
+
+log:
+  level: info
+  dir: /var/log/onedeploy                  # also writes onedeploy-agent.log there
+  format: text
+
+status_interval: 30s                       # how often the services are reported
+poll_wait: 30s                             # the longest wait of one poll for tasks

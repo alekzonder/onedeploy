@@ -81,7 +81,7 @@ Exit codes: 0 every file is valid, 1 some file is not, 2 bad arguments.`,
 		},
 	}
 	cmd.Flags().StringVar(&kind, "kind", "", "kind of the documents: spec, release or state (default: guessed per file)")
-	cmd.Flags().StringVar(&modulesDir, "modules", defaultModulesDir(), "directory with the modules; when given, params are checked against their schemas (default: $"+modulesEnv+", else the platform default)")
+	cmd.Flags().StringVar(&modulesDir, "modules", modules.DefaultDir(), "directory with the modules; when given, params are checked against their schemas (default: $"+modules.DirEnv+", else the platform default)")
 	return cmd
 }
 

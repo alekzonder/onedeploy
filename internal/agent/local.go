@@ -1,0 +1,197 @@
+package agent
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/alekzonder/onedeploy/internal/api"
+	"github.com/alekzonder/onedeploy/internal/fsutil"
+	"github.com/alekzonder/onedeploy/internal/names"
+	"github.com/alekzonder/onedeploy/internal/state"
+)
+
+// The local state of the agent, below Paths.State:
+//
+//	services/<product>/<environment>/<service>/       the module's dir
+//	services/<product>/<environment>/<service>.json   serviceFile
+//	tasks/<id>.running                                 a task runs
+//	tasks/<id>.json                                    a result not yet accepted
+//	journal.log, journal.log.1                         the journal
+
+// serviceFile is <service>.json: which module the service was set up with
+// and what was released with success last.
+type serviceFile struct {
+	Module   string         `json:"module"`
+	Released *state.Service `json:"released"`
+}
+
+// local is the local state below one directory.
+type local struct{ root string }
+
+func (l local) tasksDir() string { return filepath.Join(l.root, "tasks") }
+
+func (l local) pairDir(p api.Pair) string {
+	return filepath.Join(l.root, "services", p.Product, p.Environment)
+}
+
+// serviceDir is the module's dir of a service; the names must have been
+// checked.
+func (l local) serviceDir(p api.Pair, service string) string {
+	return filepath.Join(l.pairDir(p), service)
+}
+
+func (l local) servicePath(p api.Pair, service string) string {
+	return l.serviceDir(p, service) + ".json"
+}
+
+// init creates the directories the agent needs.
+func (l local) init() error {
+	for _, d := range []string{l.root, l.tasksDir(), filepath.Join(l.root, "services")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// readService reads <service>.json; nil, nil when there is none.
+func (l local) readService(p api.Pair, service string) (*serviceFile, error) {
+	data, err := os.ReadFile(l.servicePath(p, service))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var f serviceFile
+	if err := json.Unmarshal(data, &f); err != nil {
+		return nil, fmt.Errorf("%s: %w", l.servicePath(p, service), err)
+	}
+	return &f, nil
+}
+
+func (l local) writeService(p api.Pair, service string, f *serviceFile) error {
+	if err := os.MkdirAll(l.pairDir(p), 0o700); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(f, "", "  ")
+	if err != nil {
+		return err
+	}
+	return fsutil.WriteFileAtomic(l.servicePath(p, service), append(data, '\n'), 0o600)
+}
+
+// services lists the services of a pair that have a <service>.json, in
+// name order.
+func (l local) services(p api.Pair) ([]string, error) {
+	entries, err := os.ReadDir(l.pairDir(p))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range entries {
+		name, ok := strings.CutSuffix(e.Name(), ".json")
+		if !ok || !e.Type().IsRegular() || names.Check("service", name) != nil {
+			continue
+		}
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+func (l local) markerPath(id int64) string {
+	return filepath.Join(l.tasksDir(), strconv.FormatInt(id, 10)+".running")
+}
+
+func (l local) resultPath(id int64) string {
+	return filepath.Join(l.tasksDir(), strconv.FormatInt(id, 10)+".json")
+}
+
+func (l local) markRunning(id int64) error {
+	return fsutil.WriteFileAtomic(l.markerPath(id), nil, 0o600)
+}
+
+// storeResult writes the result of a task and then removes its marker.
+func (l local) storeResult(id int64, r api.TaskResult) error {
+	data, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	if err := fsutil.WriteFileAtomic(l.resultPath(id), data, 0o600); err != nil {
+		return err
+	}
+	return removeIfThere(l.markerPath(id))
+}
+
+func removeIfThere(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// taskFiles lists the ids of the tasks with a file of the suffix, in order.
+func (l local) taskFiles(suffix string) ([]int64, error) {
+	entries, err := os.ReadDir(l.tasksDir())
+	if err != nil {
+		return nil, err
+	}
+	var ids []int64
+	for _, e := range entries {
+		v, ok := strings.CutSuffix(e.Name(), suffix)
+		if !ok {
+			continue
+		}
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || id < 1 {
+			continue
+		}
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(a, b int) bool { return ids[a] < ids[b] })
+	return ids, nil
+}
+
+// recoverTasks turns every task that was running when the agent stopped,
+// and has no result, into a failed result.
+func (l local) recoverTasks() error {
+	running, err := l.taskFiles(".running")
+	if err != nil {
+		return err
+	}
+	for _, id := range running {
+		if _, err := os.Stat(l.resultPath(id)); err == nil {
+			if err := removeIfThere(l.markerPath(id)); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := l.storeResult(id, api.TaskResult{Error: errRestarted}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// readResult reads a stored result.
+func (l local) readResult(id int64) (api.TaskResult, error) {
+	var r api.TaskResult
+	data, err := os.ReadFile(l.resultPath(id))
+	if err != nil {
+		return r, err
+	}
+	if err := json.Unmarshal(data, &r); err != nil {
+		return r, fmt.Errorf("%s: %w", l.resultPath(id), err)
+	}
+	return r, nil
+}

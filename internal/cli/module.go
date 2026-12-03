@@ -3,8 +3,6 @@ package cli
 import (
 	"fmt"
 	"os"
-	"path/filepath"
-	"runtime"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
@@ -23,32 +21,6 @@ use it.`,
 	}
 	cmd.AddCommand(a.moduleListCmd())
 	return cmd
-}
-
-// modulesEnv overrides the default modules directory; --modules overrides both.
-const modulesEnv = "ONEDEPLOY_MODULES"
-
-// defaultModulesDir is where modules live unless $ONEDEPLOY_MODULES or
-// --modules say otherwise.
-func defaultModulesDir() string {
-	return modulesDirFor(runtime.GOOS, os.Getenv, os.UserHomeDir)
-}
-
-// modulesDirFor is defaultModulesDir with its inputs given: the variable
-// wins; on Linux the directory is the same for every user, where install.sh
-// puts the modules; elsewhere it is below the home directory.
-func modulesDirFor(goos string, getenv func(string) string, home func() (string, error)) string {
-	if dir := getenv(modulesEnv); dir != "" {
-		return dir
-	}
-	if goos == "linux" {
-		return "/usr/lib/onedeploy/modules"
-	}
-	h, err := home()
-	if err != nil {
-		return filepath.Join(".local", "lib", "onedeploy", "modules")
-	}
-	return filepath.Join(h, ".local", "lib", "onedeploy", "modules")
 }
 
 func (a *app) moduleListCmd() *cobra.Command {
@@ -87,6 +59,6 @@ func (a *app) moduleListCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&dir, "modules", defaultModulesDir(), "directory with the modules (default: $"+modulesEnv+", else the platform default)")
+	cmd.Flags().StringVar(&dir, "modules", modules.DefaultDir(), "directory with the modules (default: $"+modules.DirEnv+", else the platform default)")
 	return cmd
 }

@@ -7,13 +7,25 @@
 //	missing   "check" answers that the artifact is missing
 //	grandchild every command first starts a process of its own that
 //	          appends a line to <dir>/heartbeat every 10ms until it is killed
+//	downtime  "check" answers downtime: true
+//	release_timeout_ms  "check" answers this release_timeout_ms
 //
-// Every call is appended as "<command> <service> <version>" to <dir>/calls.
-// "release" keeps the released version in <dir>/released; "status" reports it.
+// Every call is appended as "<command> <service> <version>" to <dir>/calls,
+// and "fake: <command> <service> <version>" is written to stderr first.
+//
+// "release" stores the request's artifact and params (params as canonical
+// JSON, null as {}) in <dir>/released, as {"artifact": ..., "params": ...},
+// and answers config_hash "fake-<version>"; a scripted failure of release
+// answers serves: "previous". "remove" deletes <dir>/released. "status"
+// answers present when a release is stored, the version and revision of the
+// stored release, wanted 1 and serving 1, and converged exactly when the
+// request's artifact and params equal the stored ones. A file <dir>/broken
+// (a test creates it) makes status answer serving 0 and converged false.
 package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -22,6 +34,8 @@ import (
 	"time"
 
 	"github.com/alekzonder/onedeploy/pkg/module"
+
+	paramsmap "github.com/alekzonder/onedeploy/internal/params"
 )
 
 type params struct {
@@ -31,7 +45,9 @@ type params struct {
 	SleepMS int    `json:"sleep_ms"`
 	Missing bool   `json:"missing"`
 	// Grandchild starts a heartbeat process, see the package comment.
-	Grandchild bool `json:"grandchild"`
+	Grandchild       bool  `json:"grandchild"`
+	Downtime         bool  `json:"downtime"`
+	ReleaseTimeoutMS int64 `json:"release_timeout_ms"`
 }
 
 const schema = `{
@@ -43,7 +59,9 @@ const schema = `{
     "garbage": {"type": "string"},
     "sleep_ms": {"type": "integer", "minimum": 0},
     "missing": {"type": "boolean"},
-    "grandchild": {"type": "boolean"}
+    "grandchild": {"type": "boolean"},
+    "downtime": {"type": "boolean"},
+    "release_timeout_ms": {"type": "integer", "minimum": 0}
   }
 }`
 
@@ -84,12 +102,34 @@ func begin(cmd string, req module.Request, log io.Writer) (p params, failure *mo
 	return p, nil
 }
 
-func released(req module.Request) string {
+// stored is what release keeps in <dir>/released.
+type stored struct {
+	Artifact module.Artifact `json:"artifact"`
+	Params   json.RawMessage `json:"params"`
+}
+
+// asStored is the request as release keeps it: params in canonical JSON.
+func asStored(req module.Request) (stored, error) {
+	var p paramsmap.Map
+	if len(req.Params) > 0 && string(req.Params) != "null" {
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return stored{}, err
+		}
+	}
+	return stored{Artifact: req.Artifact, Params: paramsmap.Canonical(p)}, nil
+}
+
+// released reads <dir>/released; nil when nothing is stored.
+func released(req module.Request) *stored {
 	data, err := os.ReadFile(filepath.Join(req.Dir, "released"))
 	if err != nil {
-		return ""
+		return nil
 	}
-	return string(data)
+	var s stored
+	if json.Unmarshal(data, &s) != nil {
+		return nil
+	}
+	return &s
 }
 
 func check(_ context.Context, req module.Request, log io.Writer) module.CheckResponse {
@@ -103,7 +143,7 @@ func check(_ context.Context, req module.Request, log io.Writer) module.CheckRes
 	a := req.Artifact
 	a.Revision = "rev-" + a.Version
 	a.Digest = "sha256:" + a.Version
-	return module.CheckResponse{Artifact: &a}
+	return module.CheckResponse{Artifact: &a, Downtime: p.Downtime, ReleaseTimeoutMS: p.ReleaseTimeoutMS}
 }
 
 func prepare(_ context.Context, req module.Request, log io.Writer) module.Response {
@@ -115,15 +155,27 @@ func prepare(_ context.Context, req module.Request, log io.Writer) module.Respon
 
 func release(_ context.Context, req module.Request, log io.Writer) module.Response {
 	if _, fail := begin("release", req, log); fail != nil {
-		return module.Response{Error: fail}
+		return module.Response{Error: fail, Serves: module.ServesPrevious}
 	}
-	changed := released(req) != req.Artifact.Version
+	want, err := asStored(req)
+	if err != nil {
+		return module.Response{Error: module.Errorf("%v", err)}
+	}
+	data, err := json.Marshal(want)
+	if err != nil {
+		return module.Response{Error: module.Errorf("%v", err)}
+	}
+	changed := true
+	if old := released(req); old != nil {
+		prev, _ := json.Marshal(old)
+		changed = string(prev) != string(data)
+	}
 	if changed {
-		if err := os.WriteFile(filepath.Join(req.Dir, "released"), []byte(req.Artifact.Version), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(req.Dir, "released"), data, 0o644); err != nil {
 			return module.Response{Error: module.Errorf("%v", err)}
 		}
 	}
-	return module.Response{Changed: changed}
+	return module.Response{Changed: changed, ConfigHash: "fake-" + req.Artifact.Version}
 }
 
 func remove(_ context.Context, req module.Request, log io.Writer) module.Response {
@@ -141,15 +193,36 @@ func status(_ context.Context, req module.Request, log io.Writer) module.StatusR
 	if _, fail := begin("status", req, log); fail != nil {
 		return module.StatusResponse{Error: fail}
 	}
-	v := released(req)
-	if v == "" {
-		return module.StatusResponse{Instances: []module.Instance{}}
+	cur := released(req)
+	if cur == nil {
+		wanted := 0
+		if req.Artifact.Version != "" {
+			wanted = 1
+		}
+		return module.StatusResponse{Wanted: wanted, Instances: []module.Instance{}}
+	}
+	_, err := os.Stat(filepath.Join(req.Dir, "broken"))
+	broken := err == nil
+	serving := 1
+	if broken {
+		serving = 0
+	}
+	v := cur.Artifact.Version
+	converged := false
+	if req.Artifact.Version != "" {
+		want, err := asStored(req)
+		converged = err == nil && !broken && want.Artifact == cur.Artifact && string(want.Params) == string(cur.Params)
 	}
 	return module.StatusResponse{
-		Present: true,
-		Version: v,
+		Present:    true,
+		Version:    v,
+		Revision:   cur.Artifact.Revision,
+		ConfigHash: "fake-" + v,
+		Wanted:     1,
+		Serving:    serving,
+		Converged:  converged,
 		Instances: []module.Instance{{
-			ID: "fake-1", Name: req.Service, Version: v, State: "running", Health: "healthy",
+			ID: "fake-1", Name: req.Service, Version: v, State: "running", Health: "healthy", Serving: !broken,
 		}},
 	}
 }
