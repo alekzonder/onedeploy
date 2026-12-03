@@ -714,7 +714,7 @@ EOF
 	FAKE_ONENOTIFY_DIR="$WORK/notify" "$WORK/bin/onedeploy" server -c "$WORK/master/server.yaml" >"$WORK/master/server.log" 2>&1 &
 	MASTER_PID=$!
 	wait_for 30 "the master to listen" grep -q 'msg=listening address=' "$WORK/master/server.log"
-	MASTER_ADDR=$(sed -n 's/.*msg=listening address=\([^ ]*\).*/\1/p' "$WORK/master/server.log" | head -n 1)
+	MASTER_ADDR=$(sed -n 's/.*msg=listening address=\([^ ]*\).*/\1/p;T;q' "$WORK/master/server.log")
 	case "$MASTER_ADDR" in 127.0.0.1:*) ;; *) die "the master listens on \"$MASTER_ADDR\", not on 127.0.0.1" ;; esac
 	info "the master listens on $MASTER_ADDR (log: $WORK/master/server.log)"
 	export ONEDEPLOY_SERVER="http://$MASTER_ADDR" ONEDEPLOY_TOKEN="$USER_TOKEN"

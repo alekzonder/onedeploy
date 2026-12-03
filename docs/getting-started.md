@@ -704,7 +704,9 @@ version 2 engine at `secret/` and has one root token: these are the
 image's dev-mode settings, and the command names the token
 (`BAO_DEV_ROOT_TOKEN_ID`) and the listen address inside the container
 (`BAO_DEV_LISTEN_ADDRESS`) instead of relying on their defaults. Use your
-own registry and OpenBao when you have them.
+own registry and OpenBao when you have them. The service is the busybox
+web server of the tour, so the first release makes docker pull
+`busybox:1.37` too, unless it is already there.
 
 ```sh
 docker run -d --name tour-registry -p 127.0.0.1:5000:5000 registry:2
