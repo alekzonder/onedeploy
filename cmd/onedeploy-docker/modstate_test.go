@@ -89,3 +89,18 @@ func TestStateReadsPlainDrainedIDs(t *testing.T) {
 		t.Fatalf("%+v %v", st, err)
 	}
 }
+
+// N3: a completed version without replicas would let a failed release
+// remove what serves.
+func TestStateRefusesCompletedWithoutReplicas(t *testing.T) {
+	for _, text := range []string{
+		`{"format": 1, "completed": {"hash": "0123456789abcdef", "compose": "compose.0123456789ab.yaml"}, "drained": []}`,
+		`{"format": 1, "completed": {"hash": "0123456789abcdef", "compose": "compose.0123456789ab.yaml", "replicas": 0}, "drained": []}`,
+	} {
+		dir := t.TempDir()
+		touch(t, filepath.Join(dir, stateFile), text)
+		if _, err := readState(dir); err == nil || !strings.Contains(err.Error(), "replicas") {
+			t.Errorf("%s: %v", text, err)
+		}
+	}
+}

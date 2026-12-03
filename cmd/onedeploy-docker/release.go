@@ -318,7 +318,9 @@ func (rel *releaser) drainAndRemove(cs []container) error {
 			toDrain = append(toDrain, c)
 			rel.st.setDrained(c.ID, nil)
 		case e != nil && e.At != nil:
-			rest = max(rest, wait-now.Sub(*e.At))
+			// A time in the future (a clock stepped back) waits no
+			// longer than drain.wait.
+			rest = max(rest, min(wait, max(0, wait-now.Sub(*e.At))))
 		default:
 			// It does not serve, or there is no drain command: there is
 			// nothing to wait for, as if it was drained drain.wait ago.
@@ -440,7 +442,35 @@ func (rel *releaser) converge(other, target []container) error {
 			return fmt.Errorf("stopped while settling: %w", err)
 		}
 	}
-	return rel.drainAndRemove(append(append(other, broken...), surplus...))
+	// What the call began with is stale now: the new containers may have
+	// died while settling, an old one may have begun to serve.
+	cs, err := rel.e.Containers(rel.ctx, rel.name)
+	if err != nil {
+		return err
+	}
+	pending, err := rel.pending(keep, cs)
+	if err != nil {
+		return err
+	}
+	if len(pending) > 0 {
+		return fmt.Errorf("%s stopped being healthy while settling", strings.Join(pending, ", "))
+	}
+	return rel.drainAndRemove(fresh(append(append(other, broken...), surplus...), cs))
+}
+
+// fresh is the containers of cs that are in list, as cs sees them.
+func fresh(list, cs []container) []container {
+	want := map[string]bool{}
+	for _, c := range list {
+		want[c.ID] = true
+	}
+	var out []container
+	for _, c := range cs {
+		if want[c.ID] {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // recreate removes the other containers before it starts the target.
@@ -572,7 +602,10 @@ func (rel *releaser) rollBack(err error, cs []container) error {
 	}
 	c := rel.st.Completed
 	fmt.Fprintf(rel.log, "start the previous version %s beside what serves\n", c.Version)
-	created, e := rel.up(c.Compose, len(current)+max(c.Replicas, 1))
+	created, e := rel.up(c.Compose, len(current)+c.Replicas)
+	if e == nil && len(created) < c.Replicas {
+		e = fmt.Errorf("only %d of the %d containers wanted exist after compose up", len(created), c.Replicas)
+	}
 	if e == nil {
 		e = rel.waitHealthy(created)
 	}
@@ -633,7 +666,7 @@ func (rel *releaser) startCompleted(err error, cs []container) error {
 	}
 	c := rel.st.Completed
 	fmt.Fprintf(rel.log, "start the previous version %s again\n", c.Version)
-	created, e := rel.up(c.Compose, max(c.Replicas, 1))
+	created, e := rel.up(c.Compose, c.Replicas)
 	if e == nil {
 		e = rel.waitHealthy(created)
 	}

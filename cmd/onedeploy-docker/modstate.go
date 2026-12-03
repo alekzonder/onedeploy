@@ -109,6 +109,9 @@ func readState(dir string) (modState, error) {
 			return modState{}, fmt.Errorf("%s: a version without a hash or with a bad compose file name", path)
 		}
 	}
+	if st.Completed != nil && st.Completed.Replicas < 1 {
+		return modState{}, fmt.Errorf("%s: the completed version has no replicas", path)
+	}
 	if st.Drained == nil {
 		st.Drained = []drainedEntry{}
 	}

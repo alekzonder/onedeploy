@@ -76,7 +76,7 @@ either, a container counts as healthy after it has run for `rollout.settle`;
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `command` | string | none | Run in every old container that still serves, with `sh -c`, before the old containers are stopped. It must be idempotent: a release that was interrupted may run it again in the same container. |
-| `wait` | duration | `10s` | How long to wait after the commands, once for all of them. Waited only when there is a `command` and at least one container was drained. A call that resumes an interrupted drain waits only what is left of it. |
+| `wait` | duration | `10s` | How long to wait after the commands, once for all of them. Waited only when there is a `command` and at least one container was drained. A call that resumes an interrupted drain waits only what is left of it, never more than `wait`. |
 
 ### rollout
 
@@ -324,7 +324,12 @@ Step by step, for a new version when containers of the old one run:
    has run for `rollout.settle`. A new container that exits, or restarts,
    fails the wait at once.
 6. **Settle.** Wait `rollout.settle` once more (only when there are old
-   containers).
+   containers), then look at the containers again: if a new container
+   stopped, restarted or is no longer healthy, the release fails here
+   (case 2 of [When something fails](#when-something-fails): the previous
+   version keeps serving). The old containers to drain are taken from this
+   fresh look, so one that began to serve during the call (it was still
+   `starting` when the call began) is drained and waited for like the others.
 7. **Drain.** The old containers are recorded in `state.json` as `drained`
    (from now on they do not count as serving, whatever docker says of their
    health). `drain.command` runs in each old container that serves, the
@@ -425,8 +430,8 @@ what the module does depends on what serves when the release fails:
      starts the completed version with its replicas **next to** what serves,
      waits until it is healthy (at most `rollout.timeout`), then drains and
      removes everything else. The error ends with
-     `; the previous version was started again`. If the completed version
-     does not become healthy, the containers it started that do not serve
+     `; the previous version was started again`. If compose creates fewer
+     than its replicas or the completed version does not become healthy, the containers it started that do not serve
      are removed, the serving ones stay, and the error says
      `; starting the previous version failed: ...; the service is degraded:
      ...` with the counts;
@@ -448,7 +453,10 @@ what the module does depends on what serves when the release fails:
    what `state.json` and the containers say.
 
 After cases 2, 3 and 4 (except when the new version serves in full) and 5,
-`target` is dropped from `state.json`. The module takes no action on its own
+`target` is dropped from `state.json`, except when a container cannot be
+removed before the completed version is started again (cases 4 with
+`recreate` and 5): the module then stops with that error and `target` stays,
+so the next call goes on from there. The module takes no action on its own
 after it returned: it is a command, not a daemon. Docker restarts crashed
 containers by `restart: unless-stopped`.
 
