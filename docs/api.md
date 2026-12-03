@@ -255,7 +255,9 @@ environment) carries `hold` (`by`, `reason`; absent when not on hold),
 when none) and `automation`, what [automation](/automation#what-status-shows)
 did last (absent when it has not acted on the environment): `outcome` is
 `applied`, `waiting`, `plan-failed` or `deploy-failed`, `target_release` the
-release of that target:
+release of that target, and `at_target` is true when the outcome is
+`applied` and the desired revision is that target (automation acts again
+only on a new target, also when the hosts are out of sync):
 
 ```json
 {"automation":{"outcome":"deploy-failed","target_release":14}}

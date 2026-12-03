@@ -34,8 +34,10 @@ With a product and an environment, shows the detail: the head line with
 the last verified release, when there is one, and "HOLD (by <name>:
 <reason>)" when the environment is on hold; the line "automation: <outcome>:
 ..." with what automation did last (applied, waiting for an apply,
-plan-failed, deploy-failed), so that you can see why it does nothing; per
-agent, its services with
+plan-failed, deploy-failed), so that you can see why it does nothing, or
+"automation: at release <n>; the hosts differ from revision <r> ..." when the
+environment is at automation's target but out of sync (automation acts on a
+new release only); per agent, its services with
 the desired and the actual version, how many instances serve of how many
 wanted, "pinned <version>" for a pinned service and, when the service is
 not in sync, why (not released; released 14, desired 12; not converged: 1
@@ -137,7 +139,7 @@ func printEnvironmentStatus(w io.Writer, st api.EnvironmentStatus) error {
 	tw := newTable(w)
 	tw.line("%s/%s  %s  %s  %s", st.Product, st.Environment, st.Deploy, head, sync)
 	if st.Automation != nil {
-		tw.line("  automation: %s: %s", st.Automation.Outcome, automationText(st.Automation))
+		tw.line("  automation: %s", automationLine(st))
 	}
 	for _, ag := range st.Agents {
 		seen := "online"
@@ -166,6 +168,22 @@ func printEnvironmentStatus(w io.Writer, st api.EnvironmentStatus) error {
 		}
 	}
 	return tw.flush()
+}
+
+// automationLine is what follows "automation: ": the outcome and what it
+// means, or, when the environment is at automation's target but out of
+// sync, that automation will not repair it.
+func automationLine(st api.EnvironmentStatus) string {
+	a := st.Automation
+	if a.AtTarget && st.Sync == api.SyncOutOfSync {
+		at := "the target"
+		if a.TargetRelease > 0 {
+			at = fmt.Sprintf("release %d", a.TargetRelease)
+		}
+		return fmt.Sprintf("at %s; the hosts differ from revision %d — automation acts on a new release only: onedeploy plan %s %s",
+			at, st.Revision, st.Product, st.Environment)
+	}
+	return a.Outcome + ": " + automationText(a)
 }
 
 // automationText says what the last attempt of automation means.

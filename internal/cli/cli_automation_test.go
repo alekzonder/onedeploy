@@ -60,4 +60,18 @@ func TestStatusShowsAutomation(t *testing.T) {
 	if !strings.Contains(out.String(), "  automation: deploy-failed: the target failed on this environment;") {
 		t.Errorf("without a release:\n%s", out.String())
 	}
+	for sync, want := range map[string]string{
+		"out of sync": "  automation: at release 14; the hosts differ from revision 9 — automation acts on a new release only: onedeploy plan crafter testing\n",
+		"synced":      "  automation: applied: release 14 is applied\n",
+	} {
+		out.Reset()
+		st := api.EnvironmentStatus{Product: "crafter", Environment: "testing", Deploy: "auto", Sync: sync, Revision: 9, Source: "release 14",
+			Automation: &api.AutomationStatus{Outcome: "applied", TargetRelease: 14, AtTarget: true}}
+		if err := printEnvironmentStatus(&out, st); err != nil {
+			t.Fatal(err)
+		}
+		if lines := strings.SplitAfter(out.String(), "\n"); len(lines) < 2 || lines[1] != want {
+			t.Errorf("at the target, %s:\n%s", sync, out.String())
+		}
+	}
 }

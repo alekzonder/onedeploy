@@ -10,6 +10,7 @@ import (
 
 	"github.com/alekzonder/onedeploy/internal/api"
 	"github.com/alekzonder/onedeploy/internal/planner"
+	"github.com/alekzonder/onedeploy/internal/reconciler"
 	"github.com/alekzonder/onedeploy/internal/state"
 	"github.com/alekzonder/onedeploy/internal/store"
 )
@@ -247,7 +248,7 @@ func (s *Server) statusOf(src *syncSources, pair api.Pair) (api.EnvironmentStatu
 		}
 	}
 	out := environmentSync(in)
-	if err := s.addAutomationState(&out, pair); err != nil {
+	if err := s.addAutomationState(&out, pair, desired); err != nil {
 		return api.EnvironmentStatus{}, err
 	}
 	return out, nil
@@ -256,7 +257,7 @@ func (s *Server) statusOf(src *syncSources, pair api.Pair) (api.EnvironmentStatu
 // addAutomationState adds to a status what the master remembers for
 // automation: hold, the pins, the last verified release and the last
 // attempt of automation.
-func (s *Server) addAutomationState(out *api.EnvironmentStatus, pair api.Pair) error {
+func (s *Server) addAutomationState(out *api.EnvironmentStatus, pair api.Pair, desired *store.RevisionRow) error {
 	es, err := s.st.EnvState(pair.Product, pair.Environment)
 	if err != nil {
 		return err
@@ -266,7 +267,8 @@ func (s *Server) addAutomationState(out *api.EnvironmentStatus, pair api.Pair) e
 	}
 	out.VerifiedRelease = es.VerifiedRelease
 	if es.AutoOutcome != "" {
-		out.Automation = &api.AutomationStatus{Outcome: es.AutoOutcome, TargetRelease: es.AutoTargetRelease}
+		out.Automation = &api.AutomationStatus{Outcome: es.AutoOutcome, TargetRelease: es.AutoTargetRelease,
+			AtTarget: es.AutoOutcome == reconciler.OutcomeApplied && desired != nil && desired.ContentHash == es.AutoTargetHash}
 	}
 	pins, err := s.st.Pins(pair.Product, pair.Environment)
 	if err != nil {

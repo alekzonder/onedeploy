@@ -2643,6 +2643,10 @@
           "target_release": {
             "type": "integer",
             "description": "The release of that target; absent when unknown."
+          },
+          "at_target": {
+            "type": "boolean",
+            "description": "True when the outcome is applied and the desired revision is that target: automation does nothing more until the target changes, also when the hosts are out of sync; absent when false."
           }
         },
         "additionalProperties": false,

@@ -432,3 +432,31 @@ func TestStartAutomaticRefusesHeld(t *testing.T) {
 		t.Errorf("an automatic start set hold: %+v", got)
 	}
 }
+
+func TestVerifyReleaseOnlyWithoutHold(t *testing.T) {
+	s, _ := openTemp(t)
+	if grew, err := s.VerifyRelease("shop", "prod", 3); err != nil || !grew {
+		t.Fatalf("first: %v %v", grew, err)
+	}
+	if grew, err := s.VerifyRelease("shop", "prod", 3); err != nil || grew {
+		t.Fatalf("same release: %v %v", grew, err)
+	}
+	if grew, err := s.VerifyRelease("shop", "prod", 2); err != nil || grew {
+		t.Fatalf("lower release: %v %v", grew, err)
+	}
+	if err := s.SetHold("shop", "prod", true, "alice", "r"); err != nil {
+		t.Fatal(err)
+	}
+	if grew, err := s.VerifyRelease("shop", "prod", 5); err != nil || grew {
+		t.Fatalf("on hold: %v %v", grew, err)
+	}
+	if got, _ := s.EnvState("shop", "prod"); got.VerifiedRelease != 3 {
+		t.Fatalf("on hold the verified release changed: %+v", got)
+	}
+	if err := s.SetHold("shop", "prod", false, "alice", ""); err != nil {
+		t.Fatal(err)
+	}
+	if grew, err := s.VerifyRelease("shop", "prod", 5); err != nil || !grew {
+		t.Fatalf("after hold: %v %v", grew, err)
+	}
+}

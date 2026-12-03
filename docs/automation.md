@@ -7,9 +7,11 @@ The master reconciles every environment that is not on hold by one rule:
 it works out the **target**, the state the *eligible release* gives the
 environment with its [pins](/plan-and-apply#pins-and-hold) and the latest
 versions of the secrets; when the target differs from what the environment
-has, it builds a plan, exactly the plan `onedeploy plan <product>
-<environment>` (without a source) builds. What happens to that plan is the
-environment's `deploy` mode, set in [server.yaml](/server#products).
+has (its desired revision), it builds a plan, exactly the plan `onedeploy
+plan <product> <environment>` (without a source) builds. What happens to
+that plan is the environment's `deploy` mode, set in
+[server.yaml](/server#products). Automation acts on a new target only: see
+[what automation does not do](#what-automation-does-not-do).
 
 Plans and deployments of automation carry the name `automation` where a
 person's carry the name of their token (`by automation` in `plans`,
@@ -21,7 +23,9 @@ person's carry the name of their token (`by automation` in `plans`,
 - `deploy: approve` (the default): the plan waits, `ready`, for a person to
   apply it with `onedeploy apply <id>`. It is not built again while it
   waits; a newer plan of automation (a new release, a pin) replaces it, and
-  the old one becomes `superseded`.
+  the old one becomes `superseded`. A plan a person builds without a source
+  is a plan of automation like any other: automation's next plan of the
+  environment supersedes it while it is not applied.
 
 Applying a plan of automation by hand, or a plan made by `onedeploy plan`
 without a source, does not put the environment on hold: it is what
@@ -33,15 +37,26 @@ automation would do. Any other plan applied by hand does (see
 The eligible release of an environment without `after` is the latest
 accepted release of the product. An environment with `after: testing` gets
 only what was verified on testing: its eligible release is the **last
-verified release** of testing, the last release that a plan of automation
-(or one made without a source) applied there. A release applied with
-`--release`, a state file or a rollback verifies nothing.
+verified release** of testing. A release is verified on testing when
+automation finds testing **not on hold**, at that release, with nothing to
+change, whoever applied it:
+
+- a deployment of automation (or of a plan made without a source) that
+  applies release 14 on testing verifies it at once, unless testing was put
+  on hold while it ran;
+- a release applied by hand (`--release 14`, which puts testing on hold)
+  is verified once testing is given back to automation with `onedeploy
+  resume` and automation finds it at release 14 with nothing to change;
+- a state file, a revision or a rollback is not a release: it verifies
+  nothing.
+
+While testing is on hold nothing is verified there, so the environments
+after it get no new candidates.
 
 The verified release only grows: a rollback on testing, a manual state,
 hold or testing going out of sync do not lower it. So automation never
-lowers the versions of production by itself, and while testing is on hold
-production gets no new candidates. When testing verifies a release, the
-environments after it are reconciled at once.
+lowers the versions of production by itself. Whenever the verified release
+of testing grows, the environments after it are reconciled at once.
 
 A plan for an environment with `after` warns about every service whose
 version is not the one the `after` environment's desired revision has, on
@@ -61,8 +76,8 @@ An environment is reconciled when:
 
 - a release of its product is accepted;
 - one of its pins is set or removed;
-- a deployment of the environment ends (and, when it applied, every
-  environment whose `after` is this one);
+- a deployment of the environment ends;
+- the verified release of the environment its `after` names grows;
 - `onedeploy resume` gives it back to automation;
 - an agent that serves it comes online (a hello) or goes offline (silent
   for `agent_timeout`; disabling an agent counts as offline);
@@ -81,8 +96,8 @@ deployment runs is left alone until it ends.
   master. The next attempt comes with a new target (a new release, a pin,
   a new version of a secret) or from a person: `onedeploy retry`,
   `onedeploy rollback`, or a plan applied by hand.
-- **A plan of automation fails its checks** (nothing was done on the
-  hosts): it is built again only when the target or the set of online
+- **A plan of automation for a new target fails its checks** (nothing was
+  done on the hosts): it is built again only when the target or the set of online
   agents of the environment changes; the same target with the same agents
   is not checked again, and no new plan is stored.
 - **The agents do not answer** in time (they are busy with another task,
@@ -92,6 +107,25 @@ deployment runs is left alone until it ends.
   and at once on any of the triggers above.
 - **One notice per failed target**: a target that failed is reported once,
   not on every pass; the notice says how to retry.
+
+## What automation does not do
+
+Automation acts on a new target only. When its target is the desired
+revision the environment has already, it builds nothing, stores no plan,
+starts nothing and tells nobody, also when the plan would not be "nothing
+to change":
+
+- it does not repair hosts that drifted from the desired revision (a
+  container removed or changed by hand, a service that is not converged);
+- it does not place the release on a host added to the environment later;
+- an agent of the environment that is offline (the checks fail) is no
+  failed plan.
+
+The next release (or pin) does all of it, as part of its new target; until
+then `onedeploy plan <product> <environment>` and `onedeploy apply <id>` do
+it now (a plan made without a source puts the environment on no hold).
+Status shows such an environment out of sync and says so (see [what status
+shows](#what-status-shows)).
 
 ## Hold and pins
 
@@ -145,5 +179,13 @@ crafter/testing  auto  revision 9 (release 14), verified release 14  OUT OF SYNC
 | `plan-failed` | the plan failed its checks; it is built again when the target or the online agents change |
 | `deploy-failed` | the deployment failed; automation waits for a new release, a rollback or a retry |
 
+When the environment is at automation's target but out of sync (hosts that
+drifted, a host added later, an agent offline), the line says that
+automation will not act on it:
+
+```text
+  automation: at release 14; the hosts differ from revision 9 — automation acts on a new release only: onedeploy plan crafter testing
+```
+
 The API gives the same as `automation` in the [status of an
-environment](/api#pins-and-hold).
+environment](/api#pins-and-hold) (`at_target` true for the line above).

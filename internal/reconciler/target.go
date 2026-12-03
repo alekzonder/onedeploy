@@ -105,17 +105,22 @@ func (r *Reconciler) prepareFailed(ctx context.Context, log *slog.Logger, err er
 }
 
 // nothingToChange notes that the pair is at its target; when its desired
-// revision is the eligible release, that release is verified there.
+// revision is the eligible release, that release is verified there
+// (unless hold was set meanwhile), and the environments after the pair
+// are reconciled when the verified release grew.
 func (r *Reconciler) nothingToChange(pair api.Pair, es store.EnvState, eligible int, agents string) error {
 	desired, err := r.st.Desired(pair.Product, pair.Environment)
 	if err != nil || desired == nil {
 		return err
 	}
 	if desired.Source == planner.ReleaseSource(eligible) && es.VerifiedRelease < eligible {
-		if err := r.st.SetVerifiedRelease(pair.Product, pair.Environment, eligible); err != nil {
+		grew, err := r.st.VerifyRelease(pair.Product, pair.Environment, eligible)
+		if err != nil {
 			return err
 		}
-		r.triggerFollowers(pair.Product, pair.Environment)
+		if grew {
+			r.triggerFollowers(pair.Product, pair.Environment)
+		}
 	}
 	if es.AutoOutcome == OutcomeApplied && es.AutoTargetHash == desired.ContentHash {
 		return nil
@@ -126,6 +131,11 @@ func (r *Reconciler) nothingToChange(pair api.Pair, es store.EnvState, eligible 
 
 // decide acts on a plan automation built, by the remembered attempt and
 // the deploy mode of the environment.
+//
+// Automation acts on a new target only: when the target is the desired
+// revision of the pair and the plan is not "nothing to change" (an agent
+// is offline, hosts drifted, a host was added), nothing is done, nothing
+// is stored and nobody is told; status shows the pair out of sync.
 func (r *Reconciler) decide(pair api.Pair, es store.EnvState, plan *api.Plan, agents string) error {
 	hash := plan.Target.ContentHash()
 	sameTarget := hash == es.AutoTargetHash
@@ -133,9 +143,17 @@ func (r *Reconciler) decide(pair api.Pair, es store.EnvState, plan *api.Plan, ag
 	if err != nil {
 		return err
 	}
+	desired, err := r.st.Desired(pair.Product, pair.Environment)
+	if err != nil {
+		return err
+	}
 	switch {
 	case sameTarget && es.AutoOutcome == OutcomeDeployFailed, failed:
 		r.log.Debug("automation: the target failed to deploy; it is not tried again", "product", pair.Product, "environment", pair.Environment)
+		return nil
+	case desired != nil && desired.ContentHash == hash:
+		r.log.Debug("automation: at its target, the hosts differ or cannot be checked: nothing is done",
+			"product", pair.Product, "environment", pair.Environment, "revision", desired.Number)
 		return nil
 	case plan.Status == planner.StatusFailed:
 		return r.planFailed(pair, es, plan, hash, agents)
@@ -244,14 +262,15 @@ func (r *Reconciler) readyPlanOf(pair api.Pair, hash string) (bool, error) {
 
 // Finished is told of the end of every deployment (the deployer's
 // OnFinish): it sends apply-succeeded or apply-failed, and for a plan of
-// automation notes the outcome and, when it applied, verifies its
-// release; then it reconciles the pair and, after a success, the
-// environments that come after it.
+// automation notes the outcome and, when it applied without hold, verifies
+// its release; then it reconciles the pair and, when the verified release
+// grew, the environments that come after it.
 func (r *Reconciler) Finished(d *api.Deployment) {
 	log := r.log.With("product", d.Product, "environment", d.Environment, "deployment", d.ID)
+	verified := false
 	defer func() {
 		r.Trigger(d.Product, d.Environment)
-		if d.Status == "applied" {
+		if verified {
 			r.triggerFollowers(d.Product, d.Environment)
 		}
 	}()
@@ -269,7 +288,8 @@ func (r *Reconciler) Finished(d *api.Deployment) {
 			d.Product, d.Environment, d.ID, plan.ID, plan.Source, d.Stage, d.Error, d.Product, d.Environment)
 	}
 	if plan.Auto && plan.Target != nil {
-		if err := r.noteEnd(d, plan); err != nil {
+		var err error
+		if verified, err = r.noteEnd(d, plan); err != nil {
 			log.Error("automation: note the end of a deployment", "error", err)
 		}
 	}
@@ -293,20 +313,21 @@ func (r *Reconciler) announcing(pair api.Pair) *sync.Mutex {
 	return mu
 }
 
-// noteEnd stores the outcome of a deployment of a plan of automation and
-// verifies its release when it applied.
-func (r *Reconciler) noteEnd(d *api.Deployment, plan *api.Plan) error {
+// noteEnd stores the outcome of a deployment of a plan of automation and,
+// when it applied and the pair is not on hold, verifies its release;
+// grew says whether the verified release grew.
+func (r *Reconciler) noteEnd(d *api.Deployment, plan *api.Plan) (grew bool, err error) {
 	release, _ := planner.ReleaseOf(plan.Source)
 	attempt := store.AutoAttempt{TargetHash: plan.Target.ContentHash(), TargetRelease: release, Outcome: OutcomeApplied,
 		Agents: r.online(d.Product, d.Environment)}
 	if d.Status != "applied" {
 		attempt.Outcome, attempt.Notified = OutcomeDeployFailed, true
 	} else if release > 0 {
-		if err := r.st.SetVerifiedRelease(d.Product, d.Environment, release); err != nil {
-			return err
+		if grew, err = r.st.VerifyRelease(d.Product, d.Environment, release); err != nil {
+			return false, err
 		}
 	}
-	return r.st.SetAutoAttempt(d.Product, d.Environment, attempt)
+	return grew, r.st.SetAutoAttempt(d.Product, d.Environment, attempt)
 }
 
 func (r *Reconciler) emit(e Event) {

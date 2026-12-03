@@ -192,6 +192,24 @@ func (s *Store) SetVerifiedRelease(product, environment string, number int) erro
 	return nil
 }
 
+// VerifyRelease is SetVerifiedRelease for automation: in one statement it
+// raises the verified release of the pair to number, unless the pair is
+// on hold or number is not greater than the stored one. grew says whether
+// it changed.
+func (s *Store) VerifyRelease(product, environment string, number int) (grew bool, err error) {
+	res, err := s.db.Exec(`INSERT INTO environments(product, environment, verified_release) VALUES (?, ?, ?)
+		ON CONFLICT(product, environment) DO UPDATE SET verified_release = excluded.verified_release
+		WHERE excluded.verified_release > verified_release AND hold = 0`, product, environment, number)
+	if err != nil {
+		return false, fmt.Errorf("verify release %d on %s/%s: %w", number, product, environment, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("verify release %d on %s/%s: %w", number, product, environment, err)
+	}
+	return n > 0 && number > 0, nil
+}
+
 // AutoAttempt is what automation did last on a pair.
 type AutoAttempt struct {
 	TargetHash    string // the content hash of the target

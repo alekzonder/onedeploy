@@ -164,6 +164,12 @@ func TestAutomationRunsWithTheServer(t *testing.T) {
 	if es.Hold || es.VerifiedRelease != 1 || es.AutoOutcome != "applied" {
 		t.Errorf("%+v", es)
 	}
+	code, raw := e.do("GET", "/api/v1/products/crafter/environments/testing", e.user, nil)
+	var st api.EnvironmentStatus
+	decode(t, raw, &st)
+	if code != 200 || st.Automation == nil || !st.Automation.AtTarget || st.Automation.TargetRelease != 1 {
+		t.Errorf("status after the apply of automation: %d %s", code, raw)
+	}
 	for _, want := range []string{
 		`msg=event kind=plan-ready product=crafter environment=testing plan=1 deployment=0 text="crafter/testing: plan 1 for release 1 is ready: 1 to create; applying it"`,
 		`msg=event kind=apply-succeeded product=crafter environment=testing plan=1 deployment=1 text="crafter/testing: deployment 1 of plan 1 (release 1) applied: revision 1"`,

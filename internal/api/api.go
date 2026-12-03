@@ -549,6 +549,10 @@ type AutomationStatus struct {
 	Outcome string `json:"outcome"`
 	// TargetRelease is the release of that target; absent when unknown.
 	TargetRelease int `json:"target_release,omitempty"`
+	// AtTarget is true when the outcome is applied and the desired
+	// revision is that target: automation does nothing more until the
+	// target changes, also when the hosts are out of sync.
+	AtTarget bool `json:"at_target,omitempty"`
 }
 
 // AgentSync is one agent of an environment with its services.

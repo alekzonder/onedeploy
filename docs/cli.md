@@ -905,7 +905,10 @@ the last verified release, when there is one, and `HOLD (by <name>:
 <reason>)` when the environment is on hold; the line `automation:
 <outcome>: ...` with what [automation](/automation#what-status-shows) did
 last (applied, waiting for an apply, plan-failed, deploy-failed), so that
-you can see why it does nothing; per agent, its services with
+you can see why it does nothing, or `automation: at release <n>; the hosts
+differ from revision <r> ...` when the environment is at automation's target
+but out of sync ([automation acts on a new release
+only](/automation#what-automation-does-not-do)); per agent, its services with
 the desired and the actual version, how many instances serve of how many
 wanted, `pinned <version>` for a pinned service and, when the service is
 not in sync, why (not released; released 14, desired 12; not converged: 1

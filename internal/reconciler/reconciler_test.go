@@ -40,6 +40,16 @@ type hosts struct {
 	// failVersion makes the release of this version fail.
 	failVersion string
 	releases    int
+	// duringRelease, when set, runs while a release task runs (outside
+	// the lock).
+	duringRelease func()
+}
+
+// drift makes the agent no longer run the service.
+func (h *hosts) drift(agent, service string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.run[agent], service)
 }
 
 func (h *hosts) setBusy(agent string, busy bool) {
@@ -93,6 +103,12 @@ func (d deployRunner) Wait(_ context.Context, id int64, _ func([]api.LogLine)) (
 	}
 	t := row.Task
 	res := api.TaskResult{OK: true, Changed: true}
+	d.h.mu.Lock()
+	during := d.h.duringRelease
+	d.h.mu.Unlock()
+	if t.Kind == "release" && during != nil {
+		during()
+	}
 	d.h.mu.Lock()
 	switch {
 	case t.Kind == "release" && t.Spec.Artifact.Version == d.h.failVersion:
@@ -934,4 +950,82 @@ func TestPreviewStoresNothing(t *testing.T) {
 	if len(w.plans("testing")) != 0 {
 		t.Errorf("preview stored a plan")
 	}
+}
+
+// An agent that goes offline and comes back on an environment at its
+// target: the checks fail, but automation acts on a new target only.
+func TestAgentOfflineAtTargetDoesNothing(t *testing.T) {
+	w := newWorld(t, map[string]config.Environment{"testing": {Deploy: config.DeployAuto}})
+	w.release("1")
+	w.settle()
+	for range 3 {
+		w.setOnline("t", false)
+		w.trigger("testing")
+		w.setOnline("t", true)
+		w.trigger("testing")
+	}
+	same(t, "plans", w.plansText("testing"), []string{"1 release 1 applied auto=true by=automation"})
+	same(t, "events", w.eventKinds(), []string{"plan-ready testing", "apply-succeeded testing"})
+	if es := w.envState("testing"); es.AutoOutcome != OutcomeApplied || es.AutoNotified {
+		t.Errorf("%+v", es)
+	}
+}
+
+// Hosts that drifted from the desired revision are not repaired by
+// automation; a new target is applied as always, drift or not.
+func TestDriftAtTargetIsLeftAlone(t *testing.T) {
+	w := newWorld(t, map[string]config.Environment{"testing": {Deploy: config.DeployAuto}})
+	w.release("1")
+	w.settle()
+	w.hosts.drift("t", "web")
+	for range 10 {
+		w.trigger("testing")
+	}
+	if w.cd.count() != 1 || len(w.plans("testing")) != 1 {
+		t.Fatalf("starts %d, plans %q", w.cd.count(), w.plansText("testing"))
+	}
+	same(t, "events", w.eventKinds(), []string{"plan-ready testing", "apply-succeeded testing"})
+	w.release("2")
+	w.settle()
+	if w.cd.count() != 2 || w.desiredVersion("testing") != "2" || w.hosts.version("t", "web") != "2" {
+		t.Fatalf("a new target with drift: starts %d, desired %q, host %q, plans %q", w.cd.count(),
+			w.desiredVersion("testing"), w.hosts.version("t", "web"), w.plansText("testing"))
+	}
+}
+
+// Hold set while a deployment of automation runs: the release it applied
+// is not verified, the environments after it get nothing; resume
+// verifies it and they get their plan.
+func TestHoldDuringDeploymentDoesNotVerify(t *testing.T) {
+	w := newWorld(t, nil)
+	w.hosts.mu.Lock()
+	w.hosts.duringRelease = func() {
+		if err := w.st.SetHold("shop", "testing", true, "alice", "r"); err != nil {
+			t.Error(err)
+		}
+	}
+	w.hosts.mu.Unlock()
+	w.release("1")
+	w.settle()
+	if d := w.desiredVersion("testing"); d != "1" {
+		t.Fatalf("testing: %q %q", d, w.plansText("testing"))
+	}
+	if es := w.envState("testing"); es.VerifiedRelease != 0 {
+		t.Fatalf("verified on hold: %+v", es)
+	}
+	if got := w.plans("production"); len(got) != 0 {
+		t.Fatalf("production: %q", w.plansText("production"))
+	}
+	w.hosts.mu.Lock()
+	w.hosts.duringRelease = nil
+	w.hosts.mu.Unlock()
+	if err := w.st.SetHold("shop", "testing", false, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	w.trigger("testing")
+	w.settle()
+	if es := w.envState("testing"); es.VerifiedRelease != 1 {
+		t.Fatalf("resume did not verify: %+v", es)
+	}
+	same(t, "production", w.plansText("production"), []string{"2 release 1 ready auto=true by=automation"})
 }
