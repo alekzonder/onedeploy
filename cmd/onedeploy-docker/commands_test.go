@@ -322,3 +322,32 @@ func TestFakeEngineComposeUpLikeCompose(t *testing.T) {
 		t.Fatalf("calls %q reads %d", f.calls, f.reads)
 	}
 }
+
+// Compose numbers a new container one above the highest number of the
+// project's containers: numbers of removed containers come back once no
+// higher one is left (seen in make e2e).
+func TestFakeEngineNumbersLikeCompose(t *testing.T) {
+	f := newFakeEngine()
+	ctx := context.Background()
+	v1 := shopRequest(t, "1", withHealthcheck)
+	seed(t, f, v1, 3)
+	cs, _ := f.Containers(ctx, "shop_prod_api")
+	for _, c := range cs[:2] {
+		if err := f.Remove(ctx, c.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seed(t, f, v1, 2)
+	if got := strings.Join(f.names("shop_prod_api"), " "); got != "shop_prod_api-app-3 shop_prod_api-app-4" {
+		t.Fatalf("after app-3: %s", got)
+	}
+	for _, c := range cs[2:] {
+		_ = f.Remove(ctx, c.ID)
+	}
+	cs, _ = f.Containers(ctx, "shop_prod_api")
+	_ = f.Remove(ctx, cs[0].ID)
+	seed(t, f, v1, 1)
+	if got := strings.Join(f.names("shop_prod_api"), " "); got != "shop_prod_api-app-1" {
+		t.Fatalf("with none left: %s", got)
+	}
+}

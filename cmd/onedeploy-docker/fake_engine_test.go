@@ -49,7 +49,6 @@ type fakeEngine struct {
 	observe func()
 
 	containers []*fakeContainer
-	next       map[string]int // the next container number of a project
 	ids        int
 	now        time.Time
 }
@@ -57,6 +56,7 @@ type fakeEngine struct {
 type fakeContainer struct {
 	container
 	project     string
+	number      int // compose's container number, the suffix of the name
 	age         int // ticks since creation
 	drained     bool
 	healthcheck bool
@@ -69,7 +69,6 @@ func newFakeEngine() *fakeEngine {
 		exits:        map[string]bool{},
 		inspect:      map[string]remoteImage{},
 		local:        map[string][]string{},
-		next:         map[string]int{},
 		now:          time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC),
 	}
 }
@@ -172,16 +171,20 @@ func (f *fakeEngine) ComposeUp(_ context.Context, dir, project, file string, sca
 			f.start(c)
 		}
 	}
+	number := 0 // compose numbers a new container one above the highest
+	for _, c := range have {
+		number = max(number, c.number)
+	}
 	for n := len(have); n < scale; n++ {
-		f.next[project]++
+		number++
 		f.ids++
 		labels := map[string]string{"com.docker.compose.project": project, "com.docker.compose.service": "app"}
 		for k, v := range app.Labels {
 			labels[k] = unescape.Replace(v)
 		}
-		c := &fakeContainer{project: project, container: container{
+		c := &fakeContainer{project: project, number: number, container: container{
 			ID:        fmt.Sprintf("id%04d", f.ids),
-			Name:      fmt.Sprintf("%s-app-%d", project, f.next[project]),
+			Name:      fmt.Sprintf("%s-app-%d", project, number),
 			Image:     unescape.Replace(app.Image),
 			Labels:    labels,
 			State:     "running",
