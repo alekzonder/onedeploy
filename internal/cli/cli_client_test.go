@@ -120,11 +120,19 @@ type cliEnv struct {
 	run   *cliRunner
 	url   string
 	token string
+	ts    *httptest.Server
 }
 
 // newCLIEnv serves a master over a store in a temporary directory and
 // points the client at it through the environment.
 func newCLIEnv(t *testing.T) *cliEnv {
+	t.Helper()
+	return newCLIEnvWith(t, false)
+}
+
+// newCLIEnvWith serves the master over https with a certificate of its own
+// when tls is true.
+func newCLIEnvWith(t *testing.T, tls bool) *cliEnv {
 	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "onedeploy.db"))
 	if err != nil {
@@ -143,7 +151,12 @@ func newCLIEnv(t *testing.T) *cliEnv {
 	run := &cliRunner{status: map[string]module.StatusResponse{}, downtime: map[string]bool{}, missing: map[string]bool{},
 		st: st, results: map[string]api.TaskResult{}, logs: map[string][]string{}, waiting: make(chan struct{}, 100)}
 	s := server.New(cfg, st, slog.New(slog.NewTextHandler(io.Discard, nil)), server.WithTaskRunner(run), server.WithDeployRunner(run))
-	ts := httptest.NewServer(s.Handler())
+	ts := httptest.NewUnstartedServer(s.Handler())
+	if tls {
+		ts.StartTLS()
+	} else {
+		ts.Start()
+	}
 	t.Cleanup(ts.Close)
 	t.Cleanup(s.Close)
 	tok, _, err := st.CreateToken(store.KindUser, "alice", nil)
@@ -154,7 +167,7 @@ func newCLIEnv(t *testing.T) *cliEnv {
 	t.Setenv("ONEDEPLOY_TOKEN", tok)
 	t.Setenv("ONEDEPLOY_CA_FILE", "")
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	return &cliEnv{t: t, st: st, run: run, url: ts.URL, token: tok}
+	return &cliEnv{t: t, st: st, run: run, url: ts.URL, token: tok, ts: ts}
 }
 
 func (e *cliEnv) exec(stdin string, args ...string) (int, string, string) {

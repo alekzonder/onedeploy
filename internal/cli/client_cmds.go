@@ -48,13 +48,21 @@ func (a *app) addClientFlags(root *cobra.Command) {
 
 // clientFileHelp is the part of the help of every client command that
 // says where the master and the token come from.
-const clientFileHelp = `The master and the token are taken from --server, --token and --ca-file,
-else from ONEDEPLOY_SERVER, ONEDEPLOY_TOKEN and ONEDEPLOY_CA_FILE, else from
-the client file ~/.config/onedeploy/client.yaml ($XDG_CONFIG_HOME/onedeploy/
+const clientFileHelp = `The master (server), the token and the CA file are each taken from the first
+place that has them: the flags --server, --token and --ca-file; else the
+environment ONEDEPLOY_SERVER, ONEDEPLOY_TOKEN and ONEDEPLOY_CA_FILE; else the
+client file ~/.config/onedeploy/client.yaml ($XDG_CONFIG_HOME/onedeploy/
 client.yaml when XDG_CONFIG_HOME is set), with the keys server, token or
-token_file, and ca_file. Each value is taken from the first place that has
-it. Prefer the environment or the file for the token: a command line is
-visible to other users of the host.`
+token_file, and ca_file; relative paths in it are taken from its directory.
+The client file is read when any of the three is still missing; a file that
+does not exist is fine. A file that cannot be read or parsed is an error
+when the server or the token must come from it; when only the CA file is
+missing, it is a warning and its ca_file is not used. token_file is read
+only when the token comes from the file. Prefer the environment or the file
+for the token: a command line is visible to other users of the host. A
+warning is printed when the token goes over plain http to a host other than
+this one, and when the file the token is taken from can be read by others
+than its owner.`
 
 // clientFilePath is the client file: $XDG_CONFIG_HOME/onedeploy/client.yaml,
 // else ~/.config/onedeploy/client.yaml.
@@ -71,19 +79,26 @@ type clientFile struct {
 	Token     string `yaml:"token"`
 	TokenFile string `yaml:"token_file"`
 	CAFile    string `yaml:"ca_file"`
+
+	TokenFrom string `yaml:"-"` // the file the token was read from; "" for none
 }
 
 // readClientFile reads the client file; a missing file is empty. Relative
-// paths are resolved against its directory; the token of token_file is
-// read into Token. warn is told when a file holding the token can be read
-// by others than its owner.
-func readClientFile(path string, warn func(string)) (*clientFile, error) {
+// paths are resolved against its directory. With needToken, the token of
+// token_file is read into Token and TokenFrom names the file the token was
+// read from; without, token_file is not opened. Every error starts with
+// the path of the client file.
+func readClientFile(path string, needToken bool) (*clientFile, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return &clientFile{}, nil
 	}
 	if err != nil {
-		return nil, err
+		var pe *os.PathError
+		if errors.As(err, &pe) {
+			err = pe.Err
+		}
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	var f clientFile
 	if err := configfile.Decode(data, &f); err != nil {
@@ -92,19 +107,45 @@ func readClientFile(path string, warn func(string)) (*clientFile, error) {
 	if f.Token != "" && f.TokenFile != "" {
 		return nil, fmt.Errorf("%s: give token or token_file, not both", path)
 	}
-	if f.Token != "" {
-		warnReadable(path, warn)
-	}
 	dir := filepath.Dir(path)
 	f.CAFile = configfile.Abs(dir, f.CAFile)
-	if f.TokenFile != "" {
-		tokenFile := configfile.Abs(dir, f.TokenFile)
-		if f.Token, err = readTokenFile(tokenFile); err != nil {
+	if f.Token != "" {
+		f.TokenFrom = path
+	}
+	if f.TokenFile != "" && needToken {
+		f.TokenFrom = configfile.Abs(dir, f.TokenFile)
+		if f.Token, err = readTokenFile(f.TokenFrom); err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
-		warnReadable(tokenFile, warn)
 	}
 	return &f, nil
+}
+
+// fromClientFile fills what is still missing of server, token and CA file
+// from the client file. A file that cannot be used is an error when the
+// server or the token must come from it, else a warning: its ca_file is
+// not used. token_file is read only when the token comes from the file;
+// the file the token is taken from is checked for its permissions.
+func (a *app) fromClientFile(path, server, token, ca string) (string, string, string, error) {
+	f, err := readClientFile(path, token == "")
+	if err != nil {
+		if server == "" || token == "" {
+			return "", "", "", &exitError{code: exitUsage, msg: err.Error()}
+		}
+		a.warn(fmt.Sprintf("warning: %v; ca_file is not read from it", err))
+		return server, token, ca, nil
+	}
+	if token == "" && f.Token != "" {
+		token = f.Token
+		warnReadable(f.TokenFrom, a.warn)
+	}
+	if server == "" {
+		server = f.Server
+	}
+	if ca == "" {
+		ca = f.CAFile
+	}
+	return server, token, ca, nil
 }
 
 // warnReadable warns when a file that holds the token can be read by its
@@ -123,7 +164,8 @@ func plainHTTPWarning(server string) string {
 		return ""
 	}
 	host := u.Hostname()
-	if ip := net.ParseIP(host); host == "localhost" || (ip != nil && ip.IsLoopback()) {
+	name := strings.TrimSuffix(strings.ToLower(host), ".")
+	if ip := net.ParseIP(host); name == "localhost" || (ip != nil && ip.IsLoopback()) {
 		return ""
 	}
 	return "warning: the token is sent without TLS to " + host
@@ -175,14 +217,11 @@ func (a *app) session(ctx context.Context) (*session, error) {
 	fill(&token, os.Getenv(envToken))
 	fill(&ca, os.Getenv(envCAFile))
 	path := clientFilePath()
-	if server == "" || token == "" {
-		f, err := readClientFile(path, a.warn)
-		if err != nil {
-			return nil, &exitError{code: exitUsage, msg: err.Error()}
+	if server == "" || token == "" || ca == "" {
+		var err error
+		if server, token, ca, err = a.fromClientFile(path, server, token, ca); err != nil {
+			return nil, err
 		}
-		fill(&server, f.Server)
-		fill(&token, f.Token)
-		fill(&ca, f.CAFile)
 	}
 	switch {
 	case server == "":
@@ -298,9 +337,10 @@ func (t *table) flush() error { return t.tw.Flush() }
 
 // safe returns s with every control character (C0, DEL, C1, also line
 // breaks and tabs) and every byte that is not UTF-8 shown as a visible
-// escape such as \x1b, \r, \n or \u0085. Every string that comes from the
-// master or a module goes through it (or safeText) before it reaches the
-// terminal; JSON output is left as the master sent it.
+// escape such as \x1b, \r, \n or \u0085; so are the bidirectional and
+// invisible format characters (\u202e, \u200b, ...). Every string that
+// comes from the master or a module goes through it (or safeText) before
+// it reaches the terminal; JSON output is left as the master sent it.
 func safe(s string) string { return escape(s, false) }
 
 // safeText is safe for a text of several lines: it keeps line breaks and
@@ -324,7 +364,7 @@ func escape(s string, text bool) string {
 			b.WriteString(`\t`)
 		case r < 0x20 || r == 0x7f:
 			fmt.Fprintf(&b, `\x%02x`, r)
-		case r >= 0x80 && r < 0xa0:
+		case r >= 0x80 && r < 0xa0, hidden(r):
 			fmt.Fprintf(&b, `\u%04x`, r)
 		default:
 			b.WriteString(s[i : i+size])
@@ -334,16 +374,36 @@ func escape(s string, text bool) string {
 	return b.String()
 }
 
-// outf is fmt.Fprintf with every argument whose kind is string escaped
-// by safe. The format is the program's own; the arguments may come from
-// the master.
+// hidden reports the bidirectional and invisible format characters that
+// can reorder or hide text on a terminal.
+func hidden(r rune) bool {
+	switch {
+	case r == 0x061c, r >= 0x200b && r <= 0x200f, r >= 0x202a && r <= 0x202e,
+		r == 0x2028, r == 0x2029, r >= 0x2060 && r <= 0x2069, r == 0xfeff:
+		return true
+	}
+	return false
+}
+
+// outf is fmt.Fprintf for text that may hold what the master sent: every
+// argument that is not a number or a bool (strings, errors, Stringers,
+// slices, maps, structs, ...) is printed with fmt.Sprint and escaped by
+// safe; numbers and bools stay as they are for their verbs (%d, %5.1f,
+// %t, a * width). The format is the program's own.
 func outf(w io.Writer, format string, args ...any) {
 	for i, a := range args {
-		if v := reflect.ValueOf(a); v.IsValid() && v.Kind() == reflect.String {
-			args[i] = safe(v.String())
-		} else if e, ok := a.(error); ok {
-			args[i] = safe(e.Error())
+		if a == nil {
+			continue
 		}
+		switch reflect.ValueOf(a).Kind() {
+		case reflect.Bool, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+			reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+			reflect.Float32, reflect.Float64, reflect.Complex64, reflect.Complex128:
+			if _, ok := a.(fmt.Stringer); !ok {
+				continue
+			}
+		}
+		args[i] = safe(fmt.Sprint(a))
 	}
 	fmt.Fprintf(w, format, args...)
 }
