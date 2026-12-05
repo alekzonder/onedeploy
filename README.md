@@ -47,21 +47,21 @@ then [automation](https://alekzonder.github.io/onedeploy/automation),
 
 ## Status
 
-Not released yet: every part above works and is tested, the docker module
-on a real docker, the whole on the local demo. Stage 3 (automation,
-secrets, registry intake, notifications) is the last stage of the first
-version.
+The first version is released: every part above works and is tested, the
+docker module on a real docker, the whole on the local demo. What it leaves
+out is listed in the
+[documentation](https://alekzonder.github.io/onedeploy/#status).
 
 ## Install
 
-There is no release yet, so build from a clone (`examples/` is in it):
+`install.sh` installs the latest release:
+
+    curl -fsSL https://raw.githubusercontent.com/alekzonder/onedeploy/main/install.sh | sh
+
+Or build from a clone (`examples/` is in it):
 
     git clone https://github.com/alekzonder/onedeploy && cd onedeploy
     make build   # dist/onedeploy and dist/modules/onedeploy-docker
-
-Once a release exists, `install.sh` installs it:
-
-    curl -fsSL https://raw.githubusercontent.com/alekzonder/onedeploy/main/install.sh | sh
 
 ## Quick start
 

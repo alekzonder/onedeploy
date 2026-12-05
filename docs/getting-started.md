@@ -20,8 +20,14 @@ a registry of its own.
 
 ## Install
 
-There is no release yet, so today onedeploy is built from a clone of the
-repository (Go and `make` are needed). `examples/` is in the clone as well:
+The installer installs the latest release:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/alekzonder/onedeploy/main/install.sh | sh
+```
+
+onedeploy can also be built from a clone of the repository (Go and `make`
+are needed). The tour below uses `examples/`, which is in the clone:
 
 ```sh
 git clone https://github.com/alekzonder/onedeploy
@@ -29,13 +35,6 @@ cd onedeploy
 make build          # dist/onedeploy and dist/modules/onedeploy-docker
 export ONEDEPLOY_MODULES=$PWD/dist/modules
 export PATH=$PWD/dist:$PATH
-```
-
-Once a release has been published, the installer is the way. Until then it
-stops with `GitHub did not name a latest release`:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/alekzonder/onedeploy/main/install.sh | sh
 ```
 
 The installer downloads the latest release from GitHub, verifies the

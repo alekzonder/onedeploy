@@ -23,10 +23,8 @@ its [HTTP API](/api).
 
 The product describes itself in a `.onedeploy.yaml` file in its repository.
 
-**onedeploy is under construction.** Every change is planned and applied by
-a person today; the automation comes next (see [Status](#status)).
-Everything in this documentation describes what is in the code now; what is
-planned is marked as such.
+Everything in this documentation describes what is in the code now; what
+the first version leaves out is listed under [Status](#status).
 
 ## The model in short
 
@@ -66,7 +64,8 @@ git ─► onebuilder ─► registry (images) + release document
 | Agent | `onedeploy agent`: registration, long polls, tasks, its own state and journal, status reports, [secret files](/secrets) read from OpenBao. | |
 | Commands | The client commands: `release`, `plan`, `apply`, `rollback`, `retry`, `status`, `history`, `state`, `releases`, `plans`, `deployments`, `logs`, `agents`, `audit`, `pin`, `unpin`, `pins`, `hold`, `resume`; and `validate`, `module list`, `version`. See [the command line](/cli). | |
 | Modules | The protocol and the SDK `pkg/module`; the `docker` module with the rolling update. | |
-| Automation | [Automation](/automation): `deploy: auto` and `approve`, `after` and the verified release, the failure policy, the periodic look at the versions of secrets; [pins and hold](/plan-and-apply#pins-and-hold); [notifications](/notifications) through onenotify. | See [not there yet](/plan-and-apply#not-there-yet). |
+| Automation | [Automation](/automation): `deploy: auto` and `approve`, `after` and the verified release, the failure policy, the periodic look at the versions of secrets; [pins and hold](/plan-and-apply#pins-and-hold); [notifications](/notifications) through onenotify. | Healing a drift on the hosts, and acting for a host added to an environment: `status` shows both, a person plans and applies (see [what automation does not do](/automation#what-automation-does-not-do)). |
+| Interface | The [command line](/cli) and the [HTTP API](/api). | A web interface. |
 
 ## Where to go next
 
