@@ -1,6 +1,0 @@
-RELEASE REJECTED crafter
-error
-
-release: 119
-reason: artifacts: service dev: no artifact with module docker
-commit: a1b2c3d add the dev service

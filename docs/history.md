@@ -12,7 +12,7 @@ each agent keeps of its own host.
 
 | What | Kept by | Read with |
 |---|---|---|
-| Releases, accepted and rejected, with their documents | the master | `onedeploy releases`, `onedeploy release show` |
+| Releases, with their documents and how each was made | the master | `onedeploy releases`, `onedeploy release show` |
 | Revisions: every desired state an environment had, with source, author and deployment | the master | `onedeploy history`, `onedeploy state get` |
 | Plans with their targets, actions, checks and warnings | the master | `onedeploy plans`, `onedeploy plans show` |
 | Deployments with their steps and logs, the output of the modules included | the master | `onedeploy deployments`, `onedeploy logs` |
@@ -152,25 +152,45 @@ demo](/getting-started#the-local-demo) waits for `SYNCED`).
 
 ## Releases
 
-The master keeps every release it was given, numbered per product, also the
-ones it rejected (with the reason). Pushing the same content again does not
-add a release (`already known as release <n>`). A rejected document is kept
-once too: pushing the same bytes again answers with the number it got the
-first time; its digest is the SHA-256 of the document as received.
+The master keeps every release it has, numbered per product, and records
+how each was made (`made_by`): `report` and `registry` by the master
+itself, `create` and `push` by a person or a pipeline with the name of its
+token (`by`). Pushing the same content again does not add a release
+(`already known as release <n>`). A document that cannot be a release (it
+does not parse, or it is of another product) is refused with the reason
+and not kept: it takes no number, and the refusal is in the audit log.
 
 ```console
 $ onedeploy releases shop
-NUMBER  STATUS    COMMIT   CREATED              SUBJECT
-3       accepted  0000000  2026-12-03 10:00:00  release 3
-2       accepted  0000000  2026-12-03 10:00:00  release 2
-1       accepted  0000000  2026-12-03 10:00:00  release 1
+NUMBER  MADE  COMMIT   CREATED              SUBJECT
+3       push  0000000  2026-12-03 10:00:00  release 3
+2       push  0000000  2026-12-03 10:00:00  release 2
+1       push  0000000  2026-12-03 10:00:00  release 1
 $ onedeploy release show shop latest
-release 3 of shop  accepted
+release 3 of shop  made by alice with "onedeploy release push"
   commit    0000000000000000000000000000000000000003
   subject   release 3
   created   2026-12-03 10:00:00
   received  2026-12-03 10:07:43
   digest    156e188c988177dbc030b22e9dc4758f5540f16d90c179048cf08af30ed8ffb8
+```
+
+The head of `release show` says how the release was made:
+
+| `made_by` | Head |
+|---|---|
+| `report` | `made by automation from the report of a1b2c3d` (`from a report` when the release names no commit) |
+| `registry` | `made by automation from the versions in the registry` |
+| `create` | `made by <token> with "onedeploy release create"` |
+| `push` | `made by <token> with "onedeploy release push"` |
+
+A release whose document names a description image and artifacts also
+shows them, the artifacts sorted by image:
+
+```text
+  description  registry.example.internal/crafter/deploy-config  4 (77aa001)
+  artifact     registry.example.internal/crafter/api            15 (a1b2c3d, modified tree)
+  artifact     registry.example.internal/crafter/web            32 (a1b2c3d)
 ```
 
 `latest` is the newest accepted release; `--document` prints the stored

@@ -34,14 +34,13 @@ const (
 // The kinds that are not events of automation (those are the
 // reconciler's Event kinds).
 const (
-	KindReleaseRejected = "release-rejected"
-	KindAgentOffline    = "agent-offline"
-	KindAgentOnline     = "agent-online"
+	KindAgentOffline = "agent-offline"
+	KindAgentOnline  = "agent-online"
 )
 
 // Kinds are every kind of notification, in the order of the
 // documentation; notify.on of the configuration names some of them.
-var Kinds = []string{KindReleaseRejected, reconciler.EventPlanReady, reconciler.EventPlanFailed,
+var Kinds = []string{reconciler.EventPlanReady, reconciler.EventPlanFailed,
 	reconciler.EventApplySucceeded, reconciler.EventApplyFailed, KindAgentOffline, KindAgentOnline}
 
 // maxText is the longest text, in bytes.
@@ -141,20 +140,6 @@ func Text(e reconciler.Event, d Details) Message {
 	}
 	b.line("%s", e.Text)
 	return b.message(e.Kind, LevelInfo, strings.ToUpper(e.Kind)+" "+pair)
-}
-
-// ReleaseRejected is the notification of a rejected release newly stored;
-// rel carries the commit the document names, nil when it names none.
-func ReleaseRejected(product string, number int, reason string, rel *Release) Message {
-	var b text
-	b.line("release: %d", number)
-	b.multi("reason: ", reason)
-	commit := "unknown"
-	if rel != nil && (rel.Commit != "" || rel.Subject != "") {
-		commit = strings.TrimSpace(short(rel.Commit) + " " + rel.Subject)
-	}
-	b.line("commit: %s", commit)
-	return b.message(KindReleaseRejected, LevelError, "RELEASE REJECTED "+product)
 }
 
 // AgentOffline is the notification of an agent that went offline (silent

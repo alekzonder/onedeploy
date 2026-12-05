@@ -229,8 +229,8 @@ crafter/testing: plan 16 for release 16 failed its checks (secrets); retry with:
 When notify is enabled, each event is also sent as a
 [notification](/notifications) through onenotify, with the changed
 services, the source, and for a failure the step, its error and the last
-lines of its log; a rejected release and an agent that goes offline or
-comes back are notified too.
+lines of its log; an agent that goes offline or comes back is notified
+too.
 
 ## What status shows
 

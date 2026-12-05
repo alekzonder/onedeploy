@@ -33,7 +33,7 @@ func TestExampleServerConfig(t *testing.T) {
 		t.Errorf("production: %+v", e)
 	}
 	// The sections of automation: notifications, secrets, the registry.
-	if n := c.Notify; !n.Enabled || n.Command != "onenotify" || len(n.Tags) != 1 || len(n.On) != 7 {
+	if n := c.Notify; !n.Enabled || n.Command != "onenotify" || len(n.Tags) != 1 || len(n.On) != 6 {
 		t.Errorf("notify: %+v", n)
 	}
 	if s := c.Secrets; s.Provider != "openbao" || s.Interval != time.Minute || s.Params["addr"] != "https://openbao.example.org:8200" ||
@@ -448,6 +448,15 @@ notify:
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err = %v, want %q", tc.body, err, tc.want)
 		}
+	}
+}
+
+// TestNotifyOnRefusesReleaseRejected: release-rejected is no kind of
+// notification any more.
+func TestNotifyOnRefusesReleaseRejected(t *testing.T) {
+	_, err := Load(write(t, "tls: off\nnotify: {enabled: true, on: [release-rejected]}\n"))
+	if err == nil || !strings.Contains(err.Error(), `notify.on: unknown kind "release-rejected"; the kinds are plan-ready, plan-failed, apply-succeeded, apply-failed, agent-offline, agent-online`) {
+		t.Errorf("err = %v", err)
 	}
 }
 

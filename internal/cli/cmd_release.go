@@ -16,22 +16,24 @@ import (
 
 	"github.com/alekzonder/onedeploy/internal/api"
 	"github.com/alekzonder/onedeploy/internal/client"
+	"github.com/alekzonder/onedeploy/internal/state"
+	"github.com/alekzonder/onedeploy/internal/store"
 )
 
 func (a *app) releaseCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "release",
 		Short: "Push a release to the master, ask it to look at the registry, or show one",
-		Long: `A release is the document onebuilder publishes for a commit of a product:
-the product file of that commit and the artifacts built from it. The master
-keeps every release it is given, numbered per product; one that cannot be
-used is kept as rejected, with the reason.
+		Long: `A release is a document: the product file and the versions of the images
+the services follow. The master keeps every release, numbered per
+product, and says how each was made.
 
 A product with a registry section in the master's configuration has its
 set read from the registry: the description image
 <registry.description>:latest and the images its services follow. The
 master looks at it every registry.interval and when asked by "release
-check". "release push" gives the master a document directly.
+check". "release push" gives the master a document written by hand; one
+that cannot be a release is refused and not stored.
 
 ` + clientFileHelp,
 		Example: "  onedeploy release push -f release.yaml\n  onedeploy release check crafter\n  onedeploy release show crafter latest",
@@ -54,15 +56,16 @@ product key of the document. A document the master already has (the same
 content) is not stored again.
 
 Prints "release <n> of <product> accepted", or "already known as release
-<n>". A release the master rejects is stored as rejected; the command prints
-the reason and exits 1.
+<n>". A document that cannot be a release (it does not parse, or it is of
+another product) is refused and not stored, and takes no number: the
+command prints "release of <product> refused: <reason>" and exits 1.
 
 Flags:
   -f, --file   the release document; - reads it from stdin (required)
 
 ` + clientFileHelp + `
 
-Exit codes: 0 accepted or already known, 1 rejected or the call failed,
+Exit codes: 0 accepted or already known, 1 refused or the call failed,
 2 a usage or configuration error.`,
 		Example: "  onedeploy release push -f release.yaml\n  cat release.yaml | onedeploy release push -f - crafter",
 		Args:    cobra.MaximumNArgs(1),
@@ -132,8 +135,8 @@ func (a *app) pushRelease(s *session, product string, doc []byte) error {
 	var ce *client.Error
 	if errors.As(err, &ce) && ce.Status == http.StatusUnprocessableEntity {
 		var body api.Error
-		if json.Unmarshal(ce.Body, &body) == nil && body.Number > 0 {
-			return &exitError{code: exitFailed, msg: safe(fmt.Sprintf("release %d of %s rejected: %s", body.Number, product, body.Error))}
+		if json.Unmarshal(ce.Body, &body) == nil && body.Error != "" {
+			return &exitError{code: exitFailed, msg: safe(fmt.Sprintf("release of %s refused: %s", product, body.Error))}
 		}
 	}
 	if err != nil {
@@ -210,9 +213,11 @@ func (a *app) releaseShowCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "show <product> <number|latest>",
 		Short: "Show a release the master keeps",
-		Long: `Shows one release of a product: its status (accepted or rejected, with the
-reason), the commit, its subject, when it was made and received, and the
-digest of its content. latest is the newest accepted release.
+		Long: `Shows one release of a product: how it was made (by automation from a
+report or from the versions in the registry, or by a person with "release
+create" or "release push"), the commit, its subject, when it was made and
+received, the digest of its content, the description image and the
+artifacts with their versions. latest is the newest release.
 
 Flags:
   --document     print the stored document after the summary
@@ -263,15 +268,18 @@ Exit codes: 0 ok, 1 the call failed, 2 a usage or configuration error.`,
 }
 
 func (a *app) printRelease(r api.Release, document bool) {
-	outf(a.stdout, "release %d of %s  %s\n", r.Number, r.Product, r.Status)
+	outf(a.stdout, "release %d of %s  %s\n", r.Number, r.Product, madeByText(r))
 	tw := newTable(a.stdout)
 	tw.row("  commit", orDash(r.Revision))
 	tw.row("  subject", orDash(r.Subject))
 	tw.row("  created", timeText(r.Created))
 	tw.row("  received", timeText(r.Received))
 	tw.row("  digest", orDash(r.Digest))
-	if r.Reason != "" {
-		tw.row("  reason", r.Reason)
+	if d := r.Description; d != nil {
+		tw.row("  description", imageText(*d))
+	}
+	for _, art := range r.Artifacts {
+		tw.row("  artifact", imageText(art))
 	}
 	_ = tw.flush()
 	if document {
@@ -282,6 +290,29 @@ func (a *app) printRelease(r api.Release, document bool) {
 	}
 }
 
+// imageText is "<ref>  <version> (<commit>, modified tree)".
+func imageText(i api.ReleaseImage) string {
+	return i.Ref + "  " + state.Artifact{Version: i.Version, Revision: i.Revision, Modified: i.Modified}.Text()
+}
+
+// madeByText is the head of "release show": who or what made the release.
+func madeByText(r api.Release) string {
+	switch r.MadeBy {
+	case store.MadeByReport:
+		if r.Revision == "" {
+			return "made by automation from a report"
+		}
+		return "made by automation from the report of " + shortRevision(r.Revision)
+	case store.MadeByRegistry:
+		return "made by automation from the versions in the registry"
+	case store.MadeByCreate:
+		return "made by " + r.By + ` with "onedeploy release create"`
+	case store.MadeByPush:
+		return "made by " + r.By + ` with "onedeploy release push"`
+	}
+	return "made by " + orDash(r.MadeBy)
+}
+
 func (a *app) releasesCmd() *cobra.Command {
 	var output string
 	var limit int
@@ -289,8 +320,8 @@ func (a *app) releasesCmd() *cobra.Command {
 		Use:   "releases <product>",
 		Short: "List the releases of a product",
 		Long: `Lists the releases of a product the master keeps, newest first: the number,
-accepted or rejected, the commit (first 7 characters), when the release was
-made and the subject of the commit.
+how it was made (report, registry, create or push), the commit (first 7
+characters), when the release was made and the subject of the commit.
 
 Flags:
   --limit N      show at most N releases (default 50)
@@ -340,9 +371,9 @@ func (a *app) printReleases(list []api.Release) error {
 		return nil
 	}
 	tw := newTable(a.stdout)
-	tw.row("NUMBER", "STATUS", "COMMIT", "CREATED", "SUBJECT")
+	tw.row("NUMBER", "MADE", "COMMIT", "CREATED", "SUBJECT")
 	for _, r := range list {
-		tw.row(r.Number, r.Status, orDash(shortRevision(r.Revision)), timeText(r.Created), r.Subject)
+		tw.row(r.Number, r.MadeBy, orDash(shortRevision(r.Revision)), timeText(r.Created), r.Subject)
 	}
 	return tw.flush()
 }

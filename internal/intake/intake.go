@@ -1,6 +1,6 @@
 // Package intake takes releases into the master: the release documents
-// pushed through the API (Accept: parsed, checked, stored as accepted once
-// per content or as rejected with the reason once per document), and the
+// pushed through the API (Accept: parsed, checked, stored once per content,
+// or refused without storing), and the
 // set of a product the master reads in a docker registry (Reader, Set)
 // and keeps looking at (Watcher).
 package intake
@@ -27,35 +27,34 @@ const AuditAction = "release.push"
 // Tag is the tag of every image of a set the master reads.
 const Tag = "latest"
 
-// Accept takes a release document of a product. A usable one is stored as
-// accepted, unless a release of the same content is stored already
-// (added false); an unusable one (it does not parse, or it is of another
-// product) is stored as rejected with the reason, unless the same bytes
-// are stored as rejected already. A rejected document is parsed again on
-// every call: one that became valid is accepted. err is an unknown product
-// or a failure of the store, never a reason to reject.
+// UnusableError is a document that cannot be a release: it does not
+// parse, or it is of another product. Nothing is stored for it.
+type UnusableError struct{ Reason string }
+
+func (e *UnusableError) Error() string { return e.Reason }
+
+// Accept takes a release document of a product pushed by the token by. A
+// usable one is stored, unless a release of the same content is stored
+// already (added false); an unusable one is refused with an
+// *UnusableError and stored nowhere, so it takes no number. Any other
+// error is an unknown product or a failure of the store.
 func Accept(st *store.Store, cfg *config.Config, product string, doc []byte, by string) (row store.ReleaseRow, added bool, err error) {
 	if _, ok := cfg.Products[product]; !ok {
 		return store.ReleaseRow{}, false, fmt.Errorf("unknown product %s", product)
 	}
-	rel, unusable := release.Parse(doc)
-	if unusable == nil && rel.Product != product {
-		unusable = fmt.Errorf("the release is of product %s, not of %s", rel.Product, product)
+	rel, err := release.Parse(doc)
+	if err != nil {
+		return store.ReleaseRow{}, false, &UnusableError{Reason: err.Error()}
 	}
-	if unusable != nil {
-		return st.AddRejectedRelease(product, unusable.Error(), doc)
+	if rel.Product != product {
+		return store.ReleaseRow{}, false, &UnusableError{Reason: fmt.Sprintf("the release is of product %s, not of %s", rel.Product, product)}
 	}
 	return st.AddRelease(rel, doc, store.MadeByPush, by)
 }
 
 // Detail is the audit detail of what Accept did.
 func Detail(row store.ReleaseRow, added bool) string {
-	switch {
-	case row.Status == store.ReleaseRejected && added:
-		return fmt.Sprintf("release %d rejected: %s", row.Number, row.Reason)
-	case row.Status == store.ReleaseRejected:
-		return fmt.Sprintf("release %d already stored as rejected: %s", row.Number, row.Reason)
-	case added:
+	if added {
 		return fmt.Sprintf("release %d added, revision %s", row.Number, row.Revision)
 	}
 	return fmt.Sprintf("release %d already stored with the same content", row.Number)

@@ -15,6 +15,14 @@ registry, for a product with a `registry` section in the [master's
 configuration](/server#products): see [what the master reads in the
 registry](#what-the-master-reads-in-the-registry).
 
+`onedeploy release push` sends a document written by hand. The master
+parses it and stores it as the next release of the product, recording the
+token that pushed it (`release show` says `made by <token> with
+"onedeploy release push"`). A document that cannot be a release (it does
+not parse, or it is of another product) is refused with the reason (422),
+stored nowhere and given no number; the audit log keeps the refusal. The
+same content again is not a new release.
+
 Check a release with `onedeploy validate release.yaml`. The kind is guessed
 when the file has the top-level keys `format` and `artifacts`; a release
 without `artifacts` must be named with `--kind release`, otherwise it is read
@@ -25,7 +33,7 @@ as a product file and the error is about unknown keys.
 This is `examples/release.yaml`:
 
 ```yaml
-# A release: what onebuilder publishes after a run with a new commit.
+# A release: the product file and the image versions; the master makes it from the registry, "release push" takes one by hand.
 format: 1
 product: crafter
 revision: a1b2c3d4e5f60718293a4b5c6d7e8f9012345678   # the full commit the spec was read from

@@ -3,13 +3,10 @@ package server
 import (
 	"time"
 
-	"gopkg.in/yaml.v3"
-
 	"github.com/alekzonder/onedeploy/internal/notify"
 	"github.com/alekzonder/onedeploy/internal/planner"
 	"github.com/alekzonder/onedeploy/internal/reconciler"
 	"github.com/alekzonder/onedeploy/internal/server/config"
-	"github.com/alekzonder/onedeploy/internal/store"
 )
 
 // noteQueueSize is how many notifications may wait for onenotify; more
@@ -107,26 +104,4 @@ func (s *Server) eventDetails(e *reconciler.Event) notify.Details {
 		break
 	}
 	return d
-}
-
-// releaseRejected acts on a rejected release newly stored: it is logged
-// at warn and notified.
-func (s *Server) releaseRejected(product string, row store.ReleaseRow) {
-	s.log.Warn("release rejected", "product", product, "number", row.Number, "reason", row.Reason)
-	s.post(notify.KindReleaseRejected, func() notify.Message {
-		return notify.ReleaseRejected(product, row.Number, row.Reason, commitOf(row.Doc))
-	})
-}
-
-// commitOf reads the commit and its subject from a release document that
-// was rejected, as far as it can be read; nil when it names none.
-func commitOf(doc []byte) *notify.Release {
-	var head struct {
-		Revision string `yaml:"revision"`
-		Subject  string `yaml:"subject"`
-	}
-	if err := yaml.Unmarshal(doc, &head); err != nil || head.Revision == "" && head.Subject == "" {
-		return nil
-	}
-	return &notify.Release{Commit: head.Revision, Subject: head.Subject}
 }

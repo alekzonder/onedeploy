@@ -3,11 +3,15 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/alekzonder/onedeploy/internal/api"
 	"github.com/alekzonder/onedeploy/internal/intake"
+	"github.com/alekzonder/onedeploy/internal/release"
 	"github.com/alekzonder/onedeploy/internal/store"
 )
 
@@ -22,9 +26,9 @@ func (s *Server) product(c *call) (string, error) {
 }
 
 // pushRelease takes a release document (intake.Accept). A usable one is
-// stored (201, or 200 when the same content is already stored); an
-// unusable one is stored as rejected with the reason, once per document,
-// and answered 422 with its number.
+// stored (201, or 200 when the same content is already stored); one that
+// cannot be a release is answered 422 with the reason, stored nowhere and
+// numbered never; the audit entry of the call carries the reason.
 func (s *Server) pushRelease(c *call) (any, error) {
 	product, err := s.product(c)
 	if err != nil {
@@ -35,16 +39,14 @@ func (s *Server) pushRelease(c *call) (any, error) {
 		return nil, err
 	}
 	row, added, err := intake.Accept(s.st, s.cfg, product, doc, c.tok.Name)
+	var unusable *intake.UnusableError
+	if errors.As(err, &unusable) {
+		return nil, &httpError{status: http.StatusUnprocessableEntity, message: unusable.Reason}
+	}
 	if err != nil {
 		return nil, err
 	}
 	c.detail = intake.Detail(row, added)
-	if row.Status == store.ReleaseRejected {
-		if added {
-			s.releaseRejected(product, row)
-		}
-		return nil, &httpError{status: http.StatusUnprocessableEntity, message: row.Reason, number: row.Number}
-	}
 	if added {
 		c.status = http.StatusCreated
 		s.releaseAccepted(product, row.Number)
@@ -145,10 +147,31 @@ func (s *Server) getRelease(c *call) (any, error) {
 func releaseOf(row store.ReleaseRow, withDocument bool) api.Release {
 	r := api.Release{
 		Product: row.Product, Number: row.Number, Revision: row.Revision, Digest: row.Digest,
-		Subject: row.Subject, Created: row.Created, Received: row.Received, Status: row.Status, Reason: row.Reason,
+		Subject: row.Subject, Created: row.Created, Received: row.Received, MadeBy: row.MadeBy, By: row.By,
 	}
 	if withDocument {
 		r.Document = string(row.Doc)
+		r.Description, r.Artifacts = imagesOf(row.Doc)
 	}
 	return r
+}
+
+// imagesOf lists the images a stored document names: its description and
+// its artifacts sorted by ref. A document that cannot be read (it was
+// parsed when stored) lists none.
+func imagesOf(doc []byte) (*api.ReleaseImage, []api.ReleaseImage) {
+	rel, err := release.Parse(doc)
+	if err != nil {
+		return nil, nil
+	}
+	var desc *api.ReleaseImage
+	if d := rel.Description; d != nil {
+		desc = &api.ReleaseImage{Ref: d.Ref, Version: d.Version, Revision: d.Revision, Modified: d.Modified}
+	}
+	var arts []api.ReleaseImage
+	for _, ref := range slices.Sorted(maps.Keys(rel.Artifacts)) {
+		a := rel.Artifacts[ref]
+		arts = append(arts, api.ReleaseImage{Ref: ref, Version: a.Version, Revision: a.Revision, Modified: a.Modified})
+	}
+	return desc, arts
 }

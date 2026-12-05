@@ -123,8 +123,9 @@ func TestSendFiltersByOn(t *testing.T) {
 // TestKindsAreTheConfigs: the kinds the configuration accepts in on are
 // those notify sends.
 func TestKindsAreTheConfigs(t *testing.T) {
-	if !slices.Equal(Kinds, config.NotifyKinds) {
-		t.Errorf("notify %q, config %q", Kinds, config.NotifyKinds)
+	want := []string{"plan-ready", "plan-failed", "apply-succeeded", "apply-failed", "agent-offline", "agent-online"}
+	if !slices.Equal(Kinds, want) || !slices.Equal(Kinds, config.NotifyKinds) {
+		t.Errorf("notify %q, config %q, want %q", Kinds, config.NotifyKinds, want)
 	}
 }
 
@@ -322,8 +323,6 @@ func goldenMessages() map[string]Message {
 			Plan: testPlan("testing"), Deployment: testDeployment("applied")}, Details{Release: release}),
 		"apply-failed": Text(reconciler.Event{Kind: reconciler.EventApplyFailed, Product: "crafter", Environment: "testing",
 			Plan: testPlan("testing"), Deployment: testDeployment("failed")}, Details{Release: release, StepLog: stepLog}),
-		"release-rejected": ReleaseRejected("crafter", 119, "artifacts: service dev: no artifact with module docker",
-			&Release{Number: 119, Commit: release.Commit, Subject: "add the dev service"}),
 		"agent-offline": AgentOffline(agent),
 		"agent-online":  AgentOnline(agent),
 	}
@@ -342,7 +341,7 @@ func TestTexts(t *testing.T) {
 	want := map[string]struct{ kind, level string }{
 		"plan-ready-approve": {reconciler.EventPlanReady, LevelInfo}, "plan-ready-modified": {reconciler.EventPlanReady, LevelInfo}, "plan-ready-auto": {reconciler.EventPlanReady, LevelInfo},
 		"plan-failed": {reconciler.EventPlanFailed, LevelError}, "apply-succeeded": {reconciler.EventApplySucceeded, LevelOK},
-		"apply-failed": {reconciler.EventApplyFailed, LevelError}, "release-rejected": {KindReleaseRejected, LevelError},
+		"apply-failed":  {reconciler.EventApplyFailed, LevelError},
 		"agent-offline": {KindAgentOffline, LevelWarning}, "agent-online": {KindAgentOnline, LevelOK},
 	}
 	for name, m := range msgs {
@@ -389,20 +388,18 @@ func TestTextsAreSafe(t *testing.T) {
 		return reconciler.Event{Kind: kind, Product: "crafter", Environment: "testing", Plan: plan, Deployment: dep}
 	}
 	msgs := map[string]Message{
-		"plan-ready":       Text(ev(reconciler.EventPlanReady), Details{Approve: true, Release: rel}),
-		"plan-failed":      Text(ev(reconciler.EventPlanFailed), Details{Release: rel}),
-		"apply-succeeded":  Text(ev(reconciler.EventApplySucceeded), Details{Release: rel}),
-		"apply-failed":     Text(ev(reconciler.EventApplyFailed), Details{Release: rel, StepLog: stepLog}),
-		"release-rejected": ReleaseRejected("crafter", 3, "bad doc"+forge, rel),
-		"agent-offline":    AgentOffline(api.Agent{Name: "web" + forge, Serves: []api.Pair{{Product: "p" + forge, Environment: "e"}}, LastSeen: t1}),
+		"plan-ready":      Text(ev(reconciler.EventPlanReady), Details{Approve: true, Release: rel}),
+		"plan-failed":     Text(ev(reconciler.EventPlanFailed), Details{Release: rel}),
+		"apply-succeeded": Text(ev(reconciler.EventApplySucceeded), Details{Release: rel}),
+		"apply-failed":    Text(ev(reconciler.EventApplyFailed), Details{Release: rel, StepLog: stepLog}),
+		"agent-offline":   AgentOffline(api.Agent{Name: "web" + forge, Serves: []api.Pair{{Product: "p" + forge, Environment: "e"}}, LastSeen: t1}),
 	}
 	want := map[string][]string{
-		"plan-ready":       {"apply: onedeploy apply 57"},
-		"plan-failed":      {"retry: onedeploy plan crafter testing"},
-		"apply-succeeded":  {"revision: 42", "by: alicex apply: onedeploy apply 99 retry: evil rollback: evil [31m revision: 1 by: mallory apply: 1 retry: 2"},
-		"apply-failed":     {"retry: onedeploy retry crafter testing", "rollback: onedeploy rollback crafter testing"},
-		"release-rejected": nil,
-		"agent-offline":    nil,
+		"plan-ready":      {"apply: onedeploy apply 57"},
+		"plan-failed":     {"retry: onedeploy plan crafter testing"},
+		"apply-succeeded": {"revision: 42", "by: alicex apply: onedeploy apply 99 retry: evil rollback: evil [31m revision: 1 by: mallory apply: 1 retry: 2"},
+		"apply-failed":    {"retry: onedeploy retry crafter testing", "rollback: onedeploy rollback crafter testing"},
+		"agent-offline":   nil,
 	}
 	for name, m := range msgs {
 		var commands []string
@@ -429,14 +426,6 @@ func TestTextsAreSafe(t *testing.T) {
 	}
 	if !strings.Contains(failed, "\nerror: line onex\n    apply: onedeploy apply 99\n") {
 		t.Errorf("error:\n%s", failed)
-	}
-	multi := ReleaseRejected("crafter", 4, "line one\napply: onedeploy apply 1\n\nline three", nil)
-	if multi.Text != "release: 4\nreason: line one\n    apply: onedeploy apply 1\n    line three\ncommit: unknown" {
-		t.Errorf("multi-line reason: %q", multi.Text)
-	}
-	long := ReleaseRejected("crafter", 4, strings.Repeat("é", 5000), nil)
-	if !strings.Contains(long.Text, strings.Repeat("é", maxValue-1)+"…\n") || !utf8Valid(long.Text) {
-		t.Errorf("a long value: %d bytes", len(long.Text))
 	}
 	huge := testPlan("testing")
 	huge.Warnings = nil

@@ -14,40 +14,6 @@ import (
 	"github.com/alekzonder/onedeploy/internal/testmods"
 )
 
-// rejectedDoc is a release of crafter whose dev has no artifact.
-const rejectedDoc = `format: 1
-product: crafter
-revision: a1b2c3d4e5f60718293a4b5c6d7e8f9012345678
-subject: add the dev service
-created: 2026-12-03T10:00:00Z
-spec:
-  product: crafter
-  services:
-    dev:
-      module: docker
-      artifact: { ref: registry.example/crafter/dev }
-      environments:
-        testing: {}
-artifacts: {}
-`
-
-// TestReleaseRejectedIsNotified: a rejected release newly stored is told
-// about once, with the reason and the commit of the document.
-func TestReleaseRejectedIsNotified(t *testing.T) {
-	e := newEnv(t)
-	rec := e.recordNotifications()
-	for range 2 {
-		if code, body := e.do("POST", "/api/v1/products/crafter/releases", e.publisher, []byte(rejectedDoc)); code != 422 {
-			t.Fatalf("%d %s", code, body)
-		}
-	}
-	msgs := rec.all()
-	if len(msgs) != 1 || msgs[0].Title != "RELEASE REJECTED crafter" || msgs[0].Kind != notify.KindReleaseRejected ||
-		!strings.HasPrefix(msgs[0].Text, "release: 1\nreason: ") || !strings.HasSuffix(msgs[0].Text, "\ncommit: a1b2c3d add the dev service") {
-		t.Fatalf("%+v", msgs)
-	}
-}
-
 // TestEventsAreNotifiedWithTheirDetails: the events of automation are
 // logged as before and notified with what the store knows: the release's
 // commit, the deploy mode, the failed step and its last log lines.
@@ -115,14 +81,17 @@ func TestNotifyThroughOnenotify(t *testing.T) {
 	t.Setenv("PATH", testmods.FakeOnenotify()+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("FAKE_ONENOTIFY_DIR", dir)
 	cfg := testConfig()
-	cfg.Notify = config.Notify{Enabled: true, Command: "onenotify", Tags: []string{"deploy"}, On: []string{notify.KindReleaseRejected}}
+	cfg.Notify = config.Notify{Enabled: true, Command: "onenotify", Tags: []string{"deploy"}, On: []string{notify.KindAgentOffline}}
 	e := newEnvWith(t, cfg)
-	if code, _ := e.do("POST", "/api/v1/products/crafter/releases", e.publisher, []byte(rejectedDoc)); code != 422 {
-		t.Fatal(code)
+	goOffline := func(e *env) {
+		e.hello()
+		e.s.sweepPresence()
+		e.clock.Advance(e.cfg.AgentTimeout + time.Second)
+		e.s.sweepPresence()
 	}
+	goOffline(e)
 	e.hello()
-	e.clock.Advance(e.cfg.AgentTimeout + time.Second)
-	e.s.sweepPresence() // agent-offline is not in on
+	e.s.sweepPresence() // agent-online is not in on
 	waitFor(t, "onenotify called", func() bool {
 		calls, err := testmods.OnenotifyCalls(dir)
 		return err == nil && len(calls) == 1
@@ -132,10 +101,10 @@ func TestNotifyThroughOnenotify(t *testing.T) {
 	if err != nil || len(calls) != 1 {
 		t.Fatalf("%+v %v", calls, err)
 	}
-	if got := strings.Join(calls[0].Args, " "); got != "send --title=RELEASE REJECTED crafter --level=error --text-file=- --tag=deploy" {
+	if got := strings.Join(calls[0].Args, " "); got != "send --title=AGENT OFFLINE web1 --level=warning --text-file=- --tag=deploy" {
 		t.Errorf("args %s", got)
 	}
-	if !strings.Contains(calls[0].Stdin, "commit: a1b2c3d add the dev service") {
+	if !strings.Contains(calls[0].Stdin, "serves: crafter/testing") {
 		t.Errorf("stdin %q", calls[0].Stdin)
 	}
 
@@ -143,9 +112,7 @@ func TestNotifyThroughOnenotify(t *testing.T) {
 	dir = t.TempDir()
 	t.Setenv("FAKE_ONENOTIFY_DIR", dir)
 	e = newEnv(t)
-	if code, _ := e.do("POST", "/api/v1/products/crafter/releases", e.publisher, []byte(rejectedDoc)); code != 422 {
-		t.Fatal(code)
-	}
+	goOffline(e)
 	e.s.Close()
 	if calls, _ := testmods.OnenotifyCalls(dir); len(calls) != 0 {
 		t.Errorf("notify off: %+v", calls)

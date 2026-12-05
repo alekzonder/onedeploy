@@ -199,9 +199,6 @@ func (p *Planner) fromRelease(product, environment string, number int) (*target,
 	if row == nil {
 		return nil, notFound("release %d of %s does not exist", number, product)
 	}
-	if row.Status == store.ReleaseRejected {
-		return nil, cannotPlan("release %d of %s was rejected: %s", number, product, row.Reason)
-	}
 	return p.derive(row, environment)
 }
 

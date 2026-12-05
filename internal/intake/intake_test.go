@@ -3,6 +3,7 @@ package intake
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -174,32 +175,43 @@ func (c *clock) now() time.Time {
 	return c.t
 }
 
-func TestAcceptStoresRejectedOnce(t *testing.T) {
+// TestAcceptRefusesWithoutStoring: a document that cannot be a release is
+// refused with the reason and stored nowhere: it takes no number.
+func TestAcceptRefusesWithoutStoring(t *testing.T) {
 	st := openStore(t)
 	cfg := testConfig("", 0)
-	for i := range 2 {
-		row, added, err := Accept(st, cfg, "crafter", []byte("format: 2\n"), "")
-		if err != nil || row.Status != store.ReleaseRejected || row.Number != 1 || added != (i == 0) || row.Reason == "" {
-			t.Fatalf("rejected %d: %+v %v %v", i, row, added, err)
+	other := bytes.ReplaceAll(exampleRelease(t, "a"), []byte("crafter"), []byte("flat683"))
+	for name, c := range map[string]struct {
+		doc  []byte
+		want string
+	}{
+		"garbage":       {[]byte("format: 2\n"), ""},
+		"other product": {other, "the release is of product flat683, not of crafter"},
+	} {
+		for range 2 {
+			_, added, err := Accept(st, cfg, "crafter", c.doc, "alice")
+			var unusable *UnusableError
+			if !errors.As(err, &unusable) || added || unusable.Reason == "" || (c.want != "" && unusable.Reason != c.want) ||
+				err.Error() != unusable.Reason {
+				t.Fatalf("%s: added=%v %v", name, added, err)
+			}
 		}
 	}
-	// Another product's release is rejected for this one.
-	other := bytes.ReplaceAll(exampleRelease(t, "a"), []byte("crafter"), []byte("flat683"))
-	row, added, err := Accept(st, cfg, "crafter", other, "")
-	if err != nil || !added || row.Status != store.ReleaseRejected || row.Reason != "the release is of product flat683, not of crafter" {
-		t.Fatalf("other product: %+v %v %v", row, added, err)
+	if rows, err := st.Releases("crafter", 0); err != nil || len(rows) != 0 {
+		t.Fatalf("stored %+v %v", rows, err)
 	}
 	doc := exampleRelease(t, "a")
 	for i := range 2 {
-		row, added, err := Accept(st, cfg, "crafter", doc, "")
-		if err != nil || row.Status != store.ReleaseAccepted || row.Number != 3 || added != (i == 0) {
+		row, added, err := Accept(st, cfg, "crafter", doc, "alice")
+		if err != nil || row.Number != 1 || added != (i == 0) || row.MadeBy != store.MadeByPush || row.By != "alice" {
 			t.Fatalf("accepted %d: %+v %v %v", i, row, added, err)
 		}
 	}
-	if _, _, err := Accept(st, cfg, "nosuch", doc, ""); err == nil {
-		t.Error("an unknown product")
+	var unknown *UnusableError
+	if _, _, err := Accept(st, cfg, "nosuch", doc, ""); err == nil || errors.As(err, &unknown) {
+		t.Errorf("an unknown product is not an unusable document: %v", err)
 	}
-	if rows, _ := st.Releases("crafter", 0); len(rows) != 3 {
+	if rows, _ := st.Releases("crafter", 0); len(rows) != 1 {
 		t.Errorf("%d rows", len(rows))
 	}
 }

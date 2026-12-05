@@ -374,16 +374,16 @@ onedeploy agent history --output json
 onedeploy release
 ```
 
-A release is the document onebuilder publishes for a commit of a product:
-the product file of that commit and the artifacts built from it. The master
-keeps every release it is given, numbered per product; one that cannot be
-used is kept as rejected, with the reason.
+A release is a document: the product file and the versions of the images
+the services follow. The master keeps every release, numbered per
+product, and says how each was made.
 
 A product with a registry section in the master's configuration has its
 set read from the registry: the description image
 `<registry.description>:latest` and the images its services follow. The
 master looks at it every `registry.interval` and when asked by `release
-check`. `release push` gives the master a document directly. See [what the
+check`. `release push` gives the master a document written by hand; one that
+cannot be a release is refused and not stored. See [what the
 master reads in the registry](/release-document#what-the-master-reads-in-the-registry).
 
 A client command: the master and the token come from [the usual places](#connecting-to-the-master).
@@ -406,8 +406,9 @@ product key of the document. A document the master already has (the same
 content) is not stored again.
 
 Prints `release <n> of <product> accepted`, or `already known as release
-<n>`. A release the master rejects is stored as rejected; the command prints
-the reason and exits 1.
+<n>`. A document that cannot be a release (it does not parse, or it is of
+another product) is refused and not stored, and takes no number: the
+command prints `release of <product> refused: <reason>` and exits 1.
 
 A client command: the master and the token come from [the usual places](#connecting-to-the-master).
 
@@ -415,7 +416,7 @@ A client command: the master and the token come from [the usual places](#connect
 |---|---|
 | `-f, --file string` | the release document; - reads stdin |
 
-Exit codes: 0 accepted or already known, 1 rejected or the call failed, 2 a usage or configuration error.
+Exit codes: 0 accepted or already known, 1 refused or the call failed, 2 a usage or configuration error.
 
 ```sh
 onedeploy release push -f release.yaml
@@ -462,9 +463,23 @@ onedeploy release check crafter --output json
 onedeploy release show <product> <number|latest>
 ```
 
-Shows one release of a product: its status (accepted or rejected, with the
-reason), the commit, its subject, when it was made and received, and the
-digest of its content. latest is the newest accepted release.
+Shows one release of a product: how it was made (by automation from a
+report or from the versions in the registry, or by a person with `release
+create` or `release push`), the commit, its subject, when it was made and
+received, the digest of its content, the description image and the
+artifacts with their versions. latest is the newest release.
+
+```text
+release 9 of crafter  made by automation from the report of a1b2c3d
+  commit       a1b2c3d4e5f60718293a4b5c6d7e8f9012345678
+  subject      fix login redirect
+  created      2026-12-05 10:22:07
+  received     2026-12-05 10:22:07
+  digest       5b0c…
+  description  registry.example.internal/crafter/deploy-config  4 (77aa001)
+  artifact     registry.example.internal/crafter/api            15 (a1b2c3d, modified tree)
+  artifact     registry.example.internal/crafter/web            32 (a1b2c3d)
+```
 
 A client command: the master and the token come from [the usual places](#connecting-to-the-master).
 
@@ -488,8 +503,9 @@ onedeploy releases <product>
 ```
 
 Lists the releases of a product the master keeps, newest first: the number,
-accepted or rejected, the commit (first 7 characters), when the release was
-made and the subject of the commit.
+how it was made (`report`, `registry`, `create` or `push`), the commit
+(first 7 characters), when the release was made and the subject of the
+commit. The columns are `NUMBER  MADE  COMMIT  CREATED  SUBJECT`.
 
 A client command: the master and the token come from [the usual places](#connecting-to-the-master).
 

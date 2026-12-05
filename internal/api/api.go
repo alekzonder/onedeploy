@@ -357,9 +357,6 @@ type AuditEntry struct {
 type Error struct {
 	// Error says what went wrong.
 	Error string `json:"error"`
-	// Number is, for a release push that was rejected, the number the
-	// rejected release was stored under; 0 otherwise.
-	Number int `json:"number,omitempty"`
 	// Reason tells a program what kind of failure it is, where Error alone
 	// would need reading; empty for most errors. A plan that was not built
 	// because agents did not answer in time: agents_busy when at least one
@@ -393,28 +390,50 @@ type CheckResult struct {
 	Ref string `json:"ref"`
 }
 
+// ReleaseImage is one image of a release: the description or an artifact.
+type ReleaseImage struct {
+	// Ref is the image without the tag.
+	Ref string `json:"ref"`
+	// Version is the org.opencontainers.image.version of the image.
+	Version string `json:"version"`
+	// Revision is the commit the image was built from; empty when unknown.
+	Revision string `json:"revision,omitempty"`
+	// Modified is true when the image was built from a tree with
+	// uncommitted changes.
+	Modified bool `json:"modified,omitempty"`
+}
+
 // Release is a release document as the master stored it.
 type Release struct {
 	// Product is the product of the release.
 	Product string `json:"product"`
 	// Number is the number of the release in its product, from 1.
 	Number int `json:"number"`
-	// Revision is the commit the release was made from; empty for a
-	// rejected release.
+	// Revision is the commit the release was made from; empty when the
+	// document names none.
 	Revision string `json:"revision"`
-	// Digest is the sha256 of the content; empty for a rejected release.
+	// Digest is the sha256 of the content.
 	Digest string `json:"digest"`
 	// Subject is the subject of the commit.
 	Subject string `json:"subject"`
-	// Created is the time written in the document; for a rejected release,
-	// when it was received.
+	// Created is the time written in the document.
 	Created time.Time `json:"created"`
 	// Received is when the master got the document.
 	Received time.Time `json:"received"`
-	// Status is accepted or rejected.
-	Status string `json:"status"`
-	// Reason says why the release was rejected; empty otherwise.
-	Reason string `json:"reason,omitempty"`
+	// MadeBy is how the release came to be: report (the master made it
+	// from a run report), registry (from the versions in the registry),
+	// create (a person or a pipeline asked the master to make it) or push
+	// (a release document was pushed).
+	MadeBy string `json:"made_by"`
+	// By is the name of the token of create and push; empty for the
+	// master's own.
+	By string `json:"by,omitempty"`
+	// Description is the image the product file was read from; only when
+	// one release is asked for, and only if the document names it.
+	Description *ReleaseImage `json:"description,omitempty"`
+	// Artifacts are the images the services follow, sorted by ref; only
+	// when one release is asked for.
+	Artifacts []ReleaseImage `json:"artifacts,omitempty"`
 	// Document is the release document as received (YAML); only when one
 	// release is asked for. Bytes that are not UTF-8 are replaced by U+FFFD.
 	Document string `json:"document,omitempty"`

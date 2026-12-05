@@ -38,7 +38,7 @@ func TestAddReleaseNumbersPerProduct(t *testing.T) {
 			t.Fatalf("%d: %v added=%v", i, err, added)
 		}
 		want := map[int]int{0: 1, 1: 2, 2: 1}[i]
-		if row.Number != want || row.Product != c.product || row.Status != "accepted" {
+		if row.Number != want || row.Product != c.product {
 			t.Errorf("%d: %+v", i, row)
 		}
 		if row.Subject != c.subject || row.Digest != rel.Digest() || row.Revision != rel.Revision {
@@ -142,52 +142,20 @@ func TestSameRevisionOtherContentIsNewRelease(t *testing.T) {
 	}
 }
 
-func TestRejectedReleaseIsNotLatest(t *testing.T) {
+func TestLatestRelease(t *testing.T) {
 	s, _ := openTemp(t)
 	if got, err := s.LatestRelease("crafter"); err != nil || got != nil {
 		t.Fatalf("empty: %+v %v", got, err)
 	}
-	rel, doc := releaseDoc(t, "crafter", "a")
-	if _, _, err := s.AddRelease(rel, doc, MadeByPush, ""); err != nil {
-		t.Fatal(err)
-	}
-	for i, junk := range []string{"junk", "junk", "other junk"} { // one row per document
-		rej, added, err := s.AddRejectedRelease("crafter", "release: bad", []byte(junk))
-		if err != nil {
+	for _, subject := range []string{"a", "b"} {
+		rel, doc := releaseDoc(t, "crafter", subject)
+		if _, _, err := s.AddRelease(rel, doc, MadeByPush, ""); err != nil {
 			t.Fatal(err)
-		}
-		want := map[int]int{0: 2, 1: 2, 2: 3}[i]
-		if rej.Number != want || added != (i != 1) || rej.Status != "rejected" || rej.Reason != "release: bad" || len(rej.Digest) != 64 {
-			t.Errorf("rejected %d: %+v %v", i, rej, added)
 		}
 	}
 	latest, err := s.LatestRelease("crafter")
-	if err != nil || latest == nil || latest.Number != 1 {
+	if err != nil || latest == nil || latest.Number != 2 {
 		t.Fatalf("latest: %+v %v", latest, err)
-	}
-	if list, _ := s.Releases("crafter", 0); len(list) != 3 || list[0].Status != "rejected" {
-		t.Fatalf("list: %+v", list)
-	}
-	rel2, doc2 := releaseDoc(t, "crafter", "b")
-	row, _, err := s.AddRelease(rel2, doc2, MadeByPush, "")
-	if err != nil || row.Number != 4 {
-		t.Fatalf("after rejected: %+v %v", row, err)
-	}
-}
-
-func TestRejectedDocumentIsKeptByteForByte(t *testing.T) {
-	s, _ := openTemp(t)
-	doc := []byte("format: 1\r\nproduct: \xff\xfe bad\x00tail\r\n\x80")
-	row, _, err := s.AddRejectedRelease("crafter", "release: bad", doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := s.Release("crafter", row.Number)
-	if err != nil || got == nil {
-		t.Fatalf("%+v %v", got, err)
-	}
-	if string(got.Doc) != string(doc) {
-		t.Fatalf("document changed:\n got %q\nwant %q", got.Doc, doc)
 	}
 }
 

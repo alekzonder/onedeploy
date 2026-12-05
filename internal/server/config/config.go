@@ -51,7 +51,7 @@ const (
 
 // NotifyKinds are the kinds of notifications, the values of notify.on;
 // an absent on is all of them.
-var NotifyKinds = []string{"release-rejected", "plan-ready", "plan-failed", "apply-succeeded", "apply-failed",
+var NotifyKinds = []string{"plan-ready", "plan-failed", "apply-succeeded", "apply-failed",
 	"agent-offline", "agent-online"}
 
 // Deploy modes of an environment.

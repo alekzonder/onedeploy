@@ -987,8 +987,8 @@ onenotify and the secrets provider, and two agents, `demo-testing` and
 5. hold on production: release 3 reaches testing only, and the file of the
    oldest version of the secret is gone; `resume --yes`, and the plan of
    release 3 appears and is applied;
-6. a release whose document is invalid: rejected and notified once,
-   nothing planned; a release whose image does not exist: the plan fails
+6. a release whose document is invalid: refused by the master and not
+   stored, nothing planned; a release whose image does not exist: the plan fails
    its checks, notified once, both environments keep serving;
 7. a rollback of testing: the previous version serves, testing is on hold
    and `status` says why;

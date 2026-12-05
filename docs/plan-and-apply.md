@@ -46,8 +46,7 @@ from the release's product file and artifacts, with the
 [pins](#pins-and-hold) of the environment. A release whose product file
 names an environment the master does not configure gives the warning
 `environment "staging" of the product file is not configured on this
-master`; a rejected release cannot be planned (`release 3 of crafter was
-rejected: ...`).
+master`.
 
 When the target is exactly what the environment already has and every host
 already runs it, no plan is made: `nothing to change: crafter/testing is at

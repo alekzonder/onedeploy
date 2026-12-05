@@ -18,6 +18,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/alekzonder/onedeploy/internal/api"
+	"github.com/alekzonder/onedeploy/internal/release"
 	"github.com/alekzonder/onedeploy/internal/server"
 	"github.com/alekzonder/onedeploy/internal/server/config"
 	"github.com/alekzonder/onedeploy/internal/state"
@@ -449,7 +450,34 @@ func TestCLIServerErrors(t *testing.T) {
 	}
 }
 
-func TestCLIReleasePushShowAndList(t *testing.T) {
+// seedRelease stores the example release with another subject (another
+// content) as made in the way given; without the commit when asked.
+func (e *cliEnv) seedRelease(subject, madeBy, by string, withCommit bool) {
+	e.t.Helper()
+	data, err := os.ReadFile("../../examples/release.yaml")
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	doc := strings.Replace(string(data), `subject: "fix login redirect"`, `subject: "`+subject+`"`, 1)
+	if !withCommit {
+		var lines []string
+		for _, l := range strings.Split(doc, "\n") {
+			if !strings.HasPrefix(l, "revision:") {
+				lines = append(lines, l)
+			}
+		}
+		doc = strings.Join(lines, "\n")
+	}
+	rel, err := release.Parse([]byte(doc))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if _, _, err := e.st.AddRelease(rel, []byte(doc), madeBy, by); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func TestCLIReleasePushAndDocument(t *testing.T) {
 	e := newCLIEnv(t)
 	doc, err := os.ReadFile("../../examples/release.yaml")
 	if err != nil {
@@ -462,22 +490,88 @@ func TestCLIReleasePushShowAndList(t *testing.T) {
 	if code, out, _ := e.exec(string(doc), "release", "push", "-f", "-", "crafter"); code != 0 || out != "already known as release 1\n" {
 		t.Errorf("push again: %d %q", code, out)
 	}
-	bad := e.writeFile("bad.yaml", "format: 1\nproduct: crafter\n")
-	if code, _, errs := e.exec("", "release", "push", "-f", bad); code != 1 || !strings.Contains(errs, "release 2 of crafter rejected: ") {
-		t.Errorf("rejected: %d %q", code, errs)
-	}
-	code, out, _ := e.exec("", "releases", "crafter")
-	lines := strings.Split(strings.TrimSpace(out), "\n")
-	if code != 0 || len(lines) != 3 || strings.Join(strings.Fields(lines[0]), " ") != "NUMBER STATUS COMMIT CREATED SUBJECT" ||
-		strings.Join(strings.Fields(lines[2]), " ") != "1 accepted a1b2c3d 2026-12-03 10:00:00 fix login redirect" {
-		t.Errorf("releases: %d\n%s", code, out)
-	}
-	code, out, _ = e.exec("", "release", "show", "crafter", "latest", "--document")
-	if code != 0 || !strings.HasPrefix(out, "release 1 of crafter  accepted\n") || !strings.HasSuffix(out, string(doc)) {
+	code, out, _ := e.exec("", "release", "show", "crafter", "latest", "--document")
+	if code != 0 || !strings.HasPrefix(out, "release 1 of crafter  made by alice with \"onedeploy release push\"\n") || !strings.HasSuffix(out, string(doc)) {
 		t.Errorf("show: %d\n%s", code, out)
 	}
 	if code, _, _ = e.exec("", "release", "show", "crafter", "x"); code != 2 {
 		t.Errorf("show x: %d", code)
+	}
+}
+
+// TestCLIReleasePushRefused: a document that cannot be a release is
+// refused with the reason, exit 1, and takes no number.
+func TestCLIReleasePushRefused(t *testing.T) {
+	e := newCLIEnv(t)
+	bad := e.writeFile("bad.yaml", "format: 1\nproduct: crafter\n")
+	code, out, errs := e.exec("", "release", "push", "-f", bad)
+	if code != 1 || out != "" || !strings.Contains(errs, "release of crafter refused: ") || strings.Contains(errs, "rejected") {
+		t.Errorf("refused: %d %q %q", code, out, errs)
+	}
+	if rows, _ := e.st.Releases("crafter", 0); len(rows) != 0 {
+		t.Errorf("stored %+v", rows)
+	}
+}
+
+// TestCLIReleaseShow: the head says how the release was made; the lines
+// say what the document holds.
+func TestCLIReleaseShow(t *testing.T) {
+	e := newCLIEnv(t)
+	e.seedRelease("fix login redirect", store.MadeByReport, "", true)
+	e.seedRelease("b", store.MadeByReport, "", false)
+	e.seedRelease("c", store.MadeByRegistry, "", true)
+	e.seedRelease("d", store.MadeByCreate, "alice", true)
+	e.seedRelease("e", store.MadeByPush, "bob", true)
+	want := map[string]string{
+		"1": `release 1 of crafter  made by automation from the report of a1b2c3d`,
+		"2": `release 2 of crafter  made by automation from a report`,
+		"3": `release 3 of crafter  made by automation from the versions in the registry`,
+		"4": `release 4 of crafter  made by alice with "onedeploy release create"`,
+		"5": `release 5 of crafter  made by bob with "onedeploy release push"`,
+	}
+	for n, head := range want {
+		code, out, errs := e.exec("", "release", "show", "crafter", n)
+		if code != 0 || errs != "" || strings.Split(out, "\n")[0] != head {
+			t.Errorf("show %s: %d %q\n%s", n, code, errs, out)
+		}
+	}
+	_, out, _ := e.exec("", "release", "show", "crafter", "1")
+	var got []string
+	for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
+		got = append(got, strings.Join(strings.Fields(l), " "))
+	}
+	wantLines := []string{
+		"release 1 of crafter made by automation from the report of a1b2c3d",
+		"commit a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+		"subject fix login redirect",
+		"created 2026-12-03 10:00:00",
+		"received " + got[4][len("received "):],
+		"digest " + got[5][len("digest "):],
+		"description registry.example.internal/crafter/deploy-config 4 (77aa001)",
+		"artifact registry.example.internal/crafter/dev 14 (9f8e7d6)",
+		"artifact registry.example.internal/crafter/probe 5 (a1b2c3d, modified tree)",
+	}
+	if strings.Join(got, "\n") != strings.Join(wantLines, "\n") {
+		t.Errorf("show 1:\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(wantLines, "\n"))
+	}
+	_, out, _ = e.exec("", "release", "show", "crafter", "2")
+	if !strings.Contains(out, "commit       -\n") {
+		t.Errorf("no commit:\n%s", out)
+	}
+}
+
+// TestCLIReleasesList: the list has the columns number, how it was made,
+// commit, created and subject.
+func TestCLIReleasesList(t *testing.T) {
+	e := newCLIEnv(t)
+	e.seedRelease("fix login redirect", store.MadeByPush, "alice", true)
+	e.seedRelease("b", store.MadeByRegistry, "", false)
+	code, out, _ := e.exec("", "releases", "crafter")
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if code != 0 || len(lines) != 3 || strings.Join(strings.Fields(lines[0]), " ") != "NUMBER MADE COMMIT CREATED SUBJECT" ||
+		strings.Join(strings.Fields(lines[1]), " ") != "2 registry - 2026-12-03 10:00:00 b" ||
+		strings.Join(strings.Fields(lines[2]), " ") != "1 push a1b2c3d 2026-12-03 10:00:00 fix login redirect" {
+		t.Errorf("releases: %d\n%s", code, out)
 	}
 }
 

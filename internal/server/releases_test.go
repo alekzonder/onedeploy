@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -12,7 +13,6 @@ import (
 	"github.com/alekzonder/onedeploy/internal/api"
 	rt "github.com/alekzonder/onedeploy/internal/registry/registrytest"
 	"github.com/alekzonder/onedeploy/internal/server/config"
-	"github.com/alekzonder/onedeploy/internal/store"
 )
 
 // exampleRelease is examples/release.yaml for the product, with another
@@ -47,8 +47,7 @@ func TestPushRelease(t *testing.T) {
 	code, body = e.do("GET", "/api/v1/products/crafter/releases?limit=10", e.user, nil)
 	var list []api.Release
 	decode(t, body, &list)
-	if code != 200 || len(list) != 1 || list[0].Number != 1 || list[0].Status != store.ReleaseAccepted ||
-		list[0].Subject != "a" || list[0].Document != "" {
+	if code != 200 || len(list) != 1 || list[0].Number != 1 || list[0].Subject != "a" || list[0].Document != "" {
 		t.Fatalf("list: %d %s", code, body)
 	}
 	for _, n := range []string{"1", "latest"} {
@@ -73,42 +72,98 @@ func TestPushRelease(t *testing.T) {
 	}
 }
 
-func TestPushReleaseRejected(t *testing.T) {
+// TestPushReleaseRefused: a document that cannot be a release is answered
+// 422 with the reason; it is not stored, takes no number, and the audit
+// entry of the call is not ok and carries the reason.
+func TestPushReleaseRefused(t *testing.T) {
 	e := newEnv(t)
 	doc := exampleRelease(t, "flat683", "a") // usable, but of another product
-	code, body := e.do("POST", "/api/v1/products/crafter/releases", e.user, doc)
-	if code != 422 {
-		t.Fatalf("%d %s", code, body)
-	}
-	answer := errorOf(t, body)
-	if answer.Number != 1 || !strings.Contains(answer.Error, "flat683") {
-		t.Fatalf("answer: %+v", answer)
-	}
-	row, err := e.st.Release("crafter", 1)
-	if err != nil || row == nil || row.Status != store.ReleaseRejected || row.Reason != answer.Error || !bytes.Equal(row.Doc, doc) {
-		t.Fatalf("stored: %+v %v", row, err)
-	}
-	if code, body = e.do("GET", "/api/v1/products/crafter/releases/latest", e.user, nil); code != 404 {
-		t.Fatalf("latest: %d %s", code, body)
-	}
-	code, body = e.do("POST", "/api/v1/products/crafter/releases", e.user, []byte("format: 2\n"))
-	if code != 422 || errorOf(t, body).Number != 2 {
-		t.Fatalf("garbage: %d %s", code, body)
-	}
-	// The same rejected document again is the same release, as for an
-	// accepted one; another one is a new number.
 	for range 2 {
-		code, body = e.do("POST", "/api/v1/products/crafter/releases", e.user, doc)
-		if code != 422 || errorOf(t, body).Number != 1 {
-			t.Fatalf("again: %d %s", code, body)
+		code, body := e.do("POST", "/api/v1/products/crafter/releases", e.user, doc)
+		if got := errorOf(t, body); code != 422 || !strings.Contains(got.Error, "flat683") {
+			t.Fatalf("%d %s", code, body)
 		}
 	}
-	code, body = e.do("POST", "/api/v1/products/crafter/releases", e.user, []byte("garbage\n"))
-	if got := errorOf(t, body); code != 422 || got.Number != 3 || got.Error != "release: line 1: wrong kind of value: a mapping is expected" {
-		t.Fatalf("garbage: %d %+v", code, got)
+	code, body := e.do("POST", "/api/v1/products/crafter/releases", e.user, []byte("garbage\n"))
+	if got := errorOf(t, body); code != 422 || got.Error != "release: line 1: wrong kind of value: a mapping is expected" {
+		t.Fatalf("garbage: %d %s", code, body)
 	}
-	if list, _ := e.st.Releases("crafter", 0); len(list) != 3 {
-		t.Errorf("stored %d releases", len(list))
+	if code, body = e.do("GET", "/api/v1/products/crafter/releases", e.user, nil); code != 200 || strings.TrimSpace(string(body)) != "[]" {
+		t.Fatalf("list: %d %s", code, body)
+	}
+	if code, body = e.do("GET", "/api/v1/products/crafter/releases/1", e.user, nil); code != 404 {
+		t.Fatalf("release 1: %d %s", code, body)
+	}
+	entries, _ := e.st.AuditEntries("crafter", "", 0)
+	if len(entries) != 3 {
+		t.Fatalf("audit %+v", entries)
+	}
+	for _, en := range entries {
+		if en.Action != "release.push" || en.OK || en.Detail == "" {
+			t.Errorf("audit entry %+v", en)
+		}
+	}
+	if !strings.Contains(entries[0].Detail, "a mapping is expected") {
+		t.Errorf("detail %q", entries[0].Detail)
+	}
+	// The next usable document is release 1.
+	if code, body = e.do("POST", "/api/v1/products/crafter/releases", e.user, exampleRelease(t, "crafter", "a")); code != 201 {
+		t.Fatalf("%d %s", code, body)
+	}
+	var res api.PushResult
+	decode(t, body, &res)
+	if res.Number != 1 {
+		t.Errorf("number %d", res.Number)
+	}
+}
+
+// TestPushRecordsWhoMadeIt: a pushed release is made by push, by the token
+// of the call, in the list and in the one release alike.
+func TestPushRecordsWhoMadeIt(t *testing.T) {
+	e := newEnv(t)
+	if code, body := e.do("POST", "/api/v1/products/crafter/releases", e.user, exampleRelease(t, "crafter", "a")); code != 201 {
+		t.Fatalf("%d %s", code, body)
+	}
+	var list []api.Release
+	_, body := e.do("GET", "/api/v1/products/crafter/releases", e.user, nil)
+	decode(t, body, &list)
+	var one api.Release
+	_, body = e.do("GET", "/api/v1/products/crafter/releases/1", e.user, nil)
+	decode(t, body, &one)
+	if len(list) != 1 || list[0].MadeBy != "push" || list[0].By != "alice" || one.MadeBy != "push" || one.By != "alice" {
+		t.Fatalf("%+v %+v", list, one)
+	}
+	if strings.Contains(string(body), `"status"`) || strings.Contains(string(body), `"reason"`) {
+		t.Errorf("status and reason are gone: %s", body)
+	}
+}
+
+// TestReleaseAnswerListsTheArtifacts: the one release lists its description
+// and its artifacts, sorted by ref; the list does not.
+func TestReleaseAnswerListsTheArtifacts(t *testing.T) {
+	e := newEnv(t)
+	if code, body := e.do("POST", "/api/v1/products/crafter/releases", e.user, exampleRelease(t, "crafter", "a")); code != 201 {
+		t.Fatalf("%d %s", code, body)
+	}
+	_, body := e.do("GET", "/api/v1/products/crafter/releases/latest", e.user, nil)
+	var one api.Release
+	decode(t, body, &one)
+	wantDesc := &api.ReleaseImage{Ref: "registry.example.internal/crafter/deploy-config", Version: "4", Revision: "77aa0015c0ffee0077aa0015c0ffee0077aa0015"}
+	if !reflect.DeepEqual(one.Description, wantDesc) {
+		t.Errorf("description %+v", one.Description)
+	}
+	want := []api.ReleaseImage{
+		{Ref: "registry.example.internal/crafter/dev", Version: "14", Revision: "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432"},
+		{Ref: "registry.example.internal/crafter/probe", Version: "5", Revision: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", Modified: true},
+	}
+	if !reflect.DeepEqual(one.Artifacts, want) {
+		t.Errorf("artifacts %+v", one.Artifacts)
+	}
+	_, body = e.do("GET", "/api/v1/products/crafter/releases", e.user, nil)
+	var list []api.Release
+	decode(t, body, &list)
+	if len(list) != 1 || list[0].Description != nil || list[0].Artifacts != nil {
+		t.Errorf("list %+v", list)
 	}
 }
 
@@ -208,13 +263,5 @@ func TestPublisherMayPing(t *testing.T) {
 	}
 	if code, body = e.do("POST", "/api/v1/products/crafter/releases/check", e.agent, nil); code != 403 {
 		t.Fatalf("agent: %d %s", code, body)
-	}
-}
-
-func TestRejectedReleaseIsLogged(t *testing.T) {
-	e := newEnv(t)
-	e.do("POST", "/api/v1/products/crafter/releases", e.user, []byte("garbage\n"))
-	if !strings.Contains(e.logText(), "level=WARN msg=\"release rejected\" product=crafter number=1") {
-		t.Errorf("log:\n%s", e.logText())
 	}
 }

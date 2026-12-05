@@ -9,7 +9,7 @@
     "/api/v1/products/{product}/releases": {
       "post": {
         "summary": "Push a release document",
-        "description": "An unusable document is stored as rejected and answered 422 with its number in the error. A publisher token may push releases of the product of its name only.",
+        "description": "A document that cannot be a release (it does not parse, or it is of another product) is answered 422 with the reason as the error; nothing is stored and it takes no number. A publisher token may push releases of the product of its name only.",
         "parameters": [
           {
             "name": "product",
@@ -2756,10 +2756,6 @@
             "type": "string",
             "description": "What went wrong."
           },
-          "number": {
-            "type": "integer",
-            "description": "For a release push that was rejected, the number the rejected release was stored under; absent otherwise."
-          },
           "reason": {
             "type": "string",
             "enum": [
@@ -3230,7 +3226,7 @@
           },
           "revision": {
             "type": "string",
-            "description": "The commit; empty for a rejected release."
+            "description": "The commit; empty when the document names none."
           },
           "digest": {
             "type": "string"
@@ -3246,15 +3242,30 @@
             "type": "string",
             "format": "date-time"
           },
-          "status": {
+          "made_by": {
             "type": "string",
             "enum": [
-              "accepted",
-              "rejected"
-            ]
+              "report",
+              "registry",
+              "create",
+              "push"
+            ],
+            "description": "How the release came to be."
           },
-          "reason": {
-            "type": "string"
+          "by": {
+            "type": "string",
+            "description": "The name of the token of create and push; absent for the master's own."
+          },
+          "description": {
+            "$ref": "#/components/schemas/ReleaseImage",
+            "description": "The image the product file was read from; only when one release is asked for."
+          },
+          "artifacts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReleaseImage"
+            },
+            "description": "The images the services follow, sorted by ref; only when one release is asked for."
           },
           "document": {
             "type": "string",
@@ -3270,7 +3281,33 @@
           "subject",
           "created",
           "received",
-          "status"
+          "made_by"
+        ]
+      },
+      "ReleaseImage": {
+        "type": "object",
+        "description": "One image of a release: the description or an artifact.",
+        "properties": {
+          "ref": {
+            "type": "string",
+            "description": "The image without the tag."
+          },
+          "version": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string",
+            "description": "The commit the image was built from; absent when unknown."
+          },
+          "modified": {
+            "type": "boolean",
+            "description": "Built from a tree with uncommitted changes."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "ref",
+          "version"
         ]
       },
       "Revision": {

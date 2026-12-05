@@ -36,8 +36,7 @@ itself in a `.onedeploy.yaml` file in its repository.
   service mounts. A new version is deployed by automation like a release.
   Values never appear in logs, plans, states or notifications.
 - **Notifications through onenotify**: a plan ready or failed, a
-  deployment applied or failed, a release rejected, an agent offline or
-  back.
+  deployment applied or failed, an agent offline or back.
 
 Documentation: <https://alekzonder.github.io/onedeploy> — start with
 [Getting started](https://alekzonder.github.io/onedeploy/getting-started),
@@ -72,7 +71,7 @@ To see all of it on your local docker in one command, from a clone:
 In a few minutes it runs a master, two agents (testing and production)
 and the docker module; publishes releases to a registry of its own, which
 automation deploys to testing by itself while production waits for an
-apply; rotates a secret; shows pin, hold, a rejected release, a plan that
+apply; rotates a secret; shows pin, hold, a refused release, a plan that
 fails its checks and a rollback; and checks every step, the notifications
 and that no log holds the secret.
 

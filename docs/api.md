@@ -62,9 +62,9 @@ A failure is answered with a status code and a JSON body with one field,
 {"error":"plan 2 is cancelled: only a ready plan can be applied"}
 ```
 
-A refused release push adds `number`, the number under which the rejected
-release was kept: `{"error":"release: created is required","number":3}`.
-Decide by the status code, never by the text:
+A release push that is refused is a 422 with the reason as `error`:
+`{"error":"release: created is required"}`. Decide by the status code,
+never by the text:
 
 | Code | When |
 |---|---|
@@ -75,7 +75,7 @@ Decide by the status code, never by the text:
 | 405 | a known path with another method; the `Allow` header lists the methods |
 | 409 | a conflict with the current state: `nothing to roll back to`, `plan 2 is cancelled: only a ready plan can be applied`, `the environment changed since this plan was built; build a new plan`, `deployment 4 is running for crafter/testing`, `agent web-2 is not registered: send hello first`; for an agent also another protocol or another host (see [the agents' side](#the-agents-side)) |
 | 413 | a body larger than 4 MiB |
-| 422 | a request the master understood but cannot carry out: a rejected release, `unknown source "bogus"`, `nothing to retry: the last plan of crafter/testing did not fail`, a state file for another environment |
+| 422 | a request the master understood but cannot carry out: a release document that cannot be used, `unknown source "bogus"`, `nothing to retry: the last plan of crafter/testing did not fail`, a state file for another environment |
 | 500 | an internal error, `internal error; see the log of the master` |
 | 503 | `the master is stopping` |
 
@@ -126,9 +126,14 @@ curl -s -X POST -H "Authorization: Bearer $PUBLISHER_TOKEN" \
 
 201 with `added: true` for a new release; 200 with `added: false` and the
 number it already has when the master has the same content already; 422 with
-`error` and `number` when the master rejects it (the rejected release is
-kept, once per document: the same document again answers with the same
-number; see [releases](/history#releases)).
+the reason as `error` when the document cannot be a release (it does not
+parse, or it is of another product): nothing is stored, it takes no number,
+and the audit entry of the call (`release.push`) is not ok and carries the
+reason. A release is listed with `made_by` (`report`, `registry`, `create`
+or `push`) and `by`, the name of the token of `create` and `push`; the one
+release asked for also lists its `description` and its `artifacts` (`ref`,
+`version`, `revision`, `modified`), sorted by `ref`; see
+[releases](/history#releases).
 
 ### Ping
 
@@ -440,7 +445,7 @@ action written to the audit log, `-` when the call is not audited.
 
 | Route | Tokens | Audit | What it does |
 |---|---|---|---|
-| `POST /api/v1/products/{product}/releases` | user, publisher | `release.push` | Push a release document (YAML body); 201 new (triggers automation), 200 known, 422 rejected |
+| `POST /api/v1/products/{product}/releases` | user, publisher | `release.push` | Push a release document (YAML body); 201 new (triggers automation), 200 known, 422 refused (not stored) |
 | `POST /api/v1/products/{product}/releases/check` | user, publisher | `release.check` | The ping: read the set of the product in the registry now; no body or `{}`; 202 `{"checking":true,"ref":"…"}`, 409 without a `registry` section |
 | `GET /api/v1/products/{product}/releases` | user | - | List the releases of a product, newest first; `limit` |
 | `GET /api/v1/products/{product}/releases/{number}` | user | - | One release with its document; `number` may be `latest` |

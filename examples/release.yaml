@@ -1,4 +1,4 @@
-# A release: what onebuilder publishes after a run with a new commit.
+# A release: the product file and the image versions; the master makes it from the registry, "release push" takes one by hand.
 format: 1
 product: crafter
 revision: a1b2c3d4e5f60718293a4b5c6d7e8f9012345678   # the full commit the spec was read from

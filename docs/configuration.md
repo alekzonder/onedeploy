@@ -49,7 +49,7 @@ names another. `onedeploy server validate` checks it.
 | `notify.config` | path | onenotify's default | onenotify's configuration file (`--config`). |
 | `notify.channels` | list of strings | every enabled channel | The channels to send to (`--channel`). |
 | `notify.tags` | list of strings | none | Tags of every message (`--tag`). |
-| `notify.on` | list of kinds | all seven | The kinds to send: `release-rejected`, `plan-ready`, `plan-failed`, `apply-succeeded`, `apply-failed`, `agent-offline`, `agent-online`. |
+| `notify.on` | list of kinds | all six | The kinds to send: `plan-ready`, `plan-failed`, `apply-succeeded`, `apply-failed`, `agent-offline`, `agent-online`. |
 | `secrets.provider` | `openbao` | none: no provider | The [secrets](/secrets) provider; without the section a service with secrets cannot be planned. |
 | `secrets.interval` | duration | `60s` | How often the master looks at the latest versions of the secrets the desired revisions name, and reconciles an environment whose secret has a new version. |
 | `secrets.params.addr` | URL | required | OpenBao, `https://` (`http://` to another host is a warning). |

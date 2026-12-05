@@ -72,7 +72,7 @@ func TestCLIEscapesWhatTheServerSends(t *testing.T) {
 	}
 	code, out, _ = e.exec("", "release", "show", "crafter", "1", "--document")
 	noControl(t, "release show", strings.ReplaceAll(out, "\t", " "))
-	if code != 0 || !strings.Contains(out, `subject   \x1b[2Jfix\r\tlogin\nredirect`) {
+	if code != 0 || !strings.Contains(out, `subject      \x1b[2Jfix\r\tlogin\nredirect`) {
 		t.Errorf("release show: %d\n%s", code, out)
 	}
 

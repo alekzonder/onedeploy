@@ -1,10 +1,10 @@
 ---
 title: Notifications
-description: How the master tells people what happens through onenotify - the notify section of server.yaml, the seven kinds of notifications with their texts, what is never sent, and how to test the setup.
+description: How the master tells people what happens through onenotify - the notify section of server.yaml, the six kinds of notifications with their texts, what is never sent, and how to test the setup.
 ---
 
 The master tells people what happens: a plan is ready or failed, a
-deployment ended, a release was rejected, an agent went offline or came
+deployment ended, an agent went offline or came
 back. It hands every notification to
 [onenotify](https://github.com/alekzonder/onenotify), the tool of the same
 family that delivers to Telegram, mail or ntfy with its own queue and
@@ -32,7 +32,7 @@ notify:
   config: ""                # onenotify's --config; empty: its default
   channels: []              # empty: every enabled channel of onenotify
   tags: [deploy]
-  on: [release-rejected, plan-ready, plan-failed, apply-succeeded, apply-failed, agent-offline, agent-online]
+  on: [plan-ready, plan-failed, apply-succeeded, apply-failed, agent-offline, agent-online]
 ```
 
 | Key | Meaning | Default |
@@ -42,7 +42,7 @@ notify:
 | `notify.config` | onenotify's configuration file, relative to the directory of server.yaml | onenotify's default |
 | `notify.channels` | the channels to send to (`--channel`, repeated) | every enabled channel |
 | `notify.tags` | tags of every message (`--tag`, repeated) | none |
-| `notify.on` | the kinds to send, from the table below; an unknown kind is an error that names it | all seven |
+| `notify.on` | the kinds to send, from the table below; an unknown kind is an error that names it (`release-rejected`, which an earlier version sent, is one) | all six |
 
 When notify is enabled and the command cannot be found, `onedeploy server
 validate` and the start of the master say so as a warning (`notify.command
@@ -57,7 +57,6 @@ installed`); the master starts anyway.
 | `plan-failed` | `error` | `PLAN FAILED crafter/testing` | a plan of automation failed its checks; once per target (see [automation](/automation#when-something-fails)) |
 | `apply-succeeded` | `ok` | `APPLIED crafter/testing` | a deployment applied, of automation or of a person |
 | `apply-failed` | `error` | `APPLY FAILED crafter/testing` | a deployment failed, of automation or of a person |
-| `release-rejected` | `error` | `RELEASE REJECTED crafter` | a release document that cannot be used was stored as rejected (pushed or taken from the registry); once per document |
 | `agent-offline` | `warning` | `AGENT OFFLINE host-b` | an agent was silent for `agent_timeout` |
 | `agent-online` | `ok` | `AGENT ONLINE host-b` | an agent that was offline calls again |
 
@@ -192,19 +191,6 @@ rollback: onedeploy rollback crafter testing
 by its error and the last 20 lines of its log, then what was applied and
 what was not.
 
-### release-rejected
-
-```text
-[deploy-01] RELEASE REJECTED crafter
-
-release: 119
-reason: artifacts: service dev: no artifact with module docker
-commit: a1b2c3d add the dev service
-```
-
-`commit` is what the document says, as far as it could be read; `unknown`
-when it names none.
-
 ### agent-offline and agent-online
 
 ```text
@@ -240,7 +226,7 @@ offline or comes back.
   them).
 
 Texts are built partly from what comes from outside (names, versions,
-commit messages, the reason of a rejected release, module errors, log
+commit messages, module errors, log
 lines), and none of it can pass for a line of the master's own, such as
 `apply:` or `retry:`:
 

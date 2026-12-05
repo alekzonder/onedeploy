@@ -82,11 +82,8 @@ func (s *Server) releaseDraft(pair api.Pair, v string) (*state.State, http.Heade
 	if err != nil {
 		return nil, nil, err
 	}
-	switch {
-	case row == nil:
+	if row == nil {
 		return nil, nil, errorf(http.StatusNotFound, "release %d of %s does not exist", n, pair.Product)
-	case row.Status == store.ReleaseRejected:
-		return nil, nil, errorf(http.StatusUnprocessableEntity, "release %d of %s was rejected: %s", n, pair.Product, row.Reason)
 	}
 	rel, err := release.Parse(row.Doc)
 	if err != nil {

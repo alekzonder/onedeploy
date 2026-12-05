@@ -115,18 +115,6 @@ func TestUnknownPair(t *testing.T) {
 	}
 }
 
-func TestRejectedReleaseCannotBePlanned(t *testing.T) {
-	f := newFixture(t)
-	row, _, err := f.st.AddRejectedRelease("shop", "spec: no services", []byte("x"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = f.p.Build(context.Background(), "shop", "prod", Source{Kind: "release", Release: row.Number}, "alice")
-	if err == nil || err.Error() != "release 1 of shop was rejected: spec: no services" || !errors.Is(err, ErrCannotPlan) {
-		t.Errorf("rejected release: %v", err)
-	}
-}
-
 func TestPlanFromFileWrongEnvironment(t *testing.T) {
 	f := newFixture(t)
 	_, err := f.p.Build(context.Background(), "shop", "prod", fileSource(stateDoc("test", "1", 0)), "alice")
