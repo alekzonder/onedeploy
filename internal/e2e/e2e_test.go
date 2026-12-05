@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -18,6 +19,8 @@ import (
 	"github.com/alekzonder/onedeploy/internal/api"
 	"github.com/alekzonder/onedeploy/internal/cli"
 	"github.com/alekzonder/onedeploy/internal/fsutil"
+	"github.com/alekzonder/onedeploy/internal/intake"
+	"github.com/alekzonder/onedeploy/internal/registry/registrytest"
 	"github.com/alekzonder/onedeploy/internal/testmods"
 )
 
@@ -1198,5 +1201,393 @@ func (w *world) autoProductionOnly() {
 	w.waitReadyPlan("production", "release 5")
 	if n, m := len(w.plansOf("testing")), len(w.deploymentsOf("testing")); n != testingPlans || m != testingDeployments {
 		t.Errorf("testing got %d plans and %d deployments for a release that changes nothing there", n-testingPlans, m-testingDeployments)
+	}
+}
+
+// The repositories of shop in the fake registry: the description image
+// and the images its services follow.
+const (
+	descRepo   = "shop/deploy-config"
+	webRepo    = "shop/web"
+	workerRepo = "shop/worker"
+)
+
+// registryWait is registry.wait of TestE2EReleasesFromRegistry, and
+// lookFloor the least time between the end of a look and the look a ping
+// asks for (the watcher's floor, 2 s, with a margin).
+const (
+	registryWait = 2 * time.Second
+	lookFloor    = 2*time.Second + 300*time.Millisecond
+)
+
+// hexCommit is a commit whose first 7 characters differ for every n.
+func hexCommit(n int) string { return fmt.Sprintf("%07x%033x", 0xc0ffee0+n, n) }
+
+// shortCommit is the first 7 characters of hexCommit(n).
+func shortCommit(n int) string { return hexCommit(n)[:7] }
+
+// shopFile is the product file of shop whose services web and worker
+// follow their images in reg, in testing and production; extra, when not
+// empty, is one more service (its lines indented by two spaces).
+func shopFile(reg *registrytest.Registry, extra string) string {
+	return fmt.Sprintf(`product: shop
+defaults:
+  module: fake
+services:
+  web:
+    artifact: { ref: %s }
+    environments: { testing: {}, production: {} }
+  worker:
+    artifact: { ref: %s }
+    environments: { testing: {}, production: {} }
+%s`, reg.RefOf(webRepo), reg.RefOf(workerRepo), extra)
+}
+
+// publish pushes to repo an image of the version, built from the commit
+// (none when empty), from a modified tree when modified, as <version> and
+// as latest, as the builder does.
+func publish(reg *registrytest.Registry, repo, version, commit string, modified bool, files ...registrytest.File) {
+	labels := map[string]string{intake.LabelVersion: version}
+	if commit != "" {
+		labels[intake.LabelRevision] = commit
+	}
+	if modified {
+		labels[intake.LabelModified] = "true"
+	}
+	d := reg.PushLabelled(repo, intake.Tag, labels, files...)
+	reg.TagAs(repo, version, d)
+}
+
+// describe publishes the description image of the version holding the
+// product file.
+func describe(reg *registrytest.Registry, version, productFile string) {
+	publish(reg, descRepo, version, "", false, registrytest.File{Name: intake.DescriptionFile, Body: []byte(productFile)})
+}
+
+// built and failed are builds of a report in the builder's shape.
+func built(name, version, commit string, modified bool) string {
+	return fmt.Sprintf(`{"config":"shop","build":%q,"module":"docker","status":"built","version":%q,"revision":%q,"ref":"shop/%s:%s","duration_ms":1200,"modified":%t}`,
+		name, version, commit, name, version, modified)
+}
+
+func failed(name string) string {
+	return fmt.Sprintf(`{"config":"shop","build":%q,"module":"docker","status":"failed","stage":"test","error":"exit code 1","attempt":1,"attempts":3,"duration_ms":300}`, name)
+}
+
+// reportOf is a report of the builder of a run on the commit: complete
+// for a run from the repository, else a manual run from a directory.
+func reportOf(commit string, complete bool, builds ...string) string {
+	source := "directory"
+	if complete {
+		source = "repository"
+	}
+	return fmt.Sprintf(`{"format":1,"config":"shop","revision":%q,"subject":"run %s","source":%q,"complete":%t,"builds":[%s]}`,
+		commit, commit[:7], source, complete, strings.Join(builds, ","))
+}
+
+// call sends a request to the master with the token and returns the
+// status and the body.
+func (w *world) call(method, path, token, body string) (int, string) {
+	w.t.Helper()
+	req, err := http.NewRequest(method, w.url+path, strings.NewReader(body))
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return resp.StatusCode, string(data)
+}
+
+// report sends the builder's report of shop with the token, as the
+// builder does (the CLI has no command for it), and expects it taken.
+func (w *world) report(token, report string) string {
+	w.t.Helper()
+	code, body := w.call(http.MethodPost, "/api/v1/products/shop/builds/report", token, report)
+	if code != http.StatusAccepted {
+		w.t.Fatalf("report: %d %s", code, body)
+	}
+	return body
+}
+
+// lookedAt is when the master's last look at shop that read a set ended,
+// by what it remembers (the registry is not asked); zero before one.
+func (w *world) lookedAt() time.Time {
+	w.t.Helper()
+	code, body := w.call(http.MethodGet, "/api/v1/products/shop/releases/next?remembered=true", w.user, "")
+	var n api.NextRelease
+	if code != http.StatusOK || json.Unmarshal([]byte(body), &n) != nil {
+		w.t.Fatalf("the next release, remembered: %d %s", code, body)
+	}
+	if n.Looked == nil {
+		return time.Time{}
+	}
+	return *n.Looked
+}
+
+// settle waits until the master's last look at shop ended more than the
+// ping floor ago, so that the look a report asks for runs at once: a
+// clean report is in force for registry.wait (2 s) from the second it
+// arrived, and a look the floor delays could come after that. It waits
+// on real time, the only clock of the master; not at all when the last
+// look is old enough.
+func (w *world) settle() {
+	w.t.Helper()
+	for {
+		d := time.Until(w.lookedAt().Add(lookFloor))
+		if d <= 0 {
+			return
+		}
+		time.Sleep(d)
+	}
+}
+
+// ping runs "release check shop" and waits until the master looked after
+// it.
+func (w *world) ping() {
+	w.t.Helper()
+	before := w.lookedAt()
+	mustContain(w.t, "release check", w.ok("release", "check", "shop"), "asked the master to check")
+	w.waitFor("a look after the ping", func() bool { return w.lookedAt().After(before) })
+}
+
+// releaseCount is how many releases shop has.
+func (w *world) releaseCount() int {
+	w.t.Helper()
+	var list []api.Release
+	w.jsonOf(&list, "releases", "shop")
+	return len(list)
+}
+
+// waitRelease waits for release n of shop and returns "release show".
+func (w *world) waitRelease(n int) string {
+	w.t.Helper()
+	var out string
+	w.waitFor(fmt.Sprintf("release %d of shop", n), func() bool {
+		code, o, _ := w.run("", "release", "show", "shop", fmt.Sprint(n))
+		out = o
+		return code == 0
+	})
+	return out
+}
+
+// TestE2EReleasesFromRegistry: with release: auto the master makes the
+// releases of shop itself from the images in a fake registry and the
+// builder's reports; automation deploys them. A report without a failed
+// build releases at once, versions nobody reported are released after
+// registry.wait, a failed build holds every release until a person makes
+// one, and a set that cannot make a release takes no number and is told
+// of once. It waits on real time (the master has no other clock): about
+// 20 s, most of it the 2 s floor between looks and registry.wait.
+func TestE2EReleasesFromRegistry(t *testing.T) {
+	reg := registrytest.New(t, descRepo)
+	w := newMasterWith(t, "info", "testing: { deploy: auto }", fmt.Sprintf(
+		"    release: auto\n    registry: { description: %s, interval: 1h, wait: %s }\n", reg.RefOf(descRepo), registryWait))
+	pub := w.token("--kind", "publisher", "--name", "shop")
+	w.startAgent("t", "shop/testing")
+	w.startAgent("p", "shop/production")
+	w.waitFor("agents t and p online", func() bool {
+		ag := w.listAgents()
+		return ag["t"].Online && ag["p"].Online
+	})
+	w.registryReport(reg, pub)
+	w.registryModified(reg, pub)
+	w.registryUnreported(reg)
+	w.registryFailedBuild(reg, pub)
+	w.registryUnusable(reg)
+}
+
+// registryReport: the images and the description appear, a clean complete
+// report arrives, and release 1 is made and deployed with no command.
+func (w *world) registryReport(reg *registrytest.Registry, pub string) {
+	t := w.t
+	// The first look of the master reads an empty registry: a set that waits.
+	w.waitFor("the first look", func() bool { return !w.lookedAt().IsZero() })
+	describe(reg, "1", shopFile(reg, ""))
+	publish(reg, webRepo, "1", hexCommit(1), false)
+	publish(reg, workerRepo, "1", hexCommit(1), false)
+	w.settle()
+	w.report(pub, reportOf(hexCommit(1), true, built("web", "1", hexCommit(1), false), built("worker", "1", hexCommit(1), false)))
+	show := w.waitRelease(1)
+	if !strings.HasPrefix(show, "release 1 of shop  made by automation from the report of "+shortCommit(1)) {
+		t.Errorf("release show 1:\n%s", show)
+	}
+	mustContain(t, "release show 1", show, reg.RefOf(webRepo)+"  1 ("+shortCommit(1)+")", reg.RefOf(descRepo)+"  1")
+	w.waitSynced("testing", "release 1")
+	if v := w.versionOn("t", "web"); v != "1" {
+		t.Errorf("web on t: %s", v)
+	}
+	w.waitReadyPlan("production", "release 1")
+}
+
+// registryModified: web 2 from a modified tree and a clean partial report
+// naming only web make release 2; the mark shows wherever its commit does.
+func (w *world) registryModified(reg *registrytest.Registry, pub string) {
+	t := w.t
+	publish(reg, webRepo, "2", hexCommit(2), true)
+	w.settle()
+	w.report(pub, reportOf(hexCommit(2), false, built("web", "2", hexCommit(2), true)))
+	show := w.waitRelease(2)
+	if !strings.HasPrefix(show, "release 2 of shop  made by automation from the report of "+shortCommit(2)) {
+		t.Errorf("release show 2:\n%s", show)
+	}
+	mark := "2 (" + shortCommit(2) + ", modified tree)"
+	mustContain(t, "release show 2", show, reg.RefOf(webRepo)+"  "+mark)
+	w.waitSynced("testing", "release 2")
+	plan := w.waitReadyPlan("production", "release 2")
+	mustContain(t, "the plan of production", w.ok("plans", "show", fmt.Sprint(plan.ID)), mark)
+	mustContain(t, "status of testing", w.ok("status", "shop", "testing"), mark)
+	mustContain(t, "history of testing", w.ok("history", "shop", "testing"), mark)
+}
+
+// registryUnreported: worker 2, pushed with no report, waits for its
+// report for registry.wait and is then released by the master itself.
+func (w *world) registryUnreported(reg *registrytest.Registry) {
+	t := w.t
+	publish(reg, workerRepo, "2", hexCommit(3), false)
+	w.ping()
+	// The report of release 2 was used: nothing is made at once.
+	mustContain(t, "release next with worker 2", w.ok("release", "next", "shop"), "waiting for the report of the build until")
+	if n := w.releaseCount(); n != 2 {
+		t.Fatalf("%d releases right after worker 2, want 2", n)
+	}
+	// The set has been the same since a look before now; once wait has
+	// passed the next look releases it.
+	time.Sleep(registryWait + 100*time.Millisecond)
+	w.ping()
+	show := w.waitRelease(3)
+	if !strings.HasPrefix(show, "release 3 of shop  made by automation from the versions in the registry") {
+		t.Errorf("release show 3:\n%s", show)
+	}
+	mustContain(t, "release show 3", show, reg.RefOf(workerRepo)+"  2 ("+shortCommit(3)+")")
+	w.waitSynced("testing", "release 3")
+}
+
+// registryFailedBuild: a report with worker failed holds web 3 however
+// long the master waits and looks; a person makes release 4 around it.
+func (w *world) registryFailedBuild(reg *registrytest.Registry, pub string) {
+	t := w.t
+	w.report(pub, reportOf(hexCommit(4), true, built("web", "2", hexCommit(4), false), failed("worker")))
+	publish(reg, webRepo, "3", hexCommit(4), false)
+	w.ping()
+	held := "waiting: worker failed at " + shortCommit(4)
+	mustContain(t, "release next with worker failed", w.ok("release", "next", "shop"), held)
+	since := time.Now()
+	// Two pings and a last look, all after wait, spread over three times wait.
+	for i := 1; i <= 2; i++ {
+		time.Sleep(time.Until(since.Add(time.Duration(i) * (registryWait + 100*time.Millisecond))))
+		w.ping()
+	}
+	time.Sleep(time.Until(since.Add(3*registryWait + 100*time.Millisecond)))
+	mustContain(t, "release next after three times wait", w.ok("release", "next", "shop"), held)
+	if n := w.releaseCount(); n != 3 {
+		t.Fatalf("%d releases while worker failed, want 3", n)
+	}
+	code, out, errs := w.run("", "status", "shop")
+	if code != 0 {
+		t.Fatalf("status shop: %d\n%s%s", code, out, errs)
+	}
+	mustContain(t, "the hint of status shop", errs, "shop: the registry holds versions newer than release 3: onedeploy release next shop")
+	mustContain(t, "release create --yes", w.ok("release", "create", "shop", "--yes"),
+		"automation would not make this release: "+held, "release 4 of shop made")
+	if show := w.ok("release", "show", "shop", "4"); !strings.HasPrefix(show, `release 4 of shop  made by alice with "onedeploy release create"`) {
+		t.Errorf("release show 4:\n%s", show)
+	}
+	w.waitSynced("testing", "release 4")
+}
+
+// registryUnusable: a description whose product file is invalid takes no
+// number; it is logged once however many times it is read.
+func (w *world) registryUnusable(reg *registrytest.Registry) {
+	t := w.t
+	describe(reg, "2", shopFile(reg, "  extra:\n    environments: { testing: {} }\n"))
+	w.ping()
+	mustContain(t, "release next of an invalid description", w.ok("release", "next", "shop"), "cannot be made: description:")
+	w.ping()
+	w.ping()
+	// create looks under the lock of shop: the looks above have acted.
+	code, out, errs := w.run("", "release", "create", "shop", "--yes")
+	if code != 1 || !strings.Contains(errs, "no release made: cannot be made: description:") {
+		t.Errorf("release create of an invalid description: %d\n%s%s", code, out, errs)
+	}
+	if n := w.releaseCount(); n != 4 {
+		t.Errorf("%d releases after an invalid description, want 4", n)
+	}
+	if n := strings.Count(w.master.log.String(), `msg="a release cannot be made"`); n != 1 {
+		t.Errorf("the master logged %d times that a release cannot be made, want 1:\n%s", n, w.master.log.String())
+	}
+}
+
+// TestE2EReleaseApprove: with release: approve images and a clean report
+// make no release; release next shows the set and release create makes
+// it, once.
+func TestE2EReleaseApprove(t *testing.T) {
+	reg := registrytest.New(t, descRepo)
+	// The images are there before the master: every look reads them (a
+	// look within 2 s of the last is not made again).
+	describe(reg, "1", shopFile(reg, ""))
+	publish(reg, webRepo, "1", hexCommit(1), false)
+	publish(reg, workerRepo, "1", hexCommit(1), false)
+	w := newMasterWith(t, "info", "testing: { deploy: approve }", fmt.Sprintf(
+		"    release: approve\n    registry: { description: %s, interval: 1h, wait: 1h }\n", reg.RefOf(descRepo)))
+	pub := w.token("--kind", "publisher", "--name", "shop")
+	w.report(pub, reportOf(hexCommit(1), true, built("web", "1", hexCommit(1), false), built("worker", "1", hexCommit(1), false)))
+	next := w.ok("release", "next", "shop")
+	mustContain(t, "release next", next, "NO RELEASE", "ready: every build of "+shortCommit(1)+" is done",
+		"create it:  onedeploy release create shop")
+	for _, row := range []string{"web", "worker", "deploy-config"} {
+		if !regexp.MustCompile(`(?m)^` + row + ` .* new$`).MatchString(next) {
+			t.Errorf("release next lacks a new row of %s:\n%s", row, next)
+		}
+	}
+	if n := w.releaseCount(); n != 0 {
+		t.Fatalf("release: approve made %d releases", n)
+	}
+	code, out, errs := w.run("", "release", "create", "shop")
+	if code != 2 || w.releaseCount() != 0 {
+		t.Errorf("release create without --yes and without a terminal: %d\n%s%s", code, out, errs)
+	}
+	mustContain(t, "release create --yes", w.ok("release", "create", "shop", "--yes"), "release 1 of shop made")
+	if show := w.ok("release", "show", "shop", "1"); !strings.HasPrefix(show, `release 1 of shop  made by alice with "onedeploy release create"`) {
+		t.Errorf("release show 1:\n%s", show)
+	}
+	code, out, errs = w.run("", "release", "create", "shop", "--yes")
+	if code != 1 || !strings.Contains(out+errs, "nothing new") || w.releaseCount() != 1 {
+		t.Errorf("release create again: %d\n%s%s", code, out, errs)
+	}
+}
+
+// TestE2EPublisherToken: the publisher token of shop sends reports and
+// nothing else.
+func TestE2EPublisherToken(t *testing.T) {
+	reg := registrytest.New(t, descRepo)
+	w := newMasterWith(t, "info", "testing: { deploy: approve }", fmt.Sprintf(
+		"    registry: { description: %s, interval: 1h }\n", reg.RefOf(descRepo)))
+	pub := w.token("--kind", "publisher", "--name", "shop")
+	doc := w.write("release.yaml", releaseDoc(commit(1), "1", "1", ""))
+	for _, args := range [][]string{{"release", "push", "-f", doc}, {"release", "check", "shop"}} {
+		code, out, errs := w.run("", append([]string{"--token", pub}, args...)...)
+		if code != 1 || !strings.Contains(errs, "a publisher token may not call") {
+			t.Errorf("%v with the publisher token: %d\n%s%s", args, code, out, errs)
+		}
+	}
+	mustContain(t, "the answer to a report", w.report(pub, reportOf(hexCommit(1), true, failed("web"))),
+		`"clean":false`, `"not_done":["web failed"]`)
+	audit := w.ok("audit", "shop")
+	if !regexp.MustCompile(`shop \(publisher\)\s+build\.report\s+shop\s+ok\s+report of ` + shortCommit(1) + `: 1 build, not done: web failed`).MatchString(audit) {
+		t.Errorf("the audit log lacks the report:\n%s", audit)
+	}
+	if n := w.releaseCount(); n != 0 {
+		t.Errorf("%d releases after the refused push", n)
 	}
 }

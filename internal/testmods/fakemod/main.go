@@ -10,6 +10,10 @@
 //	downtime  "check" answers downtime: true
 //	release_timeout_ms  "check" answers this release_timeout_ms
 //
+// "check" answers the request's artifact with digest "sha256:<version>"
+// and, when the request names no revision, revision "rev-<version>": an
+// image carries the commit the release names.
+//
 // Every call is appended as "<command> <service> <version>" to <dir>/calls,
 // and "fake: <command> <service> <version>" is written to stderr first.
 //
@@ -162,7 +166,9 @@ func check(_ context.Context, req module.Request, log io.Writer) module.CheckRes
 		return module.CheckResponse{Missing: true}
 	}
 	a := req.Artifact
-	a.Revision = "rev-" + a.Version
+	if a.Revision == "" {
+		a.Revision = "rev-" + a.Version
+	}
 	a.Digest = "sha256:" + a.Version
 	return module.CheckResponse{Artifact: &a, Downtime: p.Downtime, ReleaseTimeoutMS: p.ReleaseTimeoutMS}
 }

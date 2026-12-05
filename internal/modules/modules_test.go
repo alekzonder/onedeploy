@@ -106,6 +106,13 @@ func TestCallRoundTrip(t *testing.T) {
 	if err != nil || chk.Artifact == nil || chk.Artifact.Revision != "rev-1.2.3" {
 		t.Errorf("check: %+v %v", chk, err)
 	}
+	// An image carries the commit the request names.
+	withRev := req
+	withRev.Artifact.Revision = "a1b2c3d"
+	chk, err = Check(context.Background(), info, withRev, Call{})
+	if err != nil || chk.Artifact == nil || chk.Artifact.Revision != "a1b2c3d" {
+		t.Errorf("check with a revision: %+v %v", chk, err)
+	}
 	if _, err := Prepare(context.Background(), info, req, Call{}); err != nil {
 		t.Error(err)
 	}

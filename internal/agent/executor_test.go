@@ -156,7 +156,8 @@ func TestAgentCheckTask(t *testing.T) {
 	task := releaseTask("3", params.Map{"downtime": true, "release_timeout_ms": json.Number("90000")})
 	task.Kind = "check"
 	r := m.run(task, nil)
-	if !r.OK || r.Check == nil || r.Check.Artifact == nil || r.Check.Artifact.Revision != "rev-3" ||
+	// The fake answers the revision of the request's artifact.
+	if !r.OK || r.Check == nil || r.Check.Artifact == nil || r.Check.Artifact.Revision != "r3" ||
 		!r.Check.Downtime || r.Check.ReleaseTimeoutMS != 90000 {
 		t.Errorf("check: %+v %+v", r, r.Check)
 	}

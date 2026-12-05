@@ -123,15 +123,26 @@ fake module instead of docker. It pushes releases, plans, applies, makes a
 manual change, fails a release on purpose, rolls back, takes an agent
 offline and disables it, and checks the plans, the files on the hosts, the
 status, the history, the audit log and the agent's journal. Further tests
-there run automation (`TestE2EAutomation`), take a release from a fake
-registry (`TestE2EReleaseFromRegistry`) and follow a secret from a fake
+there run automation (`TestE2EAutomation`); make releases from the images
+in a fake registry (`internal/registry/registrytest`) and the builder's
+reports, sent to the master as the builder sends them: with `release:
+auto` a clean report releases at once, a build from a modified tree is
+marked in the plan, the status and the history, versions nobody reported
+are released after `registry.wait`, a failed build holds every release
+until `release create`, and a description that cannot make a release takes
+no number and is logged once (`TestE2EReleasesFromRegistry`); with
+`release: approve` only `release create` makes one (`TestE2EReleaseApprove`);
+the publisher token sends reports and nothing else
+(`TestE2EPublisherToken`); and they follow a secret from a fake
 OpenBao (`internal/secrets/baotest`) to its file on the host through two
 rotations, with notifications to the fake onenotify, and search every log,
 answer of the API, state, notification and file of the master and the
 agent for the values; the master has a token of its own that the fake
 accepts for metadata only, and every read of a value carried the agent's
 (`TestE2ESecrets`). It waits on
-conditions, never on fixed sleeps, and stops every master and agent it
+conditions, and on real time only where the master's clock decides: the
+tests of the registry use `registry.wait: 2s` and wait out the 2 s floor
+between two looks, about 20 s in all. It stops every master and agent it
 started. It is part of `make test` and needs nothing but Go.
 
 ## The end-to-end test
