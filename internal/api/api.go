@@ -361,7 +361,10 @@ type Error struct {
 	// would need reading; empty for most errors. A plan that was not built
 	// because agents did not answer in time: agents_busy when at least one
 	// of them runs a task, agents_silent otherwise. A log batch of a task
-	// that has ended: task_ended.
+	// that has ended: task_ended. A release of the next set refused (409):
+	// nothing_new when the last release has its versions, set_changed when
+	// the set is not the one shown, no_registry when the product has no
+	// registry section.
 	Reason string `json:"reason,omitempty"`
 }
 
@@ -370,6 +373,9 @@ const (
 	ReasonAgentsBusy   = "agents_busy"
 	ReasonAgentsSilent = "agents_silent"
 	ReasonTaskEnded    = "task_ended"
+	ReasonNothingNew   = "nothing_new"
+	ReasonSetChanged   = "set_changed"
+	ReasonNoRegistry   = "no_registry"
 )
 
 // PushResult answers a release push that was accepted.
@@ -401,6 +407,68 @@ type ReleaseImage struct {
 	// Modified is true when the image was built from a tree with
 	// uncommitted changes.
 	Modified bool `json:"modified,omitempty"`
+}
+
+// NextImage is one image of the next release: as the registry has it and
+// as the last release has it.
+type NextImage struct {
+	// Ref is the image without the tag.
+	Ref string `json:"ref"`
+	// Description is true for the description image.
+	Description bool `json:"description,omitempty"`
+	// Release is the image in the last release; absent when it has none.
+	Release *ReleaseImage `json:"release,omitempty"`
+	// Registry is the image in the registry.
+	Registry *ReleaseImage `json:"registry,omitempty"`
+	// New is true when the versions differ or the last release lacks the
+	// image.
+	New bool `json:"new"`
+}
+
+// NextRelease is the set of a product in the registry judged against its
+// last release: what a release made now would be.
+type NextRelease struct {
+	// Product is the product.
+	Product string `json:"product"`
+	// Mode is the release mode of the product: auto or approve.
+	Mode string `json:"mode"`
+	// State is ready, nothing-new, waiting, unusable or unread.
+	State string `json:"state"`
+	// Held is why automation does not release a ready set: build (a build
+	// is recorded as not done) or report (its report may still come);
+	// absent when it may.
+	Held string `json:"held,omitempty"`
+	// Line says the state in one line.
+	Line string `json:"line"`
+	// Key names the set by its versions; a create may pass it back.
+	Key string `json:"key,omitempty"`
+	// Last is the number of the last release; 0 when none.
+	Last int `json:"last"`
+	// Looked is when the set shown was read; absent before the first look.
+	Looked *time.Time `json:"looked,omitempty"`
+	// RegistryError is why the newest look failed; the set shown is then
+	// the one read before.
+	RegistryError string `json:"registry_error,omitempty"`
+	// New is true when a version in the registry differs from the last
+	// release's.
+	New bool `json:"new"`
+	// Images are the followed images by ref, then the description.
+	Images []NextImage `json:"images"`
+}
+
+// CreateRequest asks for a release of the next set.
+type CreateRequest struct {
+	// Key, when given, must be the key of the set: the set shown.
+	Key string `json:"key,omitempty"`
+}
+
+// CreatedRelease answers a release made of the next set.
+type CreatedRelease struct {
+	// Number is the number of the release.
+	Number int `json:"number"`
+	// Bypassed is what held the set when it was made anyway; absent when
+	// nothing held it.
+	Bypassed string `json:"bypassed,omitempty"`
 }
 
 // Release is a release document as the master stored it.

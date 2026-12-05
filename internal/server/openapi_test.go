@@ -233,6 +233,7 @@ func TestOpenAPISchemasMatchTheTypes(t *testing.T) {
 		"Pair": api.Pair{}, "Hello": api.Hello{}, "HelloResult": api.HelloResult{}, "LogLine": api.LogLine{},
 		"LogBatch": api.LogBatch{}, "StatusReport": api.StatusReport{}, "DeploymentLogLine": api.DeploymentLogLine{},
 		"DeploymentLog": api.DeploymentLog{}, "Error": api.Error{}, "PushResult": api.PushResult{}, "CheckResult": api.CheckResult{},
+		"NextRelease": api.NextRelease{}, "NextImage": api.NextImage{}, "CreateRequest": api.CreateRequest{}, "CreatedRelease": api.CreatedRelease{},
 		"Release": api.Release{}, "PlanRequest": api.PlanRequest{}, "NothingToChange": api.NothingToChange{},
 		"Revision": api.Revision{}, "EnvironmentStatus": api.EnvironmentStatus{}, "AgentSync": api.AgentSync{},
 		"ServiceSync": api.ServiceSync{}, "LeftService": api.LeftService{},

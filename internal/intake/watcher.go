@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/alekzonder/onedeploy/internal/release"
 	"github.com/alekzonder/onedeploy/internal/server/config"
 	"github.com/alekzonder/onedeploy/internal/store"
 )
@@ -46,11 +47,22 @@ func SourceOf(product string, r config.Registry) Source {
 
 // Watcher looks at the set of every product that has a registry section:
 // every registry.interval, when asked (Check, Look), and remembers the
-// last look in memory. It makes no release.
+// last look in memory. It judges the remembered set (Judge) and makes a
+// release of it when a person asks (Create).
 type Watcher struct {
 	st  *store.Store
 	cfg *config.Config
 	log *slog.Logger
+
+	onRelease func(product string, row store.ReleaseRow) // see OnRelease; nil: none
+
+	// life ends when the context of Run ends: the looks Look starts run
+	// under it, and Run waits for them (looks) before it returns.
+	life    context.Context
+	endLife context.CancelFunc
+	lifeMu  sync.Mutex     // guards ended and the start of a look
+	ended   bool           // under lifeMu: Run is returning, no look starts
+	looks   sync.WaitGroup // the looks Look started
 
 	now        func() time.Time // the clock; tests replace it
 	maxDelay   time.Duration    // of the first look; tests set 0
@@ -67,11 +79,12 @@ type watch struct {
 	reader  *Reader
 	wake    chan struct{} // one ping waits at most
 
-	run sync.Mutex // held by the look that runs: one at a time
+	run sync.Mutex // held by the look that runs, and by Create: one at a time
 
 	mu    sync.Mutex // guards what follows
 	look  Look
-	ended time.Time // when the newest look ended, failed or not
+	ended time.Time     // when the newest look ended, failed or not
+	asked chan struct{} // closed when the look Look started ends; nil when none runs
 }
 
 // NewWatcher makes the watcher of the products of cfg that have a
@@ -79,6 +92,7 @@ type watch struct {
 func NewWatcher(st *store.Store, cfg *config.Config, log *slog.Logger) *Watcher {
 	w := &Watcher{st: st, cfg: cfg, log: log, now: time.Now,
 		maxDelay: maxStartDelay, pingFloor: pingFloor, askTimeout: AskTimeout, products: map[string]*watch{}}
+	w.life, w.endLife = context.WithCancel(context.Background())
 	for name, p := range cfg.Products {
 		if p.Registry.Description != "" {
 			w.products[name] = &watch{product: name, reg: p.Registry,
@@ -91,14 +105,26 @@ func NewWatcher(st *store.Store, cfg *config.Config, log *slog.Logger) *Watcher 
 // Now is the watcher's clock: looks, reports and decisions share it.
 func (w *Watcher) Now() time.Time { return w.now() }
 
+// OnRelease sets the function told of every release the watcher makes;
+// call it before Run and before Create.
+func (w *Watcher) OnRelease(f func(product string, row store.ReleaseRow)) { w.onRelease = f }
+
 // Run looks at every product with a registry section, each in its own
-// loop, until ctx ends; it returns when the loops have returned.
+// loop, until ctx ends; then the looks Look started end too. It returns
+// when the loops and those looks have returned; no look starts afterwards.
 func (w *Watcher) Run(ctx context.Context) {
+	stop := context.AfterFunc(ctx, w.endLife)
+	defer stop()
 	var wg sync.WaitGroup
 	for _, product := range slices.Sorted(maps.Keys(w.products)) {
 		wg.Go(func() { w.loop(ctx, w.products[product]) })
 	}
 	wg.Wait()
+	w.lifeMu.Lock()
+	w.ended = true
+	w.lifeMu.Unlock()
+	w.endLife()
+	w.looks.Wait()
 }
 
 // Check asks for a look at the product now (the ping); it does not block.
@@ -128,20 +154,28 @@ func (w *Watcher) Remembered(product string) (Look, bool) {
 
 // Look looks now and answers what the watcher then remembers; ok is false
 // for a product without a registry section. It waits for a look that runs,
-// and answers the last look without another when that ended under 2 s ago.
-// It waits at most AskTimeout: then it answers what is remembered, with Err
-// "the registry did not answer within 15s" in the answer only. The look
-// goes on when the answer was given, within CheckTimeout.
+// and answers the last look without another when that ended under 2 s ago;
+// Looks that come while a look started by Look runs share it. It waits at
+// most AskTimeout, and not after ctx ended: then it answers what is
+// remembered, with Err "the registry did not answer within 15s" or the
+// error of ctx in the answer only. The look goes on when the answer was
+// given, within CheckTimeout, until Run returns.
 func (w *Watcher) Look(ctx context.Context, product string) (Look, bool) {
 	p, ok := w.products[product]
 	if !ok {
 		return Look{}, false
 	}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		w.lookAt(context.WithoutCancel(ctx), p, w.pingFloor)
-	}()
+	if err := ctx.Err(); err != nil {
+		l := p.remembered()
+		l.Err = err.Error()
+		return l, true
+	}
+	done := w.startLook(p)
+	if done == nil {
+		l := p.remembered()
+		l.Err = "the master is stopping"
+		return l, true
+	}
 	t := time.NewTimer(w.askTimeout)
 	defer t.Stop()
 	select {
@@ -156,6 +190,34 @@ func (w *Watcher) Look(ctx context.Context, product string) (Look, bool) {
 		l.Err = ctx.Err().Error()
 		return l, true
 	}
+}
+
+// startLook starts a look at p under the watcher's life, or returns the
+// one that runs; it returns the channel closed when that look ends, nil
+// when Run has returned.
+func (w *Watcher) startLook(p *watch) <-chan struct{} {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.asked != nil {
+		return p.asked
+	}
+	w.lifeMu.Lock()
+	defer w.lifeMu.Unlock()
+	if w.ended {
+		return nil
+	}
+	done := make(chan struct{})
+	p.asked = done
+	w.looks.Add(1)
+	go func() {
+		defer w.looks.Done()
+		w.lookAt(w.life, p, w.pingFloor)
+		p.mu.Lock()
+		p.asked = nil
+		p.mu.Unlock()
+		close(done)
+	}()
+	return done
 }
 
 func (p *watch) remembered() Look {
@@ -268,4 +330,110 @@ func (w *Watcher) record(p *watch, set *Set, err error) {
 		w.log.Info("the registry was read", "product", p.product, "state", set.State, "reason", set.Reason)
 	}
 	p.look = Look{Set: set, At: at, Since: since}
+}
+
+// Judge decides on the remembered look with what the store holds now, at
+// Now(), with the product's registry.wait (the default when it is 0).
+func (w *Watcher) Judge(product string) (Look, Decision, error) {
+	p, ok := w.products[product]
+	if !ok {
+		return Look{}, Decision{}, noRegistry(product)
+	}
+	l, d, _, err := w.judge(p)
+	return l, d, err
+}
+
+// judge is Judge with the last release, nil when none.
+func (w *Watcher) judge(p *watch) (Look, Decision, *store.ReleaseRow, error) {
+	l := p.remembered()
+	in := Input{Set: l.Set, Since: l.Since, Now: w.now(), Wait: p.reg.Wait}
+	if in.Wait <= 0 {
+		in.Wait = config.DefaultRegistryWait
+	}
+	last, err := w.st.LatestRelease(p.product)
+	if err != nil {
+		return l, Decision{}, nil, err
+	}
+	if last != nil {
+		if in.Last, err = release.Parse(last.Doc); err != nil {
+			return l, Decision{}, nil, fmt.Errorf("release %d of %s: %w", last.Number, p.product, err)
+		}
+	}
+	if in.Outcomes, err = w.st.BuildOutcomes(p.product); err != nil {
+		return l, Decision{}, nil, err
+	}
+	if in.Report, err = w.st.LastBuildReport(p.product); err != nil {
+		return l, Decision{}, nil, err
+	}
+	return l, Decide(in), last, nil
+}
+
+// Create makes a release of the remembered set for a person, in any mode.
+// key, when not empty, must be the Key of that set. A ready set is
+// released also while it is held (Decision.Held); every refusal wraps
+// ErrNoRegistry, ErrNotRead, ErrSetChanged, ErrNothingNew or
+// ErrCannotBeMade and spends no number.
+func (w *Watcher) Create(product, key, by string) (store.ReleaseRow, Decision, error) {
+	p, ok := w.products[product]
+	if !ok {
+		return store.ReleaseRow{}, Decision{}, noRegistry(product)
+	}
+	p.run.Lock()
+	defer p.run.Unlock()
+	l, d, last, err := w.judge(p)
+	switch {
+	case err != nil:
+		return store.ReleaseRow{}, d, err
+	case d.State == StateUnread:
+		text := "the registry of " + product + " has not been read yet"
+		if l.Err != "" {
+			text += ": " + l.Err
+		}
+		return store.ReleaseRow{}, d, refuse(ErrNotRead, "%s", text)
+	case key != "" && key != l.Set.Key():
+		return store.ReleaseRow{}, d, refuse(ErrSetChanged, `the registry changed since it was shown: run "onedeploy release next %s" again`, product)
+	case d.State == StateNothingNew:
+		return store.ReleaseRow{}, d, refuse(ErrNothingNew, "nothing new: the registry holds what release %d of %s has", last.Number, product)
+	case d.State != StateReady:
+		return store.ReleaseRow{}, d, refuse(ErrCannotBeMade, "%s", d.Line())
+	}
+	row, err := w.release(product, l.Set, d, store.MadeByCreate, by)
+	return row, d, err
+}
+
+// release makes the release of a ready set, under the lock of its
+// product: the document of the set, with the commit and subject of the
+// report when the rule is RuleReport; stored as made by madeBy, by by;
+// the report used; the OnRelease function told.
+func (w *Watcher) release(product string, set *Set, d Decision, madeBy, by string) (store.ReleaseRow, error) {
+	var revision, subject string
+	if d.Rule == RuleReport && d.Report != nil {
+		revision, subject = d.Report.Revision, d.Report.Subject
+	}
+	rel, err := set.Release(w.now(), revision, subject)
+	if err != nil {
+		return store.ReleaseRow{}, err
+	}
+	doc, err := rel.YAML()
+	if err != nil {
+		return store.ReleaseRow{}, fmt.Errorf("write the release of %s: %w", product, err)
+	}
+	// What is stored parses: a document that does not takes no number.
+	if _, err := release.Parse(doc); err != nil {
+		return store.ReleaseRow{}, fmt.Errorf("the release of %s made from the registry: %w", product, err)
+	}
+	row, added, err := w.st.AddRelease(rel, doc, madeBy, by)
+	if err != nil {
+		return store.ReleaseRow{}, err
+	}
+	if d.Rule == RuleReport && d.Report != nil {
+		// The release is made: a failure here is logged, not answered.
+		if err := w.st.UseBuildReport(product, d.Report.Digest); err != nil {
+			w.log.Error("mark the build report used", "product", product, "release", row.Number, "error", err)
+		}
+	}
+	if added && w.onRelease != nil {
+		w.onRelease(product, row)
+	}
+	return row, nil
 }

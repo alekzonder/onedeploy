@@ -233,6 +233,173 @@
         "x-onedeploy-audit-action": "release.check"
       }
     },
+    "/api/v1/products/{product}/releases/next": {
+      "get": {
+        "summary": "Show the next release: the set in the registry against the last release",
+        "description": "The master looks at the set of the product in the registry now (it waits at most 15s for the registry; then, as when the registry fails, it answers the set it read before, with registry_error) and judges it against the last release, the outcomes of the builds and the last build report. With remembered=true it asks the registry nothing and answers the set of the last look. Not audited.",
+        "parameters": [
+          {
+            "name": "product",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]*$",
+              "maxLength": 40
+            },
+            "description": "The product.",
+            "required": true
+          },
+          {
+            "name": "remembered",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "true: ask the registry nothing, answer the set of the last look.",
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The next release.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NextRelease"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "description": "The product has no registry section (reason no_registry): releases come only by push.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-onedeploy-token-kinds": [
+          "user"
+        ]
+      },
+      "post": {
+        "summary": "Make a release of the next set",
+        "description": "The master makes a release of the set it read at its last look (it does not look again), in either release mode, also when automation would hold it (bypassed then says what held it), and triggers automation. A set that cannot make a release gets no number. The body is absent, {} or a CreateRequest; key, when given, must be the key the next release showed.",
+        "parameters": [
+          {
+            "name": "product",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]*$",
+              "maxLength": 40
+            },
+            "description": "The product.",
+            "required": true
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "description": "Nothing, {} or a CreateRequest.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The release was made.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedRelease"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "description": "nothing_new: the last release has the versions of the set; set_changed: the set is not the one of key; no_registry: the product has no registry section, its releases come only by push.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The set cannot make a release: it waits for an image or cannot be made; the error is the line of the next release.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "description": "The registry of the product has not been read yet, or the master is stopping.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-onedeploy-token-kinds": [
+          "user"
+        ],
+        "x-onedeploy-audit-action": "release.create"
+      }
+    },
     "/api/v1/products/{product}/releases/{number}": {
       "get": {
         "summary": "Get one release with its document",
@@ -2761,9 +2928,12 @@
             "enum": [
               "agents_busy",
               "agents_silent",
-              "task_ended"
+              "task_ended",
+              "nothing_new",
+              "set_changed",
+              "no_registry"
             ],
-            "description": "What kind of failure it is, for a program; absent for most errors. A plan not built because agents did not answer in time (503): agents_busy when at least one of them runs a task, agents_silent otherwise. Log lines of a task that has ended (409): task_ended."
+            "description": "What kind of failure it is, for a program; absent for most errors. A plan not built because agents did not answer in time (503): agents_busy when at least one of them runs a task, agents_silent otherwise. Log lines of a task that has ended (409): task_ended. A release of the next set refused (409): nothing_new when the last release has its versions, set_changed when the set is not the one shown, no_registry when the product has no registry section."
           }
         },
         "required": [
@@ -3212,6 +3382,145 @@
         "required": [
           "checking",
           "ref"
+        ]
+      },
+      "NextImage": {
+        "type": "object",
+        "description": "One image of the next release: as the registry has it and as the last release has it.",
+        "properties": {
+          "ref": {
+            "type": "string",
+            "description": "The image without the tag."
+          },
+          "description": {
+            "type": "boolean",
+            "description": "True for the description image."
+          },
+          "release": {
+            "$ref": "#/components/schemas/ReleaseImage",
+            "description": "The image in the last release; absent when it has none."
+          },
+          "registry": {
+            "$ref": "#/components/schemas/ReleaseImage",
+            "description": "The image in the registry."
+          },
+          "new": {
+            "type": "boolean",
+            "description": "The versions differ or the last release lacks the image."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "ref",
+          "new"
+        ]
+      },
+      "NextRelease": {
+        "type": "object",
+        "description": "The set of a product in the registry judged against its last release.",
+        "properties": {
+          "product": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "approve"
+            ],
+            "description": "The release mode of the product."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "nothing-new",
+              "waiting",
+              "unusable",
+              "unread"
+            ],
+            "description": "ready: a release can be made; nothing-new: the last release has these versions; waiting: an image or a tag is missing; unusable: what is published cannot make a release; unread: the registry has not been read yet."
+          },
+          "held": {
+            "type": "string",
+            "enum": [
+              "build",
+              "report"
+            ],
+            "description": "Why automation does not release a ready set: build (a build is recorded as not done, or the builds could not be read) or report (the report of the build may still come). Absent when it may."
+          },
+          "line": {
+            "type": "string",
+            "description": "The state in one line, such as \"ready: every build of a1b2c3d is done\" or \"waiting for the report of the build until 10:22 UTC\"."
+          },
+          "key": {
+            "type": "string",
+            "description": "Names the set by its versions; a create may send it back. Absent before the first look."
+          },
+          "last": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The number of the last release; 0 when none."
+          },
+          "looked": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the set shown was read; absent before the first look."
+          },
+          "registry_error": {
+            "type": "string",
+            "description": "Why the newest look failed; the set shown is then the one read before."
+          },
+          "new": {
+            "type": "boolean",
+            "description": "A version in the registry differs from the last release's."
+          },
+          "images": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NextImage"
+            },
+            "description": "The followed images by ref, then the description; empty before the first look."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "product",
+          "mode",
+          "state",
+          "line",
+          "last",
+          "new",
+          "images"
+        ]
+      },
+      "CreateRequest": {
+        "type": "object",
+        "description": "Asks for a release of the next set.",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "The key the next release showed; the release is refused (set_changed) when the set is no longer that one."
+          }
+        },
+        "additionalProperties": false
+      },
+      "CreatedRelease": {
+        "type": "object",
+        "description": "A release made of the next set.",
+        "properties": {
+          "number": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "bypassed": {
+            "type": "string",
+            "description": "What held the set when it was made anyway, such as \"the report of the build until 10:22 UTC\"; absent when nothing held it."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "number"
         ]
       },
       "Release": {

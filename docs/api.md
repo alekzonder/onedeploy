@@ -55,8 +55,8 @@ answers or the audit log.
 
 ## Errors
 
-A failure is answered with a status code and a JSON body with one field,
-`error`, a sentence for a person:
+A failure is answered with a status code and a JSON body whose field
+`error` is a sentence for a person:
 
 ```json
 {"error":"plan 2 is cancelled: only a ready plan can be applied"}
@@ -64,7 +64,18 @@ A failure is answered with a status code and a JSON body with one field,
 
 A release push that is refused is a 422 with the reason as `error`:
 `{"error":"release: created is required"}`. Decide by the status code,
-never by the text:
+never by the text; where the code alone is not enough, a `reason` tells a
+program what kind of failure it is:
+
+| `reason` | Code | When |
+|---|---|---|
+| `agents_busy`, `agents_silent` | 503 | a plan was not built because agents did not answer in time (see [plan](#plan)) |
+| `task_ended` | 409 | log lines of a task that has ended |
+| `nothing_new` | 409 | a release of the next set asked for, and the last release has its versions (see [the next release](#the-next-release)) |
+| `set_changed` | 409 | a release of the next set asked for with a `key` that is no longer the set's |
+| `no_registry` | 409 | the next release of a product without a `registry` section |
+
+The codes:
 
 | Code | When |
 |---|---|
@@ -73,11 +84,11 @@ never by the text:
 | 403 | a token of a kind the route does not allow, a publisher of another product, an agent that names pairs its token does not allow |
 | 404 | an unknown product, environment, release, revision, plan, deployment, agent or task; an unknown route: `no such route: GET /api/v1/nope` |
 | 405 | a known path with another method; the `Allow` header lists the methods |
-| 409 | a conflict with the current state: `nothing to roll back to`, `plan 2 is cancelled: only a ready plan can be applied`, `the environment changed since this plan was built; build a new plan`, `deployment 4 is running for crafter/testing`, `agent web-2 is not registered: send hello first`; for an agent also another protocol or another host (see [the agents' side](#the-agents-side)) |
+| 409 | a conflict with the current state: `nothing new: the registry holds what release 8 of crafter has`, `nothing to roll back to`, `plan 2 is cancelled: only a ready plan can be applied`, `the environment changed since this plan was built; build a new plan`, `deployment 4 is running for crafter/testing`, `agent web-2 is not registered: send hello first`; for an agent also another protocol or another host (see [the agents' side](#the-agents-side)) |
 | 413 | a body larger than 4 MiB |
-| 422 | a request the master understood but cannot carry out: a release document that cannot be used, `unknown source "bogus"`, `nothing to retry: the last plan of crafter/testing did not fail`, a state file for another environment |
+| 422 | a request the master understood but cannot carry out: a release document that cannot be used, a release of a set that cannot make one (`waiting: …`, `cannot be made: …`), `unknown source "bogus"`, `nothing to retry: the last plan of crafter/testing did not fail`, a state file for another environment |
 | 500 | an internal error, `internal error; see the log of the master` |
-| 503 | `the master is stopping` |
+| 503 | `the master is stopping`; `the registry of crafter has not been read yet` |
 
 ## Long polls
 
@@ -159,6 +170,97 @@ look 2 s after it. A product without a `registry` section is 409: `product
 flat683 has no registry section: releases come only by "onedeploy release
 push"`. A lost ping loses nothing: the master looks every
 `registry.interval` anyway.
+
+### The next release
+
+A person sees what a release made now would hold, and makes it. The master
+looks at the set of the product in the registry and judges it against the
+last release (whoever made it), the outcomes of the builds and the last
+build report:
+
+```sh
+curl -s -H "Authorization: Bearer $TOKEN" \
+  http://127.0.0.1:8443/api/v1/products/crafter/releases/next
+```
+
+```json
+{"product":"crafter","mode":"approve","state":"ready","held":"report",
+ "line":"waiting for the report of the build until 10:22 UTC",
+ "key":"description=4\nregistry.example.internal/crafter/api=16\nregistry.example.internal/crafter/web=32",
+ "last":8,"looked":"2026-12-05T10:12:30Z","new":true,
+ "images":[
+  {"ref":"registry.example.internal/crafter/api","release":{"ref":"registry.example.internal/crafter/api","version":"15"},
+   "registry":{"ref":"registry.example.internal/crafter/api","version":"16","revision":"a1b2c3d"},"new":true},
+  {"ref":"registry.example.internal/crafter/web","release":{"ref":"registry.example.internal/crafter/web","version":"32"},
+   "registry":{"ref":"registry.example.internal/crafter/web","version":"32"},"new":false},
+  {"ref":"registry.example.internal/crafter/deploy-config","description":true,
+   "release":{"ref":"registry.example.internal/crafter/deploy-config","version":"4"},
+   "registry":{"ref":"registry.example.internal/crafter/deploy-config","version":"4"},"new":false}]}
+```
+
+`state` is the set against the last release:
+
+| `state` | `line` | A release can be made |
+|---|---|---|
+| `ready` | `ready: every build of a1b2c3d is done`, `ready: no report named these versions within 10m0s, and no build is recorded as not done` | yes; automation of a `release: auto` product makes it |
+| `ready` with `held: build` | `waiting: web failed at a1b2c3d (reported 10:12 UTC)`, `waiting: the builds of a1b2c3d could not be read (reported 10:12 UTC)` | yes, by a person; automation does not while a build is recorded as not done |
+| `ready` with `held: report` | `waiting for the report of the build until 10:22 UTC` | yes, by a person; automation waits for the report until `registry.wait` after the set last changed |
+| `nothing-new` | `nothing new` | no: the last release has these versions |
+| `waiting` | `waiting: <reason>` | no: an image or a version tag is missing; it may come |
+| `unusable` | `cannot be made: <reason>` | no: what is published cannot make a release |
+| `unread` | `the registry has not been read yet` | no |
+
+A ready set is released by automation when a clean build report, not used
+yet, arrived less than `registry.wait` ago (its commit goes into the
+release), or else when no build is recorded as not done and the set has
+not changed for `registry.wait`. A build recorded as not done holds the set
+for as long as it stays recorded. Times are UTC; commits are shown by their
+first 7 characters; at most three builds are named, then `(and N more)`.
+
+`images` pair every image of the set with the same ref in the last release
+(`release`, absent when it has none), the followed images by ref, then the
+description (`description: true`); `new` is set on an image whose version
+differs from the last release's or that the last release lacks, and on the
+answer when any image is new. `last` is the number of the last release, 0
+when there is none. `looked` is when the set shown was read. When the
+registry fails or does not answer within 15 s, the answer is still 200: the
+set of the last look that worked, with `registry_error` saying why the
+newest look failed. `?remembered=true` asks the registry nothing and
+answers the set of the last look (`state: unread` before the first one). A
+product without a `registry` section is 409 with the reason `no_registry`:
+`product flat683 has no registry section: releases come only by "onedeploy
+release push"`. Reading the next release is not audited.
+
+To make the release, send the `key` that was shown (or no body, or `{}`, to
+release whatever the master read at its last look; it does not look
+again):
+
+```sh
+curl -s -X POST -H "Authorization: Bearer $TOKEN" \
+  -d '{"key":"description=4\nregistry.example.internal/crafter/api=16\nregistry.example.internal/crafter/web=32"}' \
+  http://127.0.0.1:8443/api/v1/products/crafter/releases/next
+```
+
+```json
+{"number":9,"bypassed":"the report of the build until 10:22 UTC"}
+```
+
+201 with the number of the release, made by `create` under the name of the
+token, in either release mode; the commit and subject of the release are
+those of the clean report in force, none otherwise. `bypassed` says what
+held the set when a person made the release anyway; it is absent when
+nothing held it. The release triggers automation like a pushed one. The
+audit entry (`release.create`) says `release 9 made from the registry`,
+with `, around: <what held it>` when something did. A refusal spends no
+release number:
+
+| Code | `reason` | `error` |
+|---|---|---|
+| 409 | `nothing_new` | `nothing new: the registry holds what release 8 of crafter has` |
+| 409 | `set_changed` | `the registry changed since it was shown: run "onedeploy release next crafter" again` |
+| 409 | `no_registry` | `product flat683 has no registry section: releases come only by "onedeploy release push"` |
+| 422 | | the `line` of the set: `waiting: <reason>` or `cannot be made: <reason>` |
+| 503 | | `the registry of crafter has not been read yet`, followed by `: <why the look failed>` when one did |
 
 ### Plan
 
@@ -447,6 +549,8 @@ action written to the audit log, `-` when the call is not audited.
 |---|---|---|---|
 | `POST /api/v1/products/{product}/releases` | user, publisher | `release.push` | Push a release document (YAML body); 201 new (triggers automation), 200 known, 422 refused (not stored) |
 | `POST /api/v1/products/{product}/releases/check` | user, publisher | `release.check` | The ping: read the set of the product in the registry now; no body or `{}`; 202 `{"checking":true,"ref":"…"}`, 409 without a `registry` section |
+| `GET /api/v1/products/{product}/releases/next` | user | - | The next release: the set in the registry against the last release; looks now unless `remembered=true`; 409 `no_registry` |
+| `POST /api/v1/products/{product}/releases/next` | user | `release.create` | Make a release of the set of the last look; body none, `{}` or `{"key":"…"}`; 201 `{"number":9}` (triggers automation), 409 `nothing_new` / `set_changed` / `no_registry`, 422 the set cannot make one, 503 not read yet |
 | `GET /api/v1/products/{product}/releases` | user | - | List the releases of a product, newest first; `limit` |
 | `GET /api/v1/products/{product}/releases/{number}` | user | - | One release with its document; `number` may be `latest` |
 | `POST /api/v1/agent/hello` | agent | `agent.hello` | Register an agent; answers the heartbeat, the protocol and a session |

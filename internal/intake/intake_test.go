@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alekzonder/onedeploy/internal/release"
 	"github.com/alekzonder/onedeploy/internal/server/config"
 	"github.com/alekzonder/onedeploy/internal/store"
 )
@@ -398,5 +399,264 @@ func TestLookWithoutARegistrySection(t *testing.T) {
 	}
 	if n := len(h.reg.Requests()); n != 0 {
 		t.Errorf("%d requests to the registry", n)
+	}
+}
+
+// TestLookWithACancelledContext: a Look whose own context has ended asks
+// nothing and answers what is remembered, with the context's error.
+func TestLookWithACancelledContext(t *testing.T) {
+	h := newHarness(t, time.Hour)
+	h.ready()
+	first := h.look()
+	before := len(h.reg.Requests())
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	l, ok := h.w.Look(ctx, "crafter")
+	if !ok || l.Set != first.Set || !l.At.Equal(first.At) || l.Err != context.Canceled.Error() {
+		t.Errorf("look %+v %v, the look before %+v", l, ok, first)
+	}
+	if n := len(h.reg.Requests()); n != before {
+		t.Errorf("%d requests to the registry", n-before)
+	}
+}
+
+// TestLooksShareTheRunningLook: Looks that come while a look started by
+// Look runs wait for that one instead of starting their own.
+func TestLooksShareTheRunningLook(t *testing.T) {
+	h := newHarness(t, time.Hour)
+	h.ready()
+	release := h.reg.Hold()
+	defer release()
+	var wg sync.WaitGroup
+	looks := make([]Look, 5)
+	for i := range looks {
+		wg.Go(func() { looks[i] = h.look() })
+	}
+	waitFor(t, "the held look", func() bool { return h.reads() == 1 })
+	time.Sleep(50 * time.Millisecond) // the other Looks join meanwhile
+	release()
+	wg.Wait()
+	if n := h.reads(); n != 1 {
+		t.Errorf("the registry was read %d times for 5 Looks", n)
+	}
+	for _, l := range looks {
+		if l.Set == nil || l != looks[0] {
+			t.Errorf("look %+v, want %+v", l, looks[0])
+		}
+	}
+}
+
+// TestRunEndsTheLooks: when Run returns, no look of Look is in flight,
+// also one held by the registry; a Look afterwards asks nothing.
+func TestRunEndsTheLooks(t *testing.T) {
+	h := newHarness(t, time.Hour)
+	h.ready()
+	h.look()
+	release := h.reg.Hold()
+	defer release()
+	stop := h.run()
+	answered := make(chan Look, 1)
+	go func() { answered <- h.look() }()
+	p := h.w.products["crafter"]
+	asked := func() bool {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return p.asked != nil
+	}
+	// The loop's look is held by the registry; Look's waits for it.
+	waitFor(t, "the held looks", func() bool { return h.reads() == 2 && asked() })
+	start := time.Now()
+	stop()
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("Run returned after %s", d)
+	}
+	if asked() {
+		t.Error("a look of Look is in flight after Run returned")
+	}
+	select {
+	case <-answered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Look did not answer after Run returned")
+	}
+	before := len(h.reg.Requests())
+	if l := h.look(); l.Set == nil || l.Err == "" {
+		t.Errorf("a look after Run: %+v", l)
+	}
+	if n := len(h.reg.Requests()); n != before {
+		t.Errorf("%d requests after Run returned", n-before)
+	}
+}
+
+// report stores a report of crafter received now by the watcher's clock.
+func (h *harness) report(clean bool, outcomes ...store.BuildOutcome) store.BuildReport {
+	h.t.Helper()
+	rep := store.BuildReport{Digest: fmt.Sprintf("d%d", time.Now().UnixNano()), Received: h.w.Now().Truncate(time.Second),
+		Revision: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", Subject: "fix login", Clean: clean, Complete: true}
+	if _, err := h.w.st.RecordBuildReport("crafter", rep, outcomes); err != nil {
+		h.t.Fatal(err)
+	}
+	return rep
+}
+
+// releases are the releases of crafter, newest first.
+func (h *harness) releases() []store.ReleaseRow {
+	h.t.Helper()
+	rows, err := h.w.st.Releases("crafter", 0)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return rows
+}
+
+func TestCreateMakesTheRelease(t *testing.T) {
+	h := newHarness(t, time.Hour)
+	var told []store.ReleaseRow
+	h.w.OnRelease(func(product string, row store.ReleaseRow) {
+		if product != "crafter" {
+			t.Errorf("OnRelease of %s", product)
+		}
+		told = append(told, row)
+	})
+	h.ready()
+	h.look()
+	// No report: held for one, which a person may go around.
+	row, d, err := h.w.Create("crafter", "", "alice")
+	if err != nil || row.Number != 1 || row.MadeBy != store.MadeByCreate || row.By != "alice" || row.Revision != "" ||
+		d.State != StateReady || d.Held != HeldReport {
+		t.Fatalf("Create: %+v %+v %v", row, d, err)
+	}
+	rel, err := release.Parse(row.Doc)
+	if err != nil {
+		t.Fatalf("the stored document: %v\n%s", err, row.Doc)
+	}
+	if rel.Revision != "" || rel.Subject != "" || rel.Description.Version != "4" || len(rel.Artifacts) != 2 ||
+		rel.Artifacts[h.api] != (release.Artifact{Version: "15", Revision: "a1b2c3d", Modified: true}) || rel.Artifacts[h.web].Version != "32" {
+		t.Errorf("release %+v", rel)
+	}
+	if len(told) != 1 || told[0].Number != 1 {
+		t.Errorf("OnRelease told %+v", told)
+	}
+}
+
+// TestCreateCarriesTheReport: with a clean report in force the release
+// carries its commit and subject, and the report is used.
+func TestCreateCarriesTheReport(t *testing.T) {
+	h := newHarness(t, time.Hour)
+	told := 0
+	h.w.OnRelease(func(string, store.ReleaseRow) { told++ })
+	h.ready()
+	h.look()
+	rep := h.report(true)
+	row, d, err := h.w.Create("crafter", "", "bob")
+	if err != nil || row.Number != 1 || row.Revision != rep.Revision || row.Subject != "fix login" || d.Rule != RuleReport || d.Held != "" {
+		t.Fatalf("Create with a report: %+v %+v %v", row, d, err)
+	}
+	if rel, err := release.Parse(row.Doc); err != nil || rel.Revision != rep.Revision || rel.Subject != "fix login" {
+		t.Errorf("release %+v %v", rel, err)
+	}
+	if got, err := h.w.st.LastBuildReport("crafter"); err != nil || !got.Used {
+		t.Errorf("the report after the release: %+v %v", got, err)
+	}
+	if told != 1 {
+		t.Errorf("OnRelease told %d times", told)
+	}
+}
+
+func TestCreateRefusals(t *testing.T) {
+	h := newHarness(t, time.Hour)
+	if _, _, err := h.w.Create("flat683", "", "alice"); !errors.Is(err, ErrNoRegistry) ||
+		err.Error() != `product flat683 has no registry section: releases come only by "onedeploy release push"` {
+		t.Errorf("no registry: %v", err)
+	}
+	if _, _, err := h.w.Create("crafter", "", "alice"); !errors.Is(err, ErrNotRead) ||
+		err.Error() != "the registry of crafter has not been read yet" {
+		t.Errorf("not read: %v", err)
+	}
+	h.reg.Fail(http.StatusInternalServerError)
+	h.look()
+	if _, _, err := h.w.Create("crafter", "", "alice"); !errors.Is(err, ErrNotRead) ||
+		!strings.HasPrefix(err.Error(), "the registry of crafter has not been read yet: ") || !strings.Contains(err.Error(), "500") {
+		t.Errorf("not read, failing: %v", err)
+	}
+	h.reg.Fail(0)
+	h.pushDescription("4", specOf("crafter", h.api, h.web))
+	h.push(apiRepo, labels("15"))
+	waiting := h.look()
+	_, d, err := h.w.Create("crafter", "", "alice")
+	if !errors.Is(err, ErrCannotBeMade) || d.State != StateWaiting || err.Error() != d.Line() || !strings.HasPrefix(err.Error(), "waiting: ") {
+		t.Errorf("waiting: %+v %v", d, err)
+	}
+	if _, _, err := h.w.Create("crafter", "description=1", "alice"); !errors.Is(err, ErrSetChanged) ||
+		err.Error() != `the registry changed since it was shown: run "onedeploy release next crafter" again` {
+		t.Errorf("another key: %v", err)
+	}
+	h.pushDescription("5", []byte("product: crafter\ndefaults: {module: docker}\nservices:\n  web: {environments: {testing: {}}}\n"))
+	h.look()
+	_, d, err = h.w.Create("crafter", "", "alice")
+	if !errors.Is(err, ErrCannotBeMade) || d.State != StateUnusable || err.Error() != d.Line() || !strings.HasPrefix(err.Error(), "cannot be made: ") {
+		t.Errorf("unusable: %+v %v", d, err)
+	}
+	if rows := h.releases(); len(rows) != 0 {
+		t.Fatalf("a refusal stored %+v", rows)
+	}
+	// The waiting set's key was the set's: it is refused for being waiting.
+	if _, _, err := h.w.Create("crafter", waiting.Set.Key(), "alice"); !errors.Is(err, ErrSetChanged) {
+		t.Errorf("the waiting key after a change: %v", err)
+	}
+	h.pushDescription("4", specOf("crafter", h.api, h.web))
+	h.push(webRepo, labels("32"))
+	h.look()
+	if _, _, err := h.w.Create("crafter", "", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.w.Create("crafter", "", "alice"); !errors.Is(err, ErrNothingNew) ||
+		err.Error() != "nothing new: the registry holds what release 1 of crafter has" {
+		t.Errorf("nothing new: %v", err)
+	}
+	if rows := h.releases(); len(rows) != 1 {
+		t.Errorf("releases %+v", rows)
+	}
+}
+
+// TestCreateWithAnOldKey: a key shown before the set changed is refused;
+// the key of the set as it is now makes the release.
+func TestCreateWithAnOldKey(t *testing.T) {
+	h := newHarness(t, time.Hour)
+	h.ready()
+	shown := h.look().Set.Key()
+	h.push(apiRepo, labels("16"))
+	now := h.look().Set.Key()
+	if _, _, err := h.w.Create("crafter", shown, "alice"); !errors.Is(err, ErrSetChanged) {
+		t.Fatalf("an old key: %v", err)
+	}
+	if rows := h.releases(); len(rows) != 0 {
+		t.Fatalf("stored %+v", rows)
+	}
+	row, _, err := h.w.Create("crafter", now, "alice")
+	if err != nil || row.Number != 1 {
+		t.Fatalf("the key of now: %+v %v", row, err)
+	}
+}
+
+func TestCreateTwiceMakesOneRelease(t *testing.T) {
+	h := newHarness(t, time.Hour)
+	h.ready()
+	h.look()
+	errs := make([]error, 2)
+	var wg sync.WaitGroup
+	for i := range errs {
+		wg.Go(func() { _, _, errs[i] = h.w.Create("crafter", "", "alice") })
+	}
+	wg.Wait()
+	if (errs[0] == nil) == (errs[1] == nil) {
+		t.Fatalf("errors %v", errs)
+	}
+	for _, err := range errs {
+		if err != nil && !errors.Is(err, ErrNothingNew) {
+			t.Errorf("the second: %v", err)
+		}
+	}
+	if rows := h.releases(); len(rows) != 1 {
+		t.Errorf("releases %+v", rows)
 	}
 }

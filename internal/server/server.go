@@ -184,6 +184,7 @@ func New(cfg *config.Config, st *store.Store, log *slog.Logger, opts ...Option) 
 		WithSecretsPath(secretsPath(cfg))
 	s.setUpAutomation()
 	s.watcher = intake.NewWatcher(st, cfg, log)
+	s.watcher.OnRelease(func(product string, row store.ReleaseRow) { s.releaseAccepted(product, row.Number) })
 	s.routes = s.routeTable()
 	return s
 }
@@ -235,6 +236,8 @@ func (s *Server) routeTable() []route {
 	return []route{
 		{"POST /api/v1/products/{product}/releases", []store.TokenKind{store.KindUser, store.KindPublisher}, "release.push", s.pushRelease},
 		{"POST /api/v1/products/{product}/releases/check", []store.TokenKind{store.KindUser, store.KindPublisher}, "release.check", s.checkReleases},
+		{"GET /api/v1/products/{product}/releases/next", user, "", s.nextRelease},
+		{"POST /api/v1/products/{product}/releases/next", user, "release.create", s.createRelease},
 		{"GET /api/v1/products/{product}/releases", user, "", s.listReleases},
 		{"GET /api/v1/products/{product}/releases/{number}", user, "", s.getRelease},
 		{helloRoute, agent, auditHello, s.hello},
