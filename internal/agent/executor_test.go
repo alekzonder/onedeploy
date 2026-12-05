@@ -299,3 +299,25 @@ func TestLargeResultsAreReplaced(t *testing.T) {
 		t.Errorf("a small result changed: %+v", got)
 	}
 }
+
+func TestModuleRequestCarriesNoModifiedKey(t *testing.T) {
+	m := newMaster(t)
+	ta := startAgent(t, m, testConfig(t, t.TempDir()))
+	m.online()
+	task := releaseTask("16", nil)
+	task.Spec.Artifact.Modified = true
+	if r := m.run(task, nil); !r.OK {
+		t.Fatalf("result: %+v", r)
+	}
+	released, err := os.ReadFile(filepath.Join(ta.serviceDir(), "released"))
+	if err != nil || !strings.Contains(string(released), `"version":"16"`) || strings.Contains(string(released), "modified") {
+		t.Errorf("the module got: %s %v", released, err)
+	}
+	if f := ta.serviceFile(t); f.Released == nil || !f.Released.Artifact.Modified {
+		t.Errorf("the agent forgot the mark: %+v", f.Released)
+	}
+	entries, err := ReadJournal(ta.cfg.Paths.State, 1)
+	if err != nil || len(entries) != 1 || entries[0].To == nil || !entries[0].To.Modified {
+		t.Errorf("journal: %+v %v", entries, err)
+	}
+}

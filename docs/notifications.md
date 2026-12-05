@@ -70,6 +70,11 @@ db_password 3 -> 4`. A service on several hosts with the same change is one
 line. `source` is the release with its short commit and the first line of
 the commit message.
 
+An artifact built from a working tree with uncommitted changes carries the
+mark `modified tree` after its commit, `api: 14 (9f8e7d6) -> 16 (a1b2c3d,
+modified tree)`, or alone when the commit is unknown, `16 (modified tree)`.
+The mark is information for people: it changes nothing in what is deployed.
+
 ### plan-ready
 
 With `deploy: approve`, with the command that applies it:
@@ -93,6 +98,21 @@ With `deploy: auto` the last line is `applying now`:
 [deploy-01] PLAN crafter/testing
 
 api: - -> 14 (9f8e7d6)
+dev: 12 (4c1a0b2) -> 14 (9f8e7d6)
+  secrets: api_key - -> 1, db_password 3 -> 4
+old: 12 (4c1a0b2) -> -
+worker: record of 14 is refreshed
+source: release 118 (a1b2c3d fix login redirect)
+warning: service dev: version 14 is not what testing runs now (testing runs 12)
+applying now
+```
+
+A plan with an artifact built from a modified tree:
+
+```text
+[deploy-01] PLAN crafter/testing
+
+api: 14 (9f8e7d6) -> 16 (a1b2c3d, modified tree)
 dev: 12 (4c1a0b2) -> 14 (9f8e7d6)
   secrets: api_key - -> 1, db_password 3 -> 4
 old: 12 (4c1a0b2) -> -

@@ -105,7 +105,7 @@ func journalEntry(t api.Task, from *Version, res api.TaskResult) JournalEntry {
 		Action: t.Kind, From: from, OK: res.OK, Error: res.Error, Deployment: t.DeploymentID,
 	}
 	if t.Spec != nil && t.Kind == "release" {
-		e.To = &Version{Version: t.Spec.Artifact.Version, Revision: t.Spec.Artifact.Revision}
+		e.To = &Version{Version: t.Spec.Artifact.Version, Revision: t.Spec.Artifact.Revision, Modified: t.Spec.Artifact.Modified}
 	}
 	return e
 }

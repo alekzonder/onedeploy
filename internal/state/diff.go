@@ -109,11 +109,11 @@ func changedFields(a, b Service) []string {
 func (c Change) Summary() string {
 	switch c.Action {
 	case Create:
-		return "+ " + c.Service + "  " + describe(c.To.Artifact)
+		return "+ " + c.Service + "  " + c.To.Artifact.Text()
 	case Remove:
 		return "- " + c.Service + "  " + c.From.Artifact.Version
 	case None:
-		return "= " + c.Service + "  " + describe(c.To.Artifact)
+		return "= " + c.Service + "  " + c.To.Artifact.Text()
 	}
 	var parts []string
 	versionChanged := false
@@ -130,24 +130,13 @@ func (c Change) Summary() string {
 	line := "~ " + c.Service + "  "
 	rest := strings.Join(parts, ", ")
 	if versionChanged {
-		line += describe(c.From.Artifact) + " -> " + describe(c.To.Artifact)
+		line += c.From.Artifact.Text() + " -> " + c.To.Artifact.Text()
 		if rest != "" {
 			line += ", " + rest
 		}
 		return line
 	}
 	return line + rest
-}
-
-func describe(a Artifact) string {
-	if a.Revision == "" {
-		return a.Version
-	}
-	rev := a.Revision
-	if len(rev) > 7 {
-		rev = rev[:7]
-	}
-	return a.Version + " (" + rev + ")"
 }
 
 func secretChanges(from, to Secrets) []string {

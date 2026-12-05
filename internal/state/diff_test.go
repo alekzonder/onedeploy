@@ -120,3 +120,12 @@ func TestDiffParamsByText(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+func TestSummaryShowsTheMark(t *testing.T) {
+	from, to := svc("14"), svc("16")
+	to.Artifact.Revision, to.Artifact.Modified = "a1b2c3d4e5f6", true
+	c := Diff(map[string]Service{"api": from}, map[string]Service{"api": to})[0]
+	if got, want := c.Summary(), "~ api  14 (9f8e7d6) -> 16 (a1b2c3d, modified tree)"; got != want {
+		t.Errorf("got %q want %q", got, want)
+	}
+}

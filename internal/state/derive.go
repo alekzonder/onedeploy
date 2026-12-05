@@ -49,7 +49,7 @@ func Derive(rel *release.Release, number int, environment string, pins map[strin
 		}
 		if v, ok := pins[name]; ok {
 			svc.Artifact.Version = v
-			svc.Artifact.Revision = ""
+			svc.Artifact.Revision, svc.Artifact.Modified = "", false
 		}
 		s.Services[name] = svc
 	}

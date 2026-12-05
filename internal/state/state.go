@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 
@@ -29,6 +30,32 @@ type Artifact struct {
 	Ref      string `yaml:"ref" json:"ref"`
 	Version  string `yaml:"version" json:"version"`
 	Revision string `yaml:"revision,omitempty" json:"revision,omitempty"` // the commit it was built from
+	Modified bool   `yaml:"modified,omitempty" json:"modified,omitempty"` // built from a tree with uncommitted changes
+}
+
+// CommitText is what stands in brackets after a version: the first 7
+// characters of the commit, "modified tree", both joined by ", ", or "".
+func CommitText(revision string, modified bool) string {
+	var parts []string
+	if revision != "" {
+		if len(revision) > 7 {
+			revision = revision[:7]
+		}
+		parts = append(parts, revision)
+	}
+	if modified {
+		parts = append(parts, "modified tree")
+	}
+	return strings.Join(parts, ", ")
+}
+
+// Text is "14", "14 (9f8e7d6)", "16 (a1b2c3d, modified tree)" or
+// "16 (modified tree)".
+func (a Artifact) Text() string {
+	if c := CommitText(a.Revision, a.Modified); c != "" {
+		return a.Version + " (" + c + ")"
+	}
+	return a.Version
 }
 
 // UnmarshalYAML reads an artifact, rejecting unknown keys and a version that
@@ -45,6 +72,14 @@ func (a *Artifact) UnmarshalYAML(n *yaml.Node) error {
 			dst = &a.Ref
 		case "revision":
 			dst = &a.Revision
+		case "modified":
+			if v.Tag != "!!bool" {
+				return fmt.Errorf("line %d: artifact modified must be true or false, got %q", v.Line, v.Value)
+			}
+			if err := v.Decode(&a.Modified); err != nil {
+				return err
+			}
+			continue
 		case "version":
 			if v.Tag != "!!str" {
 				return fmt.Errorf("line %d: artifact version must be a quoted string, got %q", v.Line, v.Value)

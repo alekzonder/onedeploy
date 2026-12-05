@@ -2344,6 +2344,10 @@
           "revision": {
             "type": "string",
             "description": "The commit it was built from."
+          },
+          "modified": {
+            "type": "boolean",
+            "description": "True when it was built from a working tree with uncommitted changes. Information for people; it does not take part in comparing states."
           }
         },
         "required": [

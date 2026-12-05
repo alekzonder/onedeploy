@@ -59,7 +59,8 @@ revision 1  2026-12-03 09:52:30  release 1  by alice  deployment 1 applied
 
 Each revision lists what changed from the one before it: `+` a service
 added, `~` changed (the version, with the first 7 characters of the commit,
-and the params that changed), `-` removed. `--service worker` shows only the
+and the params that changed; an artifact built from a tree with uncommitted
+changes reads `16 (a1b2c3d, modified tree)`), `-` removed. `--service worker` shows only the
 revisions that changed one service, which tells which versions of it ran
 here and when:
 
@@ -113,7 +114,8 @@ shop     testing      approve  5         rollback to 3  synced  2/2
 | `out of sync` | anything else |
 
 With a product and an environment it shows every agent and service, the
-desired and the released version, how many instances serve of how many are
+desired and the released version (with the commit, and `modified tree` where
+it applies), how many instances serve of how many are
 wanted, and why a service is not in sync:
 
 ```console
@@ -250,8 +252,10 @@ TIME                 WHO               ACTION        ENVIRONMENT   RESULT  DETAI
 ## The agent's journal
 
 Each agent appends every `release` and `remove` it carries out to its
-journal, with the version and commit before and after, the result and the
-deployment. It is the host's own record, read on the host:
+journal, with the version and commit before and after (the first 12
+characters, then `modified tree` for an artifact built from a tree with
+uncommitted changes, as in `16 (a1b2c3d4e5f6, modified tree)`), the result and
+the deployment. It is the host's own record, read on the host:
 
 ```console
 $ onedeploy agent history -c /etc/onedeploy/agent.yaml

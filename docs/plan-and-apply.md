@@ -174,7 +174,9 @@ apply with: onedeploy apply 4
 
 The header has the id, the environment, the source, the revision the plan
 was made against (`from revision 3`) and the status. Then per agent every
-service with its action, version and first 7 characters of the commit;
+service with its action, version and first 7 characters of the commit
+(`16 (a1b2c3d, modified tree)` for an artifact built from a tree with
+uncommitted changes);
 `(stops the service)` when the module says the release stops it (for docker
 `rollout.strategy: recreate`). A failed check lists its reasons:
 

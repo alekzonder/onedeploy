@@ -284,6 +284,17 @@ func testDeployment(status string) *api.Deployment {
 	return d
 }
 
+// modifiedPlan is the plan with its first action built from a tree with
+// uncommitted changes.
+func modifiedPlan(p *api.Plan) *api.Plan {
+	p.Actions[0].To = svc("16", "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", nil)
+	p.Actions[0].To.Artifact.Modified = true
+	p.Actions[0].From = svc("14", revNew, nil)
+	p.Actions[0].Action = state.Update
+	p.Actions[0].Fields = []string{"version"}
+	return p
+}
+
 func goldenMessages() map[string]Message {
 	failedPlan := testPlan("testing")
 	failedPlan.Status = "failed"
@@ -301,6 +312,8 @@ func goldenMessages() map[string]Message {
 	return map[string]Message{
 		"plan-ready-approve": Text(reconciler.Event{Kind: reconciler.EventPlanReady, Product: "crafter", Environment: "production",
 			Plan: testPlan("production")}, Details{Approve: true, Release: release}),
+		"plan-ready-modified": Text(reconciler.Event{Kind: reconciler.EventPlanReady, Product: "crafter", Environment: "testing",
+			Plan: modifiedPlan(testPlan("testing"))}, Details{Release: release}),
 		"plan-ready-auto": Text(reconciler.Event{Kind: reconciler.EventPlanReady, Product: "crafter", Environment: "testing",
 			Plan: testPlan("testing")}, Details{Release: release}),
 		"plan-failed": Text(reconciler.Event{Kind: reconciler.EventPlanFailed, Product: "crafter", Environment: "testing",
@@ -327,7 +340,7 @@ func golden(m Message) string {
 func TestTexts(t *testing.T) {
 	msgs := goldenMessages()
 	want := map[string]struct{ kind, level string }{
-		"plan-ready-approve": {reconciler.EventPlanReady, LevelInfo}, "plan-ready-auto": {reconciler.EventPlanReady, LevelInfo},
+		"plan-ready-approve": {reconciler.EventPlanReady, LevelInfo}, "plan-ready-modified": {reconciler.EventPlanReady, LevelInfo}, "plan-ready-auto": {reconciler.EventPlanReady, LevelInfo},
 		"plan-failed": {reconciler.EventPlanFailed, LevelError}, "apply-succeeded": {reconciler.EventApplySucceeded, LevelOK},
 		"apply-failed": {reconciler.EventApplyFailed, LevelError}, "release-rejected": {KindReleaseRejected, LevelError},
 		"agent-offline": {KindAgentOffline, LevelWarning}, "agent-online": {KindAgentOnline, LevelOK},
@@ -528,5 +541,13 @@ func TestActionLinesSurviveTheCut(t *testing.T) {
 	}
 	if m := AgentOnline(api.Agent{Name: "a", Serves: many}); !strings.Contains(m.Text, ", … and 20 more") {
 		t.Errorf("serves not capped: %s", m.Text)
+	}
+}
+
+func TestApplySucceededShowsTheMark(t *testing.T) {
+	m := Text(reconciler.Event{Kind: reconciler.EventApplySucceeded, Product: "crafter", Environment: "testing",
+		Plan: modifiedPlan(testPlan("testing")), Deployment: testDeployment("applied")}, Details{Release: release})
+	if want := "api: 14 (9f8e7d6) -> 16 (a1b2c3d, modified tree)"; !strings.Contains(m.Text, want) {
+		t.Errorf("no %q in:\n%s", want, m.Text)
 	}
 }

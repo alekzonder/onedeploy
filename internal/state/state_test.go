@@ -244,3 +244,66 @@ func TestSameReleaseIgnoresWhereOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestArtifactText(t *testing.T) {
+	cases := []struct {
+		a    Artifact
+		want string
+	}{
+		{Artifact{Version: "14"}, "14"},
+		{Artifact{Version: "14", Revision: "9f8e7d6c5b4a"}, "14 (9f8e7d6)"},
+		{Artifact{Version: "16", Revision: "a1b2c3d4e5f6", Modified: true}, "16 (a1b2c3d, modified tree)"},
+		{Artifact{Version: "16", Modified: true}, "16 (modified tree)"},
+	}
+	for _, tc := range cases {
+		if got := tc.a.Text(); got != tc.want {
+			t.Errorf("got %q want %q", got, tc.want)
+		}
+	}
+}
+
+func TestParseReadsModified(t *testing.T) {
+	doc := "format: 1\nproduct: p\nenvironment: e\nservices:\n  s:\n    module: docker\n" +
+		"    artifact: { ref: r, version: \"16\", revision: a1b2c3d4, modified: true }\n"
+	s, err := Parse([]byte(doc))
+	if err != nil || !s.Services["s"].Artifact.Modified {
+		t.Fatalf("%+v %v", s, err)
+	}
+	out, err := s.YAML()
+	if err != nil || !strings.Contains(string(out), "modified: true") {
+		t.Errorf("yaml: %s %v", out, err)
+	}
+	plain, err := Parse([]byte(head))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err = plain.YAML()
+	if err != nil || strings.Contains(string(out), "modified") {
+		t.Errorf("yaml without the mark: %s %v", out, err)
+	}
+}
+
+func TestParseRejectsModifiedThatIsNotABoolean(t *testing.T) {
+	doc := "format: 1\nproduct: p\nenvironment: e\nservices:\n  s:\n    module: docker\n" +
+		"    artifact: { ref: r, version: \"1\", modified: yes-please }\n"
+	_, err := Parse([]byte(doc))
+	if err == nil || !strings.Contains(err.Error(), `artifact modified must be true or false, got "yes-please"`) {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestModifiedDoesNotCount(t *testing.T) {
+	a, b := svc("1"), svc("1")
+	b.Artifact.Modified = true
+	if !a.Equal(b) || !a.SameRelease(b) {
+		t.Error("Equal or SameRelease looks at modified")
+	}
+	sa := &State{Format: Format, Product: "p", Environment: "e", Services: map[string]Service{"s": a}}
+	sb := &State{Format: Format, Product: "p", Environment: "e", Services: map[string]Service{"s": b}}
+	if sa.ContentHash() != sb.ContentHash() {
+		t.Error("ContentHash looks at modified")
+	}
+	if c := Diff(map[string]Service{"x": a}, map[string]Service{"x": b})[0]; c.Action != None {
+		t.Errorf("diff: %+v", c)
+	}
+}

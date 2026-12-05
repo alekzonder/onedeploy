@@ -325,7 +325,7 @@ func (l local) releasedBefore(t api.Task) *Version {
 	if err != nil || f == nil || f.Released == nil {
 		return nil
 	}
-	return &Version{Version: f.Released.Artifact.Version, Revision: f.Released.Artifact.Revision}
+	return &Version{Version: f.Released.Artifact.Version, Revision: f.Released.Artifact.Revision, Modified: f.Released.Artifact.Modified}
 }
 
 // readResult reads a stored result.

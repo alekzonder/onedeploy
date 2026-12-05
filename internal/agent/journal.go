@@ -21,6 +21,7 @@ const journalName = "journal.log"
 type Version struct {
 	Version  string `json:"version"`
 	Revision string `json:"revision,omitempty"`
+	Modified bool   `json:"modified,omitempty"` // built from a tree with uncommitted changes
 }
 
 // JournalEntry is one line of the journal: a release or a remove the agent

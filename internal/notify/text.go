@@ -359,12 +359,13 @@ func change(a api.Action) string {
 	return line
 }
 
-// artifact is "14 (9f8e7d6)": the version and the short commit.
+// artifact is "14 (9f8e7d6)" or "16 (a1b2c3d, modified tree)": the version
+// and the short commit and the mark.
 func artifact(s *state.Service) string {
 	if s == nil {
 		return "-"
 	}
-	if c := value(short(s.Artifact.Revision)); c != "" {
+	if c := value(state.CommitText(s.Artifact.Revision, s.Artifact.Modified)); c != "" {
 		return value(s.Artifact.Version) + " (" + c + ")"
 	}
 	return value(s.Artifact.Version)

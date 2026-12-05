@@ -258,13 +258,21 @@ func (a *app) printJournal(entries []agent.JournalEntry) error {
 	return tw.flush()
 }
 
-// versionText is "<version> (<commit, 12 characters>)", or "-" for none.
+// versionText is "<version> (<commit, 12 characters>, modified tree)", or
+// "-" for none.
 func versionText(v *agent.Version) string {
 	if v == nil {
 		return "-"
 	}
-	if v.Revision == "" {
+	var parts []string
+	if v.Revision != "" {
+		parts = append(parts, fmt.Sprintf("%.12s", v.Revision))
+	}
+	if v.Modified {
+		parts = append(parts, "modified tree")
+	}
+	if len(parts) == 0 {
 		return v.Version
 	}
-	return fmt.Sprintf("%s (%.12s)", v.Version, v.Revision)
+	return v.Version + " (" + strings.Join(parts, ", ") + ")"
 }

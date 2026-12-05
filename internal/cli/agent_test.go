@@ -243,3 +243,20 @@ func TestAgentValidateSecrets(t *testing.T) {
 		t.Errorf("code=%d out=%q", code, out)
 	}
 }
+
+func TestAgentHistoryShowsTheMark(t *testing.T) {
+	cfg := agentConfig(t, t.TempDir())
+	state := filepath.Join(filepath.Dir(cfg), "state")
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	journal := `{"time":"2026-12-03T10:00:00Z","product":"crafter","environment":"testing","service":"web","action":"release","from":null,"to":{"version":"16","revision":"a1b2c3d4e5f60718","modified":true},"ok":true,"deployment":3}
+`
+	if err := os.WriteFile(filepath.Join(state, "journal.log"), []byte(journal), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errs := run("agent", "history", "-c", cfg)
+	if code != 0 || errs != "" || !strings.Contains(out, "16 (a1b2c3d4e5f6, modified tree)") {
+		t.Errorf("code=%d err=%q\n%s", code, errs, out)
+	}
+}

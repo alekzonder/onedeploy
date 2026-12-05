@@ -82,6 +82,7 @@ services:
 | `artifact.ref` | string | yes | Where the artifact is (for docker the image name without a tag). Not empty, no whitespace or control characters, not starting with `-`. |
 | `artifact.version` | string, quoted | yes | Its version. An unquoted `14` or `7.4` is an error; the rules of `ref` apply. |
 | `artifact.revision` | string | no | The commit the artifact was built from. Informational: it does not count when states are compared. |
+| `artifact.modified` | boolean | no | `true` when the artifact was built from a working tree with uncommitted changes; left out means not. Informational: it does not count when states are compared, and a module never sees it. Anything but `true` or `false` is an error. |
 | `where` | mapping string to string | no | Labels a host must have. |
 | `secrets` | list or mapping | no | The secrets the service needs, see below. |
 | `params` | mapping | no | Params of the module, already merged for this environment. |
@@ -143,7 +144,8 @@ again is the same state with the same content hash.
 | `revision` is not an integer | `state: line 5: wrong kind of value: an integer is expected` |
 | A name breaks the [name rules](/product-file#names) | `state: environment name "Testing": must match ...` |
 | A service lacks module, artifact ref or version | `state: service "probe" needs module, artifact.ref and artifact.version` |
-| `artifact` has a key other than `ref`, `version`, `revision` | `state: line 9: artifact: unknown key "digest"` |
+| `artifact.modified` is not `true` or `false` | `state: line 9: artifact modified must be true or false, got "yes-please"` |
+| `artifact` has a key other than `ref`, `version`, `revision`, `modified` | `state: line 9: artifact: unknown key "digest"` |
 | `artifact.version` is not a quoted string | `state: line 12: artifact version must be a quoted string, got "14"` |
 | A secret name breaks the rules | `state: service "dev": secret name "Db": must match ^[a-z][a-z0-9_]*$` |
 | A secret version is not a non-negative integer | `state: line 15: version of secret "db_password" must be a non-negative integer` |
@@ -165,7 +167,8 @@ The state of an environment E is derived from a release (`state.Derive`):
    uses that one, without a revision.
 3. Apply the pins: a pin is a version for one service, and it replaces the
    `version` of the artifact (the `ref` stays) and clears its `revision`,
-   because the pinned version was not built from that commit. A pin for a
+   because the pinned version was not built from that commit (the `modified`
+   mark goes with it). A pin for a
    service that is not in E does nothing.
 4. Every secret of the service becomes `name: 0`: the versions are filled in
    when a plan is made.
@@ -228,11 +231,14 @@ An `update` lists what changed, sorted: `module`, `version` (the `ref` or the
 `version` of the artifact), `secrets` (a name added, removed or with another
 version), `where`, and `params.<key>` for every top-level key of `params` that
 differs. In the summary, a version is shown with the first seven characters
-of its commit when the artifact has one, and a changed secret is spelled
+of its commit when the artifact has one, followed by `modified tree` when the
+artifact was built from a tree with uncommitted changes (`16 (a1b2c3d,
+modified tree)`), and a changed secret is spelled
 out (`secrets: db_password 3 -> 4`, `secrets: +api_key`).
 
 What counts as "the same": module, artifact `ref` and `version`, `where`,
-secrets with their versions and params. It does not count: the `revision` of
+secrets with their versions and params. It does not count: the `revision` and
+the `modified` mark of
 the artifact, the `revision` and `source` of the state, the order of keys or
 of the services, and nothing else: numbers in params are compared by their text, so `3` and
 `3.0` are different.

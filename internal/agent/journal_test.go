@@ -132,3 +132,27 @@ func TestRecoverJournalsAnInterruptedRelease(t *testing.T) {
 		}
 	}
 }
+
+func TestJournalRecordsModified(t *testing.T) {
+	dir := t.TempDir()
+	e := entry(1)
+	e.To = &Version{Version: "16", Revision: "abc", Modified: true}
+	if err := appendJournal(dir, e); err != nil {
+		t.Fatal(err)
+	}
+	if err := appendJournal(dir, entry(2)); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "journal.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if !strings.Contains(lines[0], `"to":{"version":"16","revision":"abc","modified":true}`) || strings.Contains(lines[1], "modified") {
+		t.Errorf("journal:\n%s", data)
+	}
+	got, err := ReadJournal(dir, 0)
+	if err != nil || !got[1].To.Modified || got[0].To.Modified {
+		t.Errorf("read: %+v %v", got, err)
+	}
+}

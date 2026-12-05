@@ -271,16 +271,13 @@ func actionLine(act api.Action) string {
 	return line
 }
 
-// artifactText is "<version> (<first 7 characters of the commit>)", the
-// version alone without a commit, "?" when unknown.
+// artifactText is "<version> (<first 7 characters of the commit>, modified
+// tree)" as state.Artifact.Text has it, "?" when unknown.
 func artifactText(svc *state.Service) string {
 	if svc == nil {
 		return "?"
 	}
-	if svc.Artifact.Revision == "" {
-		return svc.Artifact.Version
-	}
-	return svc.Artifact.Version + " (" + shortRevision(svc.Artifact.Revision) + ")"
+	return svc.Artifact.Text()
 }
 
 // changedText names what an update changes besides the version: params,

@@ -617,3 +617,46 @@ apply with: onedeploy apply 57
 		t.Errorf("got\n%s\nwant\n%s", buf.String(), want)
 	}
 }
+
+const devModified = `format: 1
+product: crafter
+environment: testing
+services:
+  dev:
+    module: docker
+    artifact: { ref: registry.example/crafter/dev, version: "16", revision: a1b2c3d4e5f6, modified: true }
+    where: { role: web }
+`
+
+func TestRenderPlanShowsTheMark(t *testing.T) {
+	to := svcAt("16", "a1b2c3d4e5f6")
+	to.Artifact.Modified = true
+	p := &api.Plan{ID: 5, Product: "crafter", Environment: "testing", Source: "manual", Status: "ready",
+		Actions: []api.Action{{Agent: "host-a", Service: "dev", Action: state.Update, Fields: []string{"version"},
+			From: svcAt("14", "9f8e7d6c"), To: to}}}
+	var buf bytes.Buffer
+	renderPlan(&buf, p)
+	if !strings.Contains(buf.String(), "    ~ dev  14 (9f8e7d6) -> 16 (a1b2c3d, modified tree)\n") {
+		t.Errorf("plan:\n%s", buf.String())
+	}
+}
+
+func TestStatusShowsTheMark(t *testing.T) {
+	e := newCLIEnv(t)
+	e.agent("host-a", map[string]string{"role": "web"})
+	e.revision(devModified)
+	e.report("host-a", map[string]state.Service{"dev": serviceOf(t, devModified, "dev")})
+	code, out, _ := e.exec("", "status", "crafter", "testing")
+	if code != 0 || !strings.Contains(strings.Join(strings.Fields(out), " "), "dev 16 (a1b2c3d, modified tree) 16 (a1b2c3d, modified tree)") {
+		t.Errorf("status: %d\n%s", code, out)
+	}
+}
+
+func TestHistoryShowsTheMark(t *testing.T) {
+	e := newCLIEnv(t)
+	e.revision(devModified)
+	code, out, _ := e.exec("", "history", "crafter", "testing")
+	if code != 0 || !strings.HasSuffix(out, "\n  + dev  16 (a1b2c3d, modified tree)\n") {
+		t.Errorf("history: %d %q", code, out)
+	}
+}
