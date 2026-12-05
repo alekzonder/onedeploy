@@ -360,7 +360,8 @@ Rules the script keeps, and a change to it must keep:
 
 `.github/workflows/check.yml` runs on every push to `main` and on every pull
 request: `make check` and `make build` in one job, `make docs-build` in
-another. The end-to-end test is not part of it.
+another. The end-to-end test is not part of it. It publishes nothing: the
+site is built only to check it, and is published by the release workflow.
 
 ## Releasing
 

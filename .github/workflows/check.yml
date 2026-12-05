@@ -21,7 +21,9 @@ jobs:
       - name: make build
         run: make build
 
-  docs:
+  # Builds the site to check it; nothing is published here. The site is
+  # published by the docs job of release.yml, after a release.
+  docs-build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
