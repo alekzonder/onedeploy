@@ -243,10 +243,12 @@ func (r *Reader) description(set *Set, s *seen, p *problems) []string {
 }
 
 // revisionOf is the revision label kept: not empty, at most maxRevision
-// bytes, without a space or a control character; else "".
+// bytes, without a space or a control or format character (as the
+// report's revision); else "": a malformed label is ignored, the image
+// stays usable without a commit.
 func revisionOf(v string) string {
 	if v == "" || len(v) > maxRevision ||
-		strings.IndexFunc(v, func(c rune) bool { return unicode.IsSpace(c) || unicode.IsControl(c) }) >= 0 {
+		strings.IndexFunc(v, func(c rune) bool { return unicode.IsSpace(c) || controlOrFormat(c) }) >= 0 {
 		return ""
 	}
 	return v

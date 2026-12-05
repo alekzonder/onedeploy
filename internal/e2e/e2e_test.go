@@ -1212,12 +1212,14 @@ const (
 	workerRepo = "shop/worker"
 )
 
-// registryWait is registry.wait of TestE2EReleasesFromRegistry, and
-// lookFloor the least time between the end of a look and the look a ping
-// asks for (the watcher's floor, 2 s, with a margin).
+// registryWait is registry.wait of TestE2EReleasesFromRegistry (the
+// least the config allows), pingFloor the least time between the end of a
+// look and the look a ping asks for, lowered from the master's 2 s for
+// the test (intake.SetPingFloor), and lookFloor that floor with a margin.
 const (
-	registryWait = 2 * time.Second
-	lookFloor    = 2*time.Second + 300*time.Millisecond
+	registryWait = 5 * time.Second
+	pingFloor    = 200 * time.Millisecond
+	lookFloor    = pingFloor + 300*time.Millisecond
 )
 
 // hexCommit is a commit whose first 7 characters differ for every n.
@@ -1336,11 +1338,9 @@ func (w *world) lookedAt() time.Time {
 }
 
 // settle waits until the master's last look at shop ended more than the
-// ping floor ago, so that the look a report asks for runs at once: a
-// clean report is in force for registry.wait (2 s) from the second it
-// arrived, and a look the floor delays could come after that. It waits
-// on real time, the only clock of the master; not at all when the last
-// look is old enough.
+// ping floor ago, so that the look a report asks for runs at once rather
+// than at the floor. It waits on real time, the only clock of the master;
+// not at all when the last look is old enough.
 func (w *world) settle() {
 	w.t.Helper()
 	for {
@@ -1353,12 +1353,23 @@ func (w *world) settle() {
 }
 
 // ping runs "release check shop" and waits until the master looked after
-// it.
+// it. No look may be running when it is called: one that ends after the
+// ping would satisfy it (see reportAndWait).
 func (w *world) ping() {
 	w.t.Helper()
 	before := w.lookedAt()
 	mustContain(w.t, "release check", w.ok("release", "check", "shop"), "asked the master to check")
 	w.waitFor("a look after the ping", func() bool { return w.lookedAt().After(before) })
+}
+
+// reportAndWait sends a report that changes something and waits for the
+// end of the look it asks for, so that nothing published afterwards is
+// read by that look.
+func (w *world) reportAndWait(token, report string) {
+	w.t.Helper()
+	before := w.lookedAt()
+	w.report(token, report)
+	w.waitFor("the look the report asked for", func() bool { return w.lookedAt().After(before) })
 }
 
 // releaseCount is how many releases shop has.
@@ -1388,8 +1399,10 @@ func (w *world) waitRelease(n int) string {
 // registry.wait, a failed build holds every release until a person makes
 // one, and a set that cannot make a release takes no number and is told
 // of once. It waits on real time (the master has no other clock): about
-// 20 s, most of it the 2 s floor between looks and registry.wait.
+// 30 s, most of it registry.wait; the floor between looks is lowered.
 func TestE2EReleasesFromRegistry(t *testing.T) {
+	// Registered first, so it runs after the master stopped.
+	t.Cleanup(intake.SetPingFloor(pingFloor))
 	reg := registrytest.New(t, descRepo)
 	w := newMasterWith(t, "info", "testing: { deploy: auto }", fmt.Sprintf(
 		"    release: auto\n    registry: { description: %s, interval: 1h, wait: %s }\n", reg.RefOf(descRepo), registryWait))
@@ -1477,7 +1490,7 @@ func (w *world) registryUnreported(reg *registrytest.Registry) {
 // long the master waits and looks; a person makes release 4 around it.
 func (w *world) registryFailedBuild(reg *registrytest.Registry, pub string) {
 	t := w.t
-	w.report(pub, reportOf(hexCommit(4), true, built("web", "2", hexCommit(4), false), failed("worker")))
+	w.reportAndWait(pub, reportOf(hexCommit(4), true, built("web", "2", hexCommit(4), false), failed("worker")))
 	publish(reg, webRepo, "3", hexCommit(4), false)
 	w.ping()
 	held := "waiting: worker failed at " + shortCommit(4)

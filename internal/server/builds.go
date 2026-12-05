@@ -1,10 +1,10 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/alekzonder/onedeploy/internal/api"
 	"github.com/alekzonder/onedeploy/internal/intake"
@@ -44,9 +44,13 @@ func (s *Server) buildReport(c *call) (any, error) {
 			notDone = append(notDone, buildText(b))
 		}
 	}
-	rep := store.BuildReport{Digest: r.Digest, Received: s.watcher.Now().UTC().Truncate(time.Second),
+	rep := store.BuildReport{Digest: r.Digest, Received: s.watcher.Now().UTC(),
 		Revision: r.Revision, Subject: r.Subject, Clean: r.Clean(), Complete: r.Complete, BuildsError: r.BuildsError}
 	changed, err := s.st.RecordBuildReport(product, rep, outcomes)
+	var tooMany *store.TooManyBuildsError
+	if errors.As(err, &tooMany) {
+		return nil, errorf(http.StatusUnprocessableEntity, "%s", tooMany.Error())
+	}
 	if err != nil {
 		return nil, err
 	}

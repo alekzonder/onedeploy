@@ -9,7 +9,7 @@
     "/api/v1/products/{product}/builds/report": {
       "post": {
         "summary": "Take the builder's report of a run",
-        "description": "The builder sends one report per run: how every build of a commit ended. The master reads format (1 only), revision (at most 200 bytes, no control or format characters), subject (cut to 300 characters, control and format characters become spaces), complete, builds_error and, of every build, build (1 to 200 bytes, no control or format characters) and status (at most 40 bytes, printable characters other than spaces); every other key is ignored, at every level. At most 500 builds; a build named twice counts by its last entry. built and skipped are done; failed, gave_up, blocked, no status and every status the master does not know are not done. builds_error with any value but null, false or \"\" means the builds could not be read: not done. The master stores the outcome of every build named (a complete report without builds_error first forgets the others) and the report, and looks at the set of the product in the registry now; the same bytes again change nothing. Versions are never taken from a report. A product without a registry section takes reports too. A publisher token may report the builds of the product of its name only.",
+        "description": "The builder sends one report per run: how every build of a commit ended. The master reads format (1 only), revision (at most 200 bytes, no control or format characters), subject (cut to 300 characters, control and format characters become spaces), complete, builds_error and, of every build, build (1 to 200 bytes, no control or format characters) and status (at most 40 bytes, printable characters other than spaces); every other key is ignored, at every level. At most 500 builds; a build named twice counts by its last entry. built and skipped are done; failed, gave_up, blocked, no status and every status the master does not know are not done. builds_error with any value but null, false or \"\" means the builds could not be read: not done. The master stores the outcome of every build named (a complete report without builds_error first forgets the others) and the report; a product keeps at most 2000 build outcomes, and a report that would make it keep more is refused (422) and stores nothing. The master looks at the set of the product in the registry now; the same bytes again change nothing. Versions are never taken from a report. A product without a registry section takes reports too. A publisher token may report the builds of the product of its name only.",
         "parameters": [
           {
             "name": "product",
@@ -66,6 +66,16 @@
           },
           "413": {
             "$ref": "#/components/responses/E413"
+          },
+          "422": {
+            "description": "The product would keep more than 2000 build outcomes: the report would make crafter keep 2002 build outcomes, at most 2000: a complete report replaces them. Nothing is stored.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "500": {
             "$ref": "#/components/responses/E500"
@@ -3556,7 +3566,7 @@
           },
           "new": {
             "type": "boolean",
-            "description": "The versions differ or the last release lacks the image."
+            "description": "The registry gave the image a version, and the versions differ or the last release lacks the image."
           }
         },
         "additionalProperties": false,

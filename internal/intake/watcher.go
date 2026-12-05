@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/alekzonder/onedeploy/internal/api"
@@ -30,6 +31,21 @@ const (
 	// AskTimeout bounds how long Look waits for the registry.
 	AskTimeout = 15 * time.Second
 )
+
+// newPingFloor is the floor of the watchers NewWatcher makes, in
+// nanoseconds: pingFloor unless SetPingFloor lowered it.
+var newPingFloor atomic.Int64
+
+func init() { newPingFloor.Store(int64(pingFloor)) }
+
+// SetPingFloor sets the floor between looks (pingFloor) of the watchers
+// made from now on and returns the function that sets the one before
+// again. Only tests that run a whole master in their process call it, to
+// spend less real time on the floor; the master itself never does.
+func SetPingFloor(d time.Duration) (restore func()) {
+	before := newPingFloor.Swap(int64(d))
+	return func() { newPingFloor.Store(before) }
+}
 
 // Look is what the watcher remembers of the looks at the set of a
 // product.
@@ -89,17 +105,18 @@ type watch struct {
 	// run; in memory only.
 	told string
 
-	mu    sync.Mutex // guards what follows
-	look  Look
-	ended time.Time     // when the newest look ended, failed or not
-	asked chan struct{} // closed when the look Look started ends; nil when none runs
+	mu     sync.Mutex // guards what follows
+	look   Look
+	ended  time.Time     // when the newest look ended, failed or not
+	asked  chan struct{} // closed when the look Look started ends; nil when none runs
+	asking int           // how many Looks wait for a look now
 }
 
 // NewWatcher makes the watcher of the products of cfg that have a
 // registry section; nothing is read until Run, Check or Look.
 func NewWatcher(st *store.Store, cfg *config.Config, log *slog.Logger) *Watcher {
 	w := &Watcher{st: st, cfg: cfg, log: log, now: time.Now,
-		maxDelay: maxStartDelay, pingFloor: pingFloor, askTimeout: AskTimeout, products: map[string]*watch{}}
+		maxDelay: maxStartDelay, pingFloor: time.Duration(newPingFloor.Load()), askTimeout: AskTimeout, products: map[string]*watch{}}
 	w.life, w.endLife = context.WithCancel(context.Background())
 	for name, p := range cfg.Products {
 		if p.Registry.Description != "" {
@@ -117,9 +134,9 @@ func (w *Watcher) Now() time.Time { return w.now() }
 // call it before Run and before Create.
 func (w *Watcher) OnRelease(f func(product string, row store.ReleaseRow)) { w.onRelease = f }
 
-// OnUnusable sets the function told, once per Key and Reason, of a set of
-// a product with release: auto that cannot make a release; call it
-// before Run. It is called under the product's lock and must not block.
+// OnUnusable sets the function told of a set of a product with release:
+// auto that cannot make a release (see unusable: the last Key and Reason
+// told of is not told again); call it before Run. It is called under the product's lock and must not block.
 func (w *Watcher) OnUnusable(f func(product string, set *Set)) { w.onUnusable = f }
 
 // Run looks at every product with a registry section, each in its own
@@ -189,6 +206,14 @@ func (w *Watcher) Look(ctx context.Context, product string) (Look, bool) {
 		l.Err = "the master is stopping"
 		return l, true
 	}
+	p.mu.Lock()
+	p.asking++
+	p.mu.Unlock()
+	defer func() {
+		p.mu.Lock()
+		p.asking--
+		p.mu.Unlock()
+	}()
 	t := time.NewTimer(w.askTimeout)
 	defer t.Stop()
 	select {

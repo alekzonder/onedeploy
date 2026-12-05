@@ -32,8 +32,8 @@ var (
 	// ErrNotFound: the pair is not configured, or the release or the
 	// revision asked for does not exist.
 	ErrNotFound = errors.New("not found")
-	// ErrCannotPlan: the source cannot be planned (no release, a rejected
-	// release, a bad or foreign file, nothing to retry, …).
+	// ErrCannotPlan: the source cannot be planned (no release, a bad or
+	// foreign file, nothing to retry, …).
 	ErrCannotPlan = errors.New("cannot be planned")
 )
 

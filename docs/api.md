@@ -197,7 +197,14 @@ at the registry now; the same bytes again change nothing. 400 with the
 reason for a report that cannot be read (`unsupported report format 2`,
 `build 3: the name is missing`), also for a status longer than 40 bytes or
 with a space, a control or a format character, and for a control or format
-character in `revision` or a build's name; 404 for an unknown product. A product
+character (U+2028 and U+2029 count as control characters) in `revision` or
+a build's name; control and format characters of `subject` and
+`builds_error` become spaces; 404 for an unknown product. A product keeps
+at most 2000 build outcomes (a report that is not complete adds the builds
+it names to the ones kept, a complete one replaces them): a report that
+would make it keep more is answered 422 (`the report would make crafter
+keep 2002 build outcomes, at most 2000: a complete report replaces them`)
+and stores nothing. A product
 without a `registry` section takes reports too. Versions never come from a
 report.
 
@@ -249,9 +256,10 @@ first 7 characters; at most three builds are named, then `(and N more)`.
 
 `images` pair every image of the set with the same ref in the last release
 (`release`, absent when it has none), the followed images by ref, then the
-description (`description: true`); `new` is set on an image whose version
-differs from the last release's or that the last release lacks, and on the
-answer when any image is new. `last` is the number of the last release, 0
+description (`description: true`); `new` is set on an image the registry
+gave a version whose version differs from the last release's or that the
+last release lacks (never on an image not pushed yet), and on the answer
+when any image is new. `last` is the number of the last release, 0
 when there is none. `looked` is when the set shown was read. When the
 registry fails or does not answer within 15 s, the answer is still 200: the
 set of the last look that worked, with `registry_error` saying why the

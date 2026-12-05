@@ -450,6 +450,10 @@ func TestRevisionLabelIsBounded(t *testing.T) {
 		"a1b2\tc3d":              "",
 		"a1b2\nc3d":              "",
 		"a1b2\x7fc3d":            "",
+		"a1b2\u200bc3d":          "",
+		"a1b2\u202ec3d":          "",
+		"a1b2\u2028c3d":          "",
+		"\ufeffa1b2c3d":          "",
 	}
 	for v, want := range cases {
 		f := newFixture(t)

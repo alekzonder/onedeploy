@@ -309,6 +309,19 @@ func TestReleaseModeDefaultsToApprove(t *testing.T) {
 	if p := c.Products["p"]; p.Release != ReleaseAuto {
 		t.Errorf("auto: %+v", p)
 	}
+	// A null value is the key absent.
+	for _, null := range []string{"", " ~", " null", " Null", " NULL"} {
+		c, err = Load(write(t, "tls: off\nproducts:\n  p:\n    release:"+null+"\n    environments: {e: {}}\n"))
+		if err != nil {
+			t.Fatalf("release:%s: %v", null, err)
+		}
+		if p := c.Products["p"]; p.Release != ReleaseApprove {
+			t.Errorf("release:%s: %+v", null, p)
+		}
+	}
+	if _, err = Load(write(t, "tls: off\nproducts:\n  p:\n    release: \"~\"\n    environments: {e: {}}\n")); err == nil {
+		t.Error(`release: "~" (a string) is taken`)
+	}
 }
 
 func TestRegistryDefaults(t *testing.T) {
@@ -320,11 +333,11 @@ func TestRegistryDefaults(t *testing.T) {
 	if r := c.Products["p"].Registry; r != want {
 		t.Errorf("defaults: %+v, want %+v", r, want)
 	}
-	c, err = Load(write(t, "tls: off\nproducts:\n  p:\n    registry: {description: r.example.org/p/d, interval: 5s, wait: 1s, username: u, password_file: /pw}\n    environments: {e: {}}\n"))
+	c, err = Load(write(t, "tls: off\nproducts:\n  p:\n    registry: {description: r.example.org/p/d, interval: 5s, wait: 5s, username: u, password_file: /pw}\n    environments: {e: {}}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want = Registry{Description: "r.example.org/p/d", Interval: 5 * time.Second, Wait: time.Second, Username: "u", PasswordFile: "/pw"}
+	want = Registry{Description: "r.example.org/p/d", Interval: 5 * time.Second, Wait: 5 * time.Second, Username: "u", PasswordFile: "/pw"}
 	if r := c.Products["p"].Registry; r != want {
 		t.Errorf("the least values: %+v, want %+v", r, want)
 	}
@@ -348,7 +361,8 @@ func TestRegistrySectionErrors(t *testing.T) {
 		{"bad interval", reg + "      description: r.example.org/p/d\n      interval: soon\n",
 			pre + `registry.interval "soon": must be a duration such as 30s or 15m`},
 		{"short interval", reg + "      description: r.example.org/p/d\n      interval: 1s\n", pre + `registry.interval "1s": must be at least 5s`},
-		{"zero wait", reg + "      description: r.example.org/p/d\n      wait: 0s\n", pre + `registry.wait "0s": must be at least 1s`},
+		{"zero wait", reg + "      description: r.example.org/p/d\n      wait: 0s\n", pre + `registry.wait "0s": must be at least 5s`},
+		{"short wait", reg + "      description: r.example.org/p/d\n      wait: 4s\n", pre + `registry.wait "4s": must be at least 5s`},
 		{"username alone", reg + "      description: r.example.org/p/d\n      username: u\n",
 			pre + "registry.username and registry.password_file go together: give both or neither"},
 		{"password alone", reg + "      description: r.example.org/p/d\n      password_file: pw\n",

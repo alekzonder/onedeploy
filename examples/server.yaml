@@ -35,7 +35,7 @@ products:
     registry:         # where the master reads the set (docs: release document)
       description: registry.example.internal/crafter/deploy-config
       interval: 30s   # at least 5s
-      wait: 10m       # at least 1s
+      wait: 10m       # at least 5s
       username: crafter-pull
       password_file: /etc/onedeploy/crafter-registry.password
       ca_file: ""

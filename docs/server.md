@@ -109,7 +109,7 @@ All keys of both configuration files are also on one page,
 | `products.<p>.release` | `auto` or `approve`: whether the master makes the releases of the sets it reads in the registry by itself or a person makes them (see [when a release is made](/release-document#when-a-release-is-made)); `auto` needs the `registry` section | `approve` |
 | `products.<p>.registry.description` | the description image of the product in a docker registry, `host[:port]/path`, without a scheme, a tag or a digest; see [what the master reads in the registry](/release-document#what-the-master-reads-in-the-registry) | none: releases come only by `onedeploy release push` |
 | `products.<p>.registry.interval` | how often the master reads the set of the product; at least `5s` | `30s` |
-| `products.<p>.registry.wait` | how long the master waits for the report of a build of versions no report named, and how long a clean report is in force from its arrival; keep it shorter than the time between two runs of the builder; at least `1s` | `10m` |
+| `products.<p>.registry.wait` | how long the master waits for the report of a build of versions no report named, and how long a clean report is in force from its arrival; at least `5s`. Keep it longer than the longest run of the builder from its first push to its report (else automation releases a part of a run without the report) and shorter than the pause between the end of one run and the first push of the next (else the report of a run releases images of the next one); a product whose runs do not fit uses `release: approve`, see [choosing the wait](/release-document#choosing-the-wait) | `10m` |
 | `products.<p>.registry.username` | the user of the registry of the description; given together with `password_file` | none: no credentials |
 | `products.<p>.registry.password_file` | a file holding that registry's password, relative to this file; one trailing line break is not part of it; keep it `0600` | none |
 | `products.<p>.registry.ca_file` | a PEM CA to trust for that registry's certificate, relative to this file (https only) | the system's CAs |
@@ -181,7 +181,7 @@ products:
     registry:
       description: registry.example.internal/crafter/deploy-config
       interval: 30s           # at least 5s
-      wait: 10m               # at least 1s
+      wait: 10m               # at least 5s
       username: crafter-pull
       password_file: /etc/onedeploy/crafter-registry.password
       ca_file: ""
@@ -203,7 +203,7 @@ report of the builder or when versions nobody reported have not changed
 for `wait`, never while a build is recorded as not done and no clean
 report is in force (see [when a release is made](/release-document#when-a-release-is-made)).
 With `auto` a set that cannot make a release gets no number and is
-notified once (`release-failed`, see [notifications](/notifications#release-failed)).
+notified when it is first read (`release-failed`, see [notifications](/notifications#release-failed)).
 `release: auto` needs the `registry` section.
 
 A registry on a loopback host (`localhost`, `127.0.0.1`, `[::1]`) is reached
@@ -211,7 +211,11 @@ by `http`, any other by `https`: credentials never travel in clear to
 another host, so there is no plain-http warning to give. `ca_file` is
 therefore only for a registry that is not on a loopback host. The
 credentials and the CA go only to the host of `description`; images on
-other hosts are read without them.
+other hosts are read without them. The product file in the description
+image names the images the master then reads, on any host: whoever can
+push the description image decides which registries the master asks (a
+loopback host included), though credentials go only to the description's
+host.
 
 Errors, each after `product "<p>": `:
 
@@ -223,7 +227,7 @@ Errors, each after `product "<p>": `:
 | `registry.description is required` | a `registry` section without `description` |
 | `registry.description ref "<ref>": must be host[:port]/path, ...` | a `description` with a scheme, a tag, a digest or no path |
 | `registry.interval "1s": must be at least 5s` | an `interval` under `5s` |
-| `registry.wait "0s": must be at least 1s` | a `wait` under `1s` |
+| `registry.wait "0s": must be at least 5s` | a `wait` under `5s` |
 | `registry.username and registry.password_file go together: give both or neither` | one of the two alone |
 | `registry.ca_file is only for https; <ref> is on a loopback host, reached by http` | `ca_file` for a registry on a loopback host |
 

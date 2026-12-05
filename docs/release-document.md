@@ -36,10 +36,10 @@ This is `examples/release.yaml`:
 # A release: the product file and the image versions; the master makes it from the registry, "release push" takes one by hand.
 format: 1
 product: crafter
-revision: a1b2c3d4e5f60718293a4b5c6d7e8f9012345678   # the full commit the spec was read from
-subject: "fix login redirect"                        # the subject of the commit
+revision: a1b2c3d4e5f60718293a4b5c6d7e8f9012345678   # the commit of the report the release was made by
+subject: "fix login redirect"                        # the subject of that commit
 created: 2026-12-03T10:00:00Z
-spec:                                                # the parsed .onedeploy.yaml of that commit
+spec:                                                # the parsed .onedeploy.yaml of the description image
   product: crafter
   defaults:
     module: docker
@@ -83,12 +83,13 @@ artifacts:                                           # by image, one per image t
   registry.example.internal/crafter/probe: { version: "5",  revision: a1b2c3d4e5f60718293a4b5c6d7e8f9012345678, modified: true }
 ```
 
-Note the kinds of commit: `revision`, when present, is the commit the
-release was made at; the `revision` of an artifact is the commit that image
+Note the kinds of commit: `revision`, when present, is the commit of the
+builder's run whose report the release was made by; the `revision` of an artifact is the commit that image
 was built from, and it can be older: `dev` was last built at `9f8e7d6`,
 `probe` at the commit of the release, from a working tree with uncommitted
 changes (`modified: true`). An image that did not change keeps its
-artifact. `description` names the image the product file was read from.
+artifact. `description` names the image the product file was read from,
+with its own commit.
 
 ## Keys
 
@@ -96,10 +97,10 @@ artifact. `description` names the image the product file was read from.
 |---|---|---|---|
 | `format` | integer | yes | The version of the document. Only `1` is accepted: `unsupported release format 2`. |
 | `product` | string | yes | The product, following the [name rules](/product-file#names). Must be the same as `spec.product`. |
-| `revision` | string | no | The full commit the release was made at. |
+| `revision` | string | no | The full commit of the builder's run whose clean report was in force when the master made the release (by automation or for `release create`); absent when none was, as in a release made from the versions in the registry. A document pushed by hand gives what its author wants. |
 | `subject` | string | no | The subject line of that commit, for people. |
 | `created` | timestamp | yes | When the release was made, an RFC 3339 time such as `2026-12-03T10:00:00Z`. A missing key is an error (`release: created is required`) and so is a value that is not a time. The digest uses the time in UTC. |
-| `spec` | mapping | yes | The content of `.onedeploy.yaml` of that commit, read as strictly as the file itself: see [the product file](/product-file). All of its rules and errors apply, and its errors are prefixed `spec:`. |
+| `spec` | mapping | yes | The product file `.onedeploy.yaml`: in a release the master makes, the file of the description image (whose commit is `description.revision`, not `revision`). Read as strictly as the file itself: see [the product file](/product-file). All of its rules and errors apply, and its errors are prefixed `spec:`. |
 | `description` | mapping | no | The image the product file was read from: `ref`, `version` (both required, the version quoted), `revision` and `modified` as in an [artifact](#artifacts). Absent in a document written by hand. |
 | `artifacts` | mapping image ref to artifact | no | One artifact per followed image. May be missing or empty when no service follows an image; but a file without it is not guessed to be a release. |
 
@@ -184,7 +185,7 @@ labels:
 | Label | | Meaning |
 |---|---|---|
 | `org.opencontainers.image.version` | required | the version of the image; it must be a valid tag |
-| `org.opencontainers.image.revision` | optional | the commit the image was built from; left out when it is empty, longer than 200 bytes or holds a space or a control character |
+| `org.opencontainers.image.revision` | optional | the commit the image was built from; left out (the image stays usable, without a commit) when it is empty, longer than 200 bytes or holds a space or a control or format character |
 | `io.onebuilder.modified` | optional | `true`: built from a tree with changes that were not committed; any other value is false |
 
 The version rule: the tag `<ref>:<version>` must exist and name the same
@@ -308,10 +309,10 @@ builder sends more):
 | Key | Meaning |
 |---|---|
 | `format` | `1`; any other value, or none, is refused: `unsupported report format 2` |
-| `revision` | the commit of the run; at most 200 bytes, no control or format characters |
+| `revision` | the commit of the run; at most 200 bytes, no control or format characters (U+2028 and U+2029 count as control characters here and below) |
 | `subject` | the subject of the commit; cut to 300 characters, control and format characters become spaces |
 | `complete` | `true` when the run looked at every build of the product |
-| `builds_error` | any value but `null`, `false` or `""`: the builder could not read its list of builds (a string says why) |
+| `builds_error` | any value but `null`, `false` or `""`: the builder could not read its list of builds (a string says why; its control and format characters become spaces, and it is cut to 300 characters) |
 | `builds[].build` | the name of the build: 1 to 200 bytes, no control or format characters (`build 3: the name is missing`) |
 | `builds[].status` | how the build ended: at most 40 bytes of printable characters, no spaces (`build 3: the status is longer than 40 bytes`) |
 
@@ -345,6 +346,9 @@ The answer is 202 with whether the report is clean and what is not done:
 ```
 
 A report that cannot be read is 400 with the reason, and stores nothing.
+A product keeps at most 2000 build outcomes: a report that would make it
+keep more is 422 (`the report would make crafter keep 2002 build outcomes,
+at most 2000: a complete report replaces them`), and stores nothing.
 The call is audited as `build.report`: `report of a1b2c3d: 3 builds, not
 done: web failed`, `report of a1b2c3d: 3 builds, clean`, or `the same
 report again`. A `publisher` token may send only this, and only for its own
@@ -380,8 +384,29 @@ not name it, or by `release create`). The way on is a new report or
 Whatever becomes ready while a clean report is in force is released by
 it: a look that fails, or a registry that shows a new tag late, is
 covered, and so is a version pushed within `wait` after a report that
-found nothing new. So `wait` should be shorter than the time between two
-runs of the builder.
+found nothing new.
+
+### Choosing the wait
+
+The report comes at the end of a run of the builder, and the master ties
+a report to a set only by time. So `registry.wait` (at least `5s`, `10m`
+when not given) has two bounds:
+
+- **longer than the longest run of the builder**, from its first push to
+  its report. An image pushed more than `wait` before the run ends is,
+  when no build is recorded as not done, released by the second rule
+  alone, without the report: a new `api` with the old `web` while the
+  build of `web` is still running, and without a commit;
+- **shorter than the pause between the end of one run and the first push
+  of the next**. A clean report stays in force for `wait`, so an image of
+  the next run pushed within `wait` of it is released by it, under the
+  commit of the run before, and possibly before the rest of that run is
+  built.
+
+A product whose runs do not fit between both bounds (long runs, or runs
+that follow each other closely) should use `release: approve`: the master
+then shows the same decision in `release next` and a person makes the
+release.
 
 A release made by the master is audited under the name `registry` as
 `release.create` (`release 9 made from the report of a1b2c3d`, `release 9
@@ -395,9 +420,11 @@ next` shows the same decision and a person makes the release.
 In both modes a set equal to the last release makes no release, and a set
 that cannot make a release (unusable) gets no number. With `release:
 auto` such a set is logged at warn (`a release cannot be made`) and told
-once per set and reason as the [notification](/notifications#release-failed)
-`RELEASE FAILED crafter`; the master remembers what it told in memory
-only, so after a restart it may be told once more. With `release: approve`
+as the [notification](/notifications#release-failed) `RELEASE FAILED
+crafter` when it is read for the first time; the master remembers only
+the last such set and reason it told of, in memory, so the same set read
+again is not told again, while a set that comes back after another one
+was told of is told again, and after a restart it may be told once more. With `release: approve`
 `release next` and `release create` show the reason. A set that is waiting
 for a tag is neither: it waits.
 

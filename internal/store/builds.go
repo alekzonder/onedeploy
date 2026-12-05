@@ -25,12 +25,33 @@ type BuildReport struct {
 	Used              bool   // a release was made by it
 }
 
+// MaxBuildOutcomes is how many build outcomes a product keeps at most: a
+// report that is not complete adds the builds it names to the ones kept.
+const MaxBuildOutcomes = 2000
+
+// TooManyBuildsError is a report that RecordBuildReport refused because
+// the product would keep more than MaxBuildOutcomes outcomes; nothing of
+// it is stored.
+type TooManyBuildsError struct {
+	Product string
+	Count   int // the outcomes the product would keep
+}
+
+func (e *TooManyBuildsError) Error() string {
+	return fmt.Sprintf("the report would make %s keep %d build outcomes, at most %d: a complete report replaces them",
+		e.Product, e.Count, MaxBuildOutcomes)
+}
+
 // RecordBuildReport stores a report in one transaction. A report whose
 // Digest is the stored one changes nothing (changed false). Otherwise: a
 // complete report without BuildsError first deletes every outcome of the
 // product; the outcomes given are upserted with the report's Revision and
 // Received; the report replaces the product's row with used = 0. A report
-// with a BuildsError is stored as not clean, whatever Clean says.
+// that would leave more than MaxBuildOutcomes outcomes is refused with a
+// *TooManyBuildsError and changes nothing. A report
+// with a BuildsError is stored as not clean, whatever Clean says. The
+// report's Received keeps the fraction of the second: the report is in
+// force for registry.wait from that instant (intake.Decide).
 func (s *Store) RecordBuildReport(product string, rep BuildReport, outcomes []BuildOutcome) (changed bool, err error) {
 	what := "store the build report of " + product
 	tx, err := s.db.Begin()
@@ -59,10 +80,17 @@ func (s *Store) RecordBuildReport(product string, rep BuildReport, outcomes []Bu
 			return false, fmt.Errorf("%s: %w", what, err)
 		}
 	}
+	var kept int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM build_outcomes WHERE product = ?`, product).Scan(&kept); err != nil {
+		return false, fmt.Errorf("%s: %w", what, err)
+	}
+	if kept > MaxBuildOutcomes {
+		return false, &TooManyBuildsError{Product: product, Count: kept}
+	}
 	clean := rep.Clean && rep.BuildsError == ""
 	if _, err := tx.Exec(`INSERT OR REPLACE INTO build_reports(product, digest, received, revision, subject, clean, complete, builds_error, used)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)`,
-		product, rep.Digest, formatTime(rep.Received), rep.Revision, rep.Subject, clean, rep.Complete, rep.BuildsError); err != nil {
+		product, rep.Digest, formatTimeFine(rep.Received), rep.Revision, rep.Subject, clean, rep.Complete, rep.BuildsError); err != nil {
 		return false, fmt.Errorf("%s: %w", what, err)
 	}
 	if err := tx.Commit(); err != nil {

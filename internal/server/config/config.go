@@ -38,8 +38,10 @@ const (
 	MinRegistryInterval = 5 * time.Second
 	// DefaultRegistryWait is registry.wait when it is not given.
 	DefaultRegistryWait = 10 * time.Minute
-	// MinRegistryWait is the shortest registry.wait.
-	MinRegistryWait = time.Second
+	// MinRegistryWait is the shortest registry.wait: well above the
+	// watcher's 2 s floor between looks plus one look, so that the look a
+	// clean report asks for comes while the report is in force.
+	MinRegistryWait = 5 * time.Second
 	// DefaultLogMaxAge is how long the logs of deployments are kept, when
 	// log.max_age is not given.
 	DefaultLogMaxAge = 90 * 24 * time.Hour
@@ -556,9 +558,10 @@ func (c *Config) setProducts(raw *rawConfig, dir string) error {
 }
 
 // readReleaseMode reads the release key of a product: auto or approve,
-// approve when absent; auto needs the registry section.
+// approve when absent or null (release:, release: ~); auto needs the
+// registry section.
 func readReleaseMode(n yaml.Node, hasRegistry bool) (string, error) {
-	if n.Kind == 0 {
+	if n.Kind == 0 || (n.Kind == yaml.ScalarNode && n.ShortTag() == "!!null") {
 		return ReleaseApprove, nil
 	}
 	if n.Kind != yaml.ScalarNode {

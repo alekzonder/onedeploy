@@ -108,7 +108,10 @@ the person decides.
 
 Without --yes the input must be a terminal and the command asks on stderr
 "Make a release of <product> from these versions? [y/N]"; anything but y or
-yes is exit 1 and nothing is made. It prints "release <n> of <product>
+yes is exit 1 and nothing is made. With --yes, when the newest look at the
+registry failed (the "registry:" line), nothing is made and the command
+exits 1: run it without --yes to decide from the set of the last look that
+worked. It prints "release <n> of <product>
 made". The release is recorded as made by "create" with the name of the
 token.
 
@@ -118,7 +121,8 @@ Flags:
 ` + clientFileHelp + `
 
 Exit codes: 0 the release was made, 1 no release was made (the set is not
-ready, the answer was not yes, the registry changed, the call failed), 2 a
+ready, the answer was not yes, the registry changed, the newest look failed
+with --yes, the call failed), 2 a
 usage or configuration error (also: no --yes and the input is not a
 terminal).`,
 		Example: "  onedeploy release create crafter\n  onedeploy release create crafter --yes",
@@ -158,6 +162,12 @@ func (a *app) createRelease(s *session, product string, yes bool) error {
 	if n.State != nextReady {
 		outf(a.stdout, "%s\n", n.Line)
 		return &exitError{code: exitFailed, msg: safe("no release made: " + n.Line)}
+	}
+	if yes && n.RegistryError != "" {
+		// A script cannot weigh the registry line: only a person decides
+		// from the set of a look before the newest one.
+		return &exitError{code: exitFailed, msg: safe("no release made: the newest look at the registry failed: " + n.RegistryError +
+			"; run without --yes to decide from the set of the last look that worked")}
 	}
 	if n.Held != "" {
 		outf(a.stdout, "automation would not make this release: %s\n", n.Line)

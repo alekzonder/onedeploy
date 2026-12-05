@@ -20,10 +20,6 @@ import (
 // in the audit log; no user token may have it.
 const By = "registry"
 
-// AuditAction is the audit action of a release taken, pushed or read from
-// the registry alike.
-const AuditAction = "release.push"
-
 // Tag is the tag of every image of a set the master reads.
 const Tag = "latest"
 
@@ -54,8 +50,11 @@ func Accept(st *store.Store, cfg *config.Config, product string, doc []byte, by 
 
 // Detail is the audit detail of what Accept did.
 func Detail(row store.ReleaseRow, added bool) string {
-	if added {
+	if added && row.Revision != "" {
 		return fmt.Sprintf("release %d added, revision %s", row.Number, row.Revision)
+	}
+	if added {
+		return fmt.Sprintf("release %d added", row.Number)
 	}
 	return fmt.Sprintf("release %d already stored with the same content", row.Number)
 }

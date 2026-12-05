@@ -141,8 +141,9 @@ agent for the values; the master has a token of its own that the fake
 accepts for metadata only, and every read of a value carried the agent's
 (`TestE2ESecrets`). It waits on
 conditions, and on real time only where the master's clock decides: the
-tests of the registry use `registry.wait: 2s` and wait out the 2 s floor
-between two looks, about 20 s in all. It stops every master and agent it
+tests of the registry use `registry.wait: 5s`, the least value, and lower
+the 2 s floor between two looks to 200 ms (`intake.SetPingFloor`), about
+30 s in all. It stops every master and agent it
 started. It is part of `make test` and needs nothing but Go.
 
 ## The end-to-end test
@@ -354,7 +355,8 @@ Rules the script keeps, and a change to it must keep:
   @file`): the demo compares the sha256 sums of the secrets, and at the end
   searches the logs of the master, the agents, the registry and the
   stand-in, the recorded notifications, the master's database, the agents'
-  files (but the secret files) and its own output for them.
+  files (but the secret files and their token files) and its own output
+  for them and for the user's and the agents' tokens.
 - The master is restarted once, on the address it listened on, to switch
   from `release: approve` to `release: auto`; the agents reconnect by
   themselves, and the demo waits until both registered again.

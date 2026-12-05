@@ -192,6 +192,21 @@ func TestNextRememberedAsksNoRegistry(t *testing.T) {
 	}
 }
 
+// TestNextOfAnEmptyRegistryIsNotNew: an image the registry gave no
+// version (nothing pushed yet) is not new, and neither is the answer.
+func TestNextOfAnEmptyRegistryIsNotNew(t *testing.T) {
+	e := newSetEnv(t)
+	n := e.next("")
+	if n.State != "waiting" || n.New || len(n.Images) == 0 {
+		t.Fatalf("an empty registry: %+v", n)
+	}
+	for _, im := range n.Images {
+		if im.New || im.Registry == nil || im.Registry.Version != "" {
+			t.Errorf("image %+v of %+v", im, im.Registry)
+		}
+	}
+}
+
 func TestNextShowsTheLastLookWhenTheRegistryFails(t *testing.T) {
 	e := newSetEnv(t)
 	e.description("4")

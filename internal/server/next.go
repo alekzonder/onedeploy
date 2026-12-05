@@ -67,7 +67,8 @@ func (s *Server) nextRelease(c *call) (any, error) {
 
 // nextImages pairs every image of the set with the same ref in the last
 // release (nil: none), the description last; new is true when any of
-// them is new.
+// them is new. An image the registry gave no version (not pushed yet, not
+// read) is not new.
 func nextImages(set *intake.Set, last *release.Release) (images []api.NextImage, anyNew bool) {
 	images = make([]api.NextImage, 0, len(set.Images)+1)
 	for _, im := range set.Images {
@@ -94,7 +95,7 @@ func nextImages(set *intake.Set, last *release.Release) (images []api.NextImage,
 func nextImage(im intake.Image, was *api.ReleaseImage, description bool) api.NextImage {
 	return api.NextImage{Ref: im.Ref, Description: description, Release: was,
 		Registry: &api.ReleaseImage{Ref: im.Ref, Version: im.Version, Revision: im.Revision, Modified: im.Modified},
-		New:      was == nil || was.Version != im.Version}
+		New:      im.Version != "" && (was == nil || was.Version != im.Version)}
 }
 
 // createRelease makes a release of the set the master remembers (it does

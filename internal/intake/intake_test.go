@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -278,9 +279,19 @@ func TestWatcherSurvivesErrors(t *testing.T) {
 	h.ready()
 	h.run()
 	waitFor(t, "the first look", func() bool { return h.remembered().Set != nil })
-	h.reg.Fail(http.StatusInternalServerError)
+	// failWith switches the registry to the status between two looks: the
+	// next look is held at its first request meanwhile, so that no look
+	// fails halfway on another URL (the warnings are told by text).
+	failWith := func(status int) {
+		release := h.reg.Hold()
+		from := h.reads()
+		waitFor(t, "a held look", func() bool { return h.reads() > from })
+		h.reg.Fail(status)
+		release()
+	}
+	failWith(http.StatusInternalServerError)
 	h.heads(5)
-	h.reg.Fail(http.StatusBadGateway)
+	failWith(http.StatusBadGateway)
 	h.heads(5)
 	log := h.log.String()
 	if n := strings.Count(log, "level=WARN"); n != 2 || strings.Count(log, "500 Internal Server Error") != 1 ||
@@ -335,15 +346,14 @@ func TestPingFloor(t *testing.T) {
 	h := newHarness(t, time.Hour)
 	h.w.pingFloor = 300 * time.Millisecond
 	h.run()
-	h.heads(1)
 	waitFor(t, "the first look", func() bool { return h.remembered().Set != nil })
-	start := time.Now()
+	first := h.remembered().At
 	for range 10 {
 		h.w.Check("crafter")
 	}
-	h.heads(1)
-	if d := time.Since(start); d < 250*time.Millisecond {
-		t.Errorf("the ping was served after %s, before the floor", d)
+	waitFor(t, "the look of the pings", func() bool { return h.remembered().At.After(first) })
+	if d := h.remembered().At.Sub(first); d < 300*time.Millisecond {
+		t.Errorf("the look of the pings ended %s after the first, before the floor", d)
 	}
 	if n := h.settledHeads(); n != 2 {
 		t.Errorf("%d looks, want 2", n)
@@ -365,9 +375,10 @@ func TestLookReusesAFreshLook(t *testing.T) {
 
 func TestLookGivesUpAfterTheAskTimeout(t *testing.T) {
 	h := newHarness(t, time.Hour)
-	h.w.askTimeout = 50 * time.Millisecond
 	h.ready()
 	first := h.look()
+	// Set after the first, cold look, which may itself take longer.
+	h.w.askTimeout = 50 * time.Millisecond
 	release := h.reg.Hold()
 	start := time.Now()
 	l := h.look()
@@ -420,6 +431,14 @@ func TestLookWithACancelledContext(t *testing.T) {
 	}
 }
 
+// lookers is how many Looks at the product wait for a look now.
+func (w *Watcher) lookers(product string) int {
+	p := w.products[product]
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.asking
+}
+
 // TestLooksShareTheRunningLook: Looks that come while a look started by
 // Look runs wait for that one instead of starting their own.
 func TestLooksShareTheRunningLook(t *testing.T) {
@@ -433,7 +452,7 @@ func TestLooksShareTheRunningLook(t *testing.T) {
 		wg.Go(func() { looks[i] = h.look() })
 	}
 	waitFor(t, "the held look", func() bool { return h.reads() == 1 })
-	time.Sleep(50 * time.Millisecond) // the other Looks join meanwhile
+	waitFor(t, "the other Looks to join", func() bool { return h.w.lookers("crafter") == len(looks) })
 	release()
 	wg.Wait()
 	if n := h.reads(); n != 1 {
@@ -658,5 +677,37 @@ func TestCreateTwiceMakesOneRelease(t *testing.T) {
 	}
 	if rows := h.releases(); len(rows) != 1 {
 		t.Errorf("releases %+v", rows)
+	}
+}
+
+// TestSetPingFloor: the floor set is the floor of the watchers made
+// afterwards, until it is set back.
+func TestSetPingFloor(t *testing.T) {
+	cfg := testConfig("127.0.0.1:1/crafter/deploy-config", time.Hour)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	restore := SetPingFloor(100 * time.Millisecond)
+	if w := NewWatcher(nil, cfg, log); w.pingFloor != 100*time.Millisecond {
+		restore()
+		t.Fatalf("floor %s", w.pingFloor)
+	}
+	restore()
+	if w := NewWatcher(nil, cfg, log); w.pingFloor != pingFloor {
+		t.Fatalf("floor after restore %s", w.pingFloor)
+	}
+}
+
+func TestDetail(t *testing.T) {
+	for _, c := range []struct {
+		row   store.ReleaseRow
+		added bool
+		want  string
+	}{
+		{store.ReleaseRow{Number: 3, Revision: "a1b2c3d"}, true, "release 3 added, revision a1b2c3d"},
+		{store.ReleaseRow{Number: 3}, true, "release 3 added"},
+		{store.ReleaseRow{Number: 3}, false, "release 3 already stored with the same content"},
+	} {
+		if got := Detail(c.row, c.added); got != c.want {
+			t.Errorf("Detail(%+v, %v) = %q, want %q", c.row, c.added, got, c.want)
+		}
 	}
 }

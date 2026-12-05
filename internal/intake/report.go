@@ -123,10 +123,14 @@ func checkBuild(name, status string) error {
 	return nil
 }
 
-// controlOrFormat is true for a control character and for a Unicode
-// format character (Cf: U+200B, U+202E, ...), which is invisible or
-// reorders text where it is read.
-func controlOrFormat(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }
+// controlOrFormat is true for a control character, for the line and
+// paragraph separators U+2028 and U+2029 (Zl, Zp: they break a line as a
+// control character does, and count as one here) and for a Unicode format
+// character (Cf: U+200B, U+202E, ...), which is invisible or reorders text
+// where it is read.
+func controlOrFormat(r rune) bool {
+	return unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp, unicode.Cf)
+}
 
 // checkFormat accepts format 1 only.
 func checkFormat(raw json.RawMessage) error {

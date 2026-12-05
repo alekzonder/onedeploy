@@ -455,6 +455,7 @@ Make a token for you and one for the agent. A token is printed once, on
 stdout; only its hash is kept:
 
 ```sh
+umask 077   # the token files are readable by you only from their first byte
 onedeploy server token create -c master/server.yaml --kind user --name alice > alice.token
 onedeploy server token create -c master/server.yaml --kind agent --name web-1 --serve onedeploy-tour/testing > agent/agent.token
 chmod 600 alice.token agent/agent.token
@@ -1146,8 +1147,8 @@ It needs no onebuilder: it plays the builder with `docker build --label`,
    and the `APPLIED` notification of testing say `modified tree`;
 9. a report in which the build `docs` failed, then version 5: `release
    next` says `waiting: docs failed at ...`, `status` hints at the new
-   versions, and after two more looks and more than `registry.wait` there
-   is still no release; `release create --yes` makes release 5 and says
+   versions, and at two looks that start more than `registry.wait` after
+   a look read version 5 there is still no release; `release create --yes` makes release 5 and says
    what it went around;
 10. a pushed document that cannot be a release: refused, no number, nothing
     planned or notified; a document pushed by hand that names version 9,
@@ -1165,7 +1166,8 @@ It needs no onebuilder: it plays the builder with `docker build --label`,
 14. `history`, `deployments` and `status` of both environments, the
     releases, the audit log, the titles of every notification, and a search
     of every log, the notifications, the database and its own output for
-    the values of the secret and the publisher token.
+    the values of the secret and the tokens (the publisher's, the user's
+    and the agents').
 
 After each stage it prints the titles of the notifications sent and checks
 that the expected ones arrived. It fails with `local-demo: FAILED: <what>`

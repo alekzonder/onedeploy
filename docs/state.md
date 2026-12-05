@@ -234,7 +234,10 @@ differs. In the summary, a version is shown with the first seven characters
 of its commit when the artifact has one, followed by `modified tree` when the
 artifact was built from a tree with uncommitted changes (`16 (a1b2c3d,
 modified tree)`), and a changed secret is spelled
-out (`secrets: db_password 3 -> 4`, `secrets: +api_key`).
+out (`secrets: db_password 3 -> 4`, `secrets: +api_key`). The mark comes
+only from the release: a pinned or fixed version, whose commit the plan
+takes from what its module reports in the check, shows that commit without
+the mark, also when the image was built from a modified tree.
 
 What counts as "the same": module, artifact `ref` and `version`, `where`,
 secrets with their versions and params. It does not count: the `revision` and

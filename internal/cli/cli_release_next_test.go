@@ -282,6 +282,34 @@ func TestCLIReleaseCreateRefused(t *testing.T) {
 	}
 }
 
+// TestCLIReleaseCreateYesRefusesAfterAFailedLook: with --yes the command
+// does not make a release of the remembered set when the newest look
+// failed; a person who sees the registry line may.
+func TestCLIReleaseCreateYesRefusesAfterAFailedLook(t *testing.T) {
+	e := newCLIEnv(t)
+	e.publish(img{version: "4"}, img{version: "15"}, img{version: "32"})
+	e.cleanReport()
+	if code, out, _ := e.exec("", "release", "next", "crafter"); code != 0 {
+		t.Fatalf("release next: %d\n%s", code, out)
+	}
+	e.reg.Fail(http.StatusInternalServerError)
+	time.Sleep(2100 * time.Millisecond) // past the 2 s within which a look is not repeated
+	code, out, errs := e.exec("", "release", "create", "crafter", "--yes")
+	if code != 1 || !strings.HasPrefix(errs, "onedeploy: no release made: the newest look at the registry failed: ") ||
+		!strings.Contains(errs, "500 Internal Server Error") ||
+		!strings.HasSuffix(errs, "; run without --yes to decide from the set of the last look that worked\n") ||
+		!strings.Contains(out, "\nregistry: ") || strings.Contains(out, "made") {
+		t.Errorf("--yes: %d %q\n%s", code, errs, out)
+	}
+	if rows, _ := e.st.Releases("crafter", 0); len(rows) != 0 {
+		t.Errorf("stored %+v", rows)
+	}
+	asTerminal(t)
+	if code, out, _ = e.exec("y\n", "release", "create", "crafter"); code != 0 || !strings.HasSuffix(out, "release 1 of crafter made\n") {
+		t.Errorf("asked: %d\n%s", code, out)
+	}
+}
+
 func TestCLIReleaseCreateSaysWhatItGoesAround(t *testing.T) {
 	e := newCLIEnv(t)
 	e.publish(img{version: "4"}, img{version: "15"}, img{version: "32"})
@@ -327,6 +355,19 @@ func TestCLIStatusHint(t *testing.T) {
 	want := "crafter: the registry holds versions newer than release 1: onedeploy release next crafter\n"
 	if _, _, errs = e.exec("", "status"); errs != want {
 		t.Errorf("newer: %q", errs)
+	}
+}
+
+// TestCLIStatusHintOfAnEmptyRegistry: a registry that holds no image of
+// the product yet gives no hint.
+func TestCLIStatusHintOfAnEmptyRegistry(t *testing.T) {
+	e := newCLIEnv(t)
+	e.revision(devAt14)
+	if code, out, _ := e.exec("", "release", "next", "crafter"); code != 0 || !strings.Contains(out, "waiting: ") {
+		t.Fatalf("release next: %d\n%s", code, out)
+	}
+	if code, _, errs := e.exec("", "status"); code != 0 || errs != "" {
+		t.Errorf("status: %d %q", code, errs)
 	}
 }
 

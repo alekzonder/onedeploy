@@ -28,7 +28,7 @@
 # The values of the secrets and the publisher token are random per run and
 # never printed: the demo compares the sha256 sums of the secrets, and at
 # the end searches every log, the notifications and its own output for
-# them.
+# them and for the user's and the agents' tokens.
 set -euo pipefail
 
 PREFIX=onedeploy-demo
@@ -292,6 +292,7 @@ status_head() {
 
 # head_matches checks the head line of the status of env against an
 # extended regular expression.
+# shellcheck disable=SC2329,SC2317 # only passed by name to wait_for
 head_matches() {
 	local line
 	line=$(status_head "$1") || return 1
@@ -315,6 +316,7 @@ ready_plan() {
 		line ~ ("^" src " +ready +automation *$") && !found { print $1; found = 1 }'
 }
 
+# shellcheck disable=SC2329,SC2317 # only passed by name to wait_for
 has_ready_plan() { [ -n "$(ready_plan "$1" "$2")" ]; }
 
 # plan_of prints the id of the newest plan of the source on env.
@@ -371,6 +373,7 @@ wait_line_after() {
 # window.
 looks() { grep -cE " (GET|HEAD) /v2/${PREFIX}/deploy-config/manifests/latest " "$WORK/registry/registry.log" || true; }
 
+# shellcheck disable=SC2329,SC2317 # only passed by name to wait_for
 looks_grew() { [ "$(looks)" -ge "$(($1 + $2))" ]; }
 
 # wait_looks waits until the master looked at the registry n more times
@@ -414,6 +417,7 @@ count_notes() {
 	echo "$n"
 }
 
+# shellcheck disable=SC2329,SC2317 # only passed by name to wait_for
 has_note() { [ "$(count_notes "$@")" -ge 1 ]; }
 
 # expect_note waits until a notification since the last mark has the
@@ -557,6 +561,7 @@ report() {
 # one before is served late, so "release next" may show the set of that
 # look for a moment.
 NEXT=""
+# shellcheck disable=SC2329,SC2317 # only passed by name to wait_for
 next_has() { NEXT=$(od release next "$PRODUCT" 2>&1) && [[ "$NEXT" == *"$1"* ]]; }
 
 # expect_next waits until "release next" says the string, then shows it.
@@ -570,6 +575,7 @@ expect_next() {
 
 releases_count() { od releases "$PRODUCT" | grep -cE '^[0-9]+ ' || true; }
 
+# shellcheck disable=SC2329,SC2317 # only passed by name to wait_for
 latest_release_is() {
 	local out
 	out=$(od release show "$PRODUCT" latest 2>/dev/null) || return 1
@@ -603,6 +609,7 @@ bao_write() {
 
 # secret_version_is checks the version of the secret the desired revision
 # of env names.
+# shellcheck disable=SC2329,SC2317 # only passed by name to wait_for
 secret_version_is() {
 	local out
 	out=$(od state get "$PRODUCT" "$1") || return 1
@@ -611,7 +618,7 @@ secret_version_is() {
 
 secrets_dir_of() { printf '%s/agent-%s/state/services/%s/%s/%s.secrets/%s' "$WORK" "$1" "$PRODUCT" "$1" "$SERVICE" "$SECRET"; }
 
-version_files() { (cd "$(secrets_dir_of "$1")" && find . -mindepth 1 -maxdepth 1 -printf '%f\n' | sort -n | tr '\n' ' ' | sed 's/ $//'); }
+version_files() { (cd "$(secrets_dir_of "$1")" && find . -mindepth 1 -maxdepth 1 | sed 's|^\./||' | sort -n | tr '\n' ' ' | sed 's/ $//'); }
 
 version_files_are() { [ "$(version_files "$1")" = "$2" ]; }
 
@@ -823,13 +830,14 @@ start_master() {
 	step "start onedeploy server (notifications go to the fake onenotify in $WORK/notify)"
 	run_master
 	wait_for 30 "the master to listen" grep -q 'msg=listening address=' "$WORK/master/server.log"
-	MASTER_ADDR=$(sed -n 's/.*msg=listening address=\([^ ]*\).*/\1/p;T;q' "$WORK/master/server.log")
+	MASTER_ADDR=$(awk 'match($0, /msg=listening address=[^ ]*/) { print substr($0, RSTART + 22, RLENGTH - 22); exit }' "$WORK/master/server.log")
 	case "$MASTER_ADDR" in 127.0.0.1:*) ;; *) die "the master listens on \"$MASTER_ADDR\", not on 127.0.0.1" ;; esac
 	info "the master listens on $MASTER_ADDR (log: $WORK/master/server.log)"
 	info "the builder's report.url: http://$MASTER_ADDR/api/v1/products/$PRODUCT/builds/report"
 	export ONEDEPLOY_SERVER="http://$MASTER_ADDR" ONEDEPLOY_TOKEN="$USER_TOKEN"
 }
 
+# shellcheck disable=SC2329,SC2317 # only passed by name to wait_for
 agent_online() {
 	local out
 	out=$(od agents) || return 1
@@ -951,6 +959,7 @@ $OUT"
 
 # reconnected: both agents registered with the master again after line
 # from of their logs.
+# shellcheck disable=SC2329,SC2317 # only passed by name to wait_for
 reconnected() {
 	has_line_after "$WORK/agent-testing/agent.log" "$1" 'msg="registered with the master"' &&
 		has_line_after "$WORK/agent-production/agent.log" "$2" 'msg="registered with the master"'
@@ -1024,12 +1033,14 @@ stage_pin() {
 }
 
 # plan_status_is checks the status of a plan of env in the list of plans.
+# shellcheck disable=SC2329,SC2317 # only passed by name to wait_for
 plan_status_is() { od plans "$PRODUCT" "$1" | awk -v id="$2" -v st="$3" '$1 == id && $0 ~ (" " st " ") { found = 1 } END { exit !found }'; }
 
 no_plan_of() { [ -z "$(od plans "$PRODUCT" "$1" | awk -v src="$2" '$0 ~ (" " src " ")')" ]; }
 
 # held_pass_or_plan: production had a pass on hold after line $1 of the
 # master's log, or got a plan of release 3 (which the check then reports).
+# shellcheck disable=SC2329,SC2317 # only passed by name to wait_for
 held_pass_or_plan() {
 	has_line_after "$(master_log)" "$1" 'msg="automation: the environment is on hold"' "product=$PRODUCT" "environment=production" ||
 		! no_plan_of production "release 3"
@@ -1095,14 +1106,19 @@ stage_not_done() {
 	step "the builder's run on commit $(short_of 5): docs failed; then version 5 of the service"
 	report 5 built 5 failed
 	push_app 5 "$(commit_of 5)"
-	local pushed=$SECONDS from
+	local seen from
 	expect_next "waiting: docs failed at $(short_of 5)" "release next says what holds the release"
+	# The look of release next read version 5: the set has not changed
+	# since then at the latest, and the rule of the registry could release
+	# it only at a look that starts more than registry.wait after that.
+	seen=$SECONDS
 	run_od status "$PRODUCT" testing
 	expect_in "$OUT" "${PRODUCT}: the registry holds versions newer than release 4: onedeploy release next ${PRODUCT}" "status hints at the new versions"
+	while [ "$((SECONDS - seen))" -le "$WAIT" ]; do sleep 0.5; done
+	info "more than registry.wait (${WAIT}s) passed since a look read version 5"
+	# Two looks: the second starts when the first has acted.
 	from=$(looks)
 	wait_looks "$from" 2
-	while [ "$((SECONDS - pushed))" -le "$WAIT" ]; do sleep 0.5; done
-	info "more than registry.wait (${WAIT}s) passed since version 5 was pushed"
 	[ "$(releases_count)" = 4 ] || die "a release was made while docs is recorded as failed"
 	info "ok: no release while docs is recorded as failed"
 
@@ -1132,8 +1148,9 @@ stage_refused() {
 	info "ok: the refused document got no number"
 	# A stored document would have made automation plan at once, and the
 	# next look would have released the registry's set over it: wait for
-	# that look before saying nothing happened.
-	wait_looks "$from" 1
+	# two looks (the second starts when the first has acted) before saying
+	# nothing happened.
+	wait_looks "$from" 2
 	[ "$(releases_count)" = 5 ] || die "a release was made after the refused document"
 	[ "$(od plans "$PRODUCT" | wc -l)" = "$plans_before" ] || die "a plan was made after the refused document"
 	info "ok: nothing was planned"
@@ -1156,6 +1173,7 @@ pushed_doc() {
 # failed_pass_or_note: testing had a pass after line $1 of the master's log
 # that found the failure it had told already, or plan-failed was told
 # again (which the check then reports).
+# shellcheck disable=SC2329,SC2317 # only passed by name to wait_for
 failed_pass_or_note() {
 	has_line_after "$(master_log)" "$1" 'msg="automation: the plan of the target failed its checks before' \
 		"product=$PRODUCT" "environment=testing" ||
@@ -1258,9 +1276,9 @@ stage_end() {
 	run_od audit
 	step "the notifications sent (titles, as onenotify got them)"
 	local f
-	for f in $(find "$WORK/notify/calls" -type f | sort); do
+	while IFS= read -r -d '' f; do
 		info "$(title_of "$f")"
-	done
+	done < <(find "$WORK/notify/calls" -type f -print0 | sort -z)
 }
 
 # stage_tokens checks, in the stand-in's log, that the master's token read
@@ -1283,26 +1301,29 @@ stage_tokens() {
 
 # stage_no_value_anywhere searches the logs of the master, the agents, the
 # registry and the stand-in, the notifications, the master's database, the
-# agents' files (but the secret files) and the demo's own output for the
-# values of the secrets and for the publisher token. The values are given
-# to grep in a file, never on its command line.
+# agents' files (but the secret files and their own token files) and the
+# demo's own output for the values of the secrets and for the tokens: the
+# publisher's, the user's and the agents'. The values are given to grep in
+# a file, never on its command line.
 stage_no_value_anywhere() {
-	step "no log, notification or output holds a value of the secret or the publisher token"
+	step "no log, notification or output holds a value of the secret or a token"
 	local patterns="$WORK/patterns" v found
 	: >"$patterns"
 	chmod 600 "$patterns"
 	for v in "${SECRET_TESTING[@]:1}" "${SECRET_PRODUCTION[@]:1}"; do
 		printf '%s\n' "$v" >>"$patterns"
 	done
-	cat "$WORK/builder/report.token" >>"$patterns"
+	cat "$WORK/builder/report.token" "$WORK/agent-testing/agent.token" "$WORK/agent-production/agent.token" >>"$patterns"
+	printf '%s\n' "$USER_TOKEN" >>"$patterns"
 	grep -rqF -f "$patterns" "$(secrets_dir_of testing)" || die "the search does not find the values in their own files"
 	grep -qF -f "$patterns" "$WORK/builder/header" || die "the search does not find the publisher token in the builder's header file"
-	info "ok: the search finds the values in the agent's secret files and the token in the builder's file (it works)"
-	found=$(grep -rlF -f "$patterns" --exclude-dir='*.secrets' \
+	grep -qF -f "$patterns" "$WORK/agent-production/agent.token" || die "the search does not find the agent's token in its file"
+	info "ok: the search finds the values in the agent's secret files and the tokens in the builder's and the agent's files (it works)"
+	found=$(grep -rlF -f "$patterns" --exclude-dir='*.secrets' --exclude='agent.token' \
 		"$WORK/master" "$WORK/agent-testing" "$WORK/agent-production" "$WORK/registry/registry.log" \
 		"$WORK/notify" "$WORK/output.log" "$WORK/openbao/openbao.log" 2>/dev/null || true)
-	[ -z "$found" ] || die "a value of the secret or the publisher token is in: $found"
-	info "ok: no value and no token in the logs of the master, the agents, the registry and the provider, the notifications, the database or the demo's output"
+	[ -z "$found" ] || die "a value of the secret or a token is in: $found"
+	info "ok: no value and no token (the publisher's, the user's, the agents') in the logs of the master, the agents, the registry and the provider, the notifications, the database or the demo's output"
 	rm -f "$patterns"
 }
 

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"reflect"
 	"regexp"
 	"strings"
@@ -50,7 +51,9 @@ func (e *env) outcomes() []string {
 
 func TestBuildReport(t *testing.T) {
 	e := newEnv(t)
+	before := time.Now()
 	res := e.report(e.publisher, builderReport)
+	after := time.Now()
 	if res.Clean || !reflect.DeepEqual(res.NotDone, []string{"web failed"}) {
 		t.Fatalf("%+v", res)
 	}
@@ -59,7 +62,7 @@ func TestBuildReport(t *testing.T) {
 	}
 	rep, err := e.st.LastBuildReport("crafter")
 	if err != nil || rep == nil || rep.Revision != reportCommit || rep.Subject != "fix login redirect" || rep.Clean || !rep.Complete ||
-		rep.Used || rep.Received.Nanosecond() != 0 || time.Since(rep.Received) > time.Minute {
+		rep.Used || rep.Received.Before(before) || rep.Received.After(after) {
 		t.Fatalf("report %+v %v", rep, err)
 	}
 
@@ -182,6 +185,47 @@ func TestBuildReportErrors(t *testing.T) {
 	}
 	if rep, _ := e.st.LastBuildReport("crafter"); rep != nil {
 		t.Errorf("stored: %+v", rep)
+	}
+}
+
+// partialReport is a report that is not complete, naming the builds
+// <prefix>0 .. <prefix>n-1 built.
+func partialReport(prefix string, n int) string {
+	builds := make([]string, n)
+	for i := range builds {
+		builds[i] = fmt.Sprintf(`{"build":"%s%d","status":"built"}`, prefix, i)
+	}
+	return `{"format":1,"complete":false,"builds":[` + strings.Join(builds, ",") + `]}`
+}
+
+// TestBuildOutcomesAreBounded: a product keeps at most 2000 build
+// outcomes; a report that would keep more is refused with 422 and stores
+// nothing; a complete report replaces them.
+func TestBuildOutcomesAreBounded(t *testing.T) {
+	e := newEnv(t)
+	for _, prefix := range []string{"a", "b", "c", "d"} {
+		e.report(e.publisher, partialReport(prefix, 500))
+	}
+	if list, _ := e.st.BuildOutcomes("crafter"); len(list) != 2000 {
+		t.Fatalf("%d outcomes, want 2000", len(list))
+	}
+	// Builds already kept do not count twice.
+	e.report(e.publisher, partialReport("a", 3))
+	before, _ := e.st.LastBuildReport("crafter")
+	code, body := e.do("POST", reportPath, e.publisher, []byte(partialReport("e", 2)))
+	want := "the report would make crafter keep 2002 build outcomes, at most 2000: a complete report replaces them"
+	if got := errorOf(t, body); code != 422 || got.Error != want {
+		t.Fatalf("over the bound: %d %s", code, body)
+	}
+	if list, _ := e.st.BuildOutcomes("crafter"); len(list) != 2000 {
+		t.Errorf("%d outcomes after a refused report", len(list))
+	}
+	if rep, _ := e.st.LastBuildReport("crafter"); rep == nil || rep.Digest != before.Digest {
+		t.Errorf("the refused report was stored: %+v", rep)
+	}
+	e.report(e.publisher, `{"format":1,"complete":true,"builds":[{"build":"e0","status":"built"}]}`)
+	if list, _ := e.st.BuildOutcomes("crafter"); len(list) != 1 {
+		t.Errorf("%d outcomes after a complete report", len(list))
 	}
 }
 

@@ -53,7 +53,7 @@ installed`); the master starts anyway.
 
 | Kind | Level | Title | When |
 |---|---|---|---|
-| `release-failed` | `error` | `RELEASE FAILED crafter` | the set a product with `release: auto` reads in the registry cannot make a release; once per set and reason (see [release-failed](#release-failed)) |
+| `release-failed` | `error` | `RELEASE FAILED crafter` | the set a product with `release: auto` reads in the registry cannot make a release; when the set and reason are first read (see [release-failed](#release-failed)) |
 | `plan-ready` | `info` | `PLAN crafter/production` | automation built a plan: it applies it now (`deploy: auto`) or it waits for `onedeploy apply` (`deploy: approve`) |
 | `plan-failed` | `error` | `PLAN FAILED crafter/testing` | a plan of automation failed its checks; once per target (see [automation](/automation#when-something-fails)) |
 | `apply-succeeded` | `ok` | `APPLIED crafter/testing` | a deployment applied, of automation or of a person |
@@ -94,10 +94,12 @@ registry.example.internal/crafter/web: not read
 look: onedeploy release next crafter
 ```
 
-It is sent once per set (the versions read) and reason: the next looks at
-the same set are quiet, another set that cannot make a release is told
-about again. The master remembers what it told in memory only, so after a
-restart the same set may be told about once more. A set that waits for a
+It is sent when a set (the versions read) and reason is read for the
+first time: the next looks at the same set are quiet, another set that
+cannot make a release is told about again. The master remembers only the
+last set and reason it told about, in memory only: a set that comes back
+after another one was told about is told again, and after a restart the
+same set may be told about once more. A set that waits for a
 tag that may still come (`waiting`) is not a failure and is not sent. A
 product with `release: approve` gets no `release-failed`: a person sees
 the reason in `onedeploy release next`. At most 30 images are listed, then

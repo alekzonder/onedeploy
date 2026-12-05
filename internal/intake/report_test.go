@@ -114,6 +114,8 @@ func TestParseReportRefuses(t *testing.T) {
 		{`{"format":1,"builds":[{"build":"web","status":"gave up"}]}`, "build 1: the status may hold only printable characters other than spaces"},
 		{`{"format":1,"revision":"\u001b[31ma1b2c3d"}`, "the revision has a control or format character"},
 		{`{"format":1,"revision":"a1b2\u200bc3d"}`, "the revision has a control or format character"},
+		{`{"format":1,"revision":"a1b2\u2028c3d"}`, "the revision has a control or format character"},
+		{`{"format":1,"builds":[{"build":"we\u2029b","status":"built"}]}`, "build 1: the name has a control or format character"},
 		{`{"format":1,"builds":[{"build":"` + strings.Repeat("a", 201) + `"}]}`, "build 1: the name is longer than 200 bytes"},
 		{`{"format":1,"builds":[` + strings.Join(many, ",") + `]}`, "the report has 501 builds, at most 500"},
 		{`{"format":1,"builds":[{"build":"a","status":1}]}`, "the report: builds.status: a number where a string is expected"},
@@ -170,6 +172,10 @@ func TestParseReportCleansTheSubject(t *testing.T) {
 	r = mustParseReport(t, `{"format":1,"subject":"fix\u202elogin\u200b","builds_error":"no\u202ebuilds"}`)
 	if r.Subject != "fix login " || r.BuildsError != "no builds" {
 		t.Errorf("format characters: subject %q, builds_error %q", r.Subject, r.BuildsError)
+	}
+	r = mustParseReport(t, `{"format":1,"subject":"fix\u2028login\u2029redirect","builds_error":"no\u2028builds"}`)
+	if r.Subject != "fix login redirect" || r.BuildsError != "no builds" {
+		t.Errorf("line separators: subject %q, builds_error %q", r.Subject, r.BuildsError)
 	}
 	long := strings.Repeat("ж", 301)
 	r = mustParseReport(t, `{"format":1,"subject":"`+long+`"}`)

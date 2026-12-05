@@ -486,7 +486,8 @@ onedeploy release next <product>
 Looks at the registry through the master and shows the set of the product
 (the images its services follow and the description image) beside the last
 release: for every image its version and commit in the release and in the
-registry, `new` where they differ or the release lacks the image. A row is
+registry, `new` where they differ or the release lacks the image (not for
+an image the registry holds no version of yet). A row is
 named by the last element of the image's path; rows that would share a name
 show the whole ref. `NO RELEASE` stands for a product without a release.
 The description is the last row.
@@ -544,10 +545,21 @@ the person decides.
 
 Without `--yes` the input must be a terminal and the command asks on stderr
 `Make a release of <product> from these versions? [y/N]`; anything but `y` or
-`yes` is exit 1 and nothing is made. It prints `release <n> of <product>
+`yes` is exit 1 and nothing is made. With `--yes`, when the newest look at
+the registry failed (the `registry: ...` line under the table), nothing is
+made and the command exits 1 with `no release made: the newest look at the
+registry failed: <error>; run without --yes to decide from the set of the
+last look that worked`: a script cannot weigh that line, a person asked
+without `--yes` can. It prints `release <n> of <product>
 made`. The release is recorded as made by `create` with the name of the
 token (see [making a release by
 hand](/release-document#making-a-release-by-hand)).
+
+The release is made of the set the master remembers, under the product's
+lock, which a look at the registry also holds: when the registry accepts
+the connection and does not answer, the command can wait up to 2 minutes
+(the bound of one look) behind that look before the release is made or
+refused.
 
 A client command: the master and the token come from [the usual places](#connecting-to-the-master).
 
@@ -555,7 +567,7 @@ A client command: the master and the token come from [the usual places](#connect
 |---|---|
 | `--yes` | do not ask for a confirmation |
 
-Exit codes: 0 the release was made, 1 no release was made (the set is not ready, the answer was not yes, the registry changed, the call failed), 2 a usage or configuration error (also: no `--yes` and the input is not a terminal).
+Exit codes: 0 the release was made, 1 no release was made (the set is not ready, the answer was not yes, the registry changed, the newest look failed with `--yes`, the call failed), 2 a usage or configuration error (also: no `--yes` and the input is not a terminal).
 
 ```sh
 onedeploy release create crafter

@@ -406,3 +406,25 @@ func TestAutoReleaseIsAudited(t *testing.T) {
 		t.Errorf("audit:\n%s", strings.Join(got, "\n"))
 	}
 }
+
+// TestReportReceivedLateInASecondStaysInForce: a clean report received at
+// 10:00:00.9 is still in force wait - 0.5 s later, as the store gives it
+// back to the decision: the fraction of the second is kept.
+func TestReportReceivedLateInASecondStaysInForce(t *testing.T) {
+	st := openStore(t)
+	received := time.Date(2026, 12, 5, 10, 0, 0, 900_000_000, time.UTC)
+	rep := store.BuildReport{Digest: "d1", Received: received, Revision: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", Clean: true, Complete: true}
+	if _, err := st.RecordBuildReport("crafter", rep, nil); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := st.LastBuildReport("crafter")
+	if err != nil || stored == nil {
+		t.Fatalf("report %+v %v", stored, err)
+	}
+	const wait = 5 * time.Second
+	now := received.Add(wait - 500*time.Millisecond)
+	d := Decide(Input{Set: decideSet(), Report: stored, Since: now, Now: now, Wait: wait})
+	if d.State != StateReady || d.Rule != RuleReport {
+		t.Fatalf("decision %+v, report received %v", d, stored.Received)
+	}
+}
