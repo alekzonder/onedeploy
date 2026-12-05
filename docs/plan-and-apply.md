@@ -52,6 +52,12 @@ When the target is exactly what the environment already has and every host
 already runs it, no plan is made: `nothing to change: crafter/testing is at
 revision 3` (exit `0`).
 
+Under its text output `onedeploy plan` (and `status`) says on stderr when
+the registry holds versions newer than the last release of the product
+(`crafter: the registry holds versions newer than release 8: onedeploy
+release next crafter`): the plan is of releases, and
+[`release create`](/release-document#making-a-release-by-hand) makes a new one.
+
 The versions of the secrets: a release names none, so a plan of a release
 takes the latest version of every secret. A state file, a revision (and so
 a rollback) and a retry keep the versions they name; `--latest-secrets`

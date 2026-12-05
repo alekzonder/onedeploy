@@ -18,6 +18,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/alekzonder/onedeploy/internal/api"
+	rt "github.com/alekzonder/onedeploy/internal/registry/registrytest"
 	"github.com/alekzonder/onedeploy/internal/release"
 	"github.com/alekzonder/onedeploy/internal/server"
 	"github.com/alekzonder/onedeploy/internal/server/config"
@@ -123,6 +124,7 @@ type cliEnv struct {
 	token string
 	ts    *httptest.Server
 	srv   *server.Server
+	reg   *rt.Registry // the registry crafter's set is read from
 }
 
 // newCLIEnv serves a master over a store in a temporary directory and
@@ -136,6 +138,14 @@ func newCLIEnv(t *testing.T) *cliEnv {
 // when tls is true.
 func newCLIEnvWith(t *testing.T, tls bool) *cliEnv {
 	t.Helper()
+	return newCLIEnvConfig(t, tls, nil)
+}
+
+// newCLIEnvConfig is newCLIEnvWith with the configuration changed by
+// change (when not nil) before the master starts.
+func newCLIEnvConfig(t *testing.T, tls bool, change func(*config.Config)) *cliEnv {
+	t.Helper()
+	reg := rt.New(t, "crafter/deploy-config")
 	st, err := store.Open(filepath.Join(t.TempDir(), "onedeploy.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -145,12 +155,15 @@ func newCLIEnvWith(t *testing.T, tls bool) *cliEnv {
 		TLS: config.TLS{Off: true}, AgentTimeout: 90 * time.Second, CheckTimeout: time.Minute,
 		Products: map[string]config.Product{
 			"crafter": {Release: config.ReleaseApprove,
-				Registry: config.Registry{Description: "127.0.0.1:5000/crafter/deploy-config", Interval: time.Hour, Wait: 10 * time.Minute},
+				Registry: config.Registry{Description: reg.RefOf("crafter/deploy-config"), Interval: time.Hour, Wait: 10 * time.Minute},
 				Environments: map[string]config.Environment{
 					"testing":    {Deploy: config.DeployAuto},
 					"production": {Deploy: config.DeployApprove, After: "testing"},
 				}},
 		},
+	}
+	if change != nil {
+		change(cfg)
 	}
 	run := &cliRunner{status: map[string]module.StatusResponse{}, downtime: map[string]bool{}, missing: map[string]bool{},
 		st: st, results: map[string]api.TaskResult{}, logs: map[string][]string{}, waiting: make(chan struct{}, 100)}
@@ -171,7 +184,7 @@ func newCLIEnvWith(t *testing.T, tls bool) *cliEnv {
 	t.Setenv("ONEDEPLOY_TOKEN", tok)
 	t.Setenv("ONEDEPLOY_CA_FILE", "")
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	return &cliEnv{t: t, st: st, run: run, url: ts.URL, token: tok, ts: ts, srv: s}
+	return &cliEnv{t: t, st: st, run: run, url: ts.URL, token: tok, ts: ts, srv: s, reg: reg}
 }
 
 func (e *cliEnv) exec(stdin string, args ...string) (int, string, string) {
@@ -578,12 +591,12 @@ func TestCLIReleasesList(t *testing.T) {
 func TestCLIReleaseCheck(t *testing.T) {
 	e := newCLIEnv(t)
 	if code, out, errs := e.exec("", "release", "check", "crafter"); code != 0 ||
-		out != "asked the master to check 127.0.0.1:5000/crafter/deploy-config now\n" {
+		out != "asked the master to check "+e.reg.RefOf("crafter/deploy-config")+" now\n" {
 		t.Errorf("check: %d %q %q", code, out, errs)
 	}
 	code, out, _ := e.exec("", "release", "check", "crafter", "--output", "json")
 	var res api.CheckResult
-	if code != 0 || json.Unmarshal([]byte(out), &res) != nil || !res.Checking || res.Ref != "127.0.0.1:5000/crafter/deploy-config" {
+	if code != 0 || json.Unmarshal([]byte(out), &res) != nil || !res.Checking || res.Ref != e.reg.RefOf("crafter/deploy-config") {
 		t.Errorf("json: %d %q", code, out)
 	}
 	if code, _, errs := e.exec("", "release", "check", "nosuch"); code != 1 || !strings.Contains(errs, "unknown product nosuch") {

@@ -54,6 +54,13 @@ environment with after, a service whose version is not the one in the
 desired revision of the after environment is warned about ("version 14 is
 not what testing runs now").
 
+After the text output, also after "nothing to change", it says on stderr
+when the registry holds versions newer than the last release of the
+product ("crafter: the registry holds versions newer than release 8:
+onedeploy release next crafter"), by the last look the master remembers.
+Nothing is printed with --output json, for a product without a registry
+section or when the call fails.
+
 Flags:
   -f, --file F        the target is the state file F; - reads stdin
   --release N|latest  the target is release N, or the latest accepted one
@@ -91,7 +98,11 @@ failed its checks or the call failed, 2 a usage or configuration error.`,
 			if err := s.do(http.MethodPost, pairPath(args[0], args[1])+"/plans", req, &raw); err != nil {
 				return err
 			}
-			return a.showNewPlan(raw, output, args[0]+"/"+args[1])
+			err = a.showNewPlan(raw, output, args[0]+"/"+args[1])
+			if output != outputJSON {
+				a.hintNewVersions(s, args[0])
+			}
+			return err
 		},
 	}
 	cmd.Flags().StringVarP(&file, "file", "f", "", "the target is this state file; - reads stdin")

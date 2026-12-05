@@ -47,6 +47,14 @@ of 2 serving; status unknown: ...; agent offline, last report ...). Then
 the services no agent matches and the services still reported by agents
 that no longer serve the environment or are disabled (left).
 
+After the text output, for every product shown, it says on stderr when the
+registry holds versions newer than the last release ("crafter: the registry
+holds versions newer than release 8: onedeploy release next crafter"; "...
+holds versions and no release is made yet: ..." before the first release),
+by the last look the master remembers: the registry is not asked, and a
+product without a registry section, a registry not read yet or a failed
+call gives no line. --output json prints none.
+
 Flags:
   -o, --output   text (default) or json (the API's JSON)
 
@@ -87,13 +95,23 @@ Exit codes: 0 ok, 1 the call failed, 2 a usage or configuration error.`,
 				if err := decodeAnswer(raw, &st); err != nil {
 					return err
 				}
-				return printEnvironmentStatus(a.stdout, st)
+				err := printEnvironmentStatus(a.stdout, st)
+				a.hintNewVersions(s, args[0])
+				return err
 			}
 			var list []api.EnvironmentStatus
 			if err := decodeAnswer(raw, &list); err != nil {
 				return err
 			}
-			return a.printStatusList(list)
+			err = a.printStatusList(list)
+			seen := map[string]bool{}
+			for _, st := range list {
+				if !seen[st.Product] {
+					seen[st.Product] = true
+					a.hintNewVersions(s, st.Product)
+				}
+			}
+			return err
 		},
 	}
 	addOutputFlag(cmd, &output)

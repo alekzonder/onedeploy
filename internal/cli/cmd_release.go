@@ -23,7 +23,7 @@ import (
 func (a *app) releaseCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "release",
-		Short: "Push a release to the master, ask it to look at the registry, or show one",
+		Short: "Push a release to the master, make one of the registry, or show one",
 		Long: `A release is a document: the product file and the versions of the images
 the services follow. The master keeps every release, numbered per
 product, and says how each was made.
@@ -36,12 +36,12 @@ check". "release push" gives the master a document written by hand; one
 that cannot be a release is refused and not stored.
 
 ` + clientFileHelp,
-		Example: "  onedeploy release push -f release.yaml\n  onedeploy release check crafter\n  onedeploy release show crafter latest",
+		Example: "  onedeploy release push -f release.yaml\n  onedeploy release check crafter\n  onedeploy release next crafter\n  onedeploy release create crafter\n  onedeploy release show crafter latest",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return cmd.Help()
 		},
 	}
-	cmd.AddCommand(a.releasePushCmd(), a.releaseCheckCmd(), a.releaseShowCmd())
+	cmd.AddCommand(a.releasePushCmd(), a.releaseCheckCmd(), a.releaseNextCmd(), a.releaseCreateCmd(), a.releaseShowCmd())
 	return cmd
 }
 

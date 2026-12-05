@@ -275,6 +275,31 @@ password in clear anywhere else. They are never sent along a redirect to
 another host: a blob redirected to object storage is downloaded without
 them.
 
+## Making a release by hand
+
+In either `release` mode a person (or a pipeline with a user token) can make
+a release of the set the master remembers, without waiting for automation:
+
+```console
+$ onedeploy release next crafter
+$ onedeploy release create crafter
+```
+
+`release next` shows the set against the last release and says its [state](#the-set);
+`release create` asks the master to look at the registry, shows the same
+and, after a confirmation (`--yes` skips it), makes the release of the set
+shown. When the registry changed in between, the master refuses and says
+to look again. A set that is waiting, unusable or equal to the last release
+makes no release and takes no number. A ready set that automation would
+not make (a build is recorded as not done, or its report may still come) is
+made, and the command says what it goes around. `release show` and
+`releases` say that the release was made by `create`, with the name of the
+token. `onedeploy status` and `onedeploy plan` hint on stderr when the
+registry holds versions newer than the last release. See [`release
+next`](/cli#onedeploy-release-next) and [`release
+create`](/cli#onedeploy-release-create); the calls are in the
+[API](/api).
+
 ## From a release to a state
 
 Which service runs which version is decided by [deriving a
