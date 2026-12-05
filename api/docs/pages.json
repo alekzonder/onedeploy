@@ -1,0 +1,204 @@
+{
+  "count": 18,
+  "generator": "blume@1.7.3",
+  "pages": [
+    {
+      "contentType": "doc",
+      "json": "https://alekzonder.github.io/onedeploy/api/docs/pages/index.json",
+      "lastModified": null,
+      "locale": "",
+      "markdownUrl": "https://alekzonder.github.io/onedeploy/index.md",
+      "route": "/",
+      "title": "onedeploy",
+      "url": "https://alekzonder.github.io/onedeploy",
+      "description": "Rolls out artifacts to servers by product and environment, carefully and without downtime."
+    },
+    {
+      "contentType": "doc",
+      "json": "https://alekzonder.github.io/onedeploy/api/docs/pages/agent.json",
+      "lastModified": null,
+      "locale": "",
+      "markdownUrl": "https://alekzonder.github.io/onedeploy/agent.md",
+      "route": "/agent",
+      "title": "The agent",
+      "url": "https://alekzonder.github.io/onedeploy/agent",
+      "description": "Running onedeploy agent on a host - agent.yaml, labels and what an agent serves, the modules directory, the state directory, online and offline, the journal, systemd."
+    },
+    {
+      "contentType": "doc",
+      "json": "https://alekzonder.github.io/onedeploy/api/docs/pages/api.json",
+      "lastModified": null,
+      "locale": "",
+      "markdownUrl": "https://alekzonder.github.io/onedeploy/api.md",
+      "route": "/api",
+      "title": "HTTP API",
+      "url": "https://alekzonder.github.io/onedeploy/api",
+      "description": "The master's HTTP API - tokens, errors, long polls, the flows with curl and a table of every route. The OpenAPI document is the reference."
+    },
+    {
+      "contentType": "doc",
+      "json": "https://alekzonder.github.io/onedeploy/api/docs/pages/automation.json",
+      "lastModified": null,
+      "locale": "",
+      "markdownUrl": "https://alekzonder.github.io/onedeploy/automation.md",
+      "route": "/automation",
+      "title": "Automation",
+      "url": "https://alekzonder.github.io/onedeploy/automation",
+      "description": "What the master does by itself - the one rule of reconciliation, deploy auto and approve, after and the verified release, what starts a pass, the failure policy, hold and pins, the events and what status shows."
+    },
+    {
+      "contentType": "doc",
+      "json": "https://alekzonder.github.io/onedeploy/api/docs/pages/cli.json",
+      "lastModified": null,
+      "locale": "",
+      "markdownUrl": "https://alekzonder.github.io/onedeploy/cli.md",
+      "route": "/cli",
+      "title": "Command line",
+      "url": "https://alekzonder.github.io/onedeploy/cli",
+      "description": "Every onedeploy command with its flags, exit codes and output, and where the client commands find the master and the token."
+    },
+    {
+      "contentType": "doc",
+      "json": "https://alekzonder.github.io/onedeploy/api/docs/pages/configuration.json",
+      "lastModified": null,
+      "locale": "",
+      "markdownUrl": "https://alekzonder.github.io/onedeploy/configuration.md",
+      "route": "/configuration",
+      "title": "Configuration",
+      "url": "https://alekzonder.github.io/onedeploy/configuration",
+      "description": "Every key of server.yaml and agent.yaml with its type, its default and what it does, on one page."
+    },
+    {
+      "contentType": "doc",
+      "json": "https://alekzonder.github.io/onedeploy/api/docs/pages/development.json",
+      "lastModified": null,
+      "locale": "",
+      "markdownUrl": "https://alekzonder.github.io/onedeploy/development.md",
+      "route": "/development",
+      "title": "Development",
+      "url": "https://alekzonder.github.io/onedeploy/development",
+      "description": "Building, testing and releasing onedeploy, the end-to-end test of the docker module and how this documentation is built."
+    },
+    {
+      "contentType": "doc",
+      "json": "https://alekzonder.github.io/onedeploy/api/docs/pages/getting-started.json",
+      "lastModified": null,
+      "locale": "",
+      "markdownUrl": "https://alekzonder.github.io/onedeploy/getting-started.md",
+      "route": "/getting-started",
+      "title": "Getting started",
+      "url": "https://alekzonder.github.io/onedeploy/getting-started",
+      "description": "Install onedeploy, validate documents, drive the docker module by hand, run a master and an agent and deploy, update and roll back a service, then let automation release from a registry with notifications and a secret; the local demo."
+    },
+    {
+      "contentType": "doc",
+      "json": "https://alekzonder.github.io/onedeploy/api/docs/pages/history.json",
+      "lastModified": null,
+      "locale": "",
+      "markdownUrl": "https://alekzonder.github.io/onedeploy/history.md",
+      "route": "/history",
+      "title": "History and status",
+      "url": "https://alekzonder.github.io/onedeploy/history",
+      "description": "What the master and the agents remember - revisions, status, the state of an environment, releases, plans, deployments and their logs, the audit log and the agent's journal."
+    },
+    {
+      "contentType": "doc",
+      "json": "https://alekzonder.github.io/onedeploy/api/docs/pages/module-protocol.json",
+      "lastModified": null,
+      "locale": "",
+      "markdownUrl": "https://alekzonder.github.io/onedeploy/module-protocol.md",
+      "route": "/module-protocol",
+      "title": "The module protocol",
+      "url": "https://alekzonder.github.io/onedeploy/module-protocol",
+      "description": "How onedeploy finds, calls and kills a module, the JSON of every command, the rules a module keeps and how to write one with pkg/module."
+    },
+    {
+      "contentType": "doc",
+      "json": "https://alekzonder.github.io/onedeploy/api/docs/pages/modules/docker.json",
+      "lastModified": null,
+      "locale": "",
+      "markdownUrl": "https://alekzonder.github.io/onedeploy/modules/docker.md",
+      "route": "/modules/docker",
+      "title": "docker module",
+      "url": "https://alekzonder.github.io/onedeploy/modules/docker"
+    },
+    {
+      "contentType": "doc",
+      "json": "https://alekzonder.github.io/onedeploy/api/docs/pages/notifications.json",
+      "lastModified": null,
+      "locale": "",
+      "markdownUrl": "https://alekzonder.github.io/onedeploy/notifications.md",
+      "route": "/notifications",
+      "title": "Notifications",
+      "url": "https://alekzonder.github.io/onedeploy/notifications",
+      "description": "How the master tells people what happens through onenotify - the notify section of server.yaml, the seven kinds of notifications with their texts, what is never sent, and how to test the setup."
+    },
+    {
+      "contentType": "doc",
+      "json": "https://alekzonder.github.io/onedeploy/api/docs/pages/plan-and-apply.json",
+      "lastModified": null,
+      "locale": "",
+      "markdownUrl": "https://alekzonder.github.io/onedeploy/plan-and-apply.md",
+      "route": "/plan-and-apply",
+      "title": "Plan and apply",
+      "url": "https://alekzonder.github.io/onedeploy/plan-and-apply",
+      "description": "How a change reaches the hosts - release, plan, apply; where a target comes from; the checks; how actions are decided; deployments, stages and steps; failures, rollback and retry; the manual mode; pins and hold."
+    },
+    {
+      "contentType": "doc",
+      "json": "https://alekzonder.github.io/onedeploy/api/docs/pages/product-file.json",
+      "lastModified": null,
+      "locale": "",
+      "markdownUrl": "https://alekzonder.github.io/onedeploy/product-file.md",
+      "route": "/product-file",
+      "title": "The product file",
+      "url": "https://alekzonder.github.io/onedeploy/product-file",
+      "description": ".onedeploy.yaml, the file a product keeps in its repository - every key, its rules and how environments are merged."
+    },
+    {
+      "contentType": "doc",
+      "json": "https://alekzonder.github.io/onedeploy/api/docs/pages/release-document.json",
+      "lastModified": null,
+      "locale": "",
+      "markdownUrl": "https://alekzonder.github.io/onedeploy/release-document.md",
+      "route": "/release-document",
+      "title": "The release document",
+      "url": "https://alekzonder.github.io/onedeploy/release-document",
+      "description": "What onebuilder publishes for a commit - the product file and the artifact of every build. Every key and rule."
+    },
+    {
+      "contentType": "doc",
+      "json": "https://alekzonder.github.io/onedeploy/api/docs/pages/secrets.json",
+      "lastModified": null,
+      "locale": "",
+      "markdownUrl": "https://alekzonder.github.io/onedeploy/secrets.md",
+      "route": "/secrets",
+      "title": "Secrets",
+      "url": "https://alekzonder.github.io/onedeploy/secrets",
+      "description": "How services get secrets from OpenBao - the paths, the versions a plan takes, what the master's and the agent's tokens may do, where the files land on a host and when they are removed."
+    },
+    {
+      "contentType": "doc",
+      "json": "https://alekzonder.github.io/onedeploy/api/docs/pages/server.json",
+      "lastModified": null,
+      "locale": "",
+      "markdownUrl": "https://alekzonder.github.io/onedeploy/server.md",
+      "route": "/server",
+      "title": "The master",
+      "url": "https://alekzonder.github.io/onedeploy/server",
+      "description": "Running onedeploy server - its configuration file server.yaml, tokens, logging, one master per database, stopping and restarting, the audit log."
+    },
+    {
+      "contentType": "doc",
+      "json": "https://alekzonder.github.io/onedeploy/api/docs/pages/state.json",
+      "lastModified": null,
+      "locale": "",
+      "markdownUrl": "https://alekzonder.github.io/onedeploy/state.md",
+      "route": "/state",
+      "title": "The state document",
+      "url": "https://alekzonder.github.io/onedeploy/state",
+      "description": "The complete description of what should run in one environment of one product - keys, rules, deriving it from a release and comparing two states."
+    }
+  ],
+  "site": "https://alekzonder.github.io"
+}

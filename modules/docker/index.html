@@ -1,0 +1,963 @@
+<!DOCTYPE html><html dir="ltr" lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="astro-view-transitions-enabled" content="true"><meta name="astro-view-transitions-fallback" content="animate"><script type="module" src="/onedeploy/_astro/ClientRouter.astro_astro_type_script_index_0_lang.CLGP2gBD.js"></script><script>(()=>{const sel='body link[rel="stylesheet"]';document.addEventListener("astro:before-preparation",(e)=>{const load=e.loader;e.loader=async()=>{await load();const links=[...e.newDocument.querySelectorAll(sel)].filter((l)=>!document.head.querySelector('link[rel="stylesheet"][href="'+l.getAttribute("href")+'"]'));await Promise.all(links.map((l)=>new Promise((done)=>{const c=document.createElement("link");for(const a of l.attributes){c.setAttribute(a.name,a.value);}c.onload=done;c.onerror=done;document.head.append(c);})));};});document.addEventListener("astro:before-swap",(e)=>{for(const l of e.newDocument.querySelectorAll(sel)){e.newDocument.head.append(l);}});})();</script><title>docker module - onedeploy</title><link href="/onedeploy/favicon.svg" rel="icon" type="image/svg+xml"><style>@font-face{font-family:Inter-bee4a7829ca556b7;src:url("/onedeploy/_astro/fonts/91753f8d8da3aeb7.woff2") format("woff2");font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;font-weight:400 700;font-style:italic;}@font-face{font-family:Inter-bee4a7829ca556b7;src:url("/onedeploy/_astro/fonts/e868cdf4720e9ea5.woff2") format("woff2");font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;font-weight:400 700;font-style:normal;}@font-face{font-family:"Inter-bee4a7829ca556b7 fallback: Arial";src:local("Arial");font-display:swap;font-weight:400 500;font-style:normal;size-adjust:107.1194%;ascent-override:90.4365%;descent-override:22.518%;line-gap-override:0%;}:root{--blume-ff-inter:Inter-bee4a7829ca556b7,"Inter-bee4a7829ca556b7 fallback: Arial",ui-sans-serif,system-ui,sans-serif;}</style><link rel="preload" href="/onedeploy/_astro/fonts/e868cdf4720e9ea5.woff2" as="font" type="font/woff2" crossorigin><style>@font-face{font-family:"IBM Plex Mono-e618a2d4817f8a9c";src:url("/onedeploy/_astro/fonts/121d3c4ae083d4e8.woff2") format("woff2");font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;font-weight:400;font-style:italic;}@font-face{font-family:"IBM Plex Mono-e618a2d4817f8a9c";src:url("/onedeploy/_astro/fonts/b845a071c227efe7.woff2") format("woff2");font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;font-weight:500;font-style:italic;}@font-face{font-family:"IBM Plex Mono-e618a2d4817f8a9c";src:url("/onedeploy/_astro/fonts/a51cd8cf8c448d24.woff2") format("woff2");font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;font-weight:600;font-style:italic;}@font-face{font-family:"IBM Plex Mono-e618a2d4817f8a9c";src:url("/onedeploy/_astro/fonts/c7badacef09f3c2d.woff2") format("woff2");font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;font-weight:400;font-style:normal;}@font-face{font-family:"IBM Plex Mono-e618a2d4817f8a9c";src:url("/onedeploy/_astro/fonts/d24207bc4518df49.woff2") format("woff2");font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;font-weight:500;font-style:normal;}@font-face{font-family:"IBM Plex Mono-e618a2d4817f8a9c";src:url("/onedeploy/_astro/fonts/46a5a390fda0f23a.woff2") format("woff2");font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;font-weight:600;font-style:normal;}@font-face{font-family:"IBM Plex Mono-e618a2d4817f8a9c fallback: Courier New";src:local("Courier New");font-display:swap;font-weight:400;font-style:normal;size-adjust:99.9837%;ascent-override:102.5167%;descent-override:27.5045%;}@font-face{font-family:"IBM Plex Mono-e618a2d4817f8a9c fallback: Courier New";src:local("Courier New");font-display:swap;font-weight:500;font-style:normal;size-adjust:99.9837%;ascent-override:102.5167%;descent-override:27.5045%;}@font-face{font-family:"IBM Plex Mono-e618a2d4817f8a9c fallback: Courier New";src:local("Courier New");font-display:swap;font-weight:500;font-style:normal;size-adjust:99.9837%;ascent-override:102.5167%;descent-override:27.5045%;}:root{--blume-ff-ibm-plex-mono:"IBM Plex Mono-e618a2d4817f8a9c","IBM Plex Mono-e618a2d4817f8a9c fallback: Courier New",ui-monospace,"SF Mono",Menlo,monospace;}</style><link rel="preload" href="/onedeploy/_astro/fonts/c7badacef09f3c2d.woff2" as="font" type="font/woff2" crossorigin><link rel="canonical" href="https://alekzonder.github.io/onedeploy/modules/docker"><meta name="description" content="Rolls out artifacts to servers by product and environment: the product file, the release and state documents, the module protocol and the docker module with a rolling update."><meta property="og:type" content="website"><meta property="og:site_name" content="onedeploy"><meta property="og:title" content="docker module - onedeploy"><meta property="og:description" content="Rolls out artifacts to servers by product and environment: the product file, the release and state documents, the module protocol and the docker module with a rolling update."><meta property="og:url" content="https://alekzonder.github.io/onedeploy/modules/docker"><meta property="og:image" content="https://alekzonder.github.io/onedeploy/og/modules/docker.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="docker module - onedeploy"><meta name="twitter:image" content="https://alekzonder.github.io/onedeploy/og/modules/docker.png"><meta name="twitter:image:alt" content="docker module - onedeploy"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="docker module - onedeploy"><meta name="twitter:description" content="Rolls out artifacts to servers by product and environment: the product file, the release and state documents, the module protocol and the docker module with a rolling update."><link href="/onedeploy/agent-readability.json" rel="describedby" type="application/json"><link href="/onedeploy/llms.txt" rel="describedby" type="text/plain"><link href="/onedeploy/.well-known/ai-catalog.json" rel="ai-catalog" type="application/ai-catalog+json"><link href="/onedeploy/.well-known/ard.json" rel="ard" type="application/json"><link href="/onedeploy/modules/docker.md" rel="alternate" type="text/markdown"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@id":"https://alekzonder.github.io#website","@type":"WebSite","name":"onedeploy","url":"https://alekzonder.github.io/onedeploy"},{"@id":"https://alekzonder.github.io/onedeploy/modules/docker#page","@type":"TechArticle","headline":"docker module","inLanguage":"en","name":"docker module","url":"https://alekzonder.github.io/onedeploy/modules/docker","description":"Rolls out artifacts to servers by product and environment: the product file, the release and state documents, the module protocol and the docker module with a rolling update.","isPartOf":{"@id":"https://alekzonder.github.io#website"}}]}</script><script data-mode="system">(()=>{const m=document.currentScript?.dataset.mode??"system";const apply=()=>{const s=localStorage.getItem("blume-theme");const sys=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=s??(m==="system"?sys:m);};apply();document.addEventListener("astro:before-swap",(e)=>{const t=document.documentElement.dataset.theme;if(t){e.newDocument.documentElement.dataset.theme=t;}});document.addEventListener("astro:after-swap",apply);})();</script><link rel="stylesheet" href="/onedeploy/_astro/WebMcp.DGM6NndR.css"><link rel="stylesheet" href="/onedeploy/_astro/_..B17D_m4T.css"><script type="module" src="/onedeploy/_astro/page.DZ88yi4l.js"></script></head><body class="bg-background font-sans text-foreground antialiased" data-blume-code-copy="" data-blume-image-zoom data-i18n-copied="Copied!" data-i18n-copy-code="Copy code" data-i18n-diagram-error="Could not render this diagram."><a class="absolute start-[-999px] top-0 z-[100] bg-accent px-4 py-2 text-accent-foreground focus:start-0" href="#blume-content">Skip to content</a><header class="sticky top-0 z-40 flex h-16 items-center gap-3 bg-background/90 px-4 backdrop-blur md:px-6" data-blume-header><button aria-label="Toggle navigation" class="inline-flex size-9 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground lg:hidden" data-blume-nav-toggle type="button"><svg aria-hidden="true" height="20" width="20"><use href="#blume-i-menu"></use></svg></button><a class="inline-flex min-w-0 items-center gap-2 font-semibold text-base text-foreground" href="/onedeploy"><span aria-hidden="true" class="inline-flex h-5 shrink-0 items-center [&amp;&gt;svg]:h-5 [&amp;&gt;svg]:w-auto"><svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#111214"/>
+  <path d="M32 14 L48 23 V41 L32 50 L16 41 V23 Z M16 23 L32 32 L48 23 M32 32 V50" fill="none" stroke="#4da3ff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
+</span><span class="truncate">onedeploy</span></a><div class="flex-1"></div><script type="module" src="/onedeploy/_astro/Search.astro_astro_type_script_index_0_lang.CrtjICvS.js"></script><blume-search class="contents" data-i18n-all="All" data-i18n-ask="Ask AI" data-i18n-ask-hint="Get an instant answer from AI" data-i18n-dev="Search is available in the production build." data-i18n-empty="No results found." data-i18n-error="Something went wrong. Please try again." data-i18n-popular="Popular" data-i18n-results="Results"><button aria-label="Search" class="inline-flex h-9 cursor-pointer items-center gap-2 rounded-full border border-border bg-background px-3 text-muted-foreground text-sm transition-colors hover:border-foreground hover:text-foreground lg:min-w-40" data-blume-search-open type="button"><svg aria-hidden="true" height="16" width="16"><use href="#blume-i-search"></use></svg><span class="flex-1 text-start max-lg:hidden">Search</span><kbd class="font-mono text-[0.7rem] max-lg:hidden" data-blume-search-kbd>⌘K</kbd></button><dialog aria-label="Search docs" class="mx-auto mt-[8vh] mb-auto h-[min(480px,90dvh)] w-[min(62.5rem,94vw)] flex-col overflow-hidden rounded-blume border border-border bg-background/80 p-0 text-foreground shadow-2xl outline-none backdrop-blur-xl backdrop:bg-black/30 open:flex sm:mt-auto" data-blume-search-dialog><div class="flex items-center gap-2.5 border-border border-b px-4 py-3 text-muted-foreground"><svg aria-hidden="true" height="18" width="18"><use href="#blume-i-search"></use></svg><input aria-autocomplete="list" aria-controls="blume-search-listbox" aria-expanded="false" aria-label="Search docs" autocomplete="off" class="flex-1 border-0 bg-transparent text-foreground text-sm pointer-coarse:text-base focus:outline-none [&amp;::-webkit-search-cancel-button]:appearance-none" data-blume-search-input placeholder="Search documentation…" role="combobox" type="search"><kbd class="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[0.7rem]">Esc</kbd></div><div class="grid min-h-0 flex-1 md:grid-cols-[22rem_minmax(0,1fr)]" data-blume-search-grid><div class="flex min-h-0 flex-col md:border-border md:border-e"><div class="flex max-h-[5.75rem] flex-wrap gap-1.5 overflow-x-hidden overflow-y-auto overscroll-contain border-border border-b px-3 py-2 scrollbar-thin scrollbar-thumb-border scrollbar-track-transparent" data-blume-search-filters hidden></div><div aria-label="Search docs" class="min-h-0 flex-1 scrollbar-thin scrollbar-thumb-border scrollbar-track-transparent overflow-y-auto p-2" data-blume-search-results id="blume-search-listbox" role="listbox"></div><p class="m-0 px-4 py-6 text-center text-muted-foreground text-sm" data-blume-search-message hidden></p></div><div class="hidden min-h-0 scrollbar-thin scrollbar-thumb-border scrollbar-track-transparent overflow-y-auto p-5 md:block" data-blume-search-preview></div></div><div class="flex items-center justify-between gap-3 border-border border-t px-3 py-2 text-muted-foreground text-xs"><span></span><div class="flex items-center gap-3"><span class="flex items-center gap-1"><kbd class="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[0.65rem]">↑</kbd><kbd class="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[0.65rem]">↓</kbd>navigate</span><span class="flex items-center gap-1"><kbd class="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[0.65rem]">↵</kbd>open</span><span class="flex items-center gap-1 max-md:hidden"><kbd class="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[0.65rem]" data-blume-search-preview-kbd>⌘J</kbd>preview</span></div></div></dialog><script data-blume-search-popular type="application/json">[{"label":"Introduction","route":"/"},{"label":"Getting started","route":"/getting-started"},{"label":"Plan and apply","route":"/plan-and-apply"},{"label":"Automation","route":"/automation"},{"label":"Notifications","route":"/notifications"},{"label":"History and status","route":"/history"}]</script></blume-search><div class="flex items-center gap-2"><a aria-label="GitHub repository" class="inline-flex size-9 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground" href="https://github.com/alekzonder/onedeploy" rel="noreferrer" target="_blank"><svg aria-hidden="true" fill="currentColor" height="18" viewBox="0 0 16 16" width="18" xmlns="http://www.w3.org/2000/svg"><path fill-rule="evenodd" clip-rule="evenodd" d="M8 0C3.58 0 0 3.58 0 8C0 11.54 2.29 14.53 5.47 15.59C5.87 15.66 6.02 15.42 6.02 15.21C6.02 15.02 6.01 14.39 6.01 13.72C4 14.09 3.48 13.23 3.32 12.78C3.23 12.55 2.84 11.84 2.5 11.65C2.22 11.5 1.82 11.13 2.49 11.12C3.12 11.11 3.57 11.7 3.72 11.94C4.44 13.15 5.59 12.81 6.05 12.6C6.12 12.08 6.33 11.73 6.56 11.53C4.78 11.33 2.92 10.64 2.92 7.58C2.92 6.71 3.23 5.99 3.74 5.43C3.66 5.23 3.38 4.41 3.82 3.31C3.82 3.31 4.49 3.1 6.02 4.13C6.66 3.95 7.34 3.86 8.02 3.86C8.7 3.86 9.38 3.95 10.02 4.13C11.55 3.09 12.22 3.31 12.22 3.31C12.66 4.41 12.38 5.23 12.3 5.43C12.81 5.99 13.12 6.7 13.12 7.58C13.12 10.65 11.25 11.33 9.47 11.53C9.76 11.78 10.01 12.26 10.01 13.01C10.01 14.08 10 14.94 10 15.21C10 15.42 10.15 15.67 10.55 15.59C13.71 14.53 16 11.53 16 8C16 3.58 12.42 0 8 0Z"/></svg></a><button aria-label="Toggle color theme" class="inline-flex size-9 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground" data-blume-theme-toggle type="button"><span class="inline-flex dark:hidden"><svg aria-hidden="true" height="18" width="18"><use href="#blume-i-sun"></use></svg></span><span class="hidden dark:inline-flex"><svg aria-hidden="true" height="18" width="18"><use href="#blume-i-moon"></use></svg></span></button></div></header><script>(()=>{const dr=()=>{const h=document.querySelector("[data-blume-header]");if(h){document.documentElement.style.setProperty("--blume-drawer-top",h.getBoundingClientRect().bottom+"px");}};document.addEventListener("click",(e)=>{const t=e.target.closest("[data-blume-theme-toggle]");if(t){const d=document.documentElement;const next=d.dataset.theme==="dark"?"light":"dark";const s=document.createElement("style");s.appendChild(document.createTextNode("*,*::before,*::after{transition:none!important}"));document.head.appendChild(s);d.dataset.theme=next;localStorage.setItem("blume-theme",next);window.getComputedStyle(d).opacity;setTimeout(()=>document.head.removeChild(s),1);}const n=e.target.closest("[data-blume-nav-toggle]");if(n){const d=document.documentElement;const open=d.toggleAttribute("data-blume-nav-open");if(open){dr();}}const b=e.target.closest("[data-blume-banner-dismiss]");if(b){const bar=b.closest("[data-blume-banner]");const k=bar&&bar.getAttribute("data-banner-key");if(k){localStorage.setItem("blume-banner:"+k,"1");}document.documentElement.setAttribute("data-blume-banner-hidden","");requestAnimationFrame(dr);}});addEventListener("resize",()=>{const d=document.documentElement;if(!d.hasAttribute("data-blume-nav-open")){return;}if(matchMedia("(min-width:64rem)").matches){d.removeAttribute("data-blume-nav-open");}else{dr();}});})();</script><div class="mx-auto grid grid-cols-1 items-start lg:grid-cols-[17.5rem_minmax(0,1fr)] xl:grid-cols-[17.5rem_minmax(0,1fr)_17.5rem]" data-blume-doc-grid><aside aria-label="Primary" data-blume-nav-drawer class="fixed top-[var(--blume-drawer-top,4rem)] start-0 z-[35] h-[calc(100dvh-var(--blume-drawer-top,4rem))] w-64 max-w-[80vw] -translate-x-[105%] overflow-y-auto border-border border-e bg-background px-5 pt-4 pb-6 transition-transform rtl:translate-x-[105%] [:where([data-blume-nav-open])_&amp;]:translate-x-0! lg:sticky lg:top-16 lg:z-auto lg:h-[calc(100dvh-4rem)] lg:w-auto lg:max-w-none lg:translate-x-0! lg:scrollbar-thin lg:scrollbar-thumb-border lg:scrollbar-track-transparent lg:border-e-0 lg:bg-transparent lg:px-4"><nav data-blume-nav-tree><script type="module">var e=new Map,t=t=>{let n=e.get(t);return n||(n=fetch(t,{headers:{Accept:`text/html`}}).then(e=>{if(!e.ok)throw Error(`Sidebar fragment ${t} responded ${e.status}`);return e.text()}),e.set(t,n),n.catch(()=>e.delete(t))),n},n=async e=>{let n=e.dataset.navSrc;if(n){e.setAttribute(`aria-busy`,`true`);try{e.innerHTML=await t(n),delete e.dataset.navSrc}finally{e.removeAttribute(`aria-busy`)}}},r=e=>e instanceof HTMLElement&&e.dataset.navSrc?e:null,i=!1,a=()=>{if(i)return;i=!0,document.addEventListener(`toggle`,e=>{let t=e.target;if(!(t instanceof HTMLDetailsElement)||!t.open)return;let i=r(t.querySelector(`:scope > [data-nav-src]`));i&&n(i)},!0);let e=e=>{let n=e.target;if(!(n instanceof Element))return;let i=n.closest(`summary`),a=i?r(i.parentElement?.querySelector(`:scope > [data-nav-src]`)??null):null;if(a?.dataset.navSrc){t(a.dataset.navSrc).catch(()=>void 0);return}let s=n.closest(`[data-nav-to]`),c=s?.closest(`blume-nav`);if(s&&c instanceof o){let e=r(c.panel(s.getAttribute(`data-nav-to`)??``));e?.dataset.navSrc&&t(e.dataset.navSrc).catch(()=>void 0)}};document.addEventListener(`pointerover`,e),document.addEventListener(`focusin`,e)},o=class extends HTMLElement{active=null;finishSlide=null;connectedCallback(){this.dataset.ready||(this.dataset.ready=`1`,this.addEventListener(`click`,e=>{let t=e.target;if(!(t instanceof Element))return;let n=t.closest(`[data-nav-to]`);if(n&&this.contains(n)){let t=n.getAttribute(`data-nav-to`);t&&this.panel(t)&&(e.preventDefault(),this.show(t,!0));return}let r=t.closest(`[data-nav-back]`);r&&this.contains(r)&&(e.preventDefault(),this.show(r.getAttribute(`data-nav-back`)||`root`,!0))}),this.show(this.dataset.initial||`root`,!1))}panel(e){return this.querySelector(`[data-nav-panel="${e}"]`)}depth(e){return Number(e.dataset.navDepth??`0`)}reduced(){return window.matchMedia(`(prefers-reduced-motion: reduce)`).matches}async show(e,t){let r=this.panel(e)||this.panel(`root`);if(!r)return;await n(r);let i=this.active;if(i!==r){if(this.finishSlide&&this.finishSlide(),this.active=r,this.dataset.active=r.dataset.navPanel,!(t&&i)||this.reduced())for(let e of this.querySelectorAll(`[data-nav-panel]`))e.hidden=e!==r;else this.slide(i,r,this.depth(r)>this.depth(i))}}slide(e,t,n){let r=getComputedStyle(this).direction===`rtl`?-1:1,i=(n?-1:1)*r,a=e.offsetHeight;this.style.position=`relative`,this.style.overflow=`hidden`,this.style.height=`${a}px`,t.hidden=!1;for(let n of[e,t])n.style.position=`absolute`,n.style.top=`0`,n.style.insetInlineStart=`0`,n.style.width=`100%`;let o=t.offsetHeight;this.style.height=`${o}px`;let s={duration:260,easing:`cubic-bezier(0.33, 1, 0.68, 1)`},c=[e.animate([{transform:`translateX(0)`},{transform:`translateX(${i*100}%)`}],s),t.animate([{transform:`translateX(${-i*100}%)`},{transform:`translateX(0)`}],s),this.animate([{height:`${a}px`},{height:`${o}px`}],s)],l=!1,u=()=>{if(!l){l=!0;for(let e of c)e.cancel();e.hidden=!0;for(let n of[e,t])n.style.position=``,n.style.top=``,n.style.insetInlineStart=``,n.style.width=``,n.style.transform=``;this.style.position=``,this.style.overflow=``,this.style.height=``,this.finishSlide=null}};this.finishSlide=u,c[0]?.finished.then(u,u)}};a(),customElements.get(`blume-nav`)||customElements.define(`blume-nav`,o);</script><ul class="m-0 list-none space-y-px p-0"><li><a class="blume-nav-link truncate" href="/onedeploy">Introduction</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/getting-started">Getting started</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/plan-and-apply">Plan and apply</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/automation">Automation</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/notifications">Notifications</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/history">History and status</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/server">The master</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/agent">The agent</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/configuration">Configuration</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/secrets">Secrets</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/cli">Command line</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/api">HTTP API</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/product-file">The product file</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/release-document">The release document</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/state">The state document</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/module-protocol">The module protocol</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/development">Development</a></li><li class="mt-0.5"><details open><summary class="blume-nav-summary"><span class="flex-1 truncate">Modules</span><span class="shrink-0 text-muted-foreground transition-transform [details[open]&gt;summary_&amp;]:rotate-90"><svg aria-hidden="true" height="13" width="13"><use href="#blume-i-chevron-right"></use></svg></span></summary><div class="space-y-0.5 border-border border-l pl-3"><ul class="m-0 list-none space-y-px p-0"><li><a aria-current="page" class="blume-nav-link truncate" href="/onedeploy/modules/docker">docker</a></li></ul></div></details></li></ul></nav></aside><script>(()=>{const drawer=()=>document.querySelector("[data-blume-nav-drawer]");const center=()=>{const n=drawer();const s=n&&(n.querySelector("[data-blume-nav-tree]")||n);if(!s)return;let l=null;for(const a of s.querySelectorAll('a[aria-current="page"]')){if(a.getClientRects().length){l=a;break;}}if(!l)return;const r=n.getBoundingClientRect();const t=l.getBoundingClientRect();if(t.top>=r.top&&t.bottom<=r.bottom)return;n.scrollTop+=t.top-r.top-(n.clientHeight-t.height)/2;};let saved=-1;document.addEventListener("astro:before-swap",()=>{const n=drawer();saved=n?n.scrollTop:-1;});document.addEventListener("astro:after-swap",()=>{const n=drawer();if(n&&saved>=0){n.scrollTop=saved;}center();});center();})();</script><main class="px-6 pt-6 pb-10 lg:px-8 xl:px-10" id="blume-content"><nav aria-label="Breadcrumb" class="mb-2 text-muted-foreground text-sm mx-auto max-w-content"><span>Modules</span></nav><details class="group mx-auto mb-6 max-w-content rounded-blume border border-border xl:hidden"><summary class="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 font-medium text-foreground text-sm [&amp;::-webkit-details-marker]:hidden"><span>On this page</span><svg aria-hidden="true" class="text-muted-foreground transition-transform group-open:rotate-180" height="16" width="16"><use href="#blume-i-chevron-down"></use></svg></summary><blume-toc class="block"><ul class="m-0 list-none border-border border-t p-2"><li data-depth="2" style="padding-inline-start:0rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#params">Params</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#healthcheck">healthcheck</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#drain">drain</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#rollout">rollout</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#errors-in-params">Errors in params</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#what-the-module-builds">What the module builds</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#labels">Labels</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#networks-and-the-alias">Networks and the alias</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#secrets">Secrets</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#environment-variables">Environment variables</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#extra">extra</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#drain-and-health">Drain and health</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#how-a-proxy-follows-health">How a proxy follows health</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#the-rolling-rollout">The rolling rollout</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#config-hash">Config hash</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#recreate">Recreate</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#scaling">Scaling</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#when-something-fails">When something fails</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#a-release-that-was-interrupted">A release that was interrupted</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#files-in-the-service-directory">Files in the service directory</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#keep_images">keep_images</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#the-other-commands">The other commands</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#who-is-trusted">Who is trusted</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#known-limits">Known limits</a></li></ul></blume-toc></details><article class="prose mx-auto max-w-content" dir="ltr"><h1>docker module</h1><p><code>onedeploy-docker</code> runs a service as a docker compose project and replaces
+its containers with those of a new version without downtime: it starts the
+new containers next to the old ones, waits until they are healthy, drains the
+old ones and only then stops them. A failed release never removes a
+container that serves unless the previous version serves in full.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="yaml" data-icon="yaml"><code><span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">services</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">  api</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">    module</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">docker</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">    environments</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">      production</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">        params</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">          port</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">3000</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">          replicas</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">2</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">          healthcheck</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">            test</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: [</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"CMD"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">, </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"wget"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">, </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"-qO-"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">, </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"http://127.0.0.1:3000/health"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">]</span></span></code></pre>
+<p>The host needs Docker Engine 25 or newer (the module uses
+<code>start_interval</code> of the healthcheck) with the <code>docker compose</code> plugin 2.30.0
+or newer (the module uses <code>env_file</code> with <code>format: raw</code>; <code>check</code> warns about
+an older one), a
+user that may use docker, and a <code>docker login</code> to the registry of the
+images, if they are private. The module was written and tried against
+Docker 29. It talks to docker through the <code>docker</code> command line only.</p>
+<p>How to call the module by hand is in <a href="/onedeploy/getting-started#deploy-a-service-by-hand-with-the-docker-module">Getting started</a>;
+the protocol it speaks is in <a href="/onedeploy/module-protocol">the module protocol</a>.</p>
+<h2 id="params"><a class="blume-heading-anchor" href="#params">Params</a></h2>
+<p>Unknown params are errors. <code>onedeploy validate --modules &lt;dir&gt;</code> checks the
+params of a product file against the schema the module publishes (<code>describe</code>):
+types, ranges, the form of durations, <code>env</code> names and values, the forbidden
+keys of <code>extra</code>. The module checks the same and the little the schema cannot
+express, see <a href="#errors-in-params">errors in params</a>.</p>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Param</th>
+<th>Type</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>port</code></td>
+<td>integer 0..65535</td>
+<td><code>0</code></td>
+<td>The port the service listens on inside the container. It is not published; it becomes the label <code>io.onedeploy.port</code> for a proxy. <code>0</code>: no label.</td>
+</tr>
+<tr>
+<td><code>replicas</code></td>
+<td>integer, at least 1</td>
+<td><code>1</code></td>
+<td>How many containers run.</td>
+</tr>
+<tr>
+<td><code>env</code></td>
+<td>mapping name to string, number or boolean</td>
+<td>none</td>
+<td>Environment variables, see <a href="#environment-variables">environment</a>.</td>
+</tr>
+<tr>
+<td><code>volumes</code></td>
+<td>list of strings</td>
+<td>none</td>
+<td>Compose <code>volumes</code> of the service, as they are: <code>"/host:/container:ro"</code>.</td>
+</tr>
+<tr>
+<td><code>networks</code></td>
+<td>list of strings</td>
+<td>none</td>
+<td>Existing docker networks to connect the containers to, see <a href="#networks-and-the-alias">networks</a>.</td>
+</tr>
+<tr>
+<td><code>labels</code></td>
+<td>mapping string to string</td>
+<td>none</td>
+<td>Labels added to every container. The <code>io.onedeploy.*</code> labels of the module win over yours.</td>
+</tr>
+<tr>
+<td><code>healthcheck</code></td>
+<td>mapping</td>
+<td>the image’s <code>HEALTHCHECK</code></td>
+<td>Replaces the healthcheck of the image, see below.</td>
+</tr>
+<tr>
+<td><code>drain</code></td>
+<td>mapping <code>command</code>, <code>wait</code></td>
+<td>no command, <code>wait: 10s</code></td>
+<td>What to do in old containers before they are stopped, see <a href="#drain-and-health">drain and health</a>.</td>
+</tr>
+<tr>
+<td><code>stop_grace</code></td>
+<td>duration</td>
+<td><code>10s</code></td>
+<td>How long <code>docker stop</code> waits for a container to exit before it is killed.</td>
+</tr>
+<tr>
+<td><code>rollout</code></td>
+<td>mapping <code>strategy</code>, <code>timeout</code>, <code>settle</code></td>
+<td><code>rolling</code>, <code>120s</code>, <code>5s</code></td>
+<td>How a new version is brought in, see below.</td>
+</tr>
+<tr>
+<td><code>keep_images</code></td>
+<td>integer, at least 0</td>
+<td><code>3</code></td>
+<td>How many local images of the artifact to keep, see <a href="#keep_images">keep_images</a>.</td>
+</tr>
+<tr>
+<td><code>extra</code></td>
+<td>mapping</td>
+<td>none</td>
+<td>Keys added to the compose service, see <a href="#extra">extra</a>.</td>
+</tr>
+</tbody>
+</table></div>
+<p>A duration is a string in Go’s notation: <code>"500ms"</code>, <code>"10s"</code>, <code>"2m"</code>, <code>"1h30m"</code>.
+It must not be negative.</p>
+<h3 id="healthcheck"><a class="blume-heading-anchor" href="#healthcheck">healthcheck</a></h3>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>test</code></td>
+<td>list of strings, not empty</td>
+<td>required</td>
+<td>The compose form: <code>["CMD", "wget", ...]</code>, <code>["CMD-SHELL", "command"]</code> or <code>["NONE"]</code>.</td>
+</tr>
+<tr>
+<td><code>interval</code></td>
+<td>duration</td>
+<td><code>5s</code></td>
+<td>The time between checks.</td>
+</tr>
+<tr>
+<td><code>timeout</code></td>
+<td>duration</td>
+<td><code>3s</code></td>
+<td>How long one check may take.</td>
+</tr>
+<tr>
+<td><code>retries</code></td>
+<td>integer, at least 0</td>
+<td><code>3</code></td>
+<td>How many failed checks in a row make the container <code>unhealthy</code>. <code>0</code> means the default.</td>
+</tr>
+<tr>
+<td><code>start_period</code></td>
+<td>duration</td>
+<td>none</td>
+<td>Failures in this time after the start do not count. When it is set, the module also sets compose’s <code>start_interval: 1s</code>, so the container becomes healthy a second after it is ready instead of after a full <code>interval</code>.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Without <code>healthcheck</code> the image’s own <code>HEALTHCHECK</code> is used. If there is none
+either, a container counts as healthy after it has run for <code>rollout.settle</code>;
+<code>check</code> warns about it.</p>
+<h3 id="drain"><a class="blume-heading-anchor" href="#drain">drain</a></h3>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>command</code></td>
+<td>string</td>
+<td>none</td>
+<td>Run in every old container that still serves, with <code>sh -c</code>, before the old containers are stopped. It must be idempotent: a release that was interrupted may run it again in the same container.</td>
+</tr>
+<tr>
+<td><code>wait</code></td>
+<td>duration</td>
+<td><code>10s</code></td>
+<td>How long to wait after the commands, once for all of them. Waited only when there is a <code>command</code> and at least one container was drained. A call that resumes an interrupted drain waits only what is left of it, never more than <code>wait</code>.</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="rollout"><a class="blume-heading-anchor" href="#rollout">rollout</a></h3>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>strategy</code></td>
+<td><code>rolling</code> or <code>recreate</code></td>
+<td><code>rolling</code></td>
+<td><code>rolling</code>: new next to old, no downtime. <code>recreate</code>: stop the old ones first, <strong>with downtime</strong>, for a service that must not run in two copies.</td>
+</tr>
+<tr>
+<td><code>timeout</code></td>
+<td>duration, above 0</td>
+<td><code>120s</code></td>
+<td>How long to wait for new containers to become healthy.</td>
+</tr>
+<tr>
+<td><code>settle</code></td>
+<td>duration</td>
+<td><code>5s</code></td>
+<td>After the new containers are healthy, wait this long before the old ones are drained, and for a container without a healthcheck, how long it must have run to count as healthy.</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="errors-in-params"><a class="blume-heading-anchor" href="#errors-in-params">Errors in params</a></h3>
+<p>Each row is a rule with an example of params that break it and the error the
+module gives. <code>onedeploy validate --modules</code> refuses every example too, by
+the schema, except where the last column says it cannot: the schema of the
+module does not tell <code>2</code> from <code>2.0</code>, and knows nothing of secrets.</p>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Rule</th>
+<th>Example</th>
+<th>Error</th>
+<th><code>validate</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Unknown key</td>
+<td><code>{bogus: 1}</code></td>
+<td><code>invalid params: json: unknown field "bogus"</code></td>
+<td>refuses</td>
+</tr>
+<tr>
+<td>A value of the wrong type</td>
+<td><code>{labels: {a: 1}}</code></td>
+<td><code>invalid params: labels must be a string</code></td>
+<td>refuses</td>
+</tr>
+<tr>
+<td>An integer with a fraction</td>
+<td><code>{replicas: 2.5}</code></td>
+<td><code>invalid params: replicas must be an integer</code></td>
+<td>refuses</td>
+</tr>
+<tr>
+<td>An integer written as a decimal or with an exponent</td>
+<td><code>{replicas: 2.0}</code></td>
+<td><code>invalid params: replicas must be an integer</code></td>
+<td>cannot see it</td>
+</tr>
+<tr>
+<td><code>port</code> outside 0..65535</td>
+<td><code>{port: 70000}</code></td>
+<td><code>invalid params: port must be between 0 and 65535</code></td>
+<td>refuses</td>
+</tr>
+<tr>
+<td><code>replicas</code> below 1</td>
+<td><code>{replicas: 0}</code></td>
+<td><code>invalid params: replicas must be at least 1</code></td>
+<td>refuses</td>
+</tr>
+<tr>
+<td><code>keep_images</code> negative</td>
+<td><code>{keep_images: -1}</code></td>
+<td><code>invalid params: keep_images must not be negative</code></td>
+<td>refuses</td>
+</tr>
+<tr>
+<td><code>rollout.strategy</code> other than <code>rolling</code> and <code>recreate</code></td>
+<td><code>{rollout: {strategy: blue}}</code></td>
+<td><code>invalid params: rollout.strategy must be rolling or recreate</code></td>
+<td>refuses</td>
+</tr>
+<tr>
+<td><code>rollout.timeout</code> zero</td>
+<td><code>{rollout: {timeout: 0s}}</code></td>
+<td><code>invalid params: rollout.timeout must be positive</code></td>
+<td>refuses</td>
+</tr>
+<tr>
+<td><code>healthcheck.test</code> empty or missing</td>
+<td><code>{healthcheck: {interval: 1s}}</code></td>
+<td><code>invalid params: healthcheck.test must not be empty</code></td>
+<td>refuses</td>
+</tr>
+<tr>
+<td><code>healthcheck.retries</code> negative</td>
+<td><code>{healthcheck: {test: [CMD, "true"], retries: -1}}</code></td>
+<td><code>invalid params: healthcheck.retries must not be negative</code></td>
+<td>refuses</td>
+</tr>
+<tr>
+<td>A duration does not parse</td>
+<td><code>{stop_grace: 10 seconds}</code></td>
+<td><code>invalid params: stop_grace: invalid duration "10 seconds"</code></td>
+<td>refuses</td>
+</tr>
+<tr>
+<td>A duration is not a string</td>
+<td><code>{drain: {wait: 5}}</code></td>
+<td><code>invalid params: drain.wait: must be a duration string such as "10s"</code></td>
+<td>refuses</td>
+</tr>
+<tr>
+<td>A duration is negative</td>
+<td><code>{stop_grace: -1s}</code></td>
+<td><code>invalid params: stop_grace: duration "-1s" must not be negative</code></td>
+<td>refuses</td>
+</tr>
+<tr>
+<td>A forbidden key in <code>extra</code></td>
+<td><code>{extra: {image: x}}</code></td>
+<td><code>invalid params: extra.image: the module sets this key itself</code></td>
+<td>refuses</td>
+</tr>
+<tr>
+<td><code>extra</code> is not a mapping</td>
+<td><code>{extra: [1]}</code></td>
+<td><code>invalid params: extra must be a mapping</code></td>
+<td>refuses</td>
+</tr>
+<tr>
+<td>An <code>env</code> name is not a variable name</td>
+<td><code>{env: {A-B: x}}</code></td>
+<td><code>env.A-B: invalid variable name</code></td>
+<td>refuses</td>
+</tr>
+<tr>
+<td>An <code>env</code> value is not a string, number or boolean</td>
+<td><code>{env: {X: [1]}}</code></td>
+<td><code>env.X: must be a string, number or boolean</code></td>
+<td>refuses</td>
+</tr>
+<tr>
+<td>An <code>env</code> value has a newline</td>
+<td><code>{env: {X: "a\nb"}}</code></td>
+<td><code>env.X: value must not contain a newline</code></td>
+<td>refuses</td>
+</tr>
+<tr>
+<td>An <code>env</code> name is the variable of a secret</td>
+<td><code>{env: {API_KEY_FILE: x}}</code> with the secret <code>api_key</code></td>
+<td><code>env.API_KEY_FILE: conflicts with the variable of secret api_key</code></td>
+<td>cannot see it</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="what-the-module-builds"><a class="blume-heading-anchor" href="#what-the-module-builds">What the module builds</a></h2>
+<p>For every service the module writes a compose file with <strong>one compose
+service, <code>app</code></strong>, in the <strong>project <code>&lt;product&gt;_&lt;environment&gt;_&lt;service&gt;</code></strong>, for
+example <code>crafter_production_api</code>. Names of products, environments and
+services may not contain an underscore, so the project name is unambiguous.
+The containers are named by compose: <code>crafter_production_api-app-1</code>,
+<code>crafter_production_api-app-2</code>, and a new container always gets a number
+above the highest of the project. The module sets no <code>container_name</code> and
+publishes no ports: old and new containers must run side by side.</p>
+<p>The image is <code>&lt;artifact.ref&gt;:&lt;artifact.version&gt;</code>. <code>ref</code> must be an image
+name that docker accepts: an optional registry host (letters, digits, <code>-</code>
+and <code>.</code>) with an optional <code>:port</code> and <code>/</code>, then one or more lower-case path
+components separated by <code>/</code>, each made of letters and digits joined by <code>.</code>,
+<code>_</code>, <code>__</code> or one or more <code>-</code>, such as <code>registry.example.com:5000/shop/api</code>. <code>version</code>
+must be a docker tag: letters, digits, <code>_</code>, <code>.</code> and <code>-</code>, at most 128
+characters, not starting with <code>.</code> or <code>-</code>. A digest (<code>@sha256:...</code>) is not a
+<code>ref</code>, and neither is an upper-case path or an IPv6 host. Any other <code>ref</code>
+or <code>version</code> is an error of <code>check</code>, <code>prepare</code> and <code>release</code> (<code>artifact.ref "..." is not a valid image name</code>, <code>artifact.version "..." is not a valid image tag</code>). The module sets
+<code>restart: unless-stopped</code> and <code>stop_grace_period</code> from <code>stop_grace</code>. This is
+the compose file for the request of <a href="/onedeploy/getting-started#deploy-a-service-by-hand-with-the-docker-module">Getting started</a>,
+with <code>$DEMO</code> being <code>/home/me/onedeploy-demo</code>:</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="yaml" data-icon="yaml"><code><span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">secrets</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">    api_token</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">        file</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">/home/me/onedeploy-demo/secrets/api_token/1</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">services</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">    app</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">        command</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">            - </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">sh</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">            - </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">-c</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">            - </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">echo "$$GREETING from $$HOSTNAME" &gt; /tmp/index.html &amp;&amp; exec httpd -f -p 8080 -h /tmp</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">        env_file</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">            - </span><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">format</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">raw</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">              path</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">./app.8344f1dd5d2a.env</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">        healthcheck</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">            interval</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">2s</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">            retries</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">1</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">            start_interval</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">1s</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">            start_period</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">5s</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">            test</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">                - </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">CMD-SHELL</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">                - </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">test ! -e /tmp/drain &amp;&amp; wget -qO- http://127.0.0.1:8080/ &gt;/dev/null</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">            timeout</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">3s</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">        image</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">busybox:1.37</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">        init</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">true</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">        labels</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">            io.onedeploy.config-hash</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">6c3f63277326e5c3</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">            io.onedeploy.environment</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">local</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">            io.onedeploy.port</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"8080"</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">            io.onedeploy.product</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">demo</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">            io.onedeploy.revision</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">""</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">            io.onedeploy.service</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">web</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">            io.onedeploy.version</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"1.37"</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">        restart</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">unless-stopped</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">        secrets</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">            - </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">api_token</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">        stop_grace_period</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">10s</span></span></code></pre>
+<p>Every <code>$</code> in a value of the file is written as <code>$$</code>, so compose does not
+interpolate anything: what you wrote is what the container gets.</p>
+<h3 id="labels"><a class="blume-heading-anchor" href="#labels">Labels</a></h3>
+<p>Every container has, besides your <code>labels</code>:</p>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Label</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>io.onedeploy.product</code></td>
+<td>the product</td>
+</tr>
+<tr>
+<td><code>io.onedeploy.environment</code></td>
+<td>the environment</td>
+</tr>
+<tr>
+<td><code>io.onedeploy.service</code></td>
+<td>the service</td>
+</tr>
+<tr>
+<td><code>io.onedeploy.version</code></td>
+<td>the version of the artifact</td>
+</tr>
+<tr>
+<td><code>io.onedeploy.revision</code></td>
+<td>the commit of the artifact (<code>artifact.revision</code> of the request), empty when unknown</td>
+</tr>
+<tr>
+<td><code>io.onedeploy.config-hash</code></td>
+<td>the <a href="#config-hash">config hash</a></td>
+</tr>
+<tr>
+<td><code>io.onedeploy.port</code></td>
+<td>the <code>port</code> param, only when it is not 0</td>
+</tr>
+</tbody>
+</table></div>
+<p>Compose adds its own <code>com.docker.compose.project</code> and the others. The module
+finds the containers of a service by <code>com.docker.compose.project</code>, so it
+never touches a container it did not start.</p>
+<h3 id="networks-and-the-alias"><a class="blume-heading-anchor" href="#networks-and-the-alias">Networks and the alias</a></h3>
+<p>Each name in <code>networks</code> must be an existing docker network: the module
+declares it <code>external</code> and never creates it. The container joins each of
+them with an <strong>alias equal to the name of the service</strong>, so the services of
+one host reach each other by name (<code>http://api:3000</code>). Without <code>networks</code>
+compose creates a network of its own for the project, <code>&lt;project&gt;_default</code>,
+and <code>remove</code> deletes it.</p>
+<p>Docker’s DNS does not look at health: while old and new containers run side
+by side, both answer to the alias. Traffic that must not fail during a
+rollout goes through a proxy that follows health, see
+<a href="#how-a-proxy-follows-health">how a proxy follows health</a>.</p>
+<h3 id="secrets"><a class="blume-heading-anchor" href="#secrets">Secrets</a></h3>
+<p>For every secret in the request’s <code>secrets</code> (name to version) the module
+expects the regular file <code>&lt;secrets_dir&gt;/&lt;name&gt;/&lt;version&gt;</code>, which the core
+writes once and never rewrites (see
+<a href="/onedeploy/module-protocol#secret-files">secret files</a>), and:</p>
+<ul>
+<li>declares a compose file secret with that path, so the container sees the
+value of exactly that version in the file <code>/run/secrets/&lt;name&gt;</code>:
+<code>secrets: {db_password: {file: &lt;secrets_dir&gt;/db_password/3}}</code>;</li>
+<li>adds the variable <code>&lt;NAME&gt;_FILE=/run/secrets/&lt;name&gt;</code> to the environment,
+with the name in upper case: <code>db_password</code> gives <code>DB_PASSWORD_FILE</code>.</li>
+</ul>
+<p>A missing file is an error that names the secret and its version and not its
+value: <code>secret db_password version 3: file is missing</code>. A variable in <code>env</code>
+with the name <code>&lt;NAME&gt;_FILE</code> clashes with it and is an error. The version of a
+secret is a part of the <a href="#config-hash">config hash</a>, the content is not read:
+a new version of a secret is a new release of the service. Because the
+compose file of each version names the file of the secret version it was
+released with, a container started again from the completed version after a
+failed release gets the secret it had, not the new one. The file is mounted
+as the core wrote it: with mode <code>0444</code> a process that does not run as root
+can read it. Secret values are never printed, logged or put into a rendered
+file.</p>
+<h3 id="environment-variables"><a class="blume-heading-anchor" href="#environment-variables">Environment variables</a></h3>
+<p><code>env</code> is written into the file <code>app.&lt;hash&gt;.env</code>, one <code>NAME=value</code> per line
+sorted by name, and compose reads it with <code>format: raw</code>, so the line is the
+value <strong>verbatim</strong>: no interpolation, no quoting, no comment stripping.
+<code>a $HOME b #not-a-comment</code> arrives in the container as it was written.</p>
+<ul>
+<li>Names must match <code>^[A-Za-z_][A-Za-z0-9_]*$</code>.</li>
+<li>A value is a string, a number or a boolean. A boolean is <code>true</code> or <code>false</code>.
+A number keeps its text as it came in the request: the module does not
+parse it, so <code>4</code> is <code>4</code>, and <code>VERSION: 1.10</code> in the product file arrives as
+<code>1.10</code>. Numbers and booleans arrive as they were written; a spelling YAML
+would change (<code>0x10</code>, <code>True</code>) is refused when the file is read, and you write
+it in quotes (see <a href="/onedeploy/product-file#how-values-in-params-are-read">how values in params are read</a>).</li>
+<li>A value may not contain a newline. <code>null</code>, a list or a mapping is an error.</li>
+<li>An empty string is allowed: <code>KEY=</code>.</li>
+</ul>
+<h3 id="extra"><a class="blume-heading-anchor" href="#extra">extra</a></h3>
+<p><code>extra</code> is a mapping of compose service keys that is added to the <code>app</code> service as it is,
+for what the module has no param for: <code>init</code>, <code>cap_drop</code>, <code>read_only</code>,
+<code>command</code>, <code>user</code>, <code>ulimits</code>, <code>deploy.resources</code>, and so on.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="yaml" data-icon="yaml"><code><span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">params</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">  extra</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">    init</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">true</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">    read_only</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">true</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">    cap_drop</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: [</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">ALL</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">]</span></span></code></pre>
+<p>Five keys belong to the module, and setting them is an error that names
+them: <code>container_name</code>, <code>env_file</code>, <code>image</code>, <code>labels</code>, <code>ports</code>. For any other
+key <code>extra</code> wins, also over the keys the module sets for itself (<code>restart</code>,
+<code>healthcheck</code>, <code>networks</code>, <code>volumes</code>, <code>secrets</code>, <code>stop_grace_period</code>): you can
+replace them, and you are responsible for the result. Do not set <code>scale</code> or
+<code>deploy.replicas</code>: the module scales with <code>--scale</code> and <code>replicas</code>.</p>
+<p>Numbers in <code>extra</code> reach the compose file as they were written:
+<code>mem_limit: 1073741824</code> stays <code>1073741824</code>, <code>cpus: 0.50</code> stays <code>0.50</code>.</p>
+<h2 id="drain-and-health"><a class="blume-heading-anchor" href="#drain-and-health">Drain and health</a></h2>
+<p>A rollout is without downtime only if something in front of the service
+knows which containers may get traffic. The module and a proxy agree on a
+simple convention:</p>
+<ol>
+<li>A container serves when it is <code>running</code> and <code>healthy</code> (or has no
+healthcheck).</li>
+<li>Before an old container is stopped, <code>drain.command</code> runs in it and makes
+its healthcheck fail, so every proxy that follows health stops sending it
+requests; then the module waits <code>drain.wait</code>.</li>
+</ol>
+<p>The usual drain is a file and a healthcheck that looks for it:</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="yaml" data-icon="yaml"><code><span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">params</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">  healthcheck</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">    test</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: [</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"CMD-SHELL"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">, </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"test ! -e /tmp/drain &amp;&amp; wget -qO- http://127.0.0.1:3000/health &gt;/dev/null"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">]</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">    interval</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">2s</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">    retries</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">1</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">  drain</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">    command</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">touch /tmp/drain</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">    wait</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">6s</span></span></code></pre>
+<p>The healthcheck needs <code>interval * retries</code> to turn <code>unhealthy</code>, and the
+proxy needs a moment to notice. <code>drain.wait</code> must be longer than both, or
+requests still reach a container that is already being stopped. With the
+defaults (<code>interval: 5s</code>, <code>retries: 3</code>) a container takes up to 15 s to
+become unhealthy, longer than the default <code>wait</code> of 10 s: set them
+together.</p>
+<p>A failing <code>drain.command</code> is logged and does not stop the rollout.</p>
+<p>The drain command must be <strong>idempotent</strong>: <code>state.json</code> records a container
+before its drain command runs and again, with the time, after it returned.
+If the module is killed in between, the next call cannot know whether the
+command ran, so it runs it again and waits the full <code>drain.wait</code>. When the
+time is recorded, the next call does not run the command again and waits
+only what is left of <code>drain.wait</code>. <code>touch /tmp/drain</code> is idempotent.</p>
+<h2 id="how-a-proxy-follows-health"><a class="blume-heading-anchor" href="#how-a-proxy-follows-health">How a proxy follows health</a></h2>
+<p>The module knows nothing about proxies. A proxy (or its config generator)
+keeps the list of upstreams itself, from docker:</p>
+<ul>
+<li>The containers of a service: the label <code>io.onedeploy.product</code>,
+<code>io.onedeploy.environment</code> and <code>io.onedeploy.service</code>.</li>
+<li>Whether to send traffic to one: <code>State.Status</code> is <code>running</code> and
+<code>State.Health.Status</code> is <code>healthy</code>, or there is no healthcheck.</li>
+<li>Where: the address of the container in one of its networks, and the port
+from the label <code>io.onedeploy.port</code> (or from your own labels, such as the
+route labels of the example).</li>
+</ul>
+<p>Changes are seen as docker events (<code>start</code>, <code>die</code>, <code>health_status</code>) or by
+polling <code>docker ps</code>. A new container is added when it becomes <code>healthy</code>; an
+old one disappears from the list when its drain makes it <code>unhealthy</code>, a few
+seconds before it is stopped. <code>onedeploy-docker status</code> shows the same
+information as JSON: the instances with <code>state</code>, <code>health</code> and <code>serving</code>.</p>
+<h2 id="the-rolling-rollout"><a class="blume-heading-anchor" href="#the-rolling-rollout">The rolling rollout</a></h2>
+<p><code>rolling</code> is the default. A release is asked to bring the service to the
+request: <code>replicas</code> containers of the image and the config of the request.
+Step by step, for a new version when containers of the old one run:</p>
+<ol>
+<li><strong>Check.</strong> Every secret has its file in <code>secrets_dir</code>, the params are
+valid and the compose and env files can be rendered. A failure here
+changes nothing.</li>
+<li><strong>Clean up leftovers.</strong> Containers that do not run (<code>exited</code>, <code>dead</code>,
+<code>created</code>) are removed: they are left by an earlier failed or interrupted
+attempt, serve nothing and would be started again by <code>compose up</code>.</li>
+<li><strong>Write the files.</strong> <code>app.&lt;hash&gt;.env</code> and <code>compose.&lt;hash&gt;.yaml</code> of the
+new version go to the service directory. If the new version differs from
+the one that completed last, <code>state.json</code> records it as the <code>target</code>
+before the first container starts.</li>
+<li><strong>Start the new containers next to the old ones.</strong>
+<code>docker compose -p &lt;project&gt; -f compose.&lt;hash&gt;.yaml up -d --no-recreate --no-deps --scale app=&lt;old + new&gt;</code>: <code>replicas</code> new containers, the old
+ones untouched.</li>
+<li><strong>Wait until the new containers are healthy</strong>, polling every second, at
+most <code>rollout.timeout</code>. A container without a healthcheck counts after it
+has run for <code>rollout.settle</code>. A new container that exits, or restarts,
+fails the wait at once.</li>
+<li><strong>Settle.</strong> Wait <code>rollout.settle</code> once more (only when there are old
+containers), then look at the containers again: if a new container
+stopped, restarted or is no longer healthy, the release fails here
+(case 2 of <a href="#when-something-fails">When something fails</a>: the previous
+version keeps serving). The old containers to drain are taken from this
+fresh look, so one that began to serve during the call (it was still
+<code>starting</code> when the call began) is drained and waited for like the others.</li>
+<li><strong>Drain.</strong> The old containers are recorded in <code>state.json</code> as <code>drained</code>
+(from now on they do not count as serving, whatever docker says of their
+health). <code>drain.command</code> runs in each old container that serves, the
+time it returned is recorded, then the module waits <code>drain.wait</code> once for
+all of them. While they drain the new containers get all the traffic, so
+after the wait the module looks at them again, as after settle: if a new
+container stopped, restarted or is no longer healthy, the release fails
+here, and the error says it happened <code>while the old ones drained</code>. The
+old containers are drained and serve no more, so when no new container
+serves either this is case 5 of
+<a href="#when-something-fails">When something fails</a>: everything goes and the
+previous version is started again. When some new containers still serve
+it is case 4: the previous version is started next to them (with
+<code>rolling</code>), then the rest goes.</li>
+<li><strong>Stop and remove.</strong> All old containers are stopped at the same time,
+each with <code>docker stop -t &lt;stop_grace&gt;</code>, then removed with <code>docker rm -f</code>.</li>
+<li><strong>Complete.</strong> <code>state.json</code> records the new version as <code>completed</code> and
+clears <code>target</code> and <code>drained</code>. Compose and env files that neither the
+completed version nor a remaining container needs are deleted, and old
+images are removed (<a href="#keep_images">keep_images</a>).</li>
+</ol>
+<p>At no moment are the old containers touched before all the new ones are
+healthy, and at no moment do fewer than <code>replicas</code> healthy containers serve.
+The first release of a service has no old containers: steps 4 and 5, then 9.
+The cost is capacity: during a rollout twice the <code>replicas</code> run, and the
+service must be able to run in two versions at once.</p>
+<p>A release whose config hash is the one that completed last and whose
+containers are all healthy changes nothing: the answer is <code>changed: false</code>.</p>
+<h3 id="config-hash"><a class="blume-heading-anchor" href="#config-hash">Config hash</a></h3>
+<p>The config hash is the first 16 hex digits of the sha256 of the compose file
+(without the revision and hash labels), the env file and the names and
+versions of the secrets. A different hash is a different version of the
+service and is rolled out; the files are named by the beginning of the hash.
+It changes with: the artifact <code>ref</code> and <code>version</code>, <code>env</code>, <code>volumes</code>,
+<code>networks</code>, <code>labels</code>, <code>port</code>, <code>healthcheck</code>, <code>stop_grace</code>, <code>extra</code>, the
+names and versions of secrets (and, for a service with secrets, the path of <code>secrets_dir</code>). It does <strong>not</strong>
+change with <code>replicas</code>, <code>drain</code>, <code>rollout</code>, <code>keep_images</code> or the commit
+(<code>artifact.revision</code>); to the module they are not a new version.</p>
+<h3 id="recreate"><a class="blume-heading-anchor" href="#recreate">Recreate</a></h3>
+<p><code>rollout.strategy: recreate</code> is for a service that must never run twice (a
+database, a queue, something with a writable volume). With old containers
+present the module does steps 7 and 8 <strong>first</strong> (there are no new containers yet to look at): drain and stop the old
+ones. Then it starts <code>replicas</code> new containers and waits until they are
+healthy. The service is down between the two. If the new containers do not
+become healthy, the previous version is started again (see below). When there
+are no old containers, <code>recreate</code> is the same as <code>rolling</code>.</p>
+<h3 id="scaling"><a class="blume-heading-anchor" href="#scaling">Scaling</a></h3>
+<p>A request with the same config hash as the completed version and another
+<code>replicas</code> is a rescale, not a rollout:</p>
+<ul>
+<li><strong>Up:</strong> <code>compose up --scale</code> starts the missing containers; the module waits
+until all <code>replicas</code> are healthy.</li>
+<li><strong>Down:</strong> the module keeps <code>replicas</code> containers (those that serve first,
+then the oldest) and drains, stops and removes the others, as in steps 7
+and 8.</li>
+</ul>
+<p>The same request again also repairs a service: a container that is
+<code>unhealthy</code> or <code>exited</code>, or that was drained by an earlier call, is not
+counted; it is replaced by a new one and removed.</p>
+<h3 id="when-something-fails"><a class="blume-heading-anchor" href="#when-something-fails">When something fails</a></h3>
+<p>The rule behind every case: <strong>a failed release removes a container that
+serves only when the completed version serves with all its <code>replicas</code>.</strong>
+Otherwise the containers that serve stay, whatever version they are, and
+the error says what serves. “Serves” means: running, not drained, and
+<code>healthy</code> (or without a healthcheck). The completed version is the one in
+<code>completed</code> of <code>state.json</code>.</p>
+<p>A failure before anything started (a secret file is missing, the params or
+<code>env</code> are invalid, docker cannot be reached) changes nothing. After that,
+what the module does depends on what serves when the release fails:</p>
+<ol>
+<li><strong>The request is for the version that completed</strong> (a re-release, a
+rescale or a repair). Only the containers this call started that do not
+serve are removed; nothing else is touched, and another version is never
+started in its place. The error ends with what serves, for example
+<code>; the service is degraded: 1 instance of version 14 serves</code>, or with
+nothing when all <code>replicas</code> serve.</li>
+<li><strong>The completed version serves with all its replicas.</strong> Every other
+container of the project goes: the new ones and those of an earlier
+interrupted release, serving or not. The error ends with
+<code>; the previous version keeps serving</code>. The next <code>release</code> call starts
+the rollout again.</li>
+<li><strong>The completed version serves, but with fewer than its replicas.</strong>
+Containers of the new version and of earlier interrupted releases that
+do not serve go; those that serve stay. The error says the service is
+degraded and counts what serves per version: <code>; the service is degraded: 1 instance of version 14 and 1 of version 15 serve</code>.</li>
+<li><strong>Nothing of the completed version serves, but other containers do</strong>,
+for example because an earlier call had already drained the old
+containers when it was killed:
+<ul>
+<li>when <strong>all <code>replicas</code> of the new version serve</strong> (the release failed
+only while cleaning up, such as a <code>docker stop</code> of an old container),
+nothing is rolled back: the new version stays, the error ends with
+<code>; the new version serves with all &lt;n&gt; instances, the next release call removes the rest</code>, and the next call with the same request completes the
+release;</li>
+<li>with <code>rolling</code>, the module rolls back the way it rolls forward: it
+starts the completed version with its replicas <strong>next to</strong> what serves,
+waits until it is healthy (at most <code>rollout.timeout</code>), then drains and
+removes everything else. The error ends with
+<code>; the previous version was started again</code>. If compose creates fewer
+than its replicas or the completed version does not become healthy, the containers it started that do not serve
+are removed, the serving ones stay, and the error says
+<code>; starting the previous version failed: ...; the service is degraded: ...</code> with the counts;</li>
+<li>with <code>recreate</code>, every container is removed and the completed version
+is started, as two versions may never run side by side there;</li>
+<li>with no completed version at all (no <code>state.json</code>, for example the
+service directory was lost while its containers kept running), the
+containers of the new version that do not serve are removed and the
+others stay. Nothing was lost by the call, so the error only says what
+serves: <code>; 2 instances of version 14 serve</code>.</li>
+</ul>
+</li>
+<li><strong>Nothing serves.</strong> Every container of the project is removed and the
+completed version is started again with its replicas and waited until
+healthy: <code>; the previous version was started again</code>, or
+<code>; starting the previous version failed: ...</code>. If removing a container
+fails, the module stops there with that error and starts nothing. For
+the first release of a service (no completed version) the new
+containers are removed: <code>; the service is degraded: no instance serves</code>.</li>
+<li><strong>The call is cancelled</strong> (<code>timeout_ms</code> is over, or the module gets
+<code>SIGTERM</code> or <code>SIGINT</code>): no cleanup, there is no time for it. The error
+says what was interrupted (<code>stopped while waiting for ... to become healthy</code>, <code>stopped while settling</code>, <code>stopped while draining</code>, or
+<code>docker compose up: stopped: context canceled</code> for a cancelled
+command) and what serves; the next call continues from
+what <code>state.json</code> and the containers say.</li>
+</ol>
+<p>The answer says the same in <code>serves</code> (see
+<a href="/onedeploy/module-protocol#prepare-release-and-remove">the module protocol</a>), so the
+core does not have to read the English. It is computed from one look at the
+containers at the end of the failed call, the same look the end of the error
+comes from:</p>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th><code>serves</code></th>
+<th>Meaning</th>
+<th>When</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>target</code></td>
+<td>The version of the request serves with at least the request’s <code>replicas</code>, and nothing else serves.</td>
+<td>Case 4 when the new version serves in full; case 1 when all replicas serve.</td>
+</tr>
+<tr>
+<td><code>previous</code></td>
+<td>The completed version serves with at least its <code>replicas</code>, and nothing else serves.</td>
+<td>Case 2; case 1 when a rescale failed and the completed release still serves in full; a successful start of the completed version in cases 4 and 5; case 6 when the completed version still serves in full.</td>
+</tr>
+<tr>
+<td><code>none</code></td>
+<td>No instance serves.</td>
+<td>A failed first release (case 5), a failed start of the completed version.</td>
+</tr>
+<tr>
+<td><code>mixed</code></td>
+<td>Anything else: fewer instances than wanted, or instances of several versions.</td>
+<td>Cases 1 and 3, and every partial outcome, such as a start of the completed version that created or brought up fewer than its replicas.</td>
+</tr>
+</tbody>
+</table></div>
+<p>A failure before anything started (case “changes nothing” above) has no
+<code>serves</code>, and <code>changed</code> is <code>false</code> then. On success the answer carries the
+<code>config_hash</code> that <code>status</code> reports from then on.</p>
+<p>After cases 2, 3 and 4 (except when the new version serves in full) and 5,
+<code>target</code> is dropped from <code>state.json</code>, except when a container cannot be
+removed before the completed version is started again (cases 4 with
+<code>recreate</code> and 5): the module then stops with that error and <code>target</code> stays,
+so the next call goes on from there. The module takes no action on its own
+after it returned: it is a command, not a daemon. Docker restarts crashed
+containers by <code>restart: unless-stopped</code>.</p>
+<h3 id="a-release-that-was-interrupted"><a class="blume-heading-anchor" href="#a-release-that-was-interrupted">A release that was interrupted</a></h3>
+<p>If the module is killed in the middle of a release (the core killed its
+process group when the time was up, the host rebooted, <code>kill -9</code>), nothing is
+cleaned up; the docker commands it ran die with it. The service may have
+containers of two versions, and <code>state.json</code> has the <code>target</code> and the
+<code>drained</code> containers. Call <code>release</code> again:</p>
+<ul>
+<li>With the <strong>same request</strong>, the release continues: target containers that
+are healthy and not drained are used as they are, missing ones are
+created, and everything else (old containers, drained or unhealthy ones)
+is drained and removed. A drain that was interrupted is not repeated where
+its command returned: the call waits only what is left of <code>drain.wait</code>;
+where the command may not have run, it runs again.</li>
+<li>With the <strong>request of the previous version</strong>, the service converges to
+that version: the containers of the interrupted version go.</li>
+</ul>
+<p>If that call fails, the rules above apply. Either way the answer is a
+normal release, and calling it again changes nothing. The module relies on
+no memory of the process, only on <code>state.json</code> and on what docker shows.</p>
+<h2 id="files-in-the-service-directory"><a class="blume-heading-anchor" href="#files-in-the-service-directory">Files in the service directory</a></h2>
+<p>The module keeps its files in <code>dir</code> of the request (the service’s own
+directory, which must be an absolute path) and touches no other file: it
+only reads the secret files. It creates the directory with mode <code>0700</code> when
+it does not exist and writes its files with mode <code>0600</code>, because the env
+file often holds a password. It writes them atomically (a temporary file,
+then a rename); <code>state.json</code> is also synced to disk before and after the
+rename, so a power loss never leaves a half-written one. <code>remove</code> deletes
+only files with the names below. The directory also holds <code>.lock</code>, the lock
+that <code>pkg/module</code> takes for <code>prepare</code>, <code>release</code> and <code>remove</code> (see
+<a href="/onedeploy/module-protocol#one-process-at-a-time">the module protocol</a>); it is not one
+of the module’s files and <code>remove</code> leaves it.</p>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>File</th>
+<th>What it is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>compose.&lt;12 hex&gt;.yaml</code></td>
+<td>The compose file of one version; the digits are the beginning of the <a href="#config-hash">config hash</a>. Its name is its content, so it is never rewritten under the same name.</td>
+</tr>
+<tr>
+<td><code>app.&lt;12 hex&gt;.env</code></td>
+<td>The env file; the digits are the beginning of the sha256 of its text. Several versions with the same env share one file.</td>
+</tr>
+<tr>
+<td><code>state.json</code></td>
+<td>The module’s record of the service.</td>
+</tr>
+</tbody>
+</table></div>
+<p>The compose and env files of earlier versions stay while a container of
+that version exists or the version is the completed one, and are deleted
+when a release completes. <code>state.json</code>:</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="json" data-icon="json"><code><span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">{</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">  "format"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">1</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">  "completed"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: {</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">    "hash"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"44c9743f0338014c"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">    "compose"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"compose.44c9743f0338.yaml"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">    "replicas"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">2</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">    "version"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"1.36"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">    "revision"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"9f8e7d6c5b4a39281706f5e4d3c2b1a098765432"</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">  },</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">  "target"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: {</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">    "hash"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"5a1d0b7e92c34f10"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">    "compose"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"compose.5a1d0b7e92c3.yaml"</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">  },</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">  "drained"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: [</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">    {</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"id"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"4edd3ad088dfecc986ef0210ef66ac081ec5bf7787495c2678fff02ddeb10e6a"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">, </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"at"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"2026-12-03T10:15:04Z"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">},</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">    {</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"id"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"9b2c41f0d7a3e6b85c1f2a9d4e7b0c3f6a8d1e4b7c0f3a6d9e2b5c8f1a4d7e0b"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">}</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">  ]</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">}</span></span></code></pre>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>format</code></td>
+<td><code>1</code>. A file with another format, or with an unknown key, is refused.</td>
+</tr>
+<tr>
+<td><code>completed</code></td>
+<td>The last release that finished: the config <code>hash</code>, its <code>compose</code> file, the number of <code>replicas</code> (at least 1), the <code>version</code> and the <code>revision</code> (omitted when unknown). Missing before the first release. This is what is started again after a failed release, and what <code>status</code> reports.</td>
+</tr>
+<tr>
+<td><code>target</code></td>
+<td>The release in progress when it brings a version other than the completed one; missing otherwise. It is set before the first container starts and dropped when the release completes or has been rolled back.</td>
+</tr>
+<tr>
+<td><code>drained</code></td>
+<td>The containers that were drained or whose stop began: <code>id</code> is the full container id, <code>at</code> the time the drain command returned. An entry without <code>at</code> was written before the command ran; the next call runs the command in that container again. They do not count as serving, whatever docker says. Entries of containers that no longer exist are dropped.</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>state.json</code> has no secrets and is not a source of truth for anyone but the
+module: what runs is what docker says.</p>
+<h2 id="keep_images"><a class="blume-heading-anchor" href="#keep_images">keep_images</a></h2>
+<p>After a release completes, the module lists the local images of the
+artifact’s <code>ref</code> (newest first by creation time, untagged ones left out),
+keeps the first <code>keep_images</code> and the one just released, and runs <code>docker image rm</code> on the rest. An image that a container still uses is refused by
+docker; that is logged and does not fail the release. <code>keep_images: 0</code> keeps
+only the released image. The list counts all local tags of the <code>ref</code>,
+whichever service uses them.</p>
+<h2 id="the-other-commands"><a class="blume-heading-anchor" href="#the-other-commands">The other commands</a></h2>
+<p><code>check</code>, <code>prepare</code>, <code>status</code> and <code>remove</code> of the module; their JSON is in
+<a href="/onedeploy/module-protocol">the module protocol</a>.</p>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>check</code></td>
+<td>Validates the params and renders the files, then asks the registry about <code>&lt;ref&gt;:&lt;version&gt;</code> without pulling it (<code>docker buildx imagetools inspect</code>; without buildx: <code>docker manifest inspect</code>, then a pull and <code>docker image inspect</code>). Answers with the digest and the commit from the image label <code>org.opencontainers.image.revision</code>. A missing tag is <code>missing: true</code> (together with an error message); a refusal of the registry (<code>denied</code>, <code>unauthorized</code>) is an error, never “missing”. <code>downtime</code> is <code>true</code> for <code>rollout.strategy: recreate</code>. <code>release_timeout_ms</code> is <code>2 × rollout.timeout + rollout.settle + 2 × (drain.wait + stop_grace) + 60s</code>: a rollout and a roll back may each wait for health, drain and stop, and docker needs time of its own. Warnings, which stop nothing: <code>params</code> has no <code>healthcheck</code>; a network of <code>networks</code> does not exist on this host; <code>drain.command</code> is set and <code>drain.wait</code> is not above the healthcheck’s <code>interval × retries</code>; the compose plugin is older than 2.30.0.</td>
+</tr>
+<tr>
+<td><code>prepare</code></td>
+<td>Checks the secret files and the params, then <code>docker pull &lt;ref&gt;:&lt;version&gt;</code>. Touches nothing that runs.</td>
+</tr>
+<tr>
+<td><code>status</code></td>
+<td>Reads <code>state.json</code> and lists every container of the project, also stopped ones: id, name, version, config hash, state, health, whether it serves (running, not drained, healthy or without a healthcheck), start time, restarts. <code>version</code>, <code>revision</code> and <code>config_hash</code> are those of <code>completed</code>; <code>in_progress</code> is <code>true</code> when <code>state.json</code> has a <code>target</code>; <code>wanted</code> is <code>replicas</code> of the request’s params when the request names an artifact (no params, <code>null</code> or <code>{}</code> mean the default, <code>1</code>), and <code>replicas</code> of <code>completed</code> when it does not; <code>converged</code> is <code>true</code> when the request renders to the config hash of <code>completed</code>, there is no <code>target</code>, every container is of that hash and serves, and as many serve as wanted. <code>present</code> is true when there is a container or a completed release. An unreadable <code>state.json</code> is an error.</td>
+</tr>
+<tr>
+<td><code>remove</code></td>
+<td><code>docker compose down --remove-orphans</code> with any compose file of the service (a failure is logged, the next steps run anyway), then stops (<code>stop_grace</code>) and removes any container of the project that is left, then deletes the compose files, the env files and <code>state.json</code>, in that order. It does not drain, and keeps the service directory with its <code>.lock</code>, the secrets and the images. Without anything to remove it answers <code>changed: false</code>.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="who-is-trusted"><a class="blume-heading-anchor" href="#who-is-trusted">Who is trusted</a></h2>
+<p>Whoever writes the product file controls the host, just as they choose the
+image. <code>volumes</code> mounts any host path into the container, and <code>extra</code> sets any
+compose key the module does not own: <code>privileged: true</code>, <code>pid: host</code>,
+<code>network_mode: host</code>, <code>cap_add</code>, <code>devices</code>, a <code>user</code> of <code>0</code>. The module does
+not limit them; it only keeps the keys it needs for itself (<code>container_name</code>,
+<code>env_file</code>, <code>image</code>, <code>labels</code>, <code>ports</code>). Review a product file as you review
+code that runs as the agent’s user, and give that user only the docker access
+it needs.</p>
+<h2 id="known-limits"><a class="blume-heading-anchor" href="#known-limits">Known limits</a></h2>
+<ul>
+<li><strong>A process that ignores <code>SIGTERM</code> as PID 1</strong> makes every stop wait the
+whole <code>stop_grace</code> before docker kills it (a shell script or a program
+that does not handle the signal). Every old container is stopped in
+parallel, so a rollout takes one <code>stop_grace</code> longer, not N. Give the
+container an init process that forwards signals: <code>extra: {init: true}</code>.</li>
+<li><strong>One compose service per onedeploy service.</strong> The module runs a single
+<code>app</code> service; a web server and a worker are two services of the product.</li>
+<li><strong>No published ports and no <code>container_name</code></strong>, because old and new
+containers run together. Reach a service through a network and a proxy.</li>
+<li><strong>Both versions run at once.</strong> A service that cannot (a single writer) uses
+<code>recreate</code> and accepts the downtime.</li>
+<li><strong>Docker’s DNS ignores health.</strong> Direct calls between services by alias can
+fail for a moment during a rollout; only traffic through a proxy that
+follows health is protected.</li>
+<li><strong>A new version that dies after the old containers were stopped</strong> is not
+noticed by the release: the module looks at the new containers after
+settle and again after the drain wait, then stops the old ones and records
+the release as completed. A crash after that is not a failure of the
+release; the next <code>status</code> shows it (<code>serving</code> below <code>wanted</code>,
+<code>converged: false</code>), and docker restarts the container by
+<code>restart: unless-stopped</code>.</li>
+<li><strong>Capacity.</strong> A rolling release needs room for <code>replicas</code> extra containers
+for a while.</li>
+<li><strong>The time of a call is the sum of its waits.</strong> The wait for health is up to
+<code>rollout.timeout</code>, then <code>settle</code>, <code>drain.wait</code> and <code>stop_grace</code>, and a
+failed release may roll back with the same waits. <code>check</code> returns the sum
+as <code>release_timeout_ms</code>; the core gives the call at least that as
+<code>timeout_ms</code>. A call that runs out of it is cancelled without cleanup (see
+<a href="#when-something-fails">when something fails</a>).</li>
+<li><strong>A new version of the module may render differently.</strong> The config hash is
+the hash of the rendered files, so a module that writes them differently
+changes the hash of every service, and the next release of each replaces
+its containers.</li>
+<li>The registry login is the one of the host’s docker. The module has no
+registry credentials of its own.</li>
+</ul>
+</article><section aria-label="Was this page helpful?" class="mx-auto mt-12 flex max-w-content items-center justify-between gap-4 border-border border-t pt-6" data-blume-page-feedback><p class="text-muted-foreground text-sm">Was this page helpful?</p><div class="flex items-center gap-2" data-feedback-actions><button class="inline-flex items-center gap-2 rounded-blume border border-border px-4 py-2 text-foreground text-sm transition-colors hover:border-foreground" data-feedback-value="yes" type="button"><svg aria-hidden="true" height="16" width="16"><use href="#blume-i-thumbs-up"></use></svg>Yes</button><button class="inline-flex items-center gap-2 rounded-blume border border-border px-4 py-2 text-foreground text-sm transition-colors hover:border-foreground" data-feedback-value="no" type="button"><svg aria-hidden="true" height="16" width="16"><use href="#blume-i-thumbs-down"></use></svg>No</button></div><p class="hidden text-muted-foreground text-sm" data-feedback-thanks>Thanks for your feedback!</p></section><script type="module" src="/onedeploy/_astro/PageFeedback.astro_astro_type_script_index_0_lang.VfC0lTs-.js"></script><nav aria-label="Pagination" class="mx-auto mt-12 flex max-w-content justify-between gap-4 border-border border-t pt-6 max-md:flex-col"><a class="flex max-w-[48%] flex-1 items-center gap-2 rounded-blume border border-border px-4 py-3 text-foreground transition-colors hover:border-foreground max-md:max-w-full" href="/onedeploy/development"><svg aria-hidden="true" class="rtl:-scale-x-100" height="16" width="16"><use href="#blume-i-arrow-left"></use></svg><span class="min-w-0"><span class="block text-muted-foreground text-xs max-md:hidden">Previous</span><span class="block truncate font-medium">Development</span></span></a></nav></main><aside aria-label="On this page" class="sticky top-16 hidden h-[calc(100dvh-4rem)] scrollbar-thin scrollbar-thumb-border scrollbar-track-transparent overflow-y-auto px-4 pt-6 pb-10 text-sm xl:block" data-blume-toc><p class="mb-3 font-semibold text-foreground text-sm">On this page</p><blume-toc class="block"><ul class="m-0 list-none p-0"><li data-depth="2" style="padding-inline-start:0rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#params">Params</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#healthcheck">healthcheck</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#drain">drain</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#rollout">rollout</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#errors-in-params">Errors in params</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#what-the-module-builds">What the module builds</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#labels">Labels</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#networks-and-the-alias">Networks and the alias</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#secrets">Secrets</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#environment-variables">Environment variables</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#extra">extra</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#drain-and-health">Drain and health</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#how-a-proxy-follows-health">How a proxy follows health</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#the-rolling-rollout">The rolling rollout</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#config-hash">Config hash</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#recreate">Recreate</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#scaling">Scaling</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#when-something-fails">When something fails</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#a-release-that-was-interrupted">A release that was interrupted</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#files-in-the-service-directory">Files in the service directory</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#keep_images">keep_images</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#the-other-commands">The other commands</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#who-is-trusted">Who is trusted</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#known-limits">Known limits</a></li></ul></blume-toc><div class="space-y-0.5 mt-8 border-border border-t pt-4" data-blume-page-actions data-i18n-chat-prompt="Read {url} so I can ask you questions about this page." data-i18n-copied="Copied!" data-i18n-copy-failed="Copy failed" data-i18n-generating="Generating…" data-md="/modules/docker.md"><a class="flex w-full items-center gap-2.5 py-1.5 text-start text-muted-foreground text-sm transition-colors hover:text-foreground" href="https://github.com/alekzonder/onedeploy/edit/main/docs/modules/docker.md" rel="noreferrer" target="_blank"><span><svg class="size-4 shrink-0" fill="currentColor" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg"><path fill-rule="evenodd" clip-rule="evenodd" d="M8 0C3.58 0 0 3.58 0 8C0 11.54 2.29 14.53 5.47 15.59C5.87 15.66 6.02 15.42 6.02 15.21C6.02 15.02 6.01 14.39 6.01 13.72C4 14.09 3.48 13.23 3.32 12.78C3.23 12.55 2.84 11.84 2.5 11.65C2.22 11.5 1.82 11.13 2.49 11.12C3.12 11.11 3.57 11.7 3.72 11.94C4.44 13.15 5.59 12.81 6.05 12.6C6.12 12.08 6.33 11.73 6.56 11.53C4.78 11.33 2.92 10.64 2.92 7.58C2.92 6.71 3.23 5.99 3.74 5.43C3.66 5.23 3.38 4.41 3.82 3.31C3.82 3.31 4.49 3.1 6.02 4.13C6.66 3.95 7.34 3.86 8.02 3.86C8.7 3.86 9.38 3.95 10.02 4.13C11.55 3.09 12.22 3.31 12.22 3.31C12.66 4.41 12.38 5.23 12.3 5.43C12.81 5.99 13.12 6.7 13.12 7.58C13.12 10.65 11.25 11.33 9.47 11.53C9.76 11.78 10.01 12.26 10.01 13.01C10.01 14.08 10 14.94 10 15.21C10 15.42 10.15 15.67 10.55 15.59C13.71 14.53 16 11.53 16 8C16 3.58 12.42 0 8 0Z"/></svg></span>Edit on GitHub</a><button class="flex w-full items-center gap-2.5 py-1.5 text-start text-muted-foreground text-sm transition-colors hover:text-foreground" data-blume-scroll-top type="button"><svg aria-hidden="true" height="16" width="16"><use href="#blume-i-arrow-up"></use></svg>Scroll to top</button><button class="flex w-full items-center gap-2.5 py-1.5 text-start text-muted-foreground text-sm transition-colors hover:text-foreground" data-blume-copy-page type="button"><svg aria-hidden="true" height="16" width="16"><use href="#blume-i-copy"></use></svg><span data-blume-copy-label>Copy as Markdown</span></button><details class="group relative" data-blume-dropdown><summary class="flex w-full items-center gap-2.5 py-1.5 text-start text-muted-foreground text-sm transition-colors hover:text-foreground cursor-pointer list-none [&amp;::-webkit-details-marker]:hidden"><svg aria-hidden="true" height="16" width="16"><use href="#blume-i-external-link"></use></svg>Open in chat<svg aria-hidden="true" class="ms-auto transition-transform group-open:rotate-180" height="14" width="14"><use href="#blume-i-chevron-down"></use></svg></summary><div class="absolute top-full right-2 z-50 mt-1 w-max min-w-[14rem] max-w-[22rem] rounded-blume border border-border bg-background p-1 shadow-xl" data-blume-menu><a class="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-start text-muted-foreground text-sm transition-colors hover:bg-muted hover:text-foreground" data-open-in="v0" rel="noreferrer" target="_blank"><span><svg class="size-4 shrink-0" fill="currentColor" viewBox="0 0 147 70" xmlns="http://www.w3.org/2000/svg"><path d="M56 50.2031V14H70V60.1562C70 65.5928 65.5928 70 60.1562 70C57.5605 70 54.9982 68.9992 53.1562 67.1573L0 14H19.7969L56 50.2031Z"/><path d="M147 56H133V23.9531L100.953 56H133V70H96.6875C85.8144 70 77 61.1856 77 50.3125V14H91V46.1562L123.156 14H91V0H127.312C138.186 0 147 8.81439 147 19.6875V56Z"/></svg></span><span class="flex-1">Open in v0</span><svg aria-hidden="true" height="13" width="13"><use href="#blume-i-external-link"></use></svg></a><hr class="my-1 border-border border-t"><a class="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-start text-muted-foreground text-sm transition-colors hover:bg-muted hover:text-foreground" data-open-in="chatgpt" rel="noreferrer" target="_blank"><span><svg class="size-4 shrink-0" fill="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z"/></svg></span><span class="flex-1">Open in ChatGPT</span><svg aria-hidden="true" height="13" width="13"><use href="#blume-i-external-link"></use></svg></a><a class="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-start text-muted-foreground text-sm transition-colors hover:bg-muted hover:text-foreground" data-open-in="claude" rel="noreferrer" target="_blank"><span><svg class="size-4 shrink-0" fill="currentColor" viewBox="0 0 12 12" xmlns="http://www.w3.org/2000/svg"><path clip-rule="evenodd" fill-rule="evenodd" d="M2.3545 7.9775L4.7145 6.654L4.7545 6.539L4.7145 6.475H4.6L4.205 6.451L2.856 6.4145L1.6865 6.366L0.5535 6.305L0.268 6.2445L0 5.892L0.0275 5.716L0.2675 5.5555L0.6105 5.5855L1.3705 5.637L2.5095 5.716L3.3355 5.7645L4.56 5.892H4.7545L4.782 5.8135L4.715 5.7645L4.6635 5.716L3.4845 4.918L2.2085 4.074L1.5405 3.588L1.1785 3.3425L0.9965 3.1115L0.9175 2.6075L1.2455 2.2465L1.686 2.2765L1.7985 2.307L2.245 2.65L3.199 3.388L4.4445 4.3045L4.627 4.4565L4.6995 4.405L4.709 4.3685L4.627 4.2315L3.9495 3.0085L3.2265 1.7635L2.9045 1.2475L2.8195 0.938C2.78711 0.819128 2.76965 0.696687 2.7675 0.5735L3.1415 0.067L3.348 0L3.846 0.067L4.056 0.249L4.366 0.956L4.867 2.0705L5.6445 3.5855L5.8725 4.0345L5.994 4.4505L6.0395 4.578H6.1185V4.505L6.1825 3.652L6.301 2.6045L6.416 1.257L6.456 0.877L6.644 0.422L7.0175 0.176L7.3095 0.316L7.5495 0.6585L7.516 0.8805L7.373 1.806L7.0935 3.2575L6.9115 4.2285H7.0175L7.139 4.1075L7.6315 3.4545L8.4575 2.4225L8.8225 2.0125L9.2475 1.5605L9.521 1.345H10.0375L10.4175 1.9095L10.2475 2.4925L9.7155 3.166L9.275 3.737L8.643 4.587L8.248 5.267L8.2845 5.322L8.3785 5.312L9.8065 5.009L10.578 4.869L11.4985 4.7115L11.915 4.9055L11.9605 5.103L11.7965 5.5065L10.812 5.7495L9.6575 5.9805L7.938 6.387L7.917 6.402L7.9415 6.4325L8.716 6.5055L9.047 6.5235H9.858L11.368 6.636L11.763 6.897L12 7.216L11.9605 7.4585L11.353 7.7685L10.533 7.574L8.6185 7.119L7.9625 6.9545H7.8715V7.0095L8.418 7.5435L9.421 8.4485L10.6755 9.6135L10.739 9.9025L10.578 10.13L10.408 10.1055L9.3055 9.277L8.88 8.9035L7.917 8.0935H7.853V8.1785L8.075 8.503L9.2475 10.2635L9.3085 10.8035L9.2235 10.98L8.9195 11.0865L8.5855 11.0255L7.8985 10.063L7.191 8.9795L6.6195 8.008L6.5495 8.048L6.2125 11.675L6.0545 11.86L5.69 12L5.3865 11.7695L5.2255 11.396L5.3865 10.658L5.581 9.696L5.7385 8.931L5.8815 7.981L5.9665 7.665L5.9605 7.644L5.8905 7.653L5.1735 8.6365L4.0835 10.109L3.2205 11.0315L3.0135 11.1135L2.655 10.9285L2.6885 10.5975L2.889 10.303L4.083 8.785L4.803 7.844L5.268 7.301L5.265 7.222H5.2375L2.066 9.28L1.501 9.353L1.2575 9.125L1.288 8.752L1.4035 8.6305L2.3575 7.9745L2.3545 7.9775Z"/></svg></span><span class="flex-1">Open in Claude</span><svg aria-hidden="true" height="13" width="13"><use href="#blume-i-external-link"></use></svg></a><a class="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-start text-muted-foreground text-sm transition-colors hover:bg-muted hover:text-foreground" data-open-in="t3" rel="noreferrer" target="_blank"><span><svg class="size-4 shrink-0" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg></span><span class="flex-1">Open in T3 Chat</span><svg aria-hidden="true" height="13" width="13"><use href="#blume-i-external-link"></use></svg></a><a class="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-start text-muted-foreground text-sm transition-colors hover:bg-muted hover:text-foreground" data-open-in="scira" rel="noreferrer" target="_blank"><span><svg class="size-4 shrink-0" fill="none" viewBox="0 0 910 934" xmlns="http://www.w3.org/2000/svg"><path d="M647.664 197.775C569.13 189.049 525.5 145.419 516.774 66.8849C508.048 145.419 464.418 189.049 385.884 197.775C464.418 206.501 508.048 250.131 516.774 328.665C525.5 250.131 569.13 206.501 647.664 197.775Z" fill="currentColor" stroke="currentColor" stroke-linejoin="round" stroke-width="8"/><path d="M857.5 508.116C763.259 497.644 710.903 445.288 700.432 351.047C689.961 445.288 637.605 497.644 543.364 508.116C637.605 518.587 689.961 570.943 700.432 665.184C710.903 570.943 763.259 518.587 857.5 508.116Z" stroke="currentColor" stroke-linejoin="round" stroke-width="20"/><path d="M889.949 121.237C831.049 114.692 798.326 81.9698 791.782 23.0692C785.237 81.9698 752.515 114.692 693.614 121.237C752.515 127.781 785.237 160.504 791.782 219.404C798.326 160.504 831.049 127.781 889.949 121.237Z" fill="currentColor" stroke="currentColor" stroke-linejoin="round" stroke-width="8"/><path d="M760.632 764.337C720.719 814.616 669.835 855.1 611.872 882.692C553.91 910.285 490.404 924.255 426.213 923.533C362.022 922.812 298.846 907.419 241.518 878.531C184.19 849.643 134.228 808.026 95.4548 756.863C56.6815 705.7 30.1238 646.346 17.8129 583.343C5.50207 520.339 7.76433 455.354 24.4266 393.359C41.089 331.364 71.7099 274.001 113.947 225.658C156.184 177.315 208.919 139.273 268.117 114.442" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="30"/></svg></span><span class="flex-1">Open in Scira</span><svg aria-hidden="true" height="13" width="13"><use href="#blume-i-external-link"></use></svg></a><a class="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-start text-muted-foreground text-sm transition-colors hover:bg-muted hover:text-foreground" data-open-in="cursor" rel="noreferrer" target="_blank"><span><svg class="size-4 shrink-0" viewBox="0 0 466.73 532.09" xmlns="http://www.w3.org/2000/svg"><path d="M457.43,125.94L244.42,2.96c-6.84-3.95-15.28-3.95-22.12,0L9.3,125.94c-5.75,3.32-9.3,9.46-9.3,16.11v247.99c0,6.65,3.55,12.79,9.3,16.11l213.01,122.98c6.84,3.95,15.28,3.95,22.12,0l213.01-122.98c5.75-3.32,9.3-9.46,9.3-16.11v-247.99c0-6.65-3.55-12.79-9.3-16.11h-.01ZM444.05,151.99l-205.63,356.16c-1.39,2.4-5.06,1.42-5.06-1.36v-233.21c0-4.66-2.49-8.97-6.53-11.31L24.87,145.67c-2.4-1.39-1.42-5.06,1.36-5.06h411.26c5.84,0,9.49,6.33,6.57,11.39h-.01Z" fill="currentColor"/></svg></span><span class="flex-1">Open in Cursor</span><svg aria-hidden="true" height="13" width="13"><use href="#blume-i-external-link"></use></svg></a></div></details></div><script type="module" src="/onedeploy/_astro/PageActions.astro_astro_type_script_index_0_lang.W69Hj_1c.js"></script></aside></div><button aria-label="Close navigation" class="fixed inset-0 z-[30] hidden cursor-pointer border-0 bg-black/40 [:where([data-blume-nav-open])_&amp;]:block lg:hidden" data-blume-nav-toggle type="button"></button><script type="module" src="/onedeploy/_astro/RootLayout.astro_astro_type_script_index_0_lang.ryqxZIq-.js"></script><blume-webmcp data-llms="true" data-search="true" hidden="true"></blume-webmcp><script type="module" src="/onedeploy/_astro/WebMcp.astro_astro_type_script_index_0_lang.CpcPZIFZ.js"></script><svg aria-hidden="true" hidden xmlns="http://www.w3.org/2000/svg"><symbol id="blume-i-menu" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 5h16M4 12h16M4 19h16"/></symbol><symbol id="blume-i-sun" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></g></symbol><symbol id="blume-i-moon" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></symbol><symbol id="blume-i-chevron-right" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m9 18l6-6l-6-6"/></symbol><symbol id="blume-i-chevron-down" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m6 9l6 6l6-6"/></symbol><symbol id="blume-i-thumbs-up" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 5.88L14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88M7 10v12"/></symbol><symbol id="blume-i-thumbs-down" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 18.12L10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88M17 14V2"/></symbol><symbol id="blume-i-arrow-left" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m12 19l-7-7l7-7m7 7H5"/></symbol><symbol id="blume-i-arrow-up" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m5 12l7-7l7 7m-7 7V5"/></symbol><symbol id="blume-i-copy" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></g></symbol><symbol id="blume-i-external-link" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 3h6v6m-11 5L21 3m-3 10v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol><symbol id="blume-i-search" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="m21 21l-4.34-4.34"/><circle cx="11" cy="11" r="8"/></g></symbol></svg></body></html>

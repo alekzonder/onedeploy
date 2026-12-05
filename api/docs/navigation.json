@@ -1,0 +1,143 @@
+{
+  "actions": [],
+  "cta": null,
+  "featured": [],
+  "root": "/",
+  "selectors": [],
+  "sidebar": [
+    {
+      "description": "Rolls out artifacts to servers by product and environment, carefully and without downtime.",
+      "kind": "page",
+      "label": "Introduction",
+      "pageId": "filesystem:index.md",
+      "route": "/"
+    },
+    {
+      "description": "Install onedeploy, validate documents, drive the docker module by hand, run a master and an agent and deploy, update and roll back a service, then let automation release from a registry with notifications and a secret; the local demo.",
+      "kind": "page",
+      "label": "Getting started",
+      "pageId": "filesystem:getting-started.md",
+      "route": "/getting-started"
+    },
+    {
+      "description": "How a change reaches the hosts - release, plan, apply; where a target comes from; the checks; how actions are decided; deployments, stages and steps; failures, rollback and retry; the manual mode; pins and hold.",
+      "kind": "page",
+      "label": "Plan and apply",
+      "pageId": "filesystem:plan-and-apply.md",
+      "route": "/plan-and-apply"
+    },
+    {
+      "description": "What the master does by itself - the one rule of reconciliation, deploy auto and approve, after and the verified release, what starts a pass, the failure policy, hold and pins, the events and what status shows.",
+      "kind": "page",
+      "label": "Automation",
+      "pageId": "filesystem:automation.md",
+      "route": "/automation"
+    },
+    {
+      "description": "How the master tells people what happens through onenotify - the notify section of server.yaml, the seven kinds of notifications with their texts, what is never sent, and how to test the setup.",
+      "kind": "page",
+      "label": "Notifications",
+      "pageId": "filesystem:notifications.md",
+      "route": "/notifications"
+    },
+    {
+      "description": "What the master and the agents remember - revisions, status, the state of an environment, releases, plans, deployments and their logs, the audit log and the agent's journal.",
+      "kind": "page",
+      "label": "History and status",
+      "pageId": "filesystem:history.md",
+      "route": "/history"
+    },
+    {
+      "description": "Running onedeploy server - its configuration file server.yaml, tokens, logging, one master per database, stopping and restarting, the audit log.",
+      "kind": "page",
+      "label": "The master",
+      "pageId": "filesystem:server.md",
+      "route": "/server"
+    },
+    {
+      "description": "Running onedeploy agent on a host - agent.yaml, labels and what an agent serves, the modules directory, the state directory, online and offline, the journal, systemd.",
+      "kind": "page",
+      "label": "The agent",
+      "pageId": "filesystem:agent.md",
+      "route": "/agent"
+    },
+    {
+      "description": "Every key of server.yaml and agent.yaml with its type, its default and what it does, on one page.",
+      "kind": "page",
+      "label": "Configuration",
+      "pageId": "filesystem:configuration.md",
+      "route": "/configuration"
+    },
+    {
+      "description": "How services get secrets from OpenBao - the paths, the versions a plan takes, what the master's and the agent's tokens may do, where the files land on a host and when they are removed.",
+      "kind": "page",
+      "label": "Secrets",
+      "pageId": "filesystem:secrets.md",
+      "route": "/secrets"
+    },
+    {
+      "description": "Every onedeploy command with its flags, exit codes and output, and where the client commands find the master and the token.",
+      "kind": "page",
+      "label": "Command line",
+      "pageId": "filesystem:cli.md",
+      "route": "/cli"
+    },
+    {
+      "description": "The master's HTTP API - tokens, errors, long polls, the flows with curl and a table of every route. The OpenAPI document is the reference.",
+      "kind": "page",
+      "label": "HTTP API",
+      "pageId": "filesystem:api.md",
+      "route": "/api"
+    },
+    {
+      "description": ".onedeploy.yaml, the file a product keeps in its repository - every key, its rules and how environments are merged.",
+      "kind": "page",
+      "label": "The product file",
+      "pageId": "filesystem:product-file.md",
+      "route": "/product-file"
+    },
+    {
+      "description": "What onebuilder publishes for a commit - the product file and the artifact of every build. Every key and rule.",
+      "kind": "page",
+      "label": "The release document",
+      "pageId": "filesystem:release-document.md",
+      "route": "/release-document"
+    },
+    {
+      "description": "The complete description of what should run in one environment of one product - keys, rules, deriving it from a release and comparing two states.",
+      "kind": "page",
+      "label": "The state document",
+      "pageId": "filesystem:state.md",
+      "route": "/state"
+    },
+    {
+      "description": "How onedeploy finds, calls and kills a module, the JSON of every command, the rules a module keeps and how to write one with pkg/module.",
+      "kind": "page",
+      "label": "The module protocol",
+      "pageId": "filesystem:module-protocol.md",
+      "route": "/module-protocol"
+    },
+    {
+      "description": "Building, testing and releasing onedeploy, the end-to-end test of the docker module and how this documentation is built.",
+      "kind": "page",
+      "label": "Development",
+      "pageId": "filesystem:development.md",
+      "route": "/development"
+    },
+    {
+      "children": [
+        {
+          "kind": "page",
+          "label": "docker",
+          "pageId": "filesystem:modules/docker.md",
+          "route": "/modules/docker"
+        }
+      ],
+      "display": "group",
+      "kind": "group",
+      "label": "Modules",
+      "path": "/modules"
+    }
+  ],
+  "tabs": []
+}

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://alekzonder.github.io/onedeploy/agent</loc></url>
+  <url><loc>https://alekzonder.github.io/onedeploy/api</loc></url>
+  <url><loc>https://alekzonder.github.io/onedeploy/automation</loc></url>
+  <url><loc>https://alekzonder.github.io/onedeploy/cli</loc></url>
+  <url><loc>https://alekzonder.github.io/onedeploy/configuration</loc></url>
+  <url><loc>https://alekzonder.github.io/onedeploy/development</loc></url>
+  <url><loc>https://alekzonder.github.io/onedeploy/getting-started</loc></url>
+  <url><loc>https://alekzonder.github.io/onedeploy/history</loc></url>
+  <url><loc>https://alekzonder.github.io/onedeploy/module-protocol</loc></url>
+  <url><loc>https://alekzonder.github.io/onedeploy/modules/docker</loc></url>
+  <url><loc>https://alekzonder.github.io/onedeploy/notifications</loc></url>
+  <url><loc>https://alekzonder.github.io/onedeploy/plan-and-apply</loc></url>
+  <url><loc>https://alekzonder.github.io/onedeploy/product-file</loc></url>
+  <url><loc>https://alekzonder.github.io/onedeploy/release-document</loc></url>
+  <url><loc>https://alekzonder.github.io/onedeploy/secrets</loc></url>
+  <url><loc>https://alekzonder.github.io/onedeploy/server</loc></url>
+  <url><loc>https://alekzonder.github.io/onedeploy/state</loc></url>
+  <url><loc>https://alekzonder.github.io/onedeploy</loc></url>
+</urlset>

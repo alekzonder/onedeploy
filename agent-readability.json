@@ -1,0 +1,26 @@
+{
+  "artifacts": {
+    "markdown": {
+      "pattern": "https://alekzonder.github.io/onedeploy/{route}.md"
+    },
+    "api": {
+      "openapi": "https://alekzonder.github.io/onedeploy/openapi.json",
+      "pages": "https://alekzonder.github.io/onedeploy/api/docs/pages.json"
+    },
+    "llmsFullTxt": "https://alekzonder.github.io/onedeploy/llms-full.txt",
+    "llmsTxt": "https://alekzonder.github.io/onedeploy/llms.txt",
+    "aiCatalog": "https://alekzonder.github.io/onedeploy/.well-known/ai-catalog.json",
+    "apiCatalog": "https://alekzonder.github.io/onedeploy/.well-known/api-catalog",
+    "sitemap": "https://alekzonder.github.io/onedeploy/sitemap.xml"
+  },
+  "description": "Rolls out artifacts to servers by product and environment: the product file, the release and state documents, the module protocol and the docker module with a rolling update.",
+  "generator": "blume@1.7.3",
+  "name": "onedeploy",
+  "site": "https://alekzonder.github.io",
+  "contentUsage": {
+    "search": true,
+    "ai-input": true,
+    "ai-train": true
+  },
+  "repository": "https://github.com/alekzonder/onedeploy"
+}

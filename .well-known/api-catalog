@@ -1,0 +1,19 @@
+{
+  "linkset": [
+    {
+      "anchor": "https://alekzonder.github.io/onedeploy/api/docs",
+      "service-desc": [
+        {
+          "href": "https://alekzonder.github.io/onedeploy/openapi.json",
+          "type": "application/json"
+        }
+      ],
+      "service-doc": [
+        {
+          "href": "https://alekzonder.github.io/onedeploy",
+          "type": "text/html"
+        }
+      ]
+    }
+  ]
+}

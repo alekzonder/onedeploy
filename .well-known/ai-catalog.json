@@ -1,0 +1,33 @@
+{
+  "entries": [
+    {
+      "displayName": "onedeploy docs API",
+      "identifier": "urn:air:alekzonder.github.io:api:docs",
+      "representativeQueries": [
+        "fetch a onedeploy docs page as JSON",
+        "list the pages in the onedeploy docs",
+        "get the onedeploy docs navigation tree"
+      ],
+      "type": "application/vnd.oai.openapi+json",
+      "url": "https://alekzonder.github.io/onedeploy/openapi.json",
+      "description": "REST API over the onedeploy documentation: the page index, each page as JSON or Markdown, and the navigation tree, described by this OpenAPI document."
+    },
+    {
+      "displayName": "onedeploy llms.txt",
+      "identifier": "urn:air:alekzonder.github.io:docs:llms-txt",
+      "representativeQueries": [
+        "what is onedeploy",
+        "overview of the onedeploy documentation"
+      ],
+      "type": "text/plain",
+      "url": "https://alekzonder.github.io/onedeploy/llms.txt",
+      "description": "llms.txt index of the onedeploy documentation: every page with a one-line summary, plus the agent-facing resources on this site."
+    }
+  ],
+  "host": {
+    "displayName": "onedeploy",
+    "documentationUrl": "https://alekzonder.github.io/onedeploy",
+    "identifier": "did:web:alekzonder.github.io"
+  },
+  "specVersion": "1.0"
+}

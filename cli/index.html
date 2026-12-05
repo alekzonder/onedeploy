@@ -1,0 +1,1260 @@
+<!DOCTYPE html><html dir="ltr" lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="astro-view-transitions-enabled" content="true"><meta name="astro-view-transitions-fallback" content="animate"><script type="module" src="/onedeploy/_astro/ClientRouter.astro_astro_type_script_index_0_lang.CLGP2gBD.js"></script><script>(()=>{const sel='body link[rel="stylesheet"]';document.addEventListener("astro:before-preparation",(e)=>{const load=e.loader;e.loader=async()=>{await load();const links=[...e.newDocument.querySelectorAll(sel)].filter((l)=>!document.head.querySelector('link[rel="stylesheet"][href="'+l.getAttribute("href")+'"]'));await Promise.all(links.map((l)=>new Promise((done)=>{const c=document.createElement("link");for(const a of l.attributes){c.setAttribute(a.name,a.value);}c.onload=done;c.onerror=done;document.head.append(c);})));};});document.addEventListener("astro:before-swap",(e)=>{for(const l of e.newDocument.querySelectorAll(sel)){e.newDocument.head.append(l);}});})();</script><title>Command line - onedeploy</title><link href="/onedeploy/favicon.svg" rel="icon" type="image/svg+xml"><style>@font-face{font-family:Inter-bee4a7829ca556b7;src:url("/onedeploy/_astro/fonts/91753f8d8da3aeb7.woff2") format("woff2");font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;font-weight:400 700;font-style:italic;}@font-face{font-family:Inter-bee4a7829ca556b7;src:url("/onedeploy/_astro/fonts/e868cdf4720e9ea5.woff2") format("woff2");font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;font-weight:400 700;font-style:normal;}@font-face{font-family:"Inter-bee4a7829ca556b7 fallback: Arial";src:local("Arial");font-display:swap;font-weight:400 500;font-style:normal;size-adjust:107.1194%;ascent-override:90.4365%;descent-override:22.518%;line-gap-override:0%;}:root{--blume-ff-inter:Inter-bee4a7829ca556b7,"Inter-bee4a7829ca556b7 fallback: Arial",ui-sans-serif,system-ui,sans-serif;}</style><link rel="preload" href="/onedeploy/_astro/fonts/e868cdf4720e9ea5.woff2" as="font" type="font/woff2" crossorigin><style>@font-face{font-family:"IBM Plex Mono-e618a2d4817f8a9c";src:url("/onedeploy/_astro/fonts/121d3c4ae083d4e8.woff2") format("woff2");font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;font-weight:400;font-style:italic;}@font-face{font-family:"IBM Plex Mono-e618a2d4817f8a9c";src:url("/onedeploy/_astro/fonts/b845a071c227efe7.woff2") format("woff2");font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;font-weight:500;font-style:italic;}@font-face{font-family:"IBM Plex Mono-e618a2d4817f8a9c";src:url("/onedeploy/_astro/fonts/a51cd8cf8c448d24.woff2") format("woff2");font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;font-weight:600;font-style:italic;}@font-face{font-family:"IBM Plex Mono-e618a2d4817f8a9c";src:url("/onedeploy/_astro/fonts/c7badacef09f3c2d.woff2") format("woff2");font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;font-weight:400;font-style:normal;}@font-face{font-family:"IBM Plex Mono-e618a2d4817f8a9c";src:url("/onedeploy/_astro/fonts/d24207bc4518df49.woff2") format("woff2");font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;font-weight:500;font-style:normal;}@font-face{font-family:"IBM Plex Mono-e618a2d4817f8a9c";src:url("/onedeploy/_astro/fonts/46a5a390fda0f23a.woff2") format("woff2");font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;font-weight:600;font-style:normal;}@font-face{font-family:"IBM Plex Mono-e618a2d4817f8a9c fallback: Courier New";src:local("Courier New");font-display:swap;font-weight:400;font-style:normal;size-adjust:99.9837%;ascent-override:102.5167%;descent-override:27.5045%;}@font-face{font-family:"IBM Plex Mono-e618a2d4817f8a9c fallback: Courier New";src:local("Courier New");font-display:swap;font-weight:500;font-style:normal;size-adjust:99.9837%;ascent-override:102.5167%;descent-override:27.5045%;}@font-face{font-family:"IBM Plex Mono-e618a2d4817f8a9c fallback: Courier New";src:local("Courier New");font-display:swap;font-weight:500;font-style:normal;size-adjust:99.9837%;ascent-override:102.5167%;descent-override:27.5045%;}:root{--blume-ff-ibm-plex-mono:"IBM Plex Mono-e618a2d4817f8a9c","IBM Plex Mono-e618a2d4817f8a9c fallback: Courier New",ui-monospace,"SF Mono",Menlo,monospace;}</style><link rel="preload" href="/onedeploy/_astro/fonts/c7badacef09f3c2d.woff2" as="font" type="font/woff2" crossorigin><link rel="canonical" href="https://alekzonder.github.io/onedeploy/cli"><meta name="description" content="Every onedeploy command with its flags, exit codes and output, and where the client commands find the master and the token."><meta property="og:type" content="website"><meta property="og:site_name" content="onedeploy"><meta property="og:title" content="Command line - onedeploy"><meta property="og:description" content="Every onedeploy command with its flags, exit codes and output, and where the client commands find the master and the token."><meta property="og:url" content="https://alekzonder.github.io/onedeploy/cli"><meta property="og:image" content="https://alekzonder.github.io/onedeploy/og/cli.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="Command line - onedeploy"><meta name="twitter:image" content="https://alekzonder.github.io/onedeploy/og/cli.png"><meta name="twitter:image:alt" content="Command line - onedeploy"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Command line - onedeploy"><meta name="twitter:description" content="Every onedeploy command with its flags, exit codes and output, and where the client commands find the master and the token."><link href="/onedeploy/agent-readability.json" rel="describedby" type="application/json"><link href="/onedeploy/llms.txt" rel="describedby" type="text/plain"><link href="/onedeploy/.well-known/ai-catalog.json" rel="ai-catalog" type="application/ai-catalog+json"><link href="/onedeploy/.well-known/ard.json" rel="ard" type="application/json"><link href="/onedeploy/cli.md" rel="alternate" type="text/markdown"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@id":"https://alekzonder.github.io#website","@type":"WebSite","name":"onedeploy","url":"https://alekzonder.github.io/onedeploy"},{"@id":"https://alekzonder.github.io/onedeploy/cli#page","@type":"TechArticle","headline":"Command line","inLanguage":"en","name":"Command line","url":"https://alekzonder.github.io/onedeploy/cli","description":"Every onedeploy command with its flags, exit codes and output, and where the client commands find the master and the token.","isPartOf":{"@id":"https://alekzonder.github.io#website"}}]}</script><script data-mode="system">(()=>{const m=document.currentScript?.dataset.mode??"system";const apply=()=>{const s=localStorage.getItem("blume-theme");const sys=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=s??(m==="system"?sys:m);};apply();document.addEventListener("astro:before-swap",(e)=>{const t=document.documentElement.dataset.theme;if(t){e.newDocument.documentElement.dataset.theme=t;}});document.addEventListener("astro:after-swap",apply);})();</script><link rel="stylesheet" href="/onedeploy/_astro/WebMcp.DGM6NndR.css"><link rel="stylesheet" href="/onedeploy/_astro/_..B17D_m4T.css"><script type="module" src="/onedeploy/_astro/page.DZ88yi4l.js"></script></head><body class="bg-background font-sans text-foreground antialiased" data-blume-code-copy="" data-blume-image-zoom data-i18n-copied="Copied!" data-i18n-copy-code="Copy code" data-i18n-diagram-error="Could not render this diagram."><a class="absolute start-[-999px] top-0 z-[100] bg-accent px-4 py-2 text-accent-foreground focus:start-0" href="#blume-content">Skip to content</a><header class="sticky top-0 z-40 flex h-16 items-center gap-3 bg-background/90 px-4 backdrop-blur md:px-6" data-blume-header><button aria-label="Toggle navigation" class="inline-flex size-9 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground lg:hidden" data-blume-nav-toggle type="button"><svg aria-hidden="true" height="20" width="20"><use href="#blume-i-menu"></use></svg></button><a class="inline-flex min-w-0 items-center gap-2 font-semibold text-base text-foreground" href="/onedeploy"><span aria-hidden="true" class="inline-flex h-5 shrink-0 items-center [&amp;&gt;svg]:h-5 [&amp;&gt;svg]:w-auto"><svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#111214"/>
+  <path d="M32 14 L48 23 V41 L32 50 L16 41 V23 Z M16 23 L32 32 L48 23 M32 32 V50" fill="none" stroke="#4da3ff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
+</span><span class="truncate">onedeploy</span></a><div class="flex-1"></div><script type="module" src="/onedeploy/_astro/Search.astro_astro_type_script_index_0_lang.CrtjICvS.js"></script><blume-search class="contents" data-i18n-all="All" data-i18n-ask="Ask AI" data-i18n-ask-hint="Get an instant answer from AI" data-i18n-dev="Search is available in the production build." data-i18n-empty="No results found." data-i18n-error="Something went wrong. Please try again." data-i18n-popular="Popular" data-i18n-results="Results"><button aria-label="Search" class="inline-flex h-9 cursor-pointer items-center gap-2 rounded-full border border-border bg-background px-3 text-muted-foreground text-sm transition-colors hover:border-foreground hover:text-foreground lg:min-w-40" data-blume-search-open type="button"><svg aria-hidden="true" height="16" width="16"><use href="#blume-i-search"></use></svg><span class="flex-1 text-start max-lg:hidden">Search</span><kbd class="font-mono text-[0.7rem] max-lg:hidden" data-blume-search-kbd>⌘K</kbd></button><dialog aria-label="Search docs" class="mx-auto mt-[8vh] mb-auto h-[min(480px,90dvh)] w-[min(62.5rem,94vw)] flex-col overflow-hidden rounded-blume border border-border bg-background/80 p-0 text-foreground shadow-2xl outline-none backdrop-blur-xl backdrop:bg-black/30 open:flex sm:mt-auto" data-blume-search-dialog><div class="flex items-center gap-2.5 border-border border-b px-4 py-3 text-muted-foreground"><svg aria-hidden="true" height="18" width="18"><use href="#blume-i-search"></use></svg><input aria-autocomplete="list" aria-controls="blume-search-listbox" aria-expanded="false" aria-label="Search docs" autocomplete="off" class="flex-1 border-0 bg-transparent text-foreground text-sm pointer-coarse:text-base focus:outline-none [&amp;::-webkit-search-cancel-button]:appearance-none" data-blume-search-input placeholder="Search documentation…" role="combobox" type="search"><kbd class="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[0.7rem]">Esc</kbd></div><div class="grid min-h-0 flex-1 md:grid-cols-[22rem_minmax(0,1fr)]" data-blume-search-grid><div class="flex min-h-0 flex-col md:border-border md:border-e"><div class="flex max-h-[5.75rem] flex-wrap gap-1.5 overflow-x-hidden overflow-y-auto overscroll-contain border-border border-b px-3 py-2 scrollbar-thin scrollbar-thumb-border scrollbar-track-transparent" data-blume-search-filters hidden></div><div aria-label="Search docs" class="min-h-0 flex-1 scrollbar-thin scrollbar-thumb-border scrollbar-track-transparent overflow-y-auto p-2" data-blume-search-results id="blume-search-listbox" role="listbox"></div><p class="m-0 px-4 py-6 text-center text-muted-foreground text-sm" data-blume-search-message hidden></p></div><div class="hidden min-h-0 scrollbar-thin scrollbar-thumb-border scrollbar-track-transparent overflow-y-auto p-5 md:block" data-blume-search-preview></div></div><div class="flex items-center justify-between gap-3 border-border border-t px-3 py-2 text-muted-foreground text-xs"><span></span><div class="flex items-center gap-3"><span class="flex items-center gap-1"><kbd class="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[0.65rem]">↑</kbd><kbd class="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[0.65rem]">↓</kbd>navigate</span><span class="flex items-center gap-1"><kbd class="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[0.65rem]">↵</kbd>open</span><span class="flex items-center gap-1 max-md:hidden"><kbd class="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[0.65rem]" data-blume-search-preview-kbd>⌘J</kbd>preview</span></div></div></dialog><script data-blume-search-popular type="application/json">[{"label":"Introduction","route":"/"},{"label":"Getting started","route":"/getting-started"},{"label":"Plan and apply","route":"/plan-and-apply"},{"label":"Automation","route":"/automation"},{"label":"Notifications","route":"/notifications"},{"label":"History and status","route":"/history"}]</script></blume-search><div class="flex items-center gap-2"><a aria-label="GitHub repository" class="inline-flex size-9 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground" href="https://github.com/alekzonder/onedeploy" rel="noreferrer" target="_blank"><svg aria-hidden="true" fill="currentColor" height="18" viewBox="0 0 16 16" width="18" xmlns="http://www.w3.org/2000/svg"><path fill-rule="evenodd" clip-rule="evenodd" d="M8 0C3.58 0 0 3.58 0 8C0 11.54 2.29 14.53 5.47 15.59C5.87 15.66 6.02 15.42 6.02 15.21C6.02 15.02 6.01 14.39 6.01 13.72C4 14.09 3.48 13.23 3.32 12.78C3.23 12.55 2.84 11.84 2.5 11.65C2.22 11.5 1.82 11.13 2.49 11.12C3.12 11.11 3.57 11.7 3.72 11.94C4.44 13.15 5.59 12.81 6.05 12.6C6.12 12.08 6.33 11.73 6.56 11.53C4.78 11.33 2.92 10.64 2.92 7.58C2.92 6.71 3.23 5.99 3.74 5.43C3.66 5.23 3.38 4.41 3.82 3.31C3.82 3.31 4.49 3.1 6.02 4.13C6.66 3.95 7.34 3.86 8.02 3.86C8.7 3.86 9.38 3.95 10.02 4.13C11.55 3.09 12.22 3.31 12.22 3.31C12.66 4.41 12.38 5.23 12.3 5.43C12.81 5.99 13.12 6.7 13.12 7.58C13.12 10.65 11.25 11.33 9.47 11.53C9.76 11.78 10.01 12.26 10.01 13.01C10.01 14.08 10 14.94 10 15.21C10 15.42 10.15 15.67 10.55 15.59C13.71 14.53 16 11.53 16 8C16 3.58 12.42 0 8 0Z"/></svg></a><button aria-label="Toggle color theme" class="inline-flex size-9 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground" data-blume-theme-toggle type="button"><span class="inline-flex dark:hidden"><svg aria-hidden="true" height="18" width="18"><use href="#blume-i-sun"></use></svg></span><span class="hidden dark:inline-flex"><svg aria-hidden="true" height="18" width="18"><use href="#blume-i-moon"></use></svg></span></button></div></header><script>(()=>{const dr=()=>{const h=document.querySelector("[data-blume-header]");if(h){document.documentElement.style.setProperty("--blume-drawer-top",h.getBoundingClientRect().bottom+"px");}};document.addEventListener("click",(e)=>{const t=e.target.closest("[data-blume-theme-toggle]");if(t){const d=document.documentElement;const next=d.dataset.theme==="dark"?"light":"dark";const s=document.createElement("style");s.appendChild(document.createTextNode("*,*::before,*::after{transition:none!important}"));document.head.appendChild(s);d.dataset.theme=next;localStorage.setItem("blume-theme",next);window.getComputedStyle(d).opacity;setTimeout(()=>document.head.removeChild(s),1);}const n=e.target.closest("[data-blume-nav-toggle]");if(n){const d=document.documentElement;const open=d.toggleAttribute("data-blume-nav-open");if(open){dr();}}const b=e.target.closest("[data-blume-banner-dismiss]");if(b){const bar=b.closest("[data-blume-banner]");const k=bar&&bar.getAttribute("data-banner-key");if(k){localStorage.setItem("blume-banner:"+k,"1");}document.documentElement.setAttribute("data-blume-banner-hidden","");requestAnimationFrame(dr);}});addEventListener("resize",()=>{const d=document.documentElement;if(!d.hasAttribute("data-blume-nav-open")){return;}if(matchMedia("(min-width:64rem)").matches){d.removeAttribute("data-blume-nav-open");}else{dr();}});})();</script><div class="mx-auto grid grid-cols-1 items-start lg:grid-cols-[17.5rem_minmax(0,1fr)] xl:grid-cols-[17.5rem_minmax(0,1fr)_17.5rem]" data-blume-doc-grid><aside aria-label="Primary" data-blume-nav-drawer class="fixed top-[var(--blume-drawer-top,4rem)] start-0 z-[35] h-[calc(100dvh-var(--blume-drawer-top,4rem))] w-64 max-w-[80vw] -translate-x-[105%] overflow-y-auto border-border border-e bg-background px-5 pt-4 pb-6 transition-transform rtl:translate-x-[105%] [:where([data-blume-nav-open])_&amp;]:translate-x-0! lg:sticky lg:top-16 lg:z-auto lg:h-[calc(100dvh-4rem)] lg:w-auto lg:max-w-none lg:translate-x-0! lg:scrollbar-thin lg:scrollbar-thumb-border lg:scrollbar-track-transparent lg:border-e-0 lg:bg-transparent lg:px-4"><nav data-blume-nav-tree><script type="module">var e=new Map,t=t=>{let n=e.get(t);return n||(n=fetch(t,{headers:{Accept:`text/html`}}).then(e=>{if(!e.ok)throw Error(`Sidebar fragment ${t} responded ${e.status}`);return e.text()}),e.set(t,n),n.catch(()=>e.delete(t))),n},n=async e=>{let n=e.dataset.navSrc;if(n){e.setAttribute(`aria-busy`,`true`);try{e.innerHTML=await t(n),delete e.dataset.navSrc}finally{e.removeAttribute(`aria-busy`)}}},r=e=>e instanceof HTMLElement&&e.dataset.navSrc?e:null,i=!1,a=()=>{if(i)return;i=!0,document.addEventListener(`toggle`,e=>{let t=e.target;if(!(t instanceof HTMLDetailsElement)||!t.open)return;let i=r(t.querySelector(`:scope > [data-nav-src]`));i&&n(i)},!0);let e=e=>{let n=e.target;if(!(n instanceof Element))return;let i=n.closest(`summary`),a=i?r(i.parentElement?.querySelector(`:scope > [data-nav-src]`)??null):null;if(a?.dataset.navSrc){t(a.dataset.navSrc).catch(()=>void 0);return}let s=n.closest(`[data-nav-to]`),c=s?.closest(`blume-nav`);if(s&&c instanceof o){let e=r(c.panel(s.getAttribute(`data-nav-to`)??``));e?.dataset.navSrc&&t(e.dataset.navSrc).catch(()=>void 0)}};document.addEventListener(`pointerover`,e),document.addEventListener(`focusin`,e)},o=class extends HTMLElement{active=null;finishSlide=null;connectedCallback(){this.dataset.ready||(this.dataset.ready=`1`,this.addEventListener(`click`,e=>{let t=e.target;if(!(t instanceof Element))return;let n=t.closest(`[data-nav-to]`);if(n&&this.contains(n)){let t=n.getAttribute(`data-nav-to`);t&&this.panel(t)&&(e.preventDefault(),this.show(t,!0));return}let r=t.closest(`[data-nav-back]`);r&&this.contains(r)&&(e.preventDefault(),this.show(r.getAttribute(`data-nav-back`)||`root`,!0))}),this.show(this.dataset.initial||`root`,!1))}panel(e){return this.querySelector(`[data-nav-panel="${e}"]`)}depth(e){return Number(e.dataset.navDepth??`0`)}reduced(){return window.matchMedia(`(prefers-reduced-motion: reduce)`).matches}async show(e,t){let r=this.panel(e)||this.panel(`root`);if(!r)return;await n(r);let i=this.active;if(i!==r){if(this.finishSlide&&this.finishSlide(),this.active=r,this.dataset.active=r.dataset.navPanel,!(t&&i)||this.reduced())for(let e of this.querySelectorAll(`[data-nav-panel]`))e.hidden=e!==r;else this.slide(i,r,this.depth(r)>this.depth(i))}}slide(e,t,n){let r=getComputedStyle(this).direction===`rtl`?-1:1,i=(n?-1:1)*r,a=e.offsetHeight;this.style.position=`relative`,this.style.overflow=`hidden`,this.style.height=`${a}px`,t.hidden=!1;for(let n of[e,t])n.style.position=`absolute`,n.style.top=`0`,n.style.insetInlineStart=`0`,n.style.width=`100%`;let o=t.offsetHeight;this.style.height=`${o}px`;let s={duration:260,easing:`cubic-bezier(0.33, 1, 0.68, 1)`},c=[e.animate([{transform:`translateX(0)`},{transform:`translateX(${i*100}%)`}],s),t.animate([{transform:`translateX(${-i*100}%)`},{transform:`translateX(0)`}],s),this.animate([{height:`${a}px`},{height:`${o}px`}],s)],l=!1,u=()=>{if(!l){l=!0;for(let e of c)e.cancel();e.hidden=!0;for(let n of[e,t])n.style.position=``,n.style.top=``,n.style.insetInlineStart=``,n.style.width=``,n.style.transform=``;this.style.position=``,this.style.overflow=``,this.style.height=``,this.finishSlide=null}};this.finishSlide=u,c[0]?.finished.then(u,u)}};a(),customElements.get(`blume-nav`)||customElements.define(`blume-nav`,o);</script><ul class="m-0 list-none space-y-px p-0"><li><a class="blume-nav-link truncate" href="/onedeploy">Introduction</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/getting-started">Getting started</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/plan-and-apply">Plan and apply</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/automation">Automation</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/notifications">Notifications</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/history">History and status</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/server">The master</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/agent">The agent</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/configuration">Configuration</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/secrets">Secrets</a></li><li><a aria-current="page" class="blume-nav-link truncate" href="/onedeploy/cli">Command line</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/api">HTTP API</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/product-file">The product file</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/release-document">The release document</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/state">The state document</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/module-protocol">The module protocol</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/development">Development</a></li><li class="mt-0.5"><details><summary class="blume-nav-summary"><span class="flex-1 truncate">Modules</span><span class="shrink-0 text-muted-foreground transition-transform [details[open]&gt;summary_&amp;]:rotate-90"><svg aria-hidden="true" height="13" width="13"><use href="#blume-i-chevron-right"></use></svg></span></summary><div class="space-y-0.5 border-border border-l pl-3" data-nav-src="/onedeploy/blume-nav/current/default/g0"></div></details></li></ul></nav></aside><script>(()=>{const drawer=()=>document.querySelector("[data-blume-nav-drawer]");const center=()=>{const n=drawer();const s=n&&(n.querySelector("[data-blume-nav-tree]")||n);if(!s)return;let l=null;for(const a of s.querySelectorAll('a[aria-current="page"]')){if(a.getClientRects().length){l=a;break;}}if(!l)return;const r=n.getBoundingClientRect();const t=l.getBoundingClientRect();if(t.top>=r.top&&t.bottom<=r.bottom)return;n.scrollTop+=t.top-r.top-(n.clientHeight-t.height)/2;};let saved=-1;document.addEventListener("astro:before-swap",()=>{const n=drawer();saved=n?n.scrollTop:-1;});document.addEventListener("astro:after-swap",()=>{const n=drawer();if(n&&saved>=0){n.scrollTop=saved;}center();});center();})();</script><main class="px-6 pt-6 pb-10 lg:px-8 xl:px-10" id="blume-content"><details class="group mx-auto mb-6 max-w-content rounded-blume border border-border xl:hidden"><summary class="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 font-medium text-foreground text-sm [&amp;::-webkit-details-marker]:hidden"><span>On this page</span><svg aria-hidden="true" class="text-muted-foreground transition-transform group-open:rotate-180" height="16" width="16"><use href="#blume-i-chevron-down"></use></svg></summary><blume-toc class="block"><ul class="m-0 list-none border-border border-t p-2"><li data-depth="2" style="padding-inline-start:0rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#exit-codes">Exit codes</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#connecting-to-the-master">Connecting to the master</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#output">Output</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#scripts-and-ci">Scripts and CI</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#commands">Commands</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#run-the-master">Run the master</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-server">onedeploy server</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-server-validate">onedeploy server validate</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-server-token">onedeploy server token</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-server-token-create">onedeploy server token create</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-server-token-list">onedeploy server token list</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-server-token-revoke">onedeploy server token revoke</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#run-an-agent">Run an agent</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-agent">onedeploy agent</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-agent-validate">onedeploy agent validate</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-agent-history">onedeploy agent history</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#releases">Releases</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-release">onedeploy release</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-release-push">onedeploy release push</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-release-check">onedeploy release check</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-release-show">onedeploy release show</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-releases">onedeploy releases</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#plan-and-apply">Plan and apply</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-plan">onedeploy plan</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-plans">onedeploy plans</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-plans-show">onedeploy plans show</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-plans-cancel">onedeploy plans cancel</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-apply">onedeploy apply</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-rollback">onedeploy rollback</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-retry">onedeploy retry</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#pins-and-hold">Pins and hold</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-pin">onedeploy pin</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-unpin">onedeploy unpin</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-pins">onedeploy pins</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-hold">onedeploy hold</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-resume">onedeploy resume</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#look-at-environments-and-deployments">Look at environments and deployments</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-status">onedeploy status</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-state">onedeploy state</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-state-get">onedeploy state get</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-history">onedeploy history</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-deployments">onedeploy deployments</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-deployments-show">onedeploy deployments show</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-logs">onedeploy logs</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-agents">onedeploy agents</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-agents-disable">onedeploy agents disable</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-agents-enable">onedeploy agents enable</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-audit">onedeploy audit</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#documents-and-modules">Documents and modules</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-validate">onedeploy validate</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-module">onedeploy module</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-module-list">onedeploy module list</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-version">onedeploy version</a></li></ul></blume-toc></details><article class="prose mx-auto max-w-content" dir="ltr"><h1>Command line</h1><p class="text-lg text-muted-foreground">Every onedeploy command with its flags, exit codes and output, and where the client commands find the master and the token.</p><p><code>onedeploy</code> is one program with three kinds of commands:</p>
+<ul>
+<li><strong>The master and the agent</strong> run as services: <a href="#onedeploy-server"><code>onedeploy server</code></a>
+on one machine, <a href="#onedeploy-agent"><code>onedeploy agent</code></a> on every host. Their
+configuration and behaviour are described in <a href="/onedeploy/server">the master</a> and
+<a href="/onedeploy/agent">the agent</a>.</li>
+<li><strong>The client commands</strong> talk to the master over its <a href="/onedeploy/api">HTTP API</a>: they
+push releases, plan, apply, roll back and look at what happened. They need
+the address of the master and a <code>user</code> token (a <code>publisher</code> token is
+enough for <code>release push</code>).</li>
+<li><strong>Local commands</strong> need nothing but the files they read:
+<a href="#onedeploy-validate"><code>validate</code></a>, <a href="#onedeploy-module-list"><code>module list</code></a>,
+<a href="#onedeploy-version"><code>version</code></a>.</li>
+</ul>
+<p><code>onedeploy &lt;command&gt; --help</code> prints the same description as this page, with
+every flag and examples. <code>onedeploy completion bash|zsh|fish|powershell</code>
+prints a completion script for the shell (cobra’s standard command).</p>
+<h2 id="exit-codes"><a class="blume-heading-anchor" href="#exit-codes">Exit codes</a></h2>
+<p>Every command ends with one of three codes:</p>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Code</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>0</code></td>
+<td>done</td>
+</tr>
+<tr>
+<td><code>1</code></td>
+<td>the operation failed: the master refused or could not be reached, a plan failed its checks, a deployment failed, a document is invalid</td>
+</tr>
+<tr>
+<td><code>2</code></td>
+<td>bad usage or configuration: a wrong argument or flag, a bad name, no master or token configured, a configuration file that cannot be read or is invalid</td>
+</tr>
+</tbody>
+</table></div>
+<p>Errors are printed on stderr as <code>onedeploy: &lt;message&gt;</code>. A usage error found
+while the command line is parsed also prints the help of the command. The
+exceptions to “1 means failed” are listed with each command, for example
+<code>plans show</code> exits <code>0</code> whatever the status of the plan.</p>
+<h2 id="connecting-to-the-master"><a class="blume-heading-anchor" href="#connecting-to-the-master">Connecting to the master</a></h2>
+<p>The master (server), the token and the CA file are each taken from the first
+place that has them:</p>
+<ol>
+<li>the flags <code>--server</code>, <code>--token</code> and <code>--ca-file</code>;</li>
+<li>else the environment <code>ONEDEPLOY_SERVER</code>, <code>ONEDEPLOY_TOKEN</code> and
+<code>ONEDEPLOY_CA_FILE</code>;</li>
+<li>else the client file <code>~/.config/onedeploy/client.yaml</code>
+(<code>$XDG_CONFIG_HOME/onedeploy/client.yaml</code> when <code>XDG_CONFIG_HOME</code> is set).</li>
+</ol>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="yaml" data-icon="yaml"><code><span class="line"><span style="--shiki-light:#6A737D;--shiki-dark:#6A737D"># ~/.config/onedeploy/client.yaml</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">server</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">https://deploy.example.org:8443</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">token_file</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">alice.token</span><span style="--shiki-light:#6A737D;--shiki-dark:#6A737D">      # or: token: od_...</span></span>
+<span class="line"><span style="--shiki-light:#22863A;--shiki-dark:#85E89D">ca_file</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">ca.pem</span><span style="--shiki-light:#6A737D;--shiki-dark:#6A737D">              # only when the master's certificate has its own CA</span></span></code></pre>
+<p>The keys are <code>server</code>, <code>token</code> or <code>token_file</code> (not both: <code>give token or token_file, not both</code>) and <code>ca_file</code>; unknown keys are errors. Relative paths
+in it are taken from its directory. A token file holds the token on one line.</p>
+<ul>
+<li>The client file is read only when one of the three is still missing after
+the flags and the environment; a file that does not exist is fine.</li>
+<li>A client file that cannot be read or parsed is an error (exit <code>2</code>) when the
+server or the token must come from it. When only the CA file is missing, it
+is a warning, <code>onedeploy: warning: &lt;error&gt;; ca_file is not read from it</code>,
+and the command goes on without a CA file.</li>
+<li><code>token_file</code> is read only when the token comes from the file.</li>
+<li>Without a server: <code>no master is configured: give --server and --token, set ONEDEPLOY_SERVER and ONEDEPLOY_TOKEN, or write server and token (or token_file) in &lt;path&gt;</code>; without a token: <code>no token for the master &lt;server&gt;: give --token, set ONEDEPLOY_TOKEN, or write token (or token_file) in &lt;path&gt;</code>. Both exit <code>2</code>.</li>
+</ul>
+<p>Prefer the environment or the file for the token: a command line is visible
+to other users of the host. Two warnings guard the token; they are printed on
+stderr and the command goes on:</p>
+<ul>
+<li><code>onedeploy: warning: the token is sent without TLS to &lt;host&gt;</code> when the
+server is an <code>http://</code> URL of a host that is not this one (<code>localhost</code> and
+loopback addresses do not warn);</li>
+<li><code>onedeploy: warning: &lt;file&gt; holds the token and can be read by others than its owner: chmod 600 &lt;file&gt;</code> when the client file or the <code>token_file</code> the
+token was taken from can be read by its group or by anybody.</li>
+</ul>
+<p>The master and the agent do not use these: they read their own
+configuration files (<a href="/onedeploy/server#keys"><code>server.yaml</code></a>,
+<a href="/onedeploy/agent#configuration"><code>agent.yaml</code></a>).</p>
+<h2 id="output"><a class="blume-heading-anchor" href="#output">Output</a></h2>
+<ul>
+<li><strong>Text</strong> is the default: tables with a header line, or the layout of a
+plan, a status, a log. Times are UTC, <code>2006-01-02 15:04:05</code> in tables
+(<code>agent history</code> and <code>server token list</code> print RFC 3339). An empty list
+prints one line such as <code>no audit entries</code>.</li>
+<li><strong>JSON</strong>: every listing and show command has <code>-o json</code> / <code>--output json</code>
+(<code>agent history</code> and <code>server token list</code> only the long form). It prints the
+JSON the <a href="/onedeploy/api">API</a> answered, indented, as it is: the field names are those
+of <a href="/onedeploy/api#the-reference">the OpenAPI document</a>. <code>state get</code> prints YAML, a
+<a href="/onedeploy/state">state document</a>.</li>
+<li><strong>Escaping.</strong> Text output never passes control or invisible characters
+that came from the master to the terminal: a name, a commit subject or a
+module’s log line holding <code>ESC</code> is printed as <code>\x1b</code>, a right-to-left
+override (U+202E) as <code>\u202e</code>, a line break inside a table cell as <code>\n</code>.
+JSON output is not escaped beyond JSON’s own rules.</li>
+<li><strong>Names</strong> of products, environments and agents are checked before the
+request is sent: a bad name is exit <code>2</code> and no call is made.</li>
+<li><strong><code>--limit</code></strong> of a client listing (<code>releases</code>, <code>plans</code>, <code>deployments</code>,
+<code>history</code>, <code>audit</code>) is 1 to 1000, default 50; anything else is exit <code>2</code>.
+<code>agent history --limit 0</code> shows the whole journal.</li>
+</ul>
+<h2 id="scripts-and-ci"><a class="blume-heading-anchor" href="#scripts-and-ci">Scripts and CI</a></h2>
+<ul>
+<li>Use <code>--yes</code> with <code>apply</code>, <code>rollback</code> and <code>retry</code>. Without it the command
+asks <code>Apply plan &lt;id&gt; to &lt;product&gt;/&lt;env&gt;? [y/N]</code> on stderr and reads the
+answer from stdin; when stdin is not a terminal it exits <code>2</code> before it
+calls the master. Note that <code>/dev/null</code> counts as a terminal: with
+<code>&lt; /dev/null</code> the command asks, reads nothing and exits <code>1</code> with <code>not applied</code>.</li>
+<li>An interrupt (Ctrl-C) of <code>apply</code>, <code>rollback</code>, <code>retry</code> or <code>logs -f</code> stops
+only the following: the deployment goes on on the master. <code>onedeploy logs &lt;id&gt; -f</code> follows it again.</li>
+<li><code>release push</code> exits <code>0</code> both for a new release and for one the master
+already has (<code>already known as release &lt;n&gt;</code>).</li>
+</ul>
+<h2 id="commands"><a class="blume-heading-anchor" href="#commands">Commands</a></h2>
+<p>The commands below are grouped by what they are for. The list is the
+command tree of <code>onedeploy</code> itself; a test fails when a command is missing
+here.</p>
+<h2 id="run-the-master"><a class="blume-heading-anchor" href="#run-the-master">Run the master</a></h2>
+<h3 id="onedeploy-server"><a class="blume-heading-anchor" href="#onedeploy-server">onedeploy server</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy server [-c file]</span></span></code></pre>
+<p>The master keeps the state of every environment, decides what is deployed
+and tells the agents what to do. “onedeploy server” runs it: it reads the
+configuration, opens the database <code>&lt;paths.data&gt;/onedeploy.db</code>, fails the
+tasks a previous run left without an answer, listens on the listen address
+(with TLS unless tls is off), continues the deployments a previous run
+left running, and serves the API until it gets SIGINT or SIGTERM. Then it
+stops gracefully: it waits for the calls in flight and leaves a deployment
+that runs as running, to be continued by the next start.</p>
+<p>Its configuration is a YAML file, by default /etc/onedeploy/server.yaml for
+root and $HOME/.config/onedeploy/server.yaml for anybody else. It logs to
+stderr and, when log.dir is set, also to <code>&lt;log.dir&gt;/onedeploy-server.log</code>
+(text or json, as log.format says). Tokens and Authorization headers are
+never logged.</p>
+<p>One master per database: while it runs, it holds a lock on
+<code>&lt;paths.data&gt;/onedeploy.db.lock</code>, and a second “onedeploy server” on the same
+database does not start. “server validate” and “server token …” do not
+take the lock: tokens can be made while the master runs.</p>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>-c, --config string</code></td>
+<td>path of the master’s configuration file (default /etc/onedeploy/server.yaml for root, else $HOME/.config/onedeploy/server.yaml)</td>
+</tr>
+</tbody>
+</table></div>
+<p>Exit codes: 0 stopped by a signal, 1 the master cannot start (the log directory, the lock, the database, the listen address or the TLS files) or failed, 2 a usage error or a configuration file that is missing, cannot be read or is invalid.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> server</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> server</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> -c</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> ./server.yaml</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> server</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> validate</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> -c</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> ./server.yaml</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> server</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> token</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> create</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --kind</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> user</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --name</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> alice</span></span></code></pre>
+<h3 id="onedeploy-server-validate"><a class="blume-heading-anchor" href="#onedeploy-server-validate">onedeploy server validate</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy server validate</span></span></code></pre>
+<p>Reads the configuration file (-c, default: the standard place for the
+current user) as a strict document and prints OK, the file, the products
+with their environments and the secrets provider. Unknown keys, a missing
+tls, a bad duration, a bad name, a wrong “after”, an unknown secrets
+provider, a token file of the provider or a password or CA file of a
+product’s release section that is missing or cannot be read, and a bad
+release.ref are errors; a token file of the provider or a password file
+that its group or anybody can read is a warning. A product with release.ref
+gets a line “release: <ref>:latest every <interval>”. The files named by
+tls are not opened, and neither the provider, the registry nor any agent is
+contacted.</p>
+<p>Exit codes: 0 the configuration is valid, 2 it is not or cannot be read.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> server</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> validate</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> server</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> validate</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> -c</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> ./server.yaml</span></span></code></pre>
+<h3 id="onedeploy-server-token"><a class="blume-heading-anchor" href="#onedeploy-server-token">onedeploy server token</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy server token</span></span></code></pre>
+<p>Tokens authenticate people (user), agents (agent) and CI pipelines that
+publish releases (publisher). The commands open the database of the master,
+<code>&lt;paths.data&gt;/onedeploy.db</code> of its configuration, directly: the master does not
+have to be running. A token is shown once, when it is created; only its
+SHA-256 hash is stored.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> server</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> token</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> create</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --kind</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> user</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --name</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> alice</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> server</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> token</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> list</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> server</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> token</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> revoke</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> 3</span></span></code></pre>
+<h3 id="onedeploy-server-token-create"><a class="blume-heading-anchor" href="#onedeploy-server-token-create">onedeploy server token create</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy server token create</span></span></code></pre>
+<p>Creates a token and prints its plain text alone on stdout, so that a script
+can capture it; a note on stderr says it is shown only once. Only the hash is
+stored.</p>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--kind string</code></td>
+<td>kind of the token: user, agent or publisher</td>
+</tr>
+<tr>
+<td><code>--name string</code></td>
+<td>user name, agent name, or product of a publisher</td>
+</tr>
+<tr>
+<td><code>--serve stringArray</code></td>
+<td><code>&lt;product&gt;/&lt;environment&gt;</code> the agent may serve (agent only, repeatable)</td>
+</tr>
+</tbody>
+</table></div>
+<p>Exit codes: 0 ok, 1 the database failed, 2 a usage or configuration error.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> server</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> token</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> create</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --kind</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> user</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --name</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> alice</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> server</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> token</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> create</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --kind</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> agent</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --name</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> web-1</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --serve</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter/testing</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --serve</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter/production</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> server</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> token</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> create</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --kind</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> publisher</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --name</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span></span></code></pre>
+<h3 id="onedeploy-server-token-list"><a class="blume-heading-anchor" href="#onedeploy-server-token-list">onedeploy server token list</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy server token list</span></span></code></pre>
+<p>Lists every token, revoked ones included: id, kind, name, the pairs an agent
+may serve, when it was created and when it was revoked. Neither the plain text
+of a token nor its hash is ever shown.</p>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--output string</code></td>
+<td>output format: text or json (default “text”)</td>
+</tr>
+</tbody>
+</table></div>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> server</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> token</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> list</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> server</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> token</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> list</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --output</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> json</span></span></code></pre>
+<h3 id="onedeploy-server-token-revoke"><a class="blume-heading-anchor" href="#onedeploy-server-token-revoke">onedeploy server token revoke</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy server token revoke &lt;id&gt;</span></span></code></pre>
+<p>Revokes the token with the id that “token list” shows. The token stops
+working at once. Revoking an agent token also deletes the agent of that name
+and the services it reported. An unknown or already revoked id is an error.</p>
+<p>Exit codes: 0 ok, 1 the id is unknown or already revoked, 2 a usage error.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> server</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> token</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> revoke</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> 3</span></span></code></pre>
+<h2 id="run-an-agent"><a class="blume-heading-anchor" href="#run-an-agent">Run an agent</a></h2>
+<h3 id="onedeploy-agent"><a class="blume-heading-anchor" href="#onedeploy-agent">onedeploy agent</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy agent</span></span></code></pre>
+<p>The agent runs on every host that services are deployed to. It registers
+with the master, waits for tasks by long poll, runs them one at a time with
+the deploy modules of the host, keeps its own state on disk and reports the
+state of its services. It runs until it gets SIGINT or SIGTERM; a task that
+runs then is stopped and reported as failed.</p>
+<p>Its configuration is a YAML file, by default /etc/onedeploy/agent.yaml for
+root and $HOME/.config/onedeploy/agent.yaml for anybody else. It logs to
+stderr and, when log.dir is set, also to <code>&lt;log.dir&gt;/onedeploy-agent.log</code>.</p>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>-c, --config string</code></td>
+<td>path of the agent’s configuration file (default /etc/onedeploy/agent.yaml for root, else $HOME/.config/onedeploy/agent.yaml)</td>
+</tr>
+</tbody>
+</table></div>
+<p>Exit codes: 0 stopped by a signal, 1 the agent failed, 2 the configuration is invalid.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> agent</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> agent</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> -c</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> ./agent.yaml</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> agent</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> validate</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> agent</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> history</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --limit</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> 20</span></span></code></pre>
+<h3 id="onedeploy-agent-validate"><a class="blume-heading-anchor" href="#onedeploy-agent-validate">onedeploy agent validate</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy agent validate</span></span></code></pre>
+<p>Reads the agent’s configuration file (-c, default: the standard place for
+the current user) as a strict document and the token file it names, then
+prints OK, the file, the name of the agent, the products and environments
+it serves, its secrets provider, and every module found in the modules
+directory with its version. A token file of the secrets provider that is
+missing or cannot be read is an error. A file in the modules directory that
+is not a usable module is listed as a warning, and so are a token file (the
+agent’s or the secrets provider’s) that its group or anybody can read and
+the number of task results the master refused for good (kept as
+<code>&lt;paths.state&gt;/tasks/&lt;id&gt;.refused</code> for a person to look at). Neither the
+master nor the secrets provider is contacted and no token is ever printed.</p>
+<p>Exit codes: 0 the configuration is valid, 2 it is not or cannot be read.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> agent</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> validate</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> agent</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> validate</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> -c</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> ./agent.yaml</span></span></code></pre>
+<h3 id="onedeploy-agent-history"><a class="blume-heading-anchor" href="#onedeploy-agent-history">onedeploy agent history</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy agent history</span></span></code></pre>
+<p>Prints the agent’s journal, <code>&lt;paths.state&gt;/journal.log</code>, newest first: one line
+for every release and remove the agent carried out, successful or not, with
+the version and commit before and after and the deployment it belonged to.
+The journal is read from disk; the agent does not have to be running. When
+the journal exceeds 10 MB it is renamed to journal.log.1 (one generation is
+kept); both files are read.</p>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--limit int</code></td>
+<td>show at most this many entries; 0 shows all (default 50)</td>
+</tr>
+<tr>
+<td><code>--output string</code></td>
+<td>table or json (default “table”)</td>
+</tr>
+</tbody>
+</table></div>
+<p>Exit codes: 0 ok, 1 the journal cannot be read, 2 a usage or configuration error.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> agent</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> history</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> agent</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> history</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --limit</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> 10</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> agent</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> history</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --output</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> json</span></span></code></pre>
+<h2 id="releases"><a class="blume-heading-anchor" href="#releases">Releases</a></h2>
+<h3 id="onedeploy-release"><a class="blume-heading-anchor" href="#onedeploy-release">onedeploy release</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy release</span></span></code></pre>
+<p>A release is the document onebuilder publishes for a commit of a product:
+the product file of that commit and the artifacts built from it. The master
+keeps every release it is given, numbered per product; one that cannot be
+used is kept as rejected, with the reason.</p>
+<p>A product with release.ref in the master’s configuration has its releases
+taken from the registry: the image <ref>:latest holds /release.yaml, and the
+master looks at it every release.interval and when asked by “release
+check”. “release push” gives the master a document directly. See <a href="/onedeploy/release-document#how-a-release-reaches-the-master">how a
+release reaches the master</a>.</p>
+<p>A client command: the master and the token come from <a href="#connecting-to-the-master">the usual places</a>.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> release</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> push</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> -f</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> release.yaml</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> release</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> check</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> release</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> show</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> latest</span></span></code></pre>
+<h3 id="onedeploy-release-push"><a class="blume-heading-anchor" href="#onedeploy-release-push">onedeploy release push</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy release push -f &lt;file&gt; [product]</span></span></code></pre>
+<p>Sends a release document to the master, which checks it and stores it as
+the next release of the product. The product is the argument, else the
+product key of the document. A document the master already has (the same
+content) is not stored again.</p>
+<p>Prints <code>release &lt;n&gt; of &lt;product&gt; accepted</code>, or <code>already known as release &lt;n&gt;</code>. A release the master rejects is stored as rejected; the command prints
+the reason and exits 1.</p>
+<p>A client command: the master and the token come from <a href="#connecting-to-the-master">the usual places</a>.</p>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>-f, --file string</code></td>
+<td>the release document; - reads stdin</td>
+</tr>
+</tbody>
+</table></div>
+<p>Exit codes: 0 accepted or already known, 1 rejected or the call failed, 2 a usage or configuration error.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> release</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> push</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> -f</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> release.yaml</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">cat</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> release.yaml</span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583"> |</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0"> onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> release</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> push</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> -f</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> -</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span></span></code></pre>
+<h3 id="onedeploy-release-check"><a class="blume-heading-anchor" href="#onedeploy-release-check">onedeploy release check</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy release check &lt;product&gt;</span></span></code></pre>
+<p>Asks the master to look at the image <code>&lt;release.ref&gt;:latest</code> of the product
+now, instead of at its next <code>release.interval</code> (the “ping” a build system
+sends after it published a release image). The master answers at once and
+looks in the background: a new <code>/release.yaml</code> is taken as <code>release push</code>
+would take it; <code>onedeploy releases &lt;product&gt;</code> shows it a moment later.
+Nothing is lost if the ping is: the master looks every <code>release.interval</code>
+anyway.</p>
+<p>A product without <code>release.ref</code> takes releases only by <code>release push</code>: the
+master answers 409 (<code>product flat683 has no release.ref: releases are taken only by "onedeploy release push"</code>). A user token or the publisher token of
+the product may ask.</p>
+<p>Prints <code>asked the master to check &lt;ref&gt; now</code>.</p>
+<p>A client command: the master and the token come from <a href="#connecting-to-the-master">the usual places</a>.</p>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>-o, --output string</code></td>
+<td>output format: text or json (the API’s JSON, indented) (default “text”)</td>
+</tr>
+</tbody>
+</table></div>
+<p>Exit codes: 0 asked, 1 the call failed (also: an unknown product, one without release.ref), 2 a usage or configuration error.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> release</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> check</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> release</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> check</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --output</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> json</span></span></code></pre>
+<h3 id="onedeploy-release-show"><a class="blume-heading-anchor" href="#onedeploy-release-show">onedeploy release show</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy release show &lt;product&gt; &lt;number|latest&gt;</span></span></code></pre>
+<p>Shows one release of a product: its status (accepted or rejected, with the
+reason), the commit, its subject, when it was made and received, and the
+digest of its content. latest is the newest accepted release.</p>
+<p>A client command: the master and the token come from <a href="#connecting-to-the-master">the usual places</a>.</p>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--document</code></td>
+<td>print the stored document after the summary</td>
+</tr>
+<tr>
+<td><code>-o, --output string</code></td>
+<td>output format: text or json (the API’s JSON, indented) (default “text”)</td>
+</tr>
+</tbody>
+</table></div>
+<p>Exit codes: 0 ok, 1 the call failed, 2 a usage or configuration error.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> release</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> show</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> latest</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> release</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> show</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> 118</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --document</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> release</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> show</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> 118</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --output</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> json</span></span></code></pre>
+<h3 id="onedeploy-releases"><a class="blume-heading-anchor" href="#onedeploy-releases">onedeploy releases</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy releases &lt;product&gt;</span></span></code></pre>
+<p>Lists the releases of a product the master keeps, newest first: the number,
+accepted or rejected, the commit (first 7 characters), when the release was
+made and the subject of the commit.</p>
+<p>A client command: the master and the token come from <a href="#connecting-to-the-master">the usual places</a>.</p>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--limit int</code></td>
+<td>show at most this many releases (default 50)</td>
+</tr>
+<tr>
+<td><code>-o, --output string</code></td>
+<td>output format: text or json (the API’s JSON, indented) (default “text”)</td>
+</tr>
+</tbody>
+</table></div>
+<p>Exit codes: 0 ok, 1 the call failed, 2 a usage or configuration error.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> releases</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> releases</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --limit</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> 5</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --output</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> json</span></span></code></pre>
+<h2 id="plan-and-apply"><a class="blume-heading-anchor" href="#plan-and-apply">Plan and apply</a></h2>
+<h3 id="onedeploy-plan"><a class="blume-heading-anchor" href="#onedeploy-plan">onedeploy plan</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy plan &lt;product&gt; &lt;environment&gt; [-f file | --release N|latest | --revision N]</span></span></code></pre>
+<p>Asks the master for a plan of an environment: the target state, what every
+agent would do to every service (+ create, ~ update, - remove, = nothing;
+“(stops the service)” when the module says the release stops it) and the
+checks the plan went through (state, placement, artifact, secrets). The
+master asks the agents to check the artifacts and the state of the hosts,
+so a plan may take up to check_timeout plus 30 seconds. An agent runs one
+task at a time: a plan waits behind a long release the agent runs for
+another environment, and when an agent does not answer in time the error
+names it and what it runs.</p>
+<p>Without a flag the target is the one <a href="/onedeploy/automation">automation</a> would bring:
+the eligible release (the latest accepted release of the product, or, for
+an environment with <code>after</code>, the last release verified on that
+environment) with the pins of the environment and the latest versions of
+the secrets. Applying such a plan does not put the environment on hold.
+Such a plan is automation’s: while it waits, automation’s next plan of the
+environment (a new release, a pin, a new secret version) supersedes it, and
+so does a pass of automation that finds the environment at its target (a
+pin removed again) when the plan’s target is not the desired revision; a
+plan that repairs drift (its target is the desired revision) is kept.
+The target may also come from a release (<code>--release N</code>, or <code>--release latest</code> for the latest accepted release, pins applied), from a past
+revision (<code>--revision</code>) or from a state file (<code>-f</code>, for example one written
+by “onedeploy state get”; - reads stdin); applying one of those puts the
+environment on <a href="#onedeploy-hold">hold</a>.</p>
+<p>A plan that passed its checks is ready and is applied with <code>onedeploy apply &lt;id&gt;</code>; one that failed is kept, with what failed. When the target is what
+the environment has, no plan is made: “nothing to change”. For an
+environment with <code>after</code>, a service whose version is not the one in the
+desired revision of the <code>after</code> environment (what it runs now) is warned
+about:</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>  warning: service web: version 14 is not what testing runs now (testing runs 12)</span></span></code></pre>
+<p>A client command: the master and the token come from <a href="#connecting-to-the-master">the usual places</a>.</p>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>-f, --file string</code></td>
+<td>the target is this state file; - reads stdin</td>
+</tr>
+<tr>
+<td><code>--latest-secrets</code></td>
+<td>take the latest versions of the secrets</td>
+</tr>
+<tr>
+<td><code>-o, --output string</code></td>
+<td>output format: text or json (the API’s JSON, indented) (default “text”)</td>
+</tr>
+<tr>
+<td><code>--release string</code></td>
+<td>the target is this release (a number, or latest)</td>
+</tr>
+<tr>
+<td><code>--revision int</code></td>
+<td>the target is this revision of the environment</td>
+</tr>
+</tbody>
+</table></div>
+<p>Exit codes: 0 the plan is ready or there is nothing to change, 1 the plan failed its checks or the call failed, 2 a usage or configuration error.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> plan</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> testing</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> plan</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> production</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --release</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> 118</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> plan</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> testing</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --release</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> latest</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> plan</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> testing</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --revision</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> 40</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> plan</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> testing</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> -f</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> state.yaml</span></span></code></pre>
+<h3 id="onedeploy-plans"><a class="blume-heading-anchor" href="#onedeploy-plans">onedeploy plans</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy plans [product [environment]]</span></span></code></pre>
+<p>Lists the plans the master keeps, newest first, of every environment, of
+one product or of one environment: the id, when it was made, the product
+and environment, its source, its status (ready, failed, applying, applied,
+stale, superseded or cancelled) and who asked for it (“automation” for a
+plan automation built).</p>
+<p>A client command: the master and the token come from <a href="#connecting-to-the-master">the usual places</a>.</p>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--limit int</code></td>
+<td>show at most this many plans (default 50)</td>
+</tr>
+<tr>
+<td><code>-o, --output string</code></td>
+<td>output format: text or json (the API’s JSON, indented) (default “text”)</td>
+</tr>
+</tbody>
+</table></div>
+<p>Exit codes: 0 ok, 1 the call failed, 2 a usage or configuration error.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> plans</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> plans</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> testing</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> plans</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> show</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> 57</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> plans</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> cancel</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> 57</span></span></code></pre>
+<h3 id="onedeploy-plans-show"><a class="blume-heading-anchor" href="#onedeploy-plans-show">onedeploy plans show</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy plans show &lt;id&gt;</span></span></code></pre>
+<p>Shows a plan as “onedeploy plan” printed it, with its current status: the
+actions by agent, the checks and the warnings.</p>
+<p>A client command: the master and the token come from <a href="#connecting-to-the-master">the usual places</a>.</p>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>-o, --output string</code></td>
+<td>output format: text or json (the API’s JSON, indented) (default “text”)</td>
+</tr>
+</tbody>
+</table></div>
+<p>Exit codes: 0 ok (whatever the status of the plan), 1 the call failed, 2 a usage or configuration error.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> plans</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> show</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> 57</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> plans</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> show</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> 57</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --output</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> json</span></span></code></pre>
+<h3 id="onedeploy-plans-cancel"><a class="blume-heading-anchor" href="#onedeploy-plans-cancel">onedeploy plans cancel</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy plans cancel &lt;id&gt;</span></span></code></pre>
+<p>Cancels a plan that is ready, so that it can no longer be applied. A plan
+in any other status cannot be cancelled.</p>
+<p>A client command: the master and the token come from <a href="#connecting-to-the-master">the usual places</a>.</p>
+<p>Exit codes: 0 cancelled, 1 the plan is not ready or the call failed, 2 a usage or configuration error.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> plans</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> cancel</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> 57</span></span></code></pre>
+<h3 id="onedeploy-apply"><a class="blume-heading-anchor" href="#onedeploy-apply">onedeploy apply</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy apply &lt;plan&gt; [--yes] [--detach]</span></span></code></pre>
+<p>Applies a plan made by “onedeploy plan”: the master starts a deployment that
+carries out exactly the stored plan. First every agent prepares its
+services at once (nothing running is touched; a failure here changes
+nothing and the desired revision stays); then the target becomes the new
+desired revision; then the services are released one agent and one service
+at a time, removed services last. The first failure stops the deployment.</p>
+<p>The command shows the plan and asks <code>Apply plan &lt;id&gt; to &lt;product&gt;/&lt;env&gt;? [y/N]</code> (on stderr; the answer is read from stdin) unless –yes is given.
+Without –yes the input must be a terminal. A plan that is not ready (it
+failed its checks, was applied, cancelled or became stale) is refused.</p>
+<p>Then it prints the id of the deployment and follows its log until the end,
+with a summary line: the deployment applied, or where it failed and, for a
+failed release, what the module says serves. Stopping the command (Ctrl-C)
+stops only the following: the deployment goes on, and <code>onedeploy logs &lt;id&gt; -f</code> follows it again. With –detach the command does not follow.</p>
+<p>Applying by hand a plan that is not automation’s (made from a file,
+<code>--release</code>, <code>--revision</code>) puts the environment on
+<a href="/onedeploy/plan-and-apply#pins-and-hold">hold</a>, so that automation does not take it
+back to its release; when this apply did (the environment was not on
+hold), the command says:</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>the environment is now on hold (manual apply of plan 57): run "onedeploy resume crafter testing" to give it back to automation</span></span></code></pre>
+<p>The same holds for <code>rollback</code> and <code>retry</code>, which apply too. A plan of
+automation, or one made by <code>onedeploy plan</code> without a source, sets no hold.</p>
+<p>A client command: the master and the token come from <a href="#connecting-to-the-master">the usual places</a>.</p>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--detach</code></td>
+<td>print the id of the deployment and do not follow its log</td>
+</tr>
+<tr>
+<td><code>--yes</code></td>
+<td>do not ask for a confirmation</td>
+</tr>
+</tbody>
+</table></div>
+<p>Exit codes: 0 the deployment applied (or started, with –detach), 1 it failed, the plan is not ready, the answer was not yes or the following stopped, 2 a usage or configuration error (also: no –yes and the input is not a terminal).</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> apply</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> 57</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> apply</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> 57</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --yes</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> apply</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> 57</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --yes</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --detach</span></span></code></pre>
+<h3 id="onedeploy-rollback"><a class="blume-heading-anchor" href="#onedeploy-rollback">onedeploy rollback</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy rollback &lt;product&gt; &lt;environment&gt; [--to N] [--yes] [--detach]</span></span></code></pre>
+<p>Asks the master for a plan whose target is the content of a past revision of
+the environment, shows it, asks for a confirmation, applies it and follows
+the deployment, as “onedeploy apply” does. The result is a new revision
+with the source “rollback to N”: the history stays linear. The versions of
+the secrets are those of revision N.</p>
+<p>Without –to the master picks N: the newest revision that a deployment
+applied with success, whose content differs from the desired one, and that
+is older than the desired revision, or, when the desired revision is itself
+a “rollback to M”, older than M. A revision whose deployment failed or still
+runs, or that no deployment recorded, is skipped. So after a failed apply
+the rollback goes to the last state that worked, and each further rollback
+goes one applied state further back, until there is none: then the command
+fails with “nothing to roll back to”. Any other new revision (a release, a
+manual change) starts the walk again from itself. With –to N any revision
+of the environment can be named, also a newer one.</p>
+<p>When the target is what the environment already has, no plan is made and
+the command prints “nothing to change”. A plan that failed its checks is
+shown and not applied.</p>
+<p>The command asks <code>Apply plan &lt;id&gt; to &lt;product&gt;/&lt;env&gt;? [y/N]</code> (on stderr;
+the answer is read from stdin) unless –yes is given; without –yes the
+input must be a terminal. Stopping the command (Ctrl-C) while it follows
+stops only the following: the deployment goes on, and <code>onedeploy logs &lt;id&gt; -f</code> follows it again.</p>
+<p>A client command: the master and the token come from <a href="#connecting-to-the-master">the usual places</a>.</p>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--detach</code></td>
+<td>print the id of the deployment and do not follow its log</td>
+</tr>
+<tr>
+<td><code>--to int</code></td>
+<td>roll back to this revision (default: the master picks the last one that worked)</td>
+</tr>
+<tr>
+<td><code>--yes</code></td>
+<td>do not ask for a confirmation</td>
+</tr>
+</tbody>
+</table></div>
+<p>Exit codes: 0 the deployment applied (or started, with –detach) or there is nothing to change, 1 it failed, there is nothing to roll back to, the plan failed its checks, the answer was not yes or the following stopped, 2 a usage or configuration error (also: no –yes and the input is not a terminal).</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> rollback</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> production</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> rollback</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> production</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --to</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> 40</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> rollback</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> testing</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --yes</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --detach</span></span></code></pre>
+<h3 id="onedeploy-retry"><a class="blume-heading-anchor" href="#onedeploy-retry">onedeploy retry</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy retry &lt;product&gt; &lt;environment&gt; [--yes] [--detach]</span></span></code></pre>
+<p>Asks the master for a new plan with the target of the last plan of the
+environment, which must have failed (its checks, or its deployment), shows
+it, asks for a confirmation, applies it and follows the deployment, as
+“onedeploy apply” does. The plan is checked anew against the agents, so a
+target that failed because of a host can be retried once the host is
+fixed. When the last plan did not fail, the command fails with “nothing to
+retry”.</p>
+<p>When the target is what the environment already has, no plan is made and
+the command prints “nothing to change”. A plan that failed its checks is
+shown and not applied.</p>
+<p>The command asks <code>Apply plan &lt;id&gt; to &lt;product&gt;/&lt;env&gt;? [y/N]</code> (on stderr;
+the answer is read from stdin) unless –yes is given; without –yes the
+input must be a terminal. Stopping the command (Ctrl-C) while it follows
+stops only the following: the deployment goes on, and <code>onedeploy logs &lt;id&gt; -f</code> follows it again.</p>
+<p>A client command: the master and the token come from <a href="#connecting-to-the-master">the usual places</a>.</p>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--detach</code></td>
+<td>print the id of the deployment and do not follow its log</td>
+</tr>
+<tr>
+<td><code>--yes</code></td>
+<td>do not ask for a confirmation</td>
+</tr>
+</tbody>
+</table></div>
+<p>Exit codes: 0 the deployment applied (or started, with –detach) or there is nothing to change, 1 it failed, there is nothing to retry, the plan failed its checks, the answer was not yes or the following stopped, 2 a usage or configuration error (also: no –yes and the input is not a terminal).</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> retry</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> production</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> retry</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> testing</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --yes</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --detach</span></span></code></pre>
+<h2 id="pins-and-hold"><a class="blume-heading-anchor" href="#pins-and-hold">Pins and hold</a></h2>
+<p>What the operator keeps from automation; see
+<a href="/onedeploy/plan-and-apply#pins-and-hold">pins and hold</a>.</p>
+<h3 id="onedeploy-pin"><a class="blume-heading-anchor" href="#onedeploy-pin">onedeploy pin</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy pin &lt;product&gt; &lt;environment&gt; &lt;service&gt; &lt;version&gt;</span></span></code></pre>
+<p>Pins a service of an environment to an artifact version: a rule the master
+keeps for the environment, not part of any state. Whenever the target of
+the environment is derived from a release (a plan from the latest release
+or from –release, and automation), the service gets the pinned version
+instead of the release’s; the plan says so with a warning <code>service &lt;name&gt;: pinned to version &lt;v&gt;</code>. A pin of a service the release does not have is
+ignored, with a warning. Plans from a state file, a revision, a retry or a
+rollback name exact versions and are not affected.</p>
+<p>A pin replaces the service’s earlier pin. The service need not be in any
+release yet. Setting a pin makes automation reconcile the environment, so
+a pin is also a short way to set a version without a file. <code>onedeploy unpin</code> removes it.</p>
+<p>The version is checked as an artifact version: not empty, no whitespace or
+control characters, at most 128 characters; one that begins with “-”
+(refused by the master) must follow <code>--</code> to be taken as an argument.</p>
+<p>A client command: the master and the token come from <a href="#connecting-to-the-master">the usual places</a>.</p>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>-o, --output string</code></td>
+<td>output format: text or json (the API’s JSON, indented) (default “text”)</td>
+</tr>
+</tbody>
+</table></div>
+<p>Exit codes: 0 ok, 1 the call failed (also: a bad version, an environment the master does not know), 2 a usage or configuration error.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> pin</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> production</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> web</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> 12</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> pin</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> testing</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> web</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> 1.4.2</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --output</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> json</span></span></code></pre>
+<h3 id="onedeploy-unpin"><a class="blume-heading-anchor" href="#onedeploy-unpin">onedeploy unpin</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy unpin &lt;product&gt; &lt;environment&gt; &lt;service&gt;</span></span></code></pre>
+<p>Removes the pin of a service of an environment: targets derived from a
+release take the release’s version of the service again, and automation
+reconciles the environment. A service that was not pinned is not an error:
+the command says so and exits 0.</p>
+<p>A client command: the master and the token come from <a href="#connecting-to-the-master">the usual places</a>.</p>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>-o, --output string</code></td>
+<td>output format: text or json (the API’s JSON, indented) (default “text”)</td>
+</tr>
+</tbody>
+</table></div>
+<p>Exit codes: 0 ok, 1 the call failed, 2 a usage or configuration error.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> unpin</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> production</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> web</span></span></code></pre>
+<h3 id="onedeploy-pins"><a class="blume-heading-anchor" href="#onedeploy-pins">onedeploy pins</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy pins &lt;product&gt; &lt;environment&gt;</span></span></code></pre>
+<p>Lists the pins of an environment by service: the version, the name of the
+token that set the pin and when (UTC).</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>SERVICE  VERSION  BY     PINNED</span></span>
+<span class="line"><span>web      12       alice  2026-12-03 10:14:02</span></span></code></pre>
+<p>A client command: the master and the token come from <a href="#connecting-to-the-master">the usual places</a>.</p>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>-o, --output string</code></td>
+<td>output format: text or json (the API’s JSON, indented) (default “text”)</td>
+</tr>
+</tbody>
+</table></div>
+<p>Exit codes: 0 ok, 1 the call failed, 2 a usage or configuration error.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> pins</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> production</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> pins</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> production</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --output</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> json</span></span></code></pre>
+<h3 id="onedeploy-hold"><a class="blume-heading-anchor" href="#onedeploy-hold">onedeploy hold</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy hold &lt;product&gt; &lt;environment&gt; [--reason text]</span></span></code></pre>
+<p>Puts an environment on hold: automation builds and applies no plans for it.
+Releases are still accepted and shown, and manual plans and applies work
+as always. The holder is the name of your token. An environment on hold
+already stays as it is, with its first holder and reason: the command says
+so and exits 0.</p>
+<p>Applying by hand a plan that is not automation’s (<code>plan -f</code>, <code>--release</code>
+or <code>--revision</code>, <code>rollback</code>, <code>retry</code>) puts the environment on hold by
+itself, with the reason <code>manual apply of plan &lt;id&gt;</code>: otherwise automation
+would take the environment back to its release at once. A plan made
+without a source (<code>onedeploy plan &lt;product&gt; &lt;environment&gt;</code>) has
+automation’s target and sets no hold when applied.
+<code>onedeploy resume</code> gives the environment back to automation; <code>onedeploy status</code> shows the hold.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>crafter/production is on hold (by alice: db migration)</span></span></code></pre>
+<p>A client command: the master and the token come from <a href="#connecting-to-the-master">the usual places</a>.</p>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>-o, --output string</code></td>
+<td>output format: text or json (the API’s JSON, indented) (default “text”)</td>
+</tr>
+<tr>
+<td><code>--reason string</code></td>
+<td>why the environment is on hold (shown by status); at most 256 characters</td>
+</tr>
+</tbody>
+</table></div>
+<p>Exit codes: 0 ok (also: on hold already), 1 the call failed, 2 a usage or configuration error.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> hold</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> production</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --reason</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> "db migration"</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> hold</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> testing</span></span></code></pre>
+<h3 id="onedeploy-resume"><a class="blume-heading-anchor" href="#onedeploy-resume">onedeploy resume</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy resume &lt;product&gt; &lt;environment&gt; [--yes]</span></span></code></pre>
+<p>Takes an environment off hold, so that automation plans and applies for it
+again. First the command shows what automation will do once resumed, by
+the rules of its passes (see <a href="/onedeploy/automation#hold-and-pins">hold and pins</a>),
+with the plan it would act on (rendered as <code>onedeploy plan</code> does), in one
+line after <code>automation: </code>:</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="text"><code><span class="line"><span>automation: automation will apply this plan of release 5 (deploy: auto)</span></span>
+<span class="line"><span>automation: automation will leave this plan of release 5 ready for a person (deploy: approve)</span></span>
+<span class="line"><span>automation: plan 12 of release 5 already waits for a person: onedeploy apply 12</span></span>
+<span class="line"><span>automation: automation would change nothing</span></span>
+<span class="line"><span>automation: the environment is at automation's target (release 5); automation acts on a new release or pin only: to repair the hosts, onedeploy plan crafter testing</span></span>
+<span class="line"><span>automation: release 5 failed to deploy here; automation will not apply it again: onedeploy retry crafter testing, or wait for a new release</span></span>
+<span class="line"><span>automation: the plan of release 5 fails its checks (artifact): automation applies nothing</span></span>
+<span class="line"><span>automation: automation waits: no release has been verified on testing yet</span></span>
+<span class="line"><span>automation: automation waits: the secrets provider cannot be read</span></span></code></pre>
+<p>The plan is shown for the first three and for a plan that fails its
+checks, never for a target automation will not apply. Then the command
+asks <code>resume automation of &lt;product&gt;/&lt;environment&gt;? [y/N]</code> (on stderr; the
+answer is read from stdin); it asks also when the environment deploys on
+its own (<code>deploy: auto</code>). Only after a yes is hold cleared, and automation
+then reconciles the environment at once; the last line says what it will
+do, as the master says once hold is cleared (also with <code>--yes</code>):</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="text"><code><span class="line"><span>automation of crafter/testing resumed: release 5 failed to deploy here; automation will not apply it again: onedeploy retry crafter testing, or wait for a new release</span></span></code></pre>
+<p>Without –yes the input must be a terminal:</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy: resume asks for confirmation: run it in a terminal or pass --yes</span></span></code></pre>
+<p>With –yes the command neither shows the plan nor asks; its one line is
+the last line above. An environment
+that is not on hold has nothing to resume: the command says so and exits
+0. With <code>--output json</code> it prints the API’s answers: the answer of the
+question, with its plan, then the answer of the confirmation.</p>
+<p>A client command: the master and the token come from <a href="#connecting-to-the-master">the usual places</a>.</p>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>-o, --output string</code></td>
+<td>output format: text or json (the API’s JSON, indented) (default “text”)</td>
+</tr>
+<tr>
+<td><code>--yes</code></td>
+<td>do not show the plan and do not ask for a confirmation</td>
+</tr>
+</tbody>
+</table></div>
+<p>Exit codes: 0 resumed (or nothing to resume), 1 the call failed or the answer was not yes, 2 a usage or configuration error (also: no –yes and the input is not a terminal).</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> resume</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> production</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> resume</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> testing</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --yes</span></span></code></pre>
+<h2 id="look-at-environments-and-deployments"><a class="blume-heading-anchor" href="#look-at-environments-and-deployments">Look at environments and deployments</a></h2>
+<h3 id="onedeploy-status"><a class="blume-heading-anchor" href="#onedeploy-status">onedeploy status</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy status [product [environment]]</span></span></code></pre>
+<p>Without arguments, lists every environment the master knows; with a product,
+the environments of that product: the deploy mode, the desired revision and
+its source, the sync (“on hold” added when the environment is on hold) and
+how many agents of the environment are online.</p>
+<p>The sync is “synced” when every agent the desired revision places a service
+on has released that service and reports it converged, and no agent of the
+environment has a service the desired revision does not place on it;
+“applying” while a deployment runs; “empty” before the first revision; “out
+of sync” otherwise.</p>
+<p>With a product and an environment, shows the detail: the head line with
+the last verified release, when there is one, and <code>HOLD (by &lt;name&gt;: &lt;reason&gt;)</code> when the environment is on hold; the line <code>automation: &lt;outcome&gt;: ...</code> with what <a href="/onedeploy/automation#what-status-shows">automation</a> did
+last (applied, waiting for an apply, plan-failed, deploy-failed), so that
+you can see why it does nothing, or <code>automation: at release &lt;n&gt;; the hosts differ from revision &lt;r&gt; ...</code> when the environment is at automation’s target
+but out of sync (<a href="/onedeploy/automation#what-automation-does-not-do">automation acts on a new release
+only</a>), <code>automation: waiting; &lt;reason&gt;</code> when automation can build no plan (no release verified yet on the
+environment its <code>after</code> names, a target the planner refuses), or
+<code>automation: off (hold)</code> when the environment is on hold; per agent, its services with
+the desired and the actual version, how many instances serve of how many
+wanted, <code>pinned &lt;version&gt;</code> for a pinned service and, when the service is
+not in sync, why (not released; released 14, desired 12; not converged: 1
+of 2 serving; status unknown: …; agent offline, last report …). Then
+the services no agent matches and the services still reported by agents
+that no longer serve the environment or are disabled (left).</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>crafter/testing  auto  revision 7 (release 12)  SYNCED  HOLD (by alice: db migration)</span></span>
+<span class="line"><span>  automation: off (hold)</span></span>
+<span class="line"><span>  web-1  online</span></span>
+<span class="line"><span>    web  12 (4c1a0b2)  12 (4c1a0b2)  2/2  pinned 12</span></span></code></pre>
+<p>A client command: the master and the token come from <a href="#connecting-to-the-master">the usual places</a>.</p>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>-o, --output string</code></td>
+<td>output format: text or json (the API’s JSON, indented) (default “text”)</td>
+</tr>
+</tbody>
+</table></div>
+<p>Exit codes: 0 ok, 1 the call failed, 2 a usage or configuration error.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> status</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> status</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> status</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> testing</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> status</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> testing</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --output</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> json</span></span></code></pre>
+<h3 id="onedeploy-state"><a class="blume-heading-anchor" href="#onedeploy-state">onedeploy state</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy state</span></span></code></pre>
+<p>A state is the full desired state of one environment of a product: every
+service with its module, artifact, placement, secrets and params. Every
+apply records one as the next revision of the environment.</p>
+<p>A client command: the master and the token come from <a href="#connecting-to-the-master">the usual places</a>.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> state</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> get</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> testing</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> state</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> get</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> testing</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --release</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> 118</span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583"> &gt;</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> state.yaml</span></span></code></pre>
+<h3 id="onedeploy-state-get"><a class="blume-heading-anchor" href="#onedeploy-state-get">onedeploy state get</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy state get &lt;product&gt; &lt;environment&gt;</span></span></code></pre>
+<p>Prints a state document as YAML: by default the desired revision of the
+environment, with –revision a past one, with –release the state the
+release would give the environment, without a revision: a draft to edit and
+plan with “onedeploy plan -f”.</p>
+<p>The state of a release takes the <a href="/onedeploy/plan-and-apply#pins-and-hold">pins</a> of
+the environment, as a plan from the release does. Each pin it took is said
+on stderr, never in the document on stdout (so <code>&gt; state.yaml</code> stays a clean
+state):</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="text"><code><span class="line"><span>service web: pinned to version 12 (release 118 has 14)</span></span>
+<span class="line"><span>the state holds the pinned versions; run "onedeploy unpin crafter testing &lt;service&gt;" first to get the release's own</span></span></code></pre>
+<p>A file planned with <code>plan -f</code> keeps the pinned versions as exact ones: a
+later unpin does not change them.</p>
+<p>A client command: the master and the token come from <a href="#connecting-to-the-master">the usual places</a>.</p>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--release int</code></td>
+<td>print the state this release would give (a draft without a revision)</td>
+</tr>
+<tr>
+<td><code>--revision int</code></td>
+<td>print the state of this revision</td>
+</tr>
+</tbody>
+</table></div>
+<p>Exit codes: 0 ok, 1 the call failed (also: nothing applied yet), 2 a usage or configuration error.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> state</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> get</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> testing</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> state</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> get</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> testing</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --revision</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> 40</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> state</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> get</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> testing</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --release</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> 118</span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583"> &gt;</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> state.yaml</span></span></code></pre>
+<h3 id="onedeploy-history"><a class="blume-heading-anchor" href="#onedeploy-history">onedeploy history</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy history &lt;product&gt; &lt;environment&gt;</span></span></code></pre>
+<p>Shows the revisions of an environment, newest first: the number, when it was
+recorded, its source, who applied it, the deployment that recorded it and
+how it ended, then one line per service that changed from the previous
+revision (+ created, ~ updated, - removed; a version with the first 7
+characters of its commit).</p>
+<p>With –service only the revisions that changed that service are shown, with
+only its line: which versions and commits of the service were here, and
+when.</p>
+<p>A client command: the master and the token come from <a href="#connecting-to-the-master">the usual places</a>.</p>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--limit int</code></td>
+<td>show at most this many revisions (default 50)</td>
+</tr>
+<tr>
+<td><code>-o, --output string</code></td>
+<td>output format: text or json (the API’s JSON, indented) (default “text”)</td>
+</tr>
+<tr>
+<td><code>--service string</code></td>
+<td>only the revisions that changed this service</td>
+</tr>
+</tbody>
+</table></div>
+<p>Exit codes: 0 ok, 1 the call failed, 2 a usage or configuration error.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> history</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> testing</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> history</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> testing</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --service</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> dev</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> history</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> testing</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --output</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> json</span></span></code></pre>
+<h3 id="onedeploy-deployments"><a class="blume-heading-anchor" href="#onedeploy-deployments">onedeploy deployments</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy deployments [product [environment]]</span></span></code></pre>
+<p>Lists the deployments the master keeps, newest first, of every environment,
+of one product or of one environment: the id, the product/environment, the
+plan it applied, its status (running, applied or failed), the stage it is
+in or failed in (prepare or release), the revision it recorded (“-” when
+none: it failed while preparing), who applied it, when it started and when
+it finished.</p>
+<p><code>onedeploy deployments show &lt;id&gt;</code> shows one deployment with its steps.</p>
+<p>A client command: the master and the token come from <a href="#connecting-to-the-master">the usual places</a>.</p>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--limit int</code></td>
+<td>show at most this many deployments (default 50)</td>
+</tr>
+<tr>
+<td><code>-o, --output string</code></td>
+<td>output format: text or json (the API’s JSON, indented) (default “text”)</td>
+</tr>
+</tbody>
+</table></div>
+<p>Exit codes: 0 ok, 1 the call failed, 2 a usage or configuration error.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> deployments</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> deployments</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> testing</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --limit</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> 10</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> deployments</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> show</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> 12</span></span></code></pre>
+<h3 id="onedeploy-deployments-show"><a class="blume-heading-anchor" href="#onedeploy-deployments-show">onedeploy deployments show</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy deployments show &lt;id&gt;</span></span></code></pre>
+<p>Shows a deployment: the environment, the plan, the status and the stage, the
+revision it recorded, who applied it and when, the error when it failed;
+then its steps in order: the stage, the kind (prepare, release or
+remove), the agent and the service, the status (pending, running, done,
+failed or skipped), what serves after a failed release (previous, target,
+mixed or none, as the module said) and the error.</p>
+<p>A client command: the master and the token come from <a href="#connecting-to-the-master">the usual places</a>.</p>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>-o, --output string</code></td>
+<td>output format: text or json (the API’s JSON, indented) (default “text”)</td>
+</tr>
+</tbody>
+</table></div>
+<p>Exit codes: 0 ok (whatever the status of the deployment), 1 the call failed, 2 a usage or configuration error.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> deployments</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> show</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> 12</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> deployments</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> show</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> 12</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --output</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> json</span></span></code></pre>
+<h3 id="onedeploy-logs"><a class="blume-heading-anchor" href="#onedeploy-logs">onedeploy logs</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy logs &lt;deployment&gt; [-f]</span></span></code></pre>
+<p>Shows the log of a deployment as the master stored it: the lines of the
+deployer (each step started, done or failed, and how the deployment ended)
+and the output of the modules the agents ran. Each line is</p>
+<p>&lt;time, UTC&gt;  <code>&lt;agent&gt;</code>  <code>&lt;service&gt;</code>  <code>&lt;text&gt;</code></p>
+<p>with the agent and the service only on the lines that have them. The
+master keeps the logs for <code>log.max_age</code> (90 days by default, see <a href="/onedeploy/server#keys">the
+master</a>) after the deployment ended; an older log is answered
+with</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="text"><code><span class="line"><span>the log of deployment 12 was removed after 90d</span></span></code></pre>
+<p>With -f the command follows the log until the deployment finished, as
+“onedeploy apply” does. Stopping it (Ctrl-C) stops only the following: the
+deployment goes on. A lost connection to the master is retried for a while
+from where the log stood.</p>
+<p>A client command: the master and the token come from <a href="#connecting-to-the-master">the usual places</a>.</p>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>-f, --follow</code></td>
+<td>follow the log until the deployment finished</td>
+</tr>
+</tbody>
+</table></div>
+<p>Exit codes: 0 ok, 1 the call failed (or following stopped before the end), 2 a usage or configuration error.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> logs</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> 12</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> logs</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> 12</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> -f</span></span></code></pre>
+<h3 id="onedeploy-agents"><a class="blume-heading-anchor" href="#onedeploy-agents">onedeploy agents</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy agents</span></span></code></pre>
+<p>Lists the agents registered with the master, by name: online or offline
+(and disabled), when each was last seen, the version of its onedeploy, the
+environments it serves, its labels and its modules.</p>
+<p>A client command: the master and the token come from <a href="#connecting-to-the-master">the usual places</a>.</p>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>-o, --output string</code></td>
+<td>output format: text or json (the API’s JSON, indented) (default “text”)</td>
+</tr>
+</tbody>
+</table></div>
+<p>Exit codes: 0 ok, 1 the call failed, 2 a usage or configuration error.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> agents</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> agents</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --output</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> json</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> agents</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> disable</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> web-1</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> agents</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> enable</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> web-1</span></span></code></pre>
+<h3 id="onedeploy-agents-disable"><a class="blume-heading-anchor" href="#onedeploy-agents-disable">onedeploy agents disable</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy agents disable &lt;name&gt;</span></span></code></pre>
+<p>Disables an agent: it is left out of plans and gets no tasks, as if it
+served no environment; what it still reports is shown as left by
+“onedeploy status”. The agent keeps running and can be enabled again.</p>
+<p>A client command: the master and the token come from <a href="#connecting-to-the-master">the usual places</a>.</p>
+<p>Exit codes: 0 ok, 1 the call failed (also: no such agent), 2 a usage or configuration error.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> agents</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> disable</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> web-1</span></span></code></pre>
+<h3 id="onedeploy-agents-enable"><a class="blume-heading-anchor" href="#onedeploy-agents-enable">onedeploy agents enable</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy agents enable &lt;name&gt;</span></span></code></pre>
+<p>Enables a disabled agent: it is again part of the environments it serves,
+gets tasks and counts in plans.</p>
+<p>A client command: the master and the token come from <a href="#connecting-to-the-master">the usual places</a>.</p>
+<p>Exit codes: 0 ok, 1 the call failed (also: no such agent), 2 a usage or configuration error.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> agents</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> enable</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> web-1</span></span></code></pre>
+<h3 id="onedeploy-audit"><a class="blume-heading-anchor" href="#onedeploy-audit">onedeploy audit</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy audit [product [environment]]</span></span></code></pre>
+<p>Lists the audit log of the master, newest first, of every environment, of
+one product or of one environment. Every call that changes something is in
+it: a release push, a plan made or cancelled, a plan applied, an agent
+registered, disabled or enabled, also the calls the master refused. The
+columns are the time (UTC), who made the call (the name of the token and
+its kind: user, agent or publisher), the action (such as plan.apply), the
+product/environment (“-” when the call concerned none), the result (ok or
+refused) and a detail. Reading the audit log is not itself recorded.</p>
+<p>A client command: the master and the token come from <a href="#connecting-to-the-master">the usual places</a>.</p>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--limit int</code></td>
+<td>show at most this many entries (default 50)</td>
+</tr>
+<tr>
+<td><code>-o, --output string</code></td>
+<td>output format: text or json (the API’s JSON, indented) (default “text”)</td>
+</tr>
+</tbody>
+</table></div>
+<p>Exit codes: 0 ok, 1 the call failed, 2 a usage or configuration error.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> audit</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> audit</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> production</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --limit</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> 20</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> audit</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> crafter</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> -o</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> json</span></span></code></pre>
+<h2 id="documents-and-modules"><a class="blume-heading-anchor" href="#documents-and-modules">Documents and modules</a></h2>
+<h3 id="onedeploy-validate"><a class="blume-heading-anchor" href="#onedeploy-validate">onedeploy validate</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy validate &lt;file&gt;...</span></span></code></pre>
+<p>Reads each file as the strict document it is and reports OK or FAIL for it.
+The kind is taken from –kind, else guessed from the top-level keys only:
+format and artifacts make a release, format and environment make a state,
+anything else is a product file (.onedeploy.yaml). A file that is not YAML
+fails without a kind.</p>
+<p>Without –modules only the document itself is checked. With –modules every
+service’s params are also checked against the params schema of its module in
+that directory: for a product file in every environment (a service in no
+environment: with its defaults and own params), for a release in its
+embedded product file, for a state in each service.</p>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--kind string</code></td>
+<td>kind of the documents: spec, release or state (default: guessed per file)</td>
+</tr>
+<tr>
+<td><code>--modules string</code></td>
+<td>directory with the modules; when given, params are checked against their schemas (default: $ONEDEPLOY_MODULES, else the platform default) (default “/usr/lib/onedeploy/modules”)</td>
+</tr>
+</tbody>
+</table></div>
+<p>Exit codes: 0 every file is valid, 1 some file is not, 2 bad arguments.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> validate</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> .onedeploy.yaml</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> validate</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> release.yaml</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> state.yaml</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --modules</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> /usr/lib/onedeploy/modules</span></span></code></pre>
+<h3 id="onedeploy-module"><a class="blume-heading-anchor" href="#onedeploy-module">onedeploy module</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span></span></span></code></pre>
+<p>A module is an executable named <code>onedeploy-&lt;name&gt;</code> in the modules directory.
+It knows one kind of target and does the actual deployment. onedeploy looks
+into the directory on every run: copy a module there and the next run can
+use it.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> module</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> list</span></span></code></pre>
+<h3 id="onedeploy-module-list"><a class="blume-heading-anchor" href="#onedeploy-module-list">onedeploy module list</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy module list</span></span></code></pre>
+<p>Lists the modules of the modules directory: the name, the version, the
+module protocol version and the description each module gives. A module of
+another protocol version is listed as incompatible; a file that does not
+answer as a module is reported on stderr.</p>
+<p>The directory is –modules, else $ONEDEPLOY_MODULES, else the platform default.</p>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--modules string</code></td>
+<td>directory with the modules (default: $ONEDEPLOY_MODULES, else the platform default) (default “/usr/lib/onedeploy/modules”)</td>
+</tr>
+</tbody>
+</table></div>
+<p>Exit codes: 0 ok, 1 a module could not be described or the directory cannot be read.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> module</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> list</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> module</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> list</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --modules</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> ./modules</span></span></code></pre>
+<h3 id="onedeploy-version"><a class="blume-heading-anchor" href="#onedeploy-version">onedeploy version</a></h3>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>onedeploy version</span></span></code></pre>
+<p>Prints the version of this onedeploy program on the first line and the
+version of the module protocol it speaks on the second. A module must speak
+the same protocol version to be used.</p>
+<p>Exit codes: 0 always.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> version</span></span></code></pre>
+</article><section aria-label="Was this page helpful?" class="mx-auto mt-12 flex max-w-content items-center justify-between gap-4 border-border border-t pt-6" data-blume-page-feedback><p class="text-muted-foreground text-sm">Was this page helpful?</p><div class="flex items-center gap-2" data-feedback-actions><button class="inline-flex items-center gap-2 rounded-blume border border-border px-4 py-2 text-foreground text-sm transition-colors hover:border-foreground" data-feedback-value="yes" type="button"><svg aria-hidden="true" height="16" width="16"><use href="#blume-i-thumbs-up"></use></svg>Yes</button><button class="inline-flex items-center gap-2 rounded-blume border border-border px-4 py-2 text-foreground text-sm transition-colors hover:border-foreground" data-feedback-value="no" type="button"><svg aria-hidden="true" height="16" width="16"><use href="#blume-i-thumbs-down"></use></svg>No</button></div><p class="hidden text-muted-foreground text-sm" data-feedback-thanks>Thanks for your feedback!</p></section><script type="module" src="/onedeploy/_astro/PageFeedback.astro_astro_type_script_index_0_lang.VfC0lTs-.js"></script><nav aria-label="Pagination" class="mx-auto mt-12 flex max-w-content justify-between gap-4 border-border border-t pt-6 max-md:flex-col"><a class="flex max-w-[48%] flex-1 items-center gap-2 rounded-blume border border-border px-4 py-3 text-foreground transition-colors hover:border-foreground max-md:max-w-full" href="/onedeploy/secrets"><svg aria-hidden="true" class="rtl:-scale-x-100" height="16" width="16"><use href="#blume-i-arrow-left"></use></svg><span class="min-w-0"><span class="block text-muted-foreground text-xs max-md:hidden">Previous</span><span class="block truncate font-medium">Secrets</span></span></a><a class="ms-auto flex max-w-[48%] flex-1 items-center justify-end gap-2 rounded-blume border border-border px-4 py-3 text-end text-foreground transition-colors hover:border-foreground max-md:max-w-full" href="/onedeploy/api"><span class="min-w-0"><span class="block text-muted-foreground text-xs max-md:hidden">Next</span><span class="block truncate font-medium">HTTP API</span></span><svg aria-hidden="true" class="rtl:-scale-x-100" height="16" width="16"><use href="#blume-i-arrow-right"></use></svg></a></nav></main><aside aria-label="On this page" class="sticky top-16 hidden h-[calc(100dvh-4rem)] scrollbar-thin scrollbar-thumb-border scrollbar-track-transparent overflow-y-auto px-4 pt-6 pb-10 text-sm xl:block" data-blume-toc><p class="mb-3 font-semibold text-foreground text-sm">On this page</p><blume-toc class="block"><ul class="m-0 list-none p-0"><li data-depth="2" style="padding-inline-start:0rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#exit-codes">Exit codes</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#connecting-to-the-master">Connecting to the master</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#output">Output</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#scripts-and-ci">Scripts and CI</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#commands">Commands</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#run-the-master">Run the master</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-server">onedeploy server</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-server-validate">onedeploy server validate</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-server-token">onedeploy server token</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-server-token-create">onedeploy server token create</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-server-token-list">onedeploy server token list</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-server-token-revoke">onedeploy server token revoke</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#run-an-agent">Run an agent</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-agent">onedeploy agent</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-agent-validate">onedeploy agent validate</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-agent-history">onedeploy agent history</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#releases">Releases</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-release">onedeploy release</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-release-push">onedeploy release push</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-release-check">onedeploy release check</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-release-show">onedeploy release show</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-releases">onedeploy releases</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#plan-and-apply">Plan and apply</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-plan">onedeploy plan</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-plans">onedeploy plans</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-plans-show">onedeploy plans show</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-plans-cancel">onedeploy plans cancel</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-apply">onedeploy apply</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-rollback">onedeploy rollback</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-retry">onedeploy retry</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#pins-and-hold">Pins and hold</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-pin">onedeploy pin</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-unpin">onedeploy unpin</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-pins">onedeploy pins</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-hold">onedeploy hold</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-resume">onedeploy resume</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#look-at-environments-and-deployments">Look at environments and deployments</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-status">onedeploy status</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-state">onedeploy state</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-state-get">onedeploy state get</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-history">onedeploy history</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-deployments">onedeploy deployments</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-deployments-show">onedeploy deployments show</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-logs">onedeploy logs</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-agents">onedeploy agents</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-agents-disable">onedeploy agents disable</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-agents-enable">onedeploy agents enable</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-audit">onedeploy audit</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#documents-and-modules">Documents and modules</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-validate">onedeploy validate</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-module">onedeploy module</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-module-list">onedeploy module list</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#onedeploy-version">onedeploy version</a></li></ul></blume-toc><div class="space-y-0.5 mt-8 border-border border-t pt-4" data-blume-page-actions data-i18n-chat-prompt="Read {url} so I can ask you questions about this page." data-i18n-copied="Copied!" data-i18n-copy-failed="Copy failed" data-i18n-generating="Generating…" data-md="/cli.md"><a class="flex w-full items-center gap-2.5 py-1.5 text-start text-muted-foreground text-sm transition-colors hover:text-foreground" href="https://github.com/alekzonder/onedeploy/edit/main/docs/cli.md" rel="noreferrer" target="_blank"><span><svg class="size-4 shrink-0" fill="currentColor" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg"><path fill-rule="evenodd" clip-rule="evenodd" d="M8 0C3.58 0 0 3.58 0 8C0 11.54 2.29 14.53 5.47 15.59C5.87 15.66 6.02 15.42 6.02 15.21C6.02 15.02 6.01 14.39 6.01 13.72C4 14.09 3.48 13.23 3.32 12.78C3.23 12.55 2.84 11.84 2.5 11.65C2.22 11.5 1.82 11.13 2.49 11.12C3.12 11.11 3.57 11.7 3.72 11.94C4.44 13.15 5.59 12.81 6.05 12.6C6.12 12.08 6.33 11.73 6.56 11.53C4.78 11.33 2.92 10.64 2.92 7.58C2.92 6.71 3.23 5.99 3.74 5.43C3.66 5.23 3.38 4.41 3.82 3.31C3.82 3.31 4.49 3.1 6.02 4.13C6.66 3.95 7.34 3.86 8.02 3.86C8.7 3.86 9.38 3.95 10.02 4.13C11.55 3.09 12.22 3.31 12.22 3.31C12.66 4.41 12.38 5.23 12.3 5.43C12.81 5.99 13.12 6.7 13.12 7.58C13.12 10.65 11.25 11.33 9.47 11.53C9.76 11.78 10.01 12.26 10.01 13.01C10.01 14.08 10 14.94 10 15.21C10 15.42 10.15 15.67 10.55 15.59C13.71 14.53 16 11.53 16 8C16 3.58 12.42 0 8 0Z"/></svg></span>Edit on GitHub</a><button class="flex w-full items-center gap-2.5 py-1.5 text-start text-muted-foreground text-sm transition-colors hover:text-foreground" data-blume-scroll-top type="button"><svg aria-hidden="true" height="16" width="16"><use href="#blume-i-arrow-up"></use></svg>Scroll to top</button><button class="flex w-full items-center gap-2.5 py-1.5 text-start text-muted-foreground text-sm transition-colors hover:text-foreground" data-blume-copy-page type="button"><svg aria-hidden="true" height="16" width="16"><use href="#blume-i-copy"></use></svg><span data-blume-copy-label>Copy as Markdown</span></button><details class="group relative" data-blume-dropdown><summary class="flex w-full items-center gap-2.5 py-1.5 text-start text-muted-foreground text-sm transition-colors hover:text-foreground cursor-pointer list-none [&amp;::-webkit-details-marker]:hidden"><svg aria-hidden="true" height="16" width="16"><use href="#blume-i-external-link"></use></svg>Open in chat<svg aria-hidden="true" class="ms-auto transition-transform group-open:rotate-180" height="14" width="14"><use href="#blume-i-chevron-down"></use></svg></summary><div class="absolute top-full right-2 z-50 mt-1 w-max min-w-[14rem] max-w-[22rem] rounded-blume border border-border bg-background p-1 shadow-xl" data-blume-menu><a class="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-start text-muted-foreground text-sm transition-colors hover:bg-muted hover:text-foreground" data-open-in="v0" rel="noreferrer" target="_blank"><span><svg class="size-4 shrink-0" fill="currentColor" viewBox="0 0 147 70" xmlns="http://www.w3.org/2000/svg"><path d="M56 50.2031V14H70V60.1562C70 65.5928 65.5928 70 60.1562 70C57.5605 70 54.9982 68.9992 53.1562 67.1573L0 14H19.7969L56 50.2031Z"/><path d="M147 56H133V23.9531L100.953 56H133V70H96.6875C85.8144 70 77 61.1856 77 50.3125V14H91V46.1562L123.156 14H91V0H127.312C138.186 0 147 8.81439 147 19.6875V56Z"/></svg></span><span class="flex-1">Open in v0</span><svg aria-hidden="true" height="13" width="13"><use href="#blume-i-external-link"></use></svg></a><hr class="my-1 border-border border-t"><a class="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-start text-muted-foreground text-sm transition-colors hover:bg-muted hover:text-foreground" data-open-in="chatgpt" rel="noreferrer" target="_blank"><span><svg class="size-4 shrink-0" fill="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z"/></svg></span><span class="flex-1">Open in ChatGPT</span><svg aria-hidden="true" height="13" width="13"><use href="#blume-i-external-link"></use></svg></a><a class="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-start text-muted-foreground text-sm transition-colors hover:bg-muted hover:text-foreground" data-open-in="claude" rel="noreferrer" target="_blank"><span><svg class="size-4 shrink-0" fill="currentColor" viewBox="0 0 12 12" xmlns="http://www.w3.org/2000/svg"><path clip-rule="evenodd" fill-rule="evenodd" d="M2.3545 7.9775L4.7145 6.654L4.7545 6.539L4.7145 6.475H4.6L4.205 6.451L2.856 6.4145L1.6865 6.366L0.5535 6.305L0.268 6.2445L0 5.892L0.0275 5.716L0.2675 5.5555L0.6105 5.5855L1.3705 5.637L2.5095 5.716L3.3355 5.7645L4.56 5.892H4.7545L4.782 5.8135L4.715 5.7645L4.6635 5.716L3.4845 4.918L2.2085 4.074L1.5405 3.588L1.1785 3.3425L0.9965 3.1115L0.9175 2.6075L1.2455 2.2465L1.686 2.2765L1.7985 2.307L2.245 2.65L3.199 3.388L4.4445 4.3045L4.627 4.4565L4.6995 4.405L4.709 4.3685L4.627 4.2315L3.9495 3.0085L3.2265 1.7635L2.9045 1.2475L2.8195 0.938C2.78711 0.819128 2.76965 0.696687 2.7675 0.5735L3.1415 0.067L3.348 0L3.846 0.067L4.056 0.249L4.366 0.956L4.867 2.0705L5.6445 3.5855L5.8725 4.0345L5.994 4.4505L6.0395 4.578H6.1185V4.505L6.1825 3.652L6.301 2.6045L6.416 1.257L6.456 0.877L6.644 0.422L7.0175 0.176L7.3095 0.316L7.5495 0.6585L7.516 0.8805L7.373 1.806L7.0935 3.2575L6.9115 4.2285H7.0175L7.139 4.1075L7.6315 3.4545L8.4575 2.4225L8.8225 2.0125L9.2475 1.5605L9.521 1.345H10.0375L10.4175 1.9095L10.2475 2.4925L9.7155 3.166L9.275 3.737L8.643 4.587L8.248 5.267L8.2845 5.322L8.3785 5.312L9.8065 5.009L10.578 4.869L11.4985 4.7115L11.915 4.9055L11.9605 5.103L11.7965 5.5065L10.812 5.7495L9.6575 5.9805L7.938 6.387L7.917 6.402L7.9415 6.4325L8.716 6.5055L9.047 6.5235H9.858L11.368 6.636L11.763 6.897L12 7.216L11.9605 7.4585L11.353 7.7685L10.533 7.574L8.6185 7.119L7.9625 6.9545H7.8715V7.0095L8.418 7.5435L9.421 8.4485L10.6755 9.6135L10.739 9.9025L10.578 10.13L10.408 10.1055L9.3055 9.277L8.88 8.9035L7.917 8.0935H7.853V8.1785L8.075 8.503L9.2475 10.2635L9.3085 10.8035L9.2235 10.98L8.9195 11.0865L8.5855 11.0255L7.8985 10.063L7.191 8.9795L6.6195 8.008L6.5495 8.048L6.2125 11.675L6.0545 11.86L5.69 12L5.3865 11.7695L5.2255 11.396L5.3865 10.658L5.581 9.696L5.7385 8.931L5.8815 7.981L5.9665 7.665L5.9605 7.644L5.8905 7.653L5.1735 8.6365L4.0835 10.109L3.2205 11.0315L3.0135 11.1135L2.655 10.9285L2.6885 10.5975L2.889 10.303L4.083 8.785L4.803 7.844L5.268 7.301L5.265 7.222H5.2375L2.066 9.28L1.501 9.353L1.2575 9.125L1.288 8.752L1.4035 8.6305L2.3575 7.9745L2.3545 7.9775Z"/></svg></span><span class="flex-1">Open in Claude</span><svg aria-hidden="true" height="13" width="13"><use href="#blume-i-external-link"></use></svg></a><a class="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-start text-muted-foreground text-sm transition-colors hover:bg-muted hover:text-foreground" data-open-in="t3" rel="noreferrer" target="_blank"><span><svg class="size-4 shrink-0" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg></span><span class="flex-1">Open in T3 Chat</span><svg aria-hidden="true" height="13" width="13"><use href="#blume-i-external-link"></use></svg></a><a class="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-start text-muted-foreground text-sm transition-colors hover:bg-muted hover:text-foreground" data-open-in="scira" rel="noreferrer" target="_blank"><span><svg class="size-4 shrink-0" fill="none" viewBox="0 0 910 934" xmlns="http://www.w3.org/2000/svg"><path d="M647.664 197.775C569.13 189.049 525.5 145.419 516.774 66.8849C508.048 145.419 464.418 189.049 385.884 197.775C464.418 206.501 508.048 250.131 516.774 328.665C525.5 250.131 569.13 206.501 647.664 197.775Z" fill="currentColor" stroke="currentColor" stroke-linejoin="round" stroke-width="8"/><path d="M857.5 508.116C763.259 497.644 710.903 445.288 700.432 351.047C689.961 445.288 637.605 497.644 543.364 508.116C637.605 518.587 689.961 570.943 700.432 665.184C710.903 570.943 763.259 518.587 857.5 508.116Z" stroke="currentColor" stroke-linejoin="round" stroke-width="20"/><path d="M889.949 121.237C831.049 114.692 798.326 81.9698 791.782 23.0692C785.237 81.9698 752.515 114.692 693.614 121.237C752.515 127.781 785.237 160.504 791.782 219.404C798.326 160.504 831.049 127.781 889.949 121.237Z" fill="currentColor" stroke="currentColor" stroke-linejoin="round" stroke-width="8"/><path d="M760.632 764.337C720.719 814.616 669.835 855.1 611.872 882.692C553.91 910.285 490.404 924.255 426.213 923.533C362.022 922.812 298.846 907.419 241.518 878.531C184.19 849.643 134.228 808.026 95.4548 756.863C56.6815 705.7 30.1238 646.346 17.8129 583.343C5.50207 520.339 7.76433 455.354 24.4266 393.359C41.089 331.364 71.7099 274.001 113.947 225.658C156.184 177.315 208.919 139.273 268.117 114.442" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="30"/></svg></span><span class="flex-1">Open in Scira</span><svg aria-hidden="true" height="13" width="13"><use href="#blume-i-external-link"></use></svg></a><a class="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-start text-muted-foreground text-sm transition-colors hover:bg-muted hover:text-foreground" data-open-in="cursor" rel="noreferrer" target="_blank"><span><svg class="size-4 shrink-0" viewBox="0 0 466.73 532.09" xmlns="http://www.w3.org/2000/svg"><path d="M457.43,125.94L244.42,2.96c-6.84-3.95-15.28-3.95-22.12,0L9.3,125.94c-5.75,3.32-9.3,9.46-9.3,16.11v247.99c0,6.65,3.55,12.79,9.3,16.11l213.01,122.98c6.84,3.95,15.28,3.95,22.12,0l213.01-122.98c5.75-3.32,9.3-9.46,9.3-16.11v-247.99c0-6.65-3.55-12.79-9.3-16.11h-.01ZM444.05,151.99l-205.63,356.16c-1.39,2.4-5.06,1.42-5.06-1.36v-233.21c0-4.66-2.49-8.97-6.53-11.31L24.87,145.67c-2.4-1.39-1.42-5.06,1.36-5.06h411.26c5.84,0,9.49,6.33,6.57,11.39h-.01Z" fill="currentColor"/></svg></span><span class="flex-1">Open in Cursor</span><svg aria-hidden="true" height="13" width="13"><use href="#blume-i-external-link"></use></svg></a></div></details></div><script type="module" src="/onedeploy/_astro/PageActions.astro_astro_type_script_index_0_lang.W69Hj_1c.js"></script></aside></div><button aria-label="Close navigation" class="fixed inset-0 z-[30] hidden cursor-pointer border-0 bg-black/40 [:where([data-blume-nav-open])_&amp;]:block lg:hidden" data-blume-nav-toggle type="button"></button><script type="module" src="/onedeploy/_astro/RootLayout.astro_astro_type_script_index_0_lang.ryqxZIq-.js"></script><blume-webmcp data-llms="true" data-search="true" hidden="true"></blume-webmcp><script type="module" src="/onedeploy/_astro/WebMcp.astro_astro_type_script_index_0_lang.CpcPZIFZ.js"></script><svg aria-hidden="true" hidden xmlns="http://www.w3.org/2000/svg"><symbol id="blume-i-menu" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 5h16M4 12h16M4 19h16"/></symbol><symbol id="blume-i-sun" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></g></symbol><symbol id="blume-i-moon" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></symbol><symbol id="blume-i-chevron-right" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m9 18l6-6l-6-6"/></symbol><symbol id="blume-i-chevron-down" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m6 9l6 6l6-6"/></symbol><symbol id="blume-i-thumbs-up" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 5.88L14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88M7 10v12"/></symbol><symbol id="blume-i-thumbs-down" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 18.12L10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88M17 14V2"/></symbol><symbol id="blume-i-arrow-left" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m12 19l-7-7l7-7m7 7H5"/></symbol><symbol id="blume-i-arrow-right" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 12h14m-7-7l7 7l-7 7"/></symbol><symbol id="blume-i-arrow-up" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m5 12l7-7l7 7m-7 7V5"/></symbol><symbol id="blume-i-copy" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></g></symbol><symbol id="blume-i-external-link" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 3h6v6m-11 5L21 3m-3 10v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol><symbol id="blume-i-search" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="m21 21l-4.34-4.34"/><circle cx="11" cy="11" r="8"/></g></symbol></svg></body></html>

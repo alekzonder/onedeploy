@@ -1,0 +1,621 @@
+<!DOCTYPE html><html dir="ltr" lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="astro-view-transitions-enabled" content="true"><meta name="astro-view-transitions-fallback" content="animate"><script type="module" src="/onedeploy/_astro/ClientRouter.astro_astro_type_script_index_0_lang.CLGP2gBD.js"></script><script>(()=>{const sel='body link[rel="stylesheet"]';document.addEventListener("astro:before-preparation",(e)=>{const load=e.loader;e.loader=async()=>{await load();const links=[...e.newDocument.querySelectorAll(sel)].filter((l)=>!document.head.querySelector('link[rel="stylesheet"][href="'+l.getAttribute("href")+'"]'));await Promise.all(links.map((l)=>new Promise((done)=>{const c=document.createElement("link");for(const a of l.attributes){c.setAttribute(a.name,a.value);}c.onload=done;c.onerror=done;document.head.append(c);})));};});document.addEventListener("astro:before-swap",(e)=>{for(const l of e.newDocument.querySelectorAll(sel)){e.newDocument.head.append(l);}});})();</script><title>The module protocol - onedeploy</title><link href="/onedeploy/favicon.svg" rel="icon" type="image/svg+xml"><style>@font-face{font-family:Inter-bee4a7829ca556b7;src:url("/onedeploy/_astro/fonts/91753f8d8da3aeb7.woff2") format("woff2");font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;font-weight:400 700;font-style:italic;}@font-face{font-family:Inter-bee4a7829ca556b7;src:url("/onedeploy/_astro/fonts/e868cdf4720e9ea5.woff2") format("woff2");font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;font-weight:400 700;font-style:normal;}@font-face{font-family:"Inter-bee4a7829ca556b7 fallback: Arial";src:local("Arial");font-display:swap;font-weight:400 500;font-style:normal;size-adjust:107.1194%;ascent-override:90.4365%;descent-override:22.518%;line-gap-override:0%;}:root{--blume-ff-inter:Inter-bee4a7829ca556b7,"Inter-bee4a7829ca556b7 fallback: Arial",ui-sans-serif,system-ui,sans-serif;}</style><link rel="preload" href="/onedeploy/_astro/fonts/e868cdf4720e9ea5.woff2" as="font" type="font/woff2" crossorigin><style>@font-face{font-family:"IBM Plex Mono-e618a2d4817f8a9c";src:url("/onedeploy/_astro/fonts/121d3c4ae083d4e8.woff2") format("woff2");font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;font-weight:400;font-style:italic;}@font-face{font-family:"IBM Plex Mono-e618a2d4817f8a9c";src:url("/onedeploy/_astro/fonts/b845a071c227efe7.woff2") format("woff2");font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;font-weight:500;font-style:italic;}@font-face{font-family:"IBM Plex Mono-e618a2d4817f8a9c";src:url("/onedeploy/_astro/fonts/a51cd8cf8c448d24.woff2") format("woff2");font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;font-weight:600;font-style:italic;}@font-face{font-family:"IBM Plex Mono-e618a2d4817f8a9c";src:url("/onedeploy/_astro/fonts/c7badacef09f3c2d.woff2") format("woff2");font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;font-weight:400;font-style:normal;}@font-face{font-family:"IBM Plex Mono-e618a2d4817f8a9c";src:url("/onedeploy/_astro/fonts/d24207bc4518df49.woff2") format("woff2");font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;font-weight:500;font-style:normal;}@font-face{font-family:"IBM Plex Mono-e618a2d4817f8a9c";src:url("/onedeploy/_astro/fonts/46a5a390fda0f23a.woff2") format("woff2");font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;font-weight:600;font-style:normal;}@font-face{font-family:"IBM Plex Mono-e618a2d4817f8a9c fallback: Courier New";src:local("Courier New");font-display:swap;font-weight:400;font-style:normal;size-adjust:99.9837%;ascent-override:102.5167%;descent-override:27.5045%;}@font-face{font-family:"IBM Plex Mono-e618a2d4817f8a9c fallback: Courier New";src:local("Courier New");font-display:swap;font-weight:500;font-style:normal;size-adjust:99.9837%;ascent-override:102.5167%;descent-override:27.5045%;}@font-face{font-family:"IBM Plex Mono-e618a2d4817f8a9c fallback: Courier New";src:local("Courier New");font-display:swap;font-weight:500;font-style:normal;size-adjust:99.9837%;ascent-override:102.5167%;descent-override:27.5045%;}:root{--blume-ff-ibm-plex-mono:"IBM Plex Mono-e618a2d4817f8a9c","IBM Plex Mono-e618a2d4817f8a9c fallback: Courier New",ui-monospace,"SF Mono",Menlo,monospace;}</style><link rel="preload" href="/onedeploy/_astro/fonts/c7badacef09f3c2d.woff2" as="font" type="font/woff2" crossorigin><link rel="canonical" href="https://alekzonder.github.io/onedeploy/module-protocol"><meta name="description" content="How onedeploy finds, calls and kills a module, the JSON of every command, the rules a module keeps and how to write one with pkg/module."><meta property="og:type" content="website"><meta property="og:site_name" content="onedeploy"><meta property="og:title" content="The module protocol - onedeploy"><meta property="og:description" content="How onedeploy finds, calls and kills a module, the JSON of every command, the rules a module keeps and how to write one with pkg/module."><meta property="og:url" content="https://alekzonder.github.io/onedeploy/module-protocol"><meta property="og:image" content="https://alekzonder.github.io/onedeploy/og/module-protocol.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="The module protocol - onedeploy"><meta name="twitter:image" content="https://alekzonder.github.io/onedeploy/og/module-protocol.png"><meta name="twitter:image:alt" content="The module protocol - onedeploy"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="The module protocol - onedeploy"><meta name="twitter:description" content="How onedeploy finds, calls and kills a module, the JSON of every command, the rules a module keeps and how to write one with pkg/module."><link href="/onedeploy/agent-readability.json" rel="describedby" type="application/json"><link href="/onedeploy/llms.txt" rel="describedby" type="text/plain"><link href="/onedeploy/.well-known/ai-catalog.json" rel="ai-catalog" type="application/ai-catalog+json"><link href="/onedeploy/.well-known/ard.json" rel="ard" type="application/json"><link href="/onedeploy/module-protocol.md" rel="alternate" type="text/markdown"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@id":"https://alekzonder.github.io#website","@type":"WebSite","name":"onedeploy","url":"https://alekzonder.github.io/onedeploy"},{"@id":"https://alekzonder.github.io/onedeploy/module-protocol#page","@type":"TechArticle","headline":"The module protocol","inLanguage":"en","name":"The module protocol","url":"https://alekzonder.github.io/onedeploy/module-protocol","description":"How onedeploy finds, calls and kills a module, the JSON of every command, the rules a module keeps and how to write one with pkg/module.","isPartOf":{"@id":"https://alekzonder.github.io#website"}}]}</script><script data-mode="system">(()=>{const m=document.currentScript?.dataset.mode??"system";const apply=()=>{const s=localStorage.getItem("blume-theme");const sys=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=s??(m==="system"?sys:m);};apply();document.addEventListener("astro:before-swap",(e)=>{const t=document.documentElement.dataset.theme;if(t){e.newDocument.documentElement.dataset.theme=t;}});document.addEventListener("astro:after-swap",apply);})();</script><link rel="stylesheet" href="/onedeploy/_astro/WebMcp.DGM6NndR.css"><link rel="stylesheet" href="/onedeploy/_astro/_..B17D_m4T.css"><script type="module" src="/onedeploy/_astro/page.DZ88yi4l.js"></script></head><body class="bg-background font-sans text-foreground antialiased" data-blume-code-copy="" data-blume-image-zoom data-i18n-copied="Copied!" data-i18n-copy-code="Copy code" data-i18n-diagram-error="Could not render this diagram."><a class="absolute start-[-999px] top-0 z-[100] bg-accent px-4 py-2 text-accent-foreground focus:start-0" href="#blume-content">Skip to content</a><header class="sticky top-0 z-40 flex h-16 items-center gap-3 bg-background/90 px-4 backdrop-blur md:px-6" data-blume-header><button aria-label="Toggle navigation" class="inline-flex size-9 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground lg:hidden" data-blume-nav-toggle type="button"><svg aria-hidden="true" height="20" width="20"><use href="#blume-i-menu"></use></svg></button><a class="inline-flex min-w-0 items-center gap-2 font-semibold text-base text-foreground" href="/onedeploy"><span aria-hidden="true" class="inline-flex h-5 shrink-0 items-center [&amp;&gt;svg]:h-5 [&amp;&gt;svg]:w-auto"><svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#111214"/>
+  <path d="M32 14 L48 23 V41 L32 50 L16 41 V23 Z M16 23 L32 32 L48 23 M32 32 V50" fill="none" stroke="#4da3ff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
+</span><span class="truncate">onedeploy</span></a><div class="flex-1"></div><script type="module" src="/onedeploy/_astro/Search.astro_astro_type_script_index_0_lang.CrtjICvS.js"></script><blume-search class="contents" data-i18n-all="All" data-i18n-ask="Ask AI" data-i18n-ask-hint="Get an instant answer from AI" data-i18n-dev="Search is available in the production build." data-i18n-empty="No results found." data-i18n-error="Something went wrong. Please try again." data-i18n-popular="Popular" data-i18n-results="Results"><button aria-label="Search" class="inline-flex h-9 cursor-pointer items-center gap-2 rounded-full border border-border bg-background px-3 text-muted-foreground text-sm transition-colors hover:border-foreground hover:text-foreground lg:min-w-40" data-blume-search-open type="button"><svg aria-hidden="true" height="16" width="16"><use href="#blume-i-search"></use></svg><span class="flex-1 text-start max-lg:hidden">Search</span><kbd class="font-mono text-[0.7rem] max-lg:hidden" data-blume-search-kbd>⌘K</kbd></button><dialog aria-label="Search docs" class="mx-auto mt-[8vh] mb-auto h-[min(480px,90dvh)] w-[min(62.5rem,94vw)] flex-col overflow-hidden rounded-blume border border-border bg-background/80 p-0 text-foreground shadow-2xl outline-none backdrop-blur-xl backdrop:bg-black/30 open:flex sm:mt-auto" data-blume-search-dialog><div class="flex items-center gap-2.5 border-border border-b px-4 py-3 text-muted-foreground"><svg aria-hidden="true" height="18" width="18"><use href="#blume-i-search"></use></svg><input aria-autocomplete="list" aria-controls="blume-search-listbox" aria-expanded="false" aria-label="Search docs" autocomplete="off" class="flex-1 border-0 bg-transparent text-foreground text-sm pointer-coarse:text-base focus:outline-none [&amp;::-webkit-search-cancel-button]:appearance-none" data-blume-search-input placeholder="Search documentation…" role="combobox" type="search"><kbd class="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[0.7rem]">Esc</kbd></div><div class="grid min-h-0 flex-1 md:grid-cols-[22rem_minmax(0,1fr)]" data-blume-search-grid><div class="flex min-h-0 flex-col md:border-border md:border-e"><div class="flex max-h-[5.75rem] flex-wrap gap-1.5 overflow-x-hidden overflow-y-auto overscroll-contain border-border border-b px-3 py-2 scrollbar-thin scrollbar-thumb-border scrollbar-track-transparent" data-blume-search-filters hidden></div><div aria-label="Search docs" class="min-h-0 flex-1 scrollbar-thin scrollbar-thumb-border scrollbar-track-transparent overflow-y-auto p-2" data-blume-search-results id="blume-search-listbox" role="listbox"></div><p class="m-0 px-4 py-6 text-center text-muted-foreground text-sm" data-blume-search-message hidden></p></div><div class="hidden min-h-0 scrollbar-thin scrollbar-thumb-border scrollbar-track-transparent overflow-y-auto p-5 md:block" data-blume-search-preview></div></div><div class="flex items-center justify-between gap-3 border-border border-t px-3 py-2 text-muted-foreground text-xs"><span></span><div class="flex items-center gap-3"><span class="flex items-center gap-1"><kbd class="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[0.65rem]">↑</kbd><kbd class="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[0.65rem]">↓</kbd>navigate</span><span class="flex items-center gap-1"><kbd class="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[0.65rem]">↵</kbd>open</span><span class="flex items-center gap-1 max-md:hidden"><kbd class="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[0.65rem]" data-blume-search-preview-kbd>⌘J</kbd>preview</span></div></div></dialog><script data-blume-search-popular type="application/json">[{"label":"Introduction","route":"/"},{"label":"Getting started","route":"/getting-started"},{"label":"Plan and apply","route":"/plan-and-apply"},{"label":"Automation","route":"/automation"},{"label":"Notifications","route":"/notifications"},{"label":"History and status","route":"/history"}]</script></blume-search><div class="flex items-center gap-2"><a aria-label="GitHub repository" class="inline-flex size-9 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground" href="https://github.com/alekzonder/onedeploy" rel="noreferrer" target="_blank"><svg aria-hidden="true" fill="currentColor" height="18" viewBox="0 0 16 16" width="18" xmlns="http://www.w3.org/2000/svg"><path fill-rule="evenodd" clip-rule="evenodd" d="M8 0C3.58 0 0 3.58 0 8C0 11.54 2.29 14.53 5.47 15.59C5.87 15.66 6.02 15.42 6.02 15.21C6.02 15.02 6.01 14.39 6.01 13.72C4 14.09 3.48 13.23 3.32 12.78C3.23 12.55 2.84 11.84 2.5 11.65C2.22 11.5 1.82 11.13 2.49 11.12C3.12 11.11 3.57 11.7 3.72 11.94C4.44 13.15 5.59 12.81 6.05 12.6C6.12 12.08 6.33 11.73 6.56 11.53C4.78 11.33 2.92 10.64 2.92 7.58C2.92 6.71 3.23 5.99 3.74 5.43C3.66 5.23 3.38 4.41 3.82 3.31C3.82 3.31 4.49 3.1 6.02 4.13C6.66 3.95 7.34 3.86 8.02 3.86C8.7 3.86 9.38 3.95 10.02 4.13C11.55 3.09 12.22 3.31 12.22 3.31C12.66 4.41 12.38 5.23 12.3 5.43C12.81 5.99 13.12 6.7 13.12 7.58C13.12 10.65 11.25 11.33 9.47 11.53C9.76 11.78 10.01 12.26 10.01 13.01C10.01 14.08 10 14.94 10 15.21C10 15.42 10.15 15.67 10.55 15.59C13.71 14.53 16 11.53 16 8C16 3.58 12.42 0 8 0Z"/></svg></a><button aria-label="Toggle color theme" class="inline-flex size-9 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground" data-blume-theme-toggle type="button"><span class="inline-flex dark:hidden"><svg aria-hidden="true" height="18" width="18"><use href="#blume-i-sun"></use></svg></span><span class="hidden dark:inline-flex"><svg aria-hidden="true" height="18" width="18"><use href="#blume-i-moon"></use></svg></span></button></div></header><script>(()=>{const dr=()=>{const h=document.querySelector("[data-blume-header]");if(h){document.documentElement.style.setProperty("--blume-drawer-top",h.getBoundingClientRect().bottom+"px");}};document.addEventListener("click",(e)=>{const t=e.target.closest("[data-blume-theme-toggle]");if(t){const d=document.documentElement;const next=d.dataset.theme==="dark"?"light":"dark";const s=document.createElement("style");s.appendChild(document.createTextNode("*,*::before,*::after{transition:none!important}"));document.head.appendChild(s);d.dataset.theme=next;localStorage.setItem("blume-theme",next);window.getComputedStyle(d).opacity;setTimeout(()=>document.head.removeChild(s),1);}const n=e.target.closest("[data-blume-nav-toggle]");if(n){const d=document.documentElement;const open=d.toggleAttribute("data-blume-nav-open");if(open){dr();}}const b=e.target.closest("[data-blume-banner-dismiss]");if(b){const bar=b.closest("[data-blume-banner]");const k=bar&&bar.getAttribute("data-banner-key");if(k){localStorage.setItem("blume-banner:"+k,"1");}document.documentElement.setAttribute("data-blume-banner-hidden","");requestAnimationFrame(dr);}});addEventListener("resize",()=>{const d=document.documentElement;if(!d.hasAttribute("data-blume-nav-open")){return;}if(matchMedia("(min-width:64rem)").matches){d.removeAttribute("data-blume-nav-open");}else{dr();}});})();</script><div class="mx-auto grid grid-cols-1 items-start lg:grid-cols-[17.5rem_minmax(0,1fr)] xl:grid-cols-[17.5rem_minmax(0,1fr)_17.5rem]" data-blume-doc-grid><aside aria-label="Primary" data-blume-nav-drawer class="fixed top-[var(--blume-drawer-top,4rem)] start-0 z-[35] h-[calc(100dvh-var(--blume-drawer-top,4rem))] w-64 max-w-[80vw] -translate-x-[105%] overflow-y-auto border-border border-e bg-background px-5 pt-4 pb-6 transition-transform rtl:translate-x-[105%] [:where([data-blume-nav-open])_&amp;]:translate-x-0! lg:sticky lg:top-16 lg:z-auto lg:h-[calc(100dvh-4rem)] lg:w-auto lg:max-w-none lg:translate-x-0! lg:scrollbar-thin lg:scrollbar-thumb-border lg:scrollbar-track-transparent lg:border-e-0 lg:bg-transparent lg:px-4"><nav data-blume-nav-tree><script type="module">var e=new Map,t=t=>{let n=e.get(t);return n||(n=fetch(t,{headers:{Accept:`text/html`}}).then(e=>{if(!e.ok)throw Error(`Sidebar fragment ${t} responded ${e.status}`);return e.text()}),e.set(t,n),n.catch(()=>e.delete(t))),n},n=async e=>{let n=e.dataset.navSrc;if(n){e.setAttribute(`aria-busy`,`true`);try{e.innerHTML=await t(n),delete e.dataset.navSrc}finally{e.removeAttribute(`aria-busy`)}}},r=e=>e instanceof HTMLElement&&e.dataset.navSrc?e:null,i=!1,a=()=>{if(i)return;i=!0,document.addEventListener(`toggle`,e=>{let t=e.target;if(!(t instanceof HTMLDetailsElement)||!t.open)return;let i=r(t.querySelector(`:scope > [data-nav-src]`));i&&n(i)},!0);let e=e=>{let n=e.target;if(!(n instanceof Element))return;let i=n.closest(`summary`),a=i?r(i.parentElement?.querySelector(`:scope > [data-nav-src]`)??null):null;if(a?.dataset.navSrc){t(a.dataset.navSrc).catch(()=>void 0);return}let s=n.closest(`[data-nav-to]`),c=s?.closest(`blume-nav`);if(s&&c instanceof o){let e=r(c.panel(s.getAttribute(`data-nav-to`)??``));e?.dataset.navSrc&&t(e.dataset.navSrc).catch(()=>void 0)}};document.addEventListener(`pointerover`,e),document.addEventListener(`focusin`,e)},o=class extends HTMLElement{active=null;finishSlide=null;connectedCallback(){this.dataset.ready||(this.dataset.ready=`1`,this.addEventListener(`click`,e=>{let t=e.target;if(!(t instanceof Element))return;let n=t.closest(`[data-nav-to]`);if(n&&this.contains(n)){let t=n.getAttribute(`data-nav-to`);t&&this.panel(t)&&(e.preventDefault(),this.show(t,!0));return}let r=t.closest(`[data-nav-back]`);r&&this.contains(r)&&(e.preventDefault(),this.show(r.getAttribute(`data-nav-back`)||`root`,!0))}),this.show(this.dataset.initial||`root`,!1))}panel(e){return this.querySelector(`[data-nav-panel="${e}"]`)}depth(e){return Number(e.dataset.navDepth??`0`)}reduced(){return window.matchMedia(`(prefers-reduced-motion: reduce)`).matches}async show(e,t){let r=this.panel(e)||this.panel(`root`);if(!r)return;await n(r);let i=this.active;if(i!==r){if(this.finishSlide&&this.finishSlide(),this.active=r,this.dataset.active=r.dataset.navPanel,!(t&&i)||this.reduced())for(let e of this.querySelectorAll(`[data-nav-panel]`))e.hidden=e!==r;else this.slide(i,r,this.depth(r)>this.depth(i))}}slide(e,t,n){let r=getComputedStyle(this).direction===`rtl`?-1:1,i=(n?-1:1)*r,a=e.offsetHeight;this.style.position=`relative`,this.style.overflow=`hidden`,this.style.height=`${a}px`,t.hidden=!1;for(let n of[e,t])n.style.position=`absolute`,n.style.top=`0`,n.style.insetInlineStart=`0`,n.style.width=`100%`;let o=t.offsetHeight;this.style.height=`${o}px`;let s={duration:260,easing:`cubic-bezier(0.33, 1, 0.68, 1)`},c=[e.animate([{transform:`translateX(0)`},{transform:`translateX(${i*100}%)`}],s),t.animate([{transform:`translateX(${-i*100}%)`},{transform:`translateX(0)`}],s),this.animate([{height:`${a}px`},{height:`${o}px`}],s)],l=!1,u=()=>{if(!l){l=!0;for(let e of c)e.cancel();e.hidden=!0;for(let n of[e,t])n.style.position=``,n.style.top=``,n.style.insetInlineStart=``,n.style.width=``,n.style.transform=``;this.style.position=``,this.style.overflow=``,this.style.height=``,this.finishSlide=null}};this.finishSlide=u,c[0]?.finished.then(u,u)}};a(),customElements.get(`blume-nav`)||customElements.define(`blume-nav`,o);</script><ul class="m-0 list-none space-y-px p-0"><li><a class="blume-nav-link truncate" href="/onedeploy">Introduction</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/getting-started">Getting started</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/plan-and-apply">Plan and apply</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/automation">Automation</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/notifications">Notifications</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/history">History and status</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/server">The master</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/agent">The agent</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/configuration">Configuration</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/secrets">Secrets</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/cli">Command line</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/api">HTTP API</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/product-file">The product file</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/release-document">The release document</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/state">The state document</a></li><li><a aria-current="page" class="blume-nav-link truncate" href="/onedeploy/module-protocol">The module protocol</a></li><li><a class="blume-nav-link truncate" href="/onedeploy/development">Development</a></li><li class="mt-0.5"><details><summary class="blume-nav-summary"><span class="flex-1 truncate">Modules</span><span class="shrink-0 text-muted-foreground transition-transform [details[open]&gt;summary_&amp;]:rotate-90"><svg aria-hidden="true" height="13" width="13"><use href="#blume-i-chevron-right"></use></svg></span></summary><div class="space-y-0.5 border-border border-l pl-3" data-nav-src="/onedeploy/blume-nav/current/default/g0"></div></details></li></ul></nav></aside><script>(()=>{const drawer=()=>document.querySelector("[data-blume-nav-drawer]");const center=()=>{const n=drawer();const s=n&&(n.querySelector("[data-blume-nav-tree]")||n);if(!s)return;let l=null;for(const a of s.querySelectorAll('a[aria-current="page"]')){if(a.getClientRects().length){l=a;break;}}if(!l)return;const r=n.getBoundingClientRect();const t=l.getBoundingClientRect();if(t.top>=r.top&&t.bottom<=r.bottom)return;n.scrollTop+=t.top-r.top-(n.clientHeight-t.height)/2;};let saved=-1;document.addEventListener("astro:before-swap",()=>{const n=drawer();saved=n?n.scrollTop:-1;});document.addEventListener("astro:after-swap",()=>{const n=drawer();if(n&&saved>=0){n.scrollTop=saved;}center();});center();})();</script><main class="px-6 pt-6 pb-10 lg:px-8 xl:px-10" id="blume-content"><details class="group mx-auto mb-6 max-w-content rounded-blume border border-border xl:hidden"><summary class="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 font-medium text-foreground text-sm [&amp;::-webkit-details-marker]:hidden"><span>On this page</span><svg aria-hidden="true" class="text-muted-foreground transition-transform group-open:rotate-180" height="16" width="16"><use href="#blume-i-chevron-down"></use></svg></summary><blume-toc class="block"><ul class="m-0 list-none border-border border-t p-2"><li data-depth="2" style="padding-inline-start:0rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#how-a-module-is-found">How a module is found</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#how-a-module-is-run">How a module is run</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#exit-codes-and-timeouts">Exit codes and timeouts</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#one-process-at-a-time">One process at a time</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#commands">Commands</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#the-request">The request</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#describe">describe</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#check">check</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#prepare-release-and-remove">prepare, release and remove</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#status">status</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#the-rules-a-module-keeps">The rules a module keeps</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block rounded-md px-2 py-1.5 text-muted-foreground text-sm transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#writing-a-module">Writing a module</a></li></ul></blume-toc></details><article class="prose mx-auto max-w-content" dir="ltr"><h1>The module protocol</h1><p class="text-lg text-muted-foreground">How onedeploy finds, calls and kills a module, the JSON of every command, the rules a module keeps and how to write one with pkg/module.</p><p>A module is a separate executable that knows how to deploy one kind of
+service. onedeploy does not know docker or anything else: it asks a module.
+The protocol is deliberately small: one command per process, one JSON request
+on stdin, one JSON answer on stdout, and a log on stderr.</p>
+<p>The current version is <strong>protocol 1</strong>. <code>onedeploy version</code> prints the version
+a build speaks.</p>
+<h2 id="how-a-module-is-found"><a class="blume-heading-anchor" href="#how-a-module-is-found">How a module is found</a></h2>
+<p>A module is a file named <code>onedeploy-&lt;name&gt;</code> in the modules directory:</p>
+<ul>
+<li>The directory is, in this order: the flag <code>--modules &lt;dir&gt;</code>, the
+environment variable <code>ONEDEPLOY_MODULES</code>, the default. The default is
+<code>/usr/lib/onedeploy/modules</code> on Linux for every user (where <code>install.sh</code>
+puts the bundled modules) and <code>~/.local/lib/onedeploy/modules</code> on macOS.</li>
+<li>The file must be a regular file with an executable bit; anything else (a
+directory, a copy such as <code>onedeploy-docker.bak</code> without the executable
+bit) is ignored. Files that do not start with <code>onedeploy-</code>, and names
+ending in <code>.tmp</code> (a half-copied file), are ignored too. A missing
+directory is an empty list.</li>
+<li>onedeploy looks into the directory every time it runs, nothing is
+registered: copy a module there and the next run uses it.</li>
+<li>The part of the file name after <code>onedeploy-</code> is the module’s name and
+follows the <a href="/onedeploy/product-file#names">name rules</a>: lower-case letters, digits
+and <code>-</code>, at most 40 characters. An executable file with another name is
+reported, not used, and a product file cannot name a module outside the
+directory.</li>
+<li>The module has to call itself by the name in its file name: a file
+<code>onedeploy-docker</code> whose <code>describe</code> says <code>"name": "other"</code> is rejected.</li>
+<li>The protocol of the module must be in the range this onedeploy supports
+(today <code>1..1</code>). Otherwise the module is listed as <code>incompatible</code> and never
+called:
+<code>incompatible protocol: module "x" speaks protocol 2, this onedeploy supports 1..1; update the module or onedeploy</code>.</li>
+</ul>
+<p><code>onedeploy module list</code> shows what is found.</p>
+<h2 id="how-a-module-is-run"><a class="blume-heading-anchor" href="#how-a-module-is-run">How a module is run</a></h2>
+<p>The <a href="/onedeploy/agent">agent</a> runs the modules: <code>describe</code> when it starts, <code>check</code> and
+<code>status</code> when the master makes a plan, <code>prepare</code>, <code>release</code> and <code>remove</code> in a
+deployment, and <code>status</code> for its reports. The local commands only call
+<code>describe</code> (<code>onedeploy module list</code> and <code>onedeploy validate --modules</code>). You
+can also run a module by hand, see <a href="/onedeploy/getting-started#deploy-a-service-by-hand-with-the-docker-module">Getting
+started</a>.
+The rest of this section describes how the agent runs a module
+(<code>internal/modules</code>).</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="text"><code><span class="line"><span>onedeploy-&lt;name&gt; &lt;command&gt;      # command: describe, check, prepare, release, remove, status</span></span></code></pre>
+<ul>
+<li>The <strong>command</strong> is the first argument.</li>
+<li>The <strong>request</strong> is one JSON document on <strong>stdin</strong> (not for <code>describe</code>).</li>
+<li>The <strong>answer</strong> is one JSON document on <strong>stdout</strong>, and nothing else is
+written there. onedeploy reads at most 4 MiB of it; more is an error.</li>
+<li><strong>stderr</strong> is a log for people. onedeploy passes it on as it is produced.</li>
+<li>The module runs in a <strong>process group of its own</strong>, with the environment of
+the process that called it.</li>
+</ul>
+<h3 id="exit-codes-and-timeouts"><a class="blume-heading-anchor" href="#exit-codes-and-timeouts">Exit codes and timeouts</a></h3>
+<p>A module that did what it could exits with <strong>0</strong> and puts the outcome into
+its JSON, including a failure (<code>"error": {"message": ...}</code>). A non-zero exit
+means the module itself broke and is reported as
+<code>module "x" release failed with exit code 3</code>; so is output that is not JSON
+(<code>module "x" returned invalid JSON</code>). The SDK exits with 2 when it cannot do
+anything with the call: an unknown command, a command the module does not
+implement, an empty or malformed request or a protocol version other than its
+own, or a request whose <code>dir</code> is missing or not an absolute path, or whose
+<code>secrets_dir</code> is not an absolute path while there are <code>secrets</code> (see
+<a href="#the-request">the request</a>). In these cases it explains itself on stderr,
+for example <code>invalid request: "dir" must be an absolute path, got ""</code>.</p>
+<p>The request carries <code>timeout_ms</code>, the time the module has. When it is not 0:</p>
+<ul>
+<li>the SDK cancels the context given to the command after <code>timeout_ms</code>, and
+also when the process gets <code>SIGTERM</code> or <code>SIGINT</code>; a module should stop
+what it does and answer;</li>
+<li>onedeploy waits <code>timeout_ms</code> plus 10 seconds, and then kills the whole
+process group with <code>SIGKILL</code>, so nothing the module started survives or
+holds the pipe open. The 10 seconds are for the module itself: after its
+context is cancelled it stops what it runs and says what serves;</li>
+<li>the call fails with <code>module "x" timed out after 2m0s</code>.</li>
+</ul>
+<p><code>describe</code> has a fixed time of 5 seconds. When onedeploy itself is told to
+stop, it kills the module the same way. A module is therefore never sure to
+finish: see <a href="#the-rules-a-module-keeps">the rules</a>.</p>
+<h3 id="one-process-at-a-time"><a class="blume-heading-anchor" href="#one-process-at-a-time">One process at a time</a></h3>
+<p>Only one process at a time changes a service. <code>prepare</code>, <code>release</code> and
+<code>remove</code> hold an exclusive lock of the service’s <code>dir</code> from before the
+command runs until its answer is written: an <code>flock</code> of the file
+<code>&lt;dir&gt;/.lock</code> (mode <code>0600</code>, opened close-on-exec so that nothing the module
+starts inherits it). <code>prepare</code> and <code>release</code> create <code>dir</code> with mode <code>0700</code>
+when it is missing; <code>remove</code> of a <code>dir</code> that does not exist runs without a
+lock. A call that finds the lock taken does not wait and does nothing. It
+is an ordinary module failure: exit code 0, one line on stderr, and the
+answer
+<code>{"changed":false,"error":{"message":"another process is working on /var/lib/onedeploy-agent/services/crafter/production/dev"}}</code>.
+Any other failure to take the lock (the directory cannot be created, the
+lock file cannot be opened) is answered the same way with its own message;
+on a system without <code>flock</code> the SDK answers <code>locking the service directory is not supported on &lt;os&gt;</code>. <code>check</code> and <code>status</code> take no lock and are
+answered while a release runs.</p>
+<p>The lock belongs to the process: it ends when the process ends, also when it
+is killed, so a module left running by an agent that died is never joined by
+a second one on the same service, and the next call after it works. The SDK
+of <code>pkg/module</code> does this for every module built with it; a module in
+another language has to do the same. Nobody else deletes or rewrites
+<code>.lock</code>, and a module’s <code>remove</code> leaves it: the core deletes the service
+directory only after <code>remove</code> answered. A <code>remove</code> of a directory that does
+not exist yet takes no lock, so it could run beside a first <code>release</code> that
+is creating the directory: the core never sends <code>remove</code> and <code>release</code> for
+one service at the same time (the agent runs the tasks of a service one at
+a time).</p>
+<h2 id="commands"><a class="blume-heading-anchor" href="#commands">Commands</a></h2>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>describe</code></td>
+<td>Says who the module is and publishes the JSON Schema of its params.</td>
+</tr>
+<tr>
+<td><code>check</code></td>
+<td>Is the artifact there and what is it? Changes nothing.</td>
+</tr>
+<tr>
+<td><code>prepare</code></td>
+<td>Does everything that can be done ahead of a release without touching what runs (for docker: pull the image).</td>
+</tr>
+<tr>
+<td><code>release</code></td>
+<td>Brings the service to the request, without downtime if the kind of service allows it.</td>
+</tr>
+<tr>
+<td><code>remove</code></td>
+<td>Takes the service off the host, with its files.</td>
+</tr>
+<tr>
+<td><code>status</code></td>
+<td>Says what runs now.</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="the-request"><a class="blume-heading-anchor" href="#the-request">The request</a></h3>
+<p>The request of <code>check</code>, <code>prepare</code>, <code>release</code>, <code>remove</code> and <code>status</code> has the
+same fields:</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="json" data-icon="json"><code><span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">{</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">  "protocol"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">1</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">  "product"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"crafter"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">  "environment"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"production"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">  "service"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"dev"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">  "artifact"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: {</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">    "ref"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"registry.example.internal/crafter/dev"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">    "version"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"14"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">    "revision"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"9f8e7d6c5b4a39281706f5e4d3c2b1a098765432"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">    "digest"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec"</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">  },</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">  "params"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: { </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"port"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">3000</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">, </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"replicas"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">2</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8"> },</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">  "dir"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"/var/lib/onedeploy-agent/services/crafter/production/dev"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">  "secrets_dir"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"/var/lib/onedeploy-agent/services/crafter/production/dev.secrets"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">  "secrets"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: { </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"db_password"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">3</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8"> },</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">  "timeout_ms"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">345000</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">}</span></span></code></pre>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Type</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>protocol</code></td>
+<td>integer</td>
+<td>The protocol version of the call. A module that does not speak it exits with 2. onedeploy sends the version the module itself announced in <code>describe</code>.</td>
+</tr>
+<tr>
+<td><code>product</code>, <code>environment</code>, <code>service</code></td>
+<td>string</td>
+<td>Which service. They follow the <a href="/onedeploy/product-file#names">name rules</a>.</td>
+</tr>
+<tr>
+<td><code>artifact.ref</code></td>
+<td>string</td>
+<td>Where the artifact is: for docker the image name without a tag.</td>
+</tr>
+<tr>
+<td><code>artifact.version</code></td>
+<td>string</td>
+<td>The version to run.</td>
+</tr>
+<tr>
+<td><code>artifact.revision</code></td>
+<td>string, may be missing</td>
+<td>The commit the artifact was built from.</td>
+</tr>
+<tr>
+<td><code>artifact.digest</code></td>
+<td>string, may be missing</td>
+<td>The digest of the artifact, as <code>check</code> returned it.</td>
+</tr>
+<tr>
+<td><code>params</code></td>
+<td>JSON</td>
+<td>The params of the service for this environment, already merged. Their content is the module’s business and is checked against its <code>params_schema</code>.</td>
+</tr>
+<tr>
+<td><code>dir</code></td>
+<td>string</td>
+<td>Required, an absolute path: the service’s own directory. The module keeps its files here, and only here. It may not exist yet.</td>
+</tr>
+<tr>
+<td><code>secrets_dir</code></td>
+<td>string</td>
+<td>The directory of the service’s secret files, see <a href="#secret-files">Secret files</a>. An absolute path, required when <code>secrets</code> is not empty.</td>
+</tr>
+<tr>
+<td><code>secrets</code></td>
+<td>mapping name to integer</td>
+<td>The secrets of the service and their versions.</td>
+</tr>
+<tr>
+<td><code>timeout_ms</code></td>
+<td>integer</td>
+<td>The time the call has, see above. <code>0</code> is no limit. For <code>release</code> the core gives at least the <code>release_timeout_ms</code> that <code>check</code> returned.</td>
+</tr>
+</tbody>
+</table></div>
+<p>The SDK ignores fields it does not know, so a newer onedeploy can talk to an
+older module; adding a field is not a new protocol version. A field added to
+an answer is omitted when its zero value means “not said”.</p>
+<h4 id="secret-files"><a class="blume-heading-anchor" href="#secret-files">Secret files</a></h4>
+<p>The core writes each version of a secret once, as the file
+<code>&lt;secrets_dir&gt;/&lt;name&gt;/&lt;version&gt;</code>, before the <code>prepare</code> or <code>release</code> that
+names it, and never rewrites it. Every command about a service with secrets
+(<code>check</code>, <code>prepare</code>, <code>release</code>, <code>status</code>, <code>remove</code>) gets the same
+<code>secrets_dir</code> and the versions of the release it is about; only <code>prepare</code>
+and <code>release</code> can rely on the files being there. It removes a version only when no completed and no unfinished
+release of the service names it. A file is therefore immutable and carries
+its version in its path: <code>prepare</code> touches nothing that runs, a running
+instance never sees another version of a secret, and when a module falls
+back to the version that completed last, that version gets the secrets it
+was released with.</p>
+<p>The core creates the directories <code>0700</code>, so only the agent’s user can reach
+them on the host, and the files <code>0444</code>, so that a process in a container that
+does not run as root can read a secret bind-mounted into it (compose cannot
+change the owner of a file-based secret). For example, version 3 of
+<code>db_password</code>:</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="text"><code><span class="line"><span>/var/lib/onedeploy-agent/services/crafter/production/dev.secrets/db_password/3</span></span></code></pre>
+<h3 id="describe"><a class="blume-heading-anchor" href="#describe">describe</a></h3>
+<p>No stdin. The answer:</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="json" data-icon="json"><code><span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">{</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">  "protocol"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">1</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">  "name"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"docker"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">  "version"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"0.1.0"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">  "description"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"Runs a service as a docker compose project with a rolling update"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">  "params_schema"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: { </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"type"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"object"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">, </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"additionalProperties"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">false</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">, </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"properties"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: { </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"port"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: { </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"type"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"integer"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8"> } } }</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">}</span></span></code></pre>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>protocol</code></td>
+<td>The protocol version the module implements. Required.</td>
+</tr>
+<tr>
+<td><code>name</code></td>
+<td>The name of the module, equal to the part of its file name after <code>onedeploy-</code>. Required.</td>
+</tr>
+<tr>
+<td><code>version</code></td>
+<td>The version of the module.</td>
+</tr>
+<tr>
+<td><code>description</code></td>
+<td>One line for <code>onedeploy module list</code>.</td>
+</tr>
+<tr>
+<td><code>params_schema</code></td>
+<td>A JSON Schema for <code>params</code>. With none, or <code>null</code>, any params are accepted. <code>validate --modules</code> uses it.</td>
+</tr>
+</tbody>
+</table></div>
+<p>The schema is checked by <a href="/onedeploy/getting-started#validate-the-documents">the schema validator of onedeploy</a>;
+the error it reports names the path of the param and the rule (<code>unknown key</code>,
+<code>must be integer, got string</code>, <code>violates minimum</code>), never the value, because
+a value may be a secret.</p>
+<h3 id="check"><a class="blume-heading-anchor" href="#check">check</a></h3>
+<p>Is the artifact there? The request is the usual one; <code>params</code> and <code>secrets</code>
+may be used to check the config as well.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="json" data-icon="json"><code><span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">{</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">  "artifact"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: {</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">    "ref"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"registry.example.internal/crafter/dev"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">    "version"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"14"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">    "revision"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"9f8e7d6c5b4a39281706f5e4d3c2b1a098765432"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">    "digest"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec"</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">  },</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">  "missing"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">false</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">  "release_timeout_ms"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">345000</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">  "warnings"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: [</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"no healthcheck in params: the image's own HEALTHCHECK is used; without one a container counts as healthy after rollout.settle"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">],</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">  "error"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">null</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">}</span></span></code></pre>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>artifact</code></td>
+<td>What was found, with <code>revision</code> and <code>digest</code> filled in. <code>null</code> when there is an <code>error</code>.</td>
+</tr>
+<tr>
+<td><code>missing</code></td>
+<td><code>true</code> when the artifact does not exist. <code>false</code> together with an <code>error</code> means the module could not find out (the network, a refusal): not the same as missing.</td>
+</tr>
+<tr>
+<td><code>downtime</code></td>
+<td><code>true</code> when a release of this request stops the service while it runs (for docker: <code>rollout.strategy: recreate</code>). Omitted when <code>false</code>.</td>
+</tr>
+<tr>
+<td><code>release_timeout_ms</code></td>
+<td>The longest a <code>release</code> of this request may need, in milliseconds; the core uses at least this as its <code>timeout_ms</code>. Omitted (<code>0</code>) when the module does not say.</td>
+</tr>
+<tr>
+<td><code>warnings</code></td>
+<td>Remarks that do not stop anything. Omitted when empty.</td>
+</tr>
+<tr>
+<td><code>error</code></td>
+<td><code>null</code>, or <code>{"message": "..."}</code>.</td>
+</tr>
+</tbody>
+</table></div>
+<p>A missing artifact, as the docker module says it:</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="json" data-icon="json"><code><span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">{</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"artifact"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">null</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"missing"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">true</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"error"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:{</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"message"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"image registry.example.com/shop/web:99 does not exist"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">}}</span></span></code></pre>
+<h3 id="prepare-release-and-remove"><a class="blume-heading-anchor" href="#prepare-release-and-remove">prepare, release and remove</a></h3>
+<p>All three answer the same way:</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="json" data-icon="json"><code><span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">{ </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"changed"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">true</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">, </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"config_hash"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"6c3f63277326e5c3"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">, </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"error"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">null</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8"> }</span></span></code></pre>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>changed</code></td>
+<td><code>true</code> when the module changed something on the host, also if it failed halfway. A repeated call that finds everything in place answers <code>false</code>.</td>
+</tr>
+<tr>
+<td><code>serves</code></td>
+<td>Only after a failed <code>release</code>: what serves now. <code>previous</code>: the version that completed last, with all its instances and nothing else. <code>target</code>: the version of the request, with all its instances and nothing else; the cleanup of the rest is pending and the next <code>release</code> does it. <code>none</code>: nothing serves. <code>mixed</code>: anything else, such as fewer instances than wanted or instances of several versions. Omitted on success, for the other commands, when the release failed before it changed anything, and when the module cannot tell. The two omissions after a failure are told apart by <code>changed</code>: with <code>changed: false</code> the host is as it was before the call; with <code>changed: true</code> and no <code>serves</code> what serves is unknown.</td>
+</tr>
+<tr>
+<td><code>config_hash</code></td>
+<td>Only after a successful <code>release</code>: the config hash <code>status</code> reports from now on.</td>
+</tr>
+<tr>
+<td><code>error</code></td>
+<td><code>null</code>, or <code>{"message": "..."}</code>: one line, without a secret value.</td>
+</tr>
+</tbody>
+</table></div>
+<p>A failed release, as the docker module answers it:</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="json" data-icon="json"><code><span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">{</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"changed"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">true</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"serves"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"previous"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"error"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:{</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"message"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"demo_local_web-app-3, demo_local_web-app-4 did not become healthy within 2m0s; the previous version keeps serving"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">}}</span></span></code></pre>
+<p><code>prepare</code> does what can be done ahead of time and never touches what runs;
+if it fails, nothing on the host has to be undone. <code>release</code> brings the
+service to the request. <code>remove</code> takes it away.</p>
+<h3 id="status"><a class="blume-heading-anchor" href="#status">status</a></h3>
+<p>The request is the usual one. A request with an artifact asks “is the
+service exactly this?”, with its params as they are (none means the
+defaults); a request without an artifact (only the names and <code>dir</code>) asks
+only what is there. The answer for the
+service of <a href="/onedeploy/getting-started#deploy-a-service-by-hand-with-the-docker-module">Getting started</a>
+after its first release, wrapped:</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="json" data-icon="json"><code><span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">{</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">  "present"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">true</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">  "version"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"1.37"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">  "config_hash"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"6c3f63277326e5c3"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">  "in_progress"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">false</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">  "wanted"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">2</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">  "serving"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">2</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">  "converged"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">true</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">  "instances"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: [</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">    {</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">      "id"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"f674599b51e088742299cd014550a62fb6f59828630d39911e27e1e832037836"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">      "name"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"demo_local_web-app-1"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">      "version"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"1.37"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">      "config_hash"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"6c3f63277326e5c3"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">      "state"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"running"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">      "health"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"healthy"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">      "serving"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">true</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">      "started_at"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"2026-12-03T05:12:20.442660321Z"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">      "restarts"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">0</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">    },</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">    { </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"name"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"demo_local_web-app-2"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">, </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"..."</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"the same for the second one"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8"> }</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">  ],</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">  "error"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">null</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">}</span></span></code></pre>
+<div class="blume-table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>present</code></td>
+<td>Whether the service exists on the host: it has at least one instance, or a release of it completed.</td>
+</tr>
+<tr>
+<td><code>version</code>, <code>revision</code>, <code>config_hash</code></td>
+<td>Those of the release the module completed last, whatever runs now. Omitted when none completed.</td>
+</tr>
+<tr>
+<td><code>in_progress</code></td>
+<td><code>true</code> when a release of another version began and did not finish (it failed or was killed).</td>
+</tr>
+<tr>
+<td><code>wanted</code></td>
+<td>How many instances should serve. For a request with an artifact: the replicas of the request’s <code>params</code>; a request with an artifact describes a whole service, so absent, <code>null</code> or <code>{}</code> params mean the module’s defaults (for docker <code>1</code>). For a request without an artifact: the replicas of the release that completed last, <code>0</code> when none completed.</td>
+</tr>
+<tr>
+<td><code>serving</code></td>
+<td>How many instances serve, by the module’s own rule (for docker: running, not drained, healthy or without a healthcheck).</td>
+</tr>
+<tr>
+<td><code>converged</code></td>
+<td><code>true</code> only when the service is exactly what the request describes: the request’s artifact, params and secrets are the release that completed last, nothing is in progress, <code>serving</code> equals <code>wanted</code>, and every instance is of that release and serves. Always <code>false</code> for a request without an artifact.</td>
+</tr>
+<tr>
+<td><code>instances</code></td>
+<td>One entry per instance; <code>[]</code> when there are none, never <code>null</code>.</td>
+</tr>
+<tr>
+<td><code>instances[].id</code>, <code>name</code></td>
+<td>What the module calls the instance.</td>
+</tr>
+<tr>
+<td><code>instances[].version</code>, <code>config_hash</code></td>
+<td>What this instance runs. During a rollout they differ between instances.</td>
+</tr>
+<tr>
+<td><code>instances[].state</code></td>
+<td><code>running</code>, <code>exited</code>, <code>created</code>, <code>restarting</code> or <code>dead</code>.</td>
+</tr>
+<tr>
+<td><code>instances[].health</code></td>
+<td><code>healthy</code>, <code>unhealthy</code>, <code>starting</code> or <code>none</code> (no healthcheck).</td>
+</tr>
+<tr>
+<td><code>instances[].serving</code></td>
+<td>Whether this instance serves by the module’s rule; the core does not have to interpret <code>state</code> and <code>health</code>.</td>
+</tr>
+<tr>
+<td><code>instances[].started_at</code></td>
+<td>When it started, RFC 3339.</td>
+</tr>
+<tr>
+<td><code>instances[].restarts</code></td>
+<td>How many times it was restarted.</td>
+</tr>
+<tr>
+<td><code>error</code></td>
+<td><code>null</code>, or <code>{"message": "..."}</code>; then <code>instances</code> is <code>[]</code>. A module whose own records cannot be read (for docker an unreadable <code>state.json</code>) says so here rather than guessing. An answer with an <code>error</code> means “unknown”: the core never reads it as “absent”, whatever <code>present</code> says.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="the-rules-a-module-keeps"><a class="blume-heading-anchor" href="#the-rules-a-module-keeps">The rules a module keeps</a></h2>
+<p>These are what a module is, not tips:</p>
+<ul>
+<li><strong>A module decides nothing.</strong> It does what the request says: no choosing
+of versions, no retries on its own account beyond what the request asks
+for, no policy.</li>
+<li><strong>It keeps no history and sends nothing.</strong> No notifications, no calls to
+the master or to a secret store. It keeps only what it needs to continue
+its own work, in <code>dir</code>.</li>
+<li><strong>Every command is idempotent.</strong> The same command with the same request,
+repeated, is safe and ends in the same state; when nothing had to be done
+it answers <code>changed: false</code>.</li>
+<li><strong>It converges after being killed.</strong> <code>SIGKILL</code> can come at any moment. The
+module has no state in memory: the next call with the same request, or
+with the request of the previous version, finishes or undoes the work from
+what is on the host and in <code>dir</code>.</li>
+<li><strong>A <code>release</code> that fails leaves the previous version serving</strong>, as far as
+the kind of service allows, and the error says what serves now.</li>
+<li><strong>Secrets never leave the files.</strong> A secret value is never printed, logged,
+put into an error, a rendered document or <code>status</code>. An error names the
+secret, not its value.</li>
+<li><strong>stdout is the answer only.</strong> Everything for people goes to stderr.</li>
+<li><strong>Errors are one line</strong>, without line breaks and without secrets.</li>
+<li><strong>The files of a service live in <code>dir</code>.</strong> A module touches no file outside
+<code>dir</code> (it only reads the secret files) and nothing else on the host that it
+did not start itself (the docker module, for example,
+only touches containers of its own compose project).</li>
+<li><strong>A breaking change of the JSON needs a new protocol version.</strong> Adding a
+field the other side may ignore does not. A new version of onedeploy keeps
+accepting the versions in its range, which is why the protocol has a range.</li>
+</ul>
+<h2 id="writing-a-module"><a class="blume-heading-anchor" href="#writing-a-module">Writing a module</a></h2>
+<p>A module is any executable. In Go, the package <code>pkg/module</code> of this
+repository does the protocol for you: it reads the command, decodes the
+request, checks the protocol version, calls your function with a context
+that ends at <code>timeout_ms</code> or on <code>SIGTERM</code>, and writes the answer.</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="go" data-icon="go"><code><span class="line"><span style="--shiki-light:#6A737D;--shiki-dark:#6A737D">// Command onedeploy-hello is a module that "deploys" a greeting into a file.</span></span>
+<span class="line"><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">package</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0"> main</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">import</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8"> (</span></span>
+<span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">	"</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">context</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"</span></span>
+<span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">	"</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">io</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"</span></span>
+<span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">	"</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">os</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"</span></span>
+<span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">	"</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">path/filepath</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">	"</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">github.com/alekzonder/onedeploy/pkg/module</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">)</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">type</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0"> params</span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583"> struct</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8"> {</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">	Greeting </span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">string</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> `json:"greeting"`</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">const</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> schema</span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583"> =</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> `{</span></span>
+<span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">  "type": "object",</span></span>
+<span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">  "additionalProperties": false,</span></span>
+<span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">  "properties": { "greeting": { "type": "string" } }</span></span>
+<span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">}`</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">func</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0"> file</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">(</span><span style="--shiki-light:#E36209;--shiki-dark:#FFAB70">req</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0"> module</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">.</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">Request</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">) </span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">string</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8"> { </span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">return</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8"> filepath.</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">Join</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">(req.Dir, </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"greeting.txt"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">) }</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">func</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0"> release</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">(</span><span style="--shiki-light:#E36209;--shiki-dark:#FFAB70">_</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0"> context</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">.</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">Context</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">, </span><span style="--shiki-light:#E36209;--shiki-dark:#FFAB70">req</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0"> module</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">.</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">Request</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">, </span><span style="--shiki-light:#E36209;--shiki-dark:#FFAB70">log</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0"> io</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">.</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">Writer</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">) </span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">module</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">.</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">Response</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8"> {</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">	p </span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">:=</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0"> params</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">{Greeting: </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"hello"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">}</span></span>
+<span class="line"><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">	if</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8"> err </span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">:=</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8"> module.</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">DecodeParams</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">(req.Params, </span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">&amp;</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">p); err </span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">!=</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> nil</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8"> { </span><span style="--shiki-light:#6A737D;--shiki-dark:#6A737D">// unknown keys are errors</span></span>
+<span class="line"><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">		return</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0"> module</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">.</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">Response</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">{Error: module.</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">Errorf</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">(</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">%v</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">, err)}</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">	}</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">	text </span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">:=</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8"> p.Greeting </span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">+</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> " "</span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583"> +</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8"> req.Artifact.Version </span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">+</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> "</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">\n</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"</span></span>
+<span class="line"><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">	if</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8"> old, err </span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">:=</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8"> os.</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">ReadFile</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">(</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">file</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">(req)); err </span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">==</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> nil</span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583"> &amp;&amp;</span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583"> string</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">(old) </span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">==</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8"> text {</span></span>
+<span class="line"><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">		return</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0"> module</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">.</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">Response</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">{} </span><span style="--shiki-light:#6A737D;--shiki-dark:#6A737D">// already there: nothing changed</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">	}</span></span>
+<span class="line"><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">	if</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8"> err </span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">:=</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8"> os.</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">MkdirAll</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">(req.Dir, </span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">0o</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">755</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">); err </span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">!=</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> nil</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8"> {</span></span>
+<span class="line"><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">		return</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0"> module</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">.</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">Response</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">{Error: module.</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">Errorf</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">(</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">%v</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">, err)}</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">	}</span></span>
+<span class="line"><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">	if</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8"> err </span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">:=</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8"> os.</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">WriteFile</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">(</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">file</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">(req), []</span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">byte</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">(text), </span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">0o</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">644</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">); err </span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">!=</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> nil</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8"> {</span></span>
+<span class="line"><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">		return</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0"> module</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">.</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">Response</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">{Error: module.</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">Errorf</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">(</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">%v</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">, err)}</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">	}</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">	io.</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">WriteString</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">(log, </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"wrote "</span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">+</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">file</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">(req)</span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">+</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">\n</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">)</span></span>
+<span class="line"><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">	return</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0"> module</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">.</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">Response</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">{Changed: </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">true</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">}</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">func</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0"> main</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">() {</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">	module.</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">Main</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">(</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">module</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">.</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">Module</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">{</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">		Description: </span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">module</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">.</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">Description</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">{</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">			Name:         </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"hello"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">			Version:      </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"0.1.0"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">			Description:  </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"Writes a greeting into a file"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">			ParamsSchema: []</span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583">byte</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">(schema),</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">		},</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">		Release: release,</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">	})</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">}</span></span></code></pre>
+<p>Build it as <code>onedeploy-hello</code> and put it into the modules directory:</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="console"><code><span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">$ go build -o /usr/lib/onedeploy/modules/onedeploy-hello </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">.</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">$ onedeploy module list</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">NAME   VERSION  PROTOCOL  DESCRIPTION</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">hello  0.1.0    1         Writes a greeting into a file</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">$ echo </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">'{"protocol":1,"artifact":{"version":"3"},"params":{},"dir":"/tmp/hello"}'</span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583"> |</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0"> onedeploy-hello</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> release</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">{"changed":true,"error":null}</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">$ echo </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">'{"protocol":1,"artifact":{"version":"3"},"params":{},"dir":"/tmp/hello"}'</span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583"> |</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0"> onedeploy-hello</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> release</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">{"changed":false,"error":null}</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">$ echo </span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">'{"protocol":1,"artifact":{"version":"3"},"params":{}}'</span><span style="--shiki-light:#D73A49;--shiki-dark:#F97583"> |</span><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0"> onedeploy-hello</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> release</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">invalid request: "dir" must be an absolute path, got ""</span></span></code></pre>
+<p>What <code>pkg/module</code> gives you:</p>
+<div class="blume-table-scroll" tabindex="0"><table>
+
+<tbody>
+<tr>
+<td><code>module.Main(m)</code></td>
+<td>Runs the module with the process arguments and the standard streams and exits with the right code. Call it from <code>main</code>.</td>
+</tr>
+<tr>
+<td><code>module.Module</code></td>
+<td>The description and the commands: <code>Check</code>, <code>Prepare</code>, <code>Release</code>, <code>Remove</code>, <code>Status</code>, each <code>func(ctx, module.Request, log io.Writer) &lt;response&gt;</code>. A command left <code>nil</code> is not supported: calling it exits with 2.</td>
+</tr>
+<tr>
+<td><code>module.Run(m, args, stdin, stdout, stderr)</code></td>
+<td>The same without <code>os.Exit</code>, for tests. Both refuse a request without an absolute <code>dir</code> (and without an absolute <code>secrets_dir</code> when there are secrets) before your function is called, and hold the lock of <code>dir</code> around <code>Prepare</code>, <code>Release</code> and <code>Remove</code> (see <a href="#one-process-at-a-time">one process at a time</a>).</td>
+</tr>
+<tr>
+<td><code>module.DecodeParams(raw, &amp;v)</code></td>
+<td>Decodes <code>params</code> into a struct and makes unknown keys an error. An empty or <code>null</code> <code>params</code> leaves <code>v</code> as it is: set your defaults before.</td>
+</tr>
+<tr>
+<td><code>module.Errorf(...)</code></td>
+<td>Builds the <code>error</code> of a response.</td>
+</tr>
+<tr>
+<td><code>module.ServesPrevious</code>, <code>ServesTarget</code>, <code>ServesMixed</code>, <code>ServesNone</code></td>
+<td>The values of <code>serves</code> in the answer of a failed <code>release</code>.</td>
+</tr>
+<tr>
+<td><code>module.ProtocolVersion</code></td>
+<td>The version of the protocol the SDK implements; <code>describe</code> is answered with it.</td>
+</tr>
+</tbody>
+</table></div>
+<p>In <code>status</code> the SDK turns a <code>nil</code> list of instances into <code>[]</code>. Test a module
+the way the repository tests its own: run the compiled executable with a JSON
+request and look at the answer (the <code>internal/testmods</code> package builds the
+fake module this way), or call <code>module.Run</code> with buffers.</p>
+<p>A module in another language only needs to keep the protocol above: the
+command in <code>argv[1]</code>, JSON in and out, exit codes, the rules.</p>
+</article><section aria-label="Was this page helpful?" class="mx-auto mt-12 flex max-w-content items-center justify-between gap-4 border-border border-t pt-6" data-blume-page-feedback><p class="text-muted-foreground text-sm">Was this page helpful?</p><div class="flex items-center gap-2" data-feedback-actions><button class="inline-flex items-center gap-2 rounded-blume border border-border px-4 py-2 text-foreground text-sm transition-colors hover:border-foreground" data-feedback-value="yes" type="button"><svg aria-hidden="true" height="16" width="16"><use href="#blume-i-thumbs-up"></use></svg>Yes</button><button class="inline-flex items-center gap-2 rounded-blume border border-border px-4 py-2 text-foreground text-sm transition-colors hover:border-foreground" data-feedback-value="no" type="button"><svg aria-hidden="true" height="16" width="16"><use href="#blume-i-thumbs-down"></use></svg>No</button></div><p class="hidden text-muted-foreground text-sm" data-feedback-thanks>Thanks for your feedback!</p></section><script type="module" src="/onedeploy/_astro/PageFeedback.astro_astro_type_script_index_0_lang.VfC0lTs-.js"></script><nav aria-label="Pagination" class="mx-auto mt-12 flex max-w-content justify-between gap-4 border-border border-t pt-6 max-md:flex-col"><a class="flex max-w-[48%] flex-1 items-center gap-2 rounded-blume border border-border px-4 py-3 text-foreground transition-colors hover:border-foreground max-md:max-w-full" href="/onedeploy/state"><svg aria-hidden="true" class="rtl:-scale-x-100" height="16" width="16"><use href="#blume-i-arrow-left"></use></svg><span class="min-w-0"><span class="block text-muted-foreground text-xs max-md:hidden">Previous</span><span class="block truncate font-medium">The state document</span></span></a><a class="ms-auto flex max-w-[48%] flex-1 items-center justify-end gap-2 rounded-blume border border-border px-4 py-3 text-end text-foreground transition-colors hover:border-foreground max-md:max-w-full" href="/onedeploy/development"><span class="min-w-0"><span class="block text-muted-foreground text-xs max-md:hidden">Next</span><span class="block truncate font-medium">Development</span></span><svg aria-hidden="true" class="rtl:-scale-x-100" height="16" width="16"><use href="#blume-i-arrow-right"></use></svg></a></nav></main><aside aria-label="On this page" class="sticky top-16 hidden h-[calc(100dvh-4rem)] scrollbar-thin scrollbar-thumb-border scrollbar-track-transparent overflow-y-auto px-4 pt-6 pb-10 text-sm xl:block" data-blume-toc><p class="mb-3 font-semibold text-foreground text-sm">On this page</p><blume-toc class="block"><ul class="m-0 list-none p-0"><li data-depth="2" style="padding-inline-start:0rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#how-a-module-is-found">How a module is found</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#how-a-module-is-run">How a module is run</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#exit-codes-and-timeouts">Exit codes and timeouts</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#one-process-at-a-time">One process at a time</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#commands">Commands</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#the-request">The request</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#describe">describe</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#check">check</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#prepare-release-and-remove">prepare, release and remove</a></li><li data-depth="3" style="padding-inline-start:0.75rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#status">status</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#the-rules-a-module-keeps">The rules a module keeps</a></li><li data-depth="2" style="padding-inline-start:0rem"><a class="block py-1.5 text-muted-foreground transition-colors hover:text-foreground aria-[current=location]:font-medium aria-[current=location]:text-foreground" href="#writing-a-module">Writing a module</a></li></ul></blume-toc><div class="space-y-0.5 mt-8 border-border border-t pt-4" data-blume-page-actions data-i18n-chat-prompt="Read {url} so I can ask you questions about this page." data-i18n-copied="Copied!" data-i18n-copy-failed="Copy failed" data-i18n-generating="Generating…" data-md="/module-protocol.md"><a class="flex w-full items-center gap-2.5 py-1.5 text-start text-muted-foreground text-sm transition-colors hover:text-foreground" href="https://github.com/alekzonder/onedeploy/edit/main/docs/module-protocol.md" rel="noreferrer" target="_blank"><span><svg class="size-4 shrink-0" fill="currentColor" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg"><path fill-rule="evenodd" clip-rule="evenodd" d="M8 0C3.58 0 0 3.58 0 8C0 11.54 2.29 14.53 5.47 15.59C5.87 15.66 6.02 15.42 6.02 15.21C6.02 15.02 6.01 14.39 6.01 13.72C4 14.09 3.48 13.23 3.32 12.78C3.23 12.55 2.84 11.84 2.5 11.65C2.22 11.5 1.82 11.13 2.49 11.12C3.12 11.11 3.57 11.7 3.72 11.94C4.44 13.15 5.59 12.81 6.05 12.6C6.12 12.08 6.33 11.73 6.56 11.53C4.78 11.33 2.92 10.64 2.92 7.58C2.92 6.71 3.23 5.99 3.74 5.43C3.66 5.23 3.38 4.41 3.82 3.31C3.82 3.31 4.49 3.1 6.02 4.13C6.66 3.95 7.34 3.86 8.02 3.86C8.7 3.86 9.38 3.95 10.02 4.13C11.55 3.09 12.22 3.31 12.22 3.31C12.66 4.41 12.38 5.23 12.3 5.43C12.81 5.99 13.12 6.7 13.12 7.58C13.12 10.65 11.25 11.33 9.47 11.53C9.76 11.78 10.01 12.26 10.01 13.01C10.01 14.08 10 14.94 10 15.21C10 15.42 10.15 15.67 10.55 15.59C13.71 14.53 16 11.53 16 8C16 3.58 12.42 0 8 0Z"/></svg></span>Edit on GitHub</a><button class="flex w-full items-center gap-2.5 py-1.5 text-start text-muted-foreground text-sm transition-colors hover:text-foreground" data-blume-scroll-top type="button"><svg aria-hidden="true" height="16" width="16"><use href="#blume-i-arrow-up"></use></svg>Scroll to top</button><button class="flex w-full items-center gap-2.5 py-1.5 text-start text-muted-foreground text-sm transition-colors hover:text-foreground" data-blume-copy-page type="button"><svg aria-hidden="true" height="16" width="16"><use href="#blume-i-copy"></use></svg><span data-blume-copy-label>Copy as Markdown</span></button><details class="group relative" data-blume-dropdown><summary class="flex w-full items-center gap-2.5 py-1.5 text-start text-muted-foreground text-sm transition-colors hover:text-foreground cursor-pointer list-none [&amp;::-webkit-details-marker]:hidden"><svg aria-hidden="true" height="16" width="16"><use href="#blume-i-external-link"></use></svg>Open in chat<svg aria-hidden="true" class="ms-auto transition-transform group-open:rotate-180" height="14" width="14"><use href="#blume-i-chevron-down"></use></svg></summary><div class="absolute top-full right-2 z-50 mt-1 w-max min-w-[14rem] max-w-[22rem] rounded-blume border border-border bg-background p-1 shadow-xl" data-blume-menu><a class="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-start text-muted-foreground text-sm transition-colors hover:bg-muted hover:text-foreground" data-open-in="v0" rel="noreferrer" target="_blank"><span><svg class="size-4 shrink-0" fill="currentColor" viewBox="0 0 147 70" xmlns="http://www.w3.org/2000/svg"><path d="M56 50.2031V14H70V60.1562C70 65.5928 65.5928 70 60.1562 70C57.5605 70 54.9982 68.9992 53.1562 67.1573L0 14H19.7969L56 50.2031Z"/><path d="M147 56H133V23.9531L100.953 56H133V70H96.6875C85.8144 70 77 61.1856 77 50.3125V14H91V46.1562L123.156 14H91V0H127.312C138.186 0 147 8.81439 147 19.6875V56Z"/></svg></span><span class="flex-1">Open in v0</span><svg aria-hidden="true" height="13" width="13"><use href="#blume-i-external-link"></use></svg></a><hr class="my-1 border-border border-t"><a class="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-start text-muted-foreground text-sm transition-colors hover:bg-muted hover:text-foreground" data-open-in="chatgpt" rel="noreferrer" target="_blank"><span><svg class="size-4 shrink-0" fill="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z"/></svg></span><span class="flex-1">Open in ChatGPT</span><svg aria-hidden="true" height="13" width="13"><use href="#blume-i-external-link"></use></svg></a><a class="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-start text-muted-foreground text-sm transition-colors hover:bg-muted hover:text-foreground" data-open-in="claude" rel="noreferrer" target="_blank"><span><svg class="size-4 shrink-0" fill="currentColor" viewBox="0 0 12 12" xmlns="http://www.w3.org/2000/svg"><path clip-rule="evenodd" fill-rule="evenodd" d="M2.3545 7.9775L4.7145 6.654L4.7545 6.539L4.7145 6.475H4.6L4.205 6.451L2.856 6.4145L1.6865 6.366L0.5535 6.305L0.268 6.2445L0 5.892L0.0275 5.716L0.2675 5.5555L0.6105 5.5855L1.3705 5.637L2.5095 5.716L3.3355 5.7645L4.56 5.892H4.7545L4.782 5.8135L4.715 5.7645L4.6635 5.716L3.4845 4.918L2.2085 4.074L1.5405 3.588L1.1785 3.3425L0.9965 3.1115L0.9175 2.6075L1.2455 2.2465L1.686 2.2765L1.7985 2.307L2.245 2.65L3.199 3.388L4.4445 4.3045L4.627 4.4565L4.6995 4.405L4.709 4.3685L4.627 4.2315L3.9495 3.0085L3.2265 1.7635L2.9045 1.2475L2.8195 0.938C2.78711 0.819128 2.76965 0.696687 2.7675 0.5735L3.1415 0.067L3.348 0L3.846 0.067L4.056 0.249L4.366 0.956L4.867 2.0705L5.6445 3.5855L5.8725 4.0345L5.994 4.4505L6.0395 4.578H6.1185V4.505L6.1825 3.652L6.301 2.6045L6.416 1.257L6.456 0.877L6.644 0.422L7.0175 0.176L7.3095 0.316L7.5495 0.6585L7.516 0.8805L7.373 1.806L7.0935 3.2575L6.9115 4.2285H7.0175L7.139 4.1075L7.6315 3.4545L8.4575 2.4225L8.8225 2.0125L9.2475 1.5605L9.521 1.345H10.0375L10.4175 1.9095L10.2475 2.4925L9.7155 3.166L9.275 3.737L8.643 4.587L8.248 5.267L8.2845 5.322L8.3785 5.312L9.8065 5.009L10.578 4.869L11.4985 4.7115L11.915 4.9055L11.9605 5.103L11.7965 5.5065L10.812 5.7495L9.6575 5.9805L7.938 6.387L7.917 6.402L7.9415 6.4325L8.716 6.5055L9.047 6.5235H9.858L11.368 6.636L11.763 6.897L12 7.216L11.9605 7.4585L11.353 7.7685L10.533 7.574L8.6185 7.119L7.9625 6.9545H7.8715V7.0095L8.418 7.5435L9.421 8.4485L10.6755 9.6135L10.739 9.9025L10.578 10.13L10.408 10.1055L9.3055 9.277L8.88 8.9035L7.917 8.0935H7.853V8.1785L8.075 8.503L9.2475 10.2635L9.3085 10.8035L9.2235 10.98L8.9195 11.0865L8.5855 11.0255L7.8985 10.063L7.191 8.9795L6.6195 8.008L6.5495 8.048L6.2125 11.675L6.0545 11.86L5.69 12L5.3865 11.7695L5.2255 11.396L5.3865 10.658L5.581 9.696L5.7385 8.931L5.8815 7.981L5.9665 7.665L5.9605 7.644L5.8905 7.653L5.1735 8.6365L4.0835 10.109L3.2205 11.0315L3.0135 11.1135L2.655 10.9285L2.6885 10.5975L2.889 10.303L4.083 8.785L4.803 7.844L5.268 7.301L5.265 7.222H5.2375L2.066 9.28L1.501 9.353L1.2575 9.125L1.288 8.752L1.4035 8.6305L2.3575 7.9745L2.3545 7.9775Z"/></svg></span><span class="flex-1">Open in Claude</span><svg aria-hidden="true" height="13" width="13"><use href="#blume-i-external-link"></use></svg></a><a class="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-start text-muted-foreground text-sm transition-colors hover:bg-muted hover:text-foreground" data-open-in="t3" rel="noreferrer" target="_blank"><span><svg class="size-4 shrink-0" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg></span><span class="flex-1">Open in T3 Chat</span><svg aria-hidden="true" height="13" width="13"><use href="#blume-i-external-link"></use></svg></a><a class="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-start text-muted-foreground text-sm transition-colors hover:bg-muted hover:text-foreground" data-open-in="scira" rel="noreferrer" target="_blank"><span><svg class="size-4 shrink-0" fill="none" viewBox="0 0 910 934" xmlns="http://www.w3.org/2000/svg"><path d="M647.664 197.775C569.13 189.049 525.5 145.419 516.774 66.8849C508.048 145.419 464.418 189.049 385.884 197.775C464.418 206.501 508.048 250.131 516.774 328.665C525.5 250.131 569.13 206.501 647.664 197.775Z" fill="currentColor" stroke="currentColor" stroke-linejoin="round" stroke-width="8"/><path d="M857.5 508.116C763.259 497.644 710.903 445.288 700.432 351.047C689.961 445.288 637.605 497.644 543.364 508.116C637.605 518.587 689.961 570.943 700.432 665.184C710.903 570.943 763.259 518.587 857.5 508.116Z" stroke="currentColor" stroke-linejoin="round" stroke-width="20"/><path d="M889.949 121.237C831.049 114.692 798.326 81.9698 791.782 23.0692C785.237 81.9698 752.515 114.692 693.614 121.237C752.515 127.781 785.237 160.504 791.782 219.404C798.326 160.504 831.049 127.781 889.949 121.237Z" fill="currentColor" stroke="currentColor" stroke-linejoin="round" stroke-width="8"/><path d="M760.632 764.337C720.719 814.616 669.835 855.1 611.872 882.692C553.91 910.285 490.404 924.255 426.213 923.533C362.022 922.812 298.846 907.419 241.518 878.531C184.19 849.643 134.228 808.026 95.4548 756.863C56.6815 705.7 30.1238 646.346 17.8129 583.343C5.50207 520.339 7.76433 455.354 24.4266 393.359C41.089 331.364 71.7099 274.001 113.947 225.658C156.184 177.315 208.919 139.273 268.117 114.442" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="30"/></svg></span><span class="flex-1">Open in Scira</span><svg aria-hidden="true" height="13" width="13"><use href="#blume-i-external-link"></use></svg></a><a class="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-start text-muted-foreground text-sm transition-colors hover:bg-muted hover:text-foreground" data-open-in="cursor" rel="noreferrer" target="_blank"><span><svg class="size-4 shrink-0" viewBox="0 0 466.73 532.09" xmlns="http://www.w3.org/2000/svg"><path d="M457.43,125.94L244.42,2.96c-6.84-3.95-15.28-3.95-22.12,0L9.3,125.94c-5.75,3.32-9.3,9.46-9.3,16.11v247.99c0,6.65,3.55,12.79,9.3,16.11l213.01,122.98c6.84,3.95,15.28,3.95,22.12,0l213.01-122.98c5.75-3.32,9.3-9.46,9.3-16.11v-247.99c0-6.65-3.55-12.79-9.3-16.11h-.01ZM444.05,151.99l-205.63,356.16c-1.39,2.4-5.06,1.42-5.06-1.36v-233.21c0-4.66-2.49-8.97-6.53-11.31L24.87,145.67c-2.4-1.39-1.42-5.06,1.36-5.06h411.26c5.84,0,9.49,6.33,6.57,11.39h-.01Z" fill="currentColor"/></svg></span><span class="flex-1">Open in Cursor</span><svg aria-hidden="true" height="13" width="13"><use href="#blume-i-external-link"></use></svg></a></div></details></div><script type="module" src="/onedeploy/_astro/PageActions.astro_astro_type_script_index_0_lang.W69Hj_1c.js"></script></aside></div><button aria-label="Close navigation" class="fixed inset-0 z-[30] hidden cursor-pointer border-0 bg-black/40 [:where([data-blume-nav-open])_&amp;]:block lg:hidden" data-blume-nav-toggle type="button"></button><script type="module" src="/onedeploy/_astro/RootLayout.astro_astro_type_script_index_0_lang.ryqxZIq-.js"></script><blume-webmcp data-llms="true" data-search="true" hidden="true"></blume-webmcp><script type="module" src="/onedeploy/_astro/WebMcp.astro_astro_type_script_index_0_lang.CpcPZIFZ.js"></script><svg aria-hidden="true" hidden xmlns="http://www.w3.org/2000/svg"><symbol id="blume-i-menu" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 5h16M4 12h16M4 19h16"/></symbol><symbol id="blume-i-sun" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></g></symbol><symbol id="blume-i-moon" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></symbol><symbol id="blume-i-chevron-right" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m9 18l6-6l-6-6"/></symbol><symbol id="blume-i-chevron-down" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m6 9l6 6l6-6"/></symbol><symbol id="blume-i-thumbs-up" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 5.88L14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88M7 10v12"/></symbol><symbol id="blume-i-thumbs-down" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 18.12L10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88M17 14V2"/></symbol><symbol id="blume-i-arrow-left" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m12 19l-7-7l7-7m7 7H5"/></symbol><symbol id="blume-i-arrow-right" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 12h14m-7-7l7 7l-7 7"/></symbol><symbol id="blume-i-arrow-up" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m5 12l7-7l7 7m-7 7V5"/></symbol><symbol id="blume-i-copy" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></g></symbol><symbol id="blume-i-external-link" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 3h6v6m-11 5L21 3m-3 10v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol><symbol id="blume-i-search" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="m21 21l-4.34-4.34"/><circle cx="11" cy="11" r="8"/></g></symbol></svg></body></html>

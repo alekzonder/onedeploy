@@ -1,0 +1,37 @@
+# onedeploy
+
+> Rolls out artifacts to servers by product and environment: the product file, the release and state documents, the module protocol and the docker module with a rolling update.
+
+## Docs
+
+- [onedeploy](https://alekzonder.github.io/onedeploy): Rolls out artifacts to servers by product and environment, carefully and without downtime.
+- [Getting started](https://alekzonder.github.io/onedeploy/getting-started): Install onedeploy, validate documents, drive the docker module by hand, run a master and an agent and deploy, update and roll back a service, then let automation release from a registry with notifications and a secret; the local demo.
+- [Plan and apply](https://alekzonder.github.io/onedeploy/plan-and-apply): How a change reaches the hosts - release, plan, apply; where a target comes from; the checks; how actions are decided; deployments, stages and steps; failures, rollback and retry; the manual mode; pins and hold.
+- [Automation](https://alekzonder.github.io/onedeploy/automation): What the master does by itself - the one rule of reconciliation, deploy auto and approve, after and the verified release, what starts a pass, the failure policy, hold and pins, the events and what status shows.
+- [Notifications](https://alekzonder.github.io/onedeploy/notifications): How the master tells people what happens through onenotify - the notify section of server.yaml, the seven kinds of notifications with their texts, what is never sent, and how to test the setup.
+- [History and status](https://alekzonder.github.io/onedeploy/history): What the master and the agents remember - revisions, status, the state of an environment, releases, plans, deployments and their logs, the audit log and the agent's journal.
+- [The master](https://alekzonder.github.io/onedeploy/server): Running onedeploy server - its configuration file server.yaml, tokens, logging, one master per database, stopping and restarting, the audit log.
+- [The agent](https://alekzonder.github.io/onedeploy/agent): Running onedeploy agent on a host - agent.yaml, labels and what an agent serves, the modules directory, the state directory, online and offline, the journal, systemd.
+- [Configuration](https://alekzonder.github.io/onedeploy/configuration): Every key of server.yaml and agent.yaml with its type, its default and what it does, on one page.
+- [Secrets](https://alekzonder.github.io/onedeploy/secrets): How services get secrets from OpenBao - the paths, the versions a plan takes, what the master's and the agent's tokens may do, where the files land on a host and when they are removed.
+- [Command line](https://alekzonder.github.io/onedeploy/cli): Every onedeploy command with its flags, exit codes and output, and where the client commands find the master and the token.
+- [HTTP API](https://alekzonder.github.io/onedeploy/api): The master's HTTP API - tokens, errors, long polls, the flows with curl and a table of every route. The OpenAPI document is the reference.
+- [The product file](https://alekzonder.github.io/onedeploy/product-file): .onedeploy.yaml, the file a product keeps in its repository - every key, its rules and how environments are merged.
+- [The release document](https://alekzonder.github.io/onedeploy/release-document): What onebuilder publishes for a commit - the product file and the artifact of every build. Every key and rule.
+- [The state document](https://alekzonder.github.io/onedeploy/state): The complete description of what should run in one environment of one product - keys, rules, deriving it from a release and comparing two states.
+- [The module protocol](https://alekzonder.github.io/onedeploy/module-protocol): How onedeploy finds, calls and kills a module, the JSON of every command, the rules a module keeps and how to write one with pkg/module.
+- [Development](https://alekzonder.github.io/onedeploy/development): Building, testing and releasing onedeploy, the end-to-end test of the docker module and how this documentation is built.
+
+## Modules
+
+- [docker module](https://alekzonder.github.io/onedeploy/modules/docker)
+
+## Agent resources
+
+- [llms-full.txt](https://alekzonder.github.io/onedeploy/llms-full.txt): The full Markdown of every page in one file.
+- [Page Markdown](https://alekzonder.github.io/onedeploy/index.md): Append `.md` to any page URL to fetch that page as raw Markdown.
+- [JSON API](https://alekzonder.github.io/onedeploy/api/docs/pages.json): Page index of the JSON docs API; each entry links the page's JSON and Markdown forms. Described by the OpenAPI document at https://alekzonder.github.io/onedeploy/openapi.json.
+- [API catalog](https://alekzonder.github.io/onedeploy/.well-known/api-catalog): RFC 9727 linkset of the APIs documented here.
+- [AI catalog](https://alekzonder.github.io/onedeploy/.well-known/ai-catalog.json): ARD manifest of the agent-facing resources on this site (MCP server, skills, APIs).
+- [agent-readability.json](https://alekzonder.github.io/onedeploy/agent-readability.json): Manifest of every agent-facing artifact on this site.
+- [Sitemap](https://alekzonder.github.io/onedeploy/sitemap.xml): Every indexable page URL with its last-modified date.

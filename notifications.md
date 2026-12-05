@@ -1,0 +1,278 @@
+---
+title: Notifications
+description: How the master tells people what happens through onenotify - the notify section of server.yaml, the seven kinds of notifications with their texts, what is never sent, and how to test the setup.
+---
+
+The master tells people what happens: a plan is ready or failed, a
+deployment ended, a release was rejected, an agent went offline or came
+back. It hands every notification to
+[onenotify](https://github.com/alekzonder/onenotify), the tool of the same
+family that delivers to Telegram, mail or ntfy with its own queue and
+retries, as [onebuilder](https://github.com/alekzonder/onebuilder) does.
+The master runs
+
+```text
+onenotify [--config=<notify.config>] send --title=<title> --level=<level> --text-file=- [--tag=<tag>]... [--channel=<name>]...
+```
+
+with the text on standard input. Every value is passed in the
+`--flag=value` form, without a shell, so that nothing in a title or a tag
+is read as a flag. The host name in front of a title (`[deploy-01]` below)
+is added by onenotify. The master must run as the same user as onenotify,
+or as one that can write to its spool.
+
+## Configuration
+
+The `notify` section of [server.yaml](/server#keys):
+
+```yaml
+notify:
+  enabled: true
+  command: onenotify        # a name in PATH or a path
+  config: ""                # onenotify's --config; empty: its default
+  channels: []              # empty: every enabled channel of onenotify
+  tags: [deploy]
+  on: [release-rejected, plan-ready, plan-failed, apply-succeeded, apply-failed, agent-offline, agent-online]
+```
+
+| Key | Meaning | Default |
+|---|---|---|
+| `notify.enabled` | send notifications; without the section, or with `false`, nothing is sent (the events are still in the master's log) | `false` |
+| `notify.command` | onenotify: a name looked up in `PATH`, or a path (relative to the directory of server.yaml) | `onenotify` |
+| `notify.config` | onenotify's configuration file, relative to the directory of server.yaml | onenotify's default |
+| `notify.channels` | the channels to send to (`--channel`, repeated) | every enabled channel |
+| `notify.tags` | tags of every message (`--tag`, repeated) | none |
+| `notify.on` | the kinds to send, from the table below; an unknown kind is an error that names it | all seven |
+
+When notify is enabled and the command cannot be found, `onedeploy server
+validate` and the start of the master say so as a warning (`notify.command
+"onenotify": not found in PATH; notifications will fail until it is
+installed`); the master starts anyway.
+
+## What is sent
+
+| Kind | Level | Title | When |
+|---|---|---|---|
+| `plan-ready` | `info` | `PLAN crafter/production` | automation built a plan: it applies it now (`deploy: auto`) or it waits for `onedeploy apply` (`deploy: approve`) |
+| `plan-failed` | `error` | `PLAN FAILED crafter/testing` | a plan of automation failed its checks; once per target (see [automation](/automation#when-something-fails)) |
+| `apply-succeeded` | `ok` | `APPLIED crafter/testing` | a deployment applied, of automation or of a person |
+| `apply-failed` | `error` | `APPLY FAILED crafter/testing` | a deployment failed, of automation or of a person |
+| `release-rejected` | `error` | `RELEASE REJECTED crafter` | a release document that cannot be used was stored as rejected (pushed or taken from the registry); once per document |
+| `agent-offline` | `warning` | `AGENT OFFLINE host-b` | an agent was silent for `agent_timeout` |
+| `agent-online` | `ok` | `AGENT ONLINE host-b` | an agent that was offline calls again |
+
+A changed service is one line: `dev: 12 (4c1a0b2) -> 14 (9f8e7d6)` (the
+version and the short commit before and after), `api: - -> 14 (9f8e7d6)`
+for a service created, `old: 12 (4c1a0b2) -> -` for one removed, `worker:
+record of 14 is refreshed` when only the agent's record of what runs is
+updated; the versions of its secrets that change follow on a line `secrets:
+db_password 3 -> 4`. A service on several hosts with the same change is one
+line. `source` is the release with its short commit and the first line of
+the commit message.
+
+### plan-ready
+
+With `deploy: approve`, with the command that applies it:
+
+```text
+[deploy-01] PLAN crafter/production
+
+api: - -> 14 (9f8e7d6)
+dev: 12 (4c1a0b2) -> 14 (9f8e7d6)
+  secrets: api_key - -> 1, db_password 3 -> 4
+old: 12 (4c1a0b2) -> -
+worker: record of 14 is refreshed
+source: release 118 (a1b2c3d fix login redirect)
+warning: service dev: version 14 is not what testing runs now (testing runs 12)
+apply: onedeploy apply 57
+```
+
+With `deploy: auto` the last line is `applying now`:
+
+```text
+[deploy-01] PLAN crafter/testing
+
+api: - -> 14 (9f8e7d6)
+dev: 12 (4c1a0b2) -> 14 (9f8e7d6)
+  secrets: api_key - -> 1, db_password 3 -> 4
+old: 12 (4c1a0b2) -> -
+worker: record of 14 is refreshed
+source: release 118 (a1b2c3d fix login redirect)
+warning: service dev: version 14 is not what testing runs now (testing runs 12)
+applying now
+```
+
+### plan-failed
+
+```text
+[deploy-01] PLAN FAILED crafter/testing
+
+source: release 118 (a1b2c3d fix login redirect)
+failed checks:
+- placement: service dev: no agent of testing matches where role=web
+- secrets: service dev: secret db_password: not found at onedeploy/crafter/testing/dev/db_password
+retry: onedeploy plan crafter testing
+```
+
+### apply-succeeded
+
+```text
+[deploy-01] APPLIED crafter/testing
+
+api: - -> 14 (9f8e7d6)
+dev: 12 (4c1a0b2) -> 14 (9f8e7d6)
+  secrets: api_key - -> 1, db_password 3 -> 4
+old: 12 (4c1a0b2) -> -
+worker: record of 14 is refreshed
+source: release 118 (a1b2c3d fix login redirect)
+revision: 42
+took: 1m 12s
+by: alice
+```
+
+`took` is the time from the start of the deployment to its end; `by` is the
+token that applied the plan, `automation` for automation.
+
+### apply-failed
+
+```text
+[deploy-01] APPLY FAILED crafter/testing
+
+failed at: release dev on host-b
+error: the new containers did not become healthy
+log of the step:
+  dev-2 health: starting (1/20)
+  dev-2 health: starting (2/20)
+  dev-2 health: starting (3/20)
+  dev-2 health: starting (4/20)
+  dev-2 health: starting (5/20)
+  dev-2 health: starting (6/20)
+  dev-2 health: starting (7/20)
+  dev-2 health: starting (8/20)
+  dev-2 health: starting (9/20)
+  dev-2 health: starting (10/20)
+  dev-2 health: starting (11/20)
+  dev-2 health: starting (12/20)
+  dev-2 health: starting (13/20)
+  dev-2 health: starting (14/20)
+  dev-2 health: starting (15/20)
+  dev-2 health: starting (16/20)
+  dev-2 health: starting (17/20)
+  dev-2 health: starting (18/20)
+  dev-2 health: starting (19/20)
+  dev-2 health: starting (20/20)
+applied: dev on host-a
+not applied: dev on host-b, remove old on host-a
+source: release 118 (a1b2c3d fix login redirect)
+retry: onedeploy retry crafter testing
+rollback: onedeploy rollback crafter testing
+```
+
+`failed at` is the step that failed (its kind, service and host), followed
+by its error and the last 20 lines of its log, then what was applied and
+what was not.
+
+### release-rejected
+
+```text
+[deploy-01] RELEASE REJECTED crafter
+
+release: 119
+reason: artifacts: service dev: no artifact with module docker
+commit: a1b2c3d add the dev service
+```
+
+`commit` is what the document says, as far as it could be read; `unknown`
+when it names none.
+
+### agent-offline and agent-online
+
+```text
+[deploy-01] AGENT OFFLINE host-b
+
+serves: crafter/production, crafter/testing
+last seen: 2026-12-03 09:58:25 UTC
+```
+
+```text
+[deploy-01] AGENT ONLINE host-b
+
+serves: crafter/production, crafter/testing
+last seen: 2026-12-03 09:58:25 UTC
+```
+
+The master does not tell about agents when it starts: every agent it knows
+counts as online until `agent_timeout` after the start, so one that stays
+silent is reported offline once, then. An agent that goes away and comes
+back gives one `agent-offline` and one `agent-online` for each time.
+Disabling an agent (`onedeploy agents disable`) and enabling it again are
+not notified: they are an operator's acts, written to the master's log and
+the audit log; after an enable the agent is told about again when it goes
+offline or comes back.
+
+## What is never sent
+
+- secret values: the master never has them; a text names secrets and their
+  versions at most (`db_password 3 -> 4`);
+- tokens of any kind;
+- anything the log lines of a failed step do not already hold: they are
+  sent as the master stored them (the agent keeps secret values out of
+  them).
+
+Texts are built partly from what comes from outside (names, versions,
+commit messages, the reason of a rejected release, module errors, log
+lines), and none of it can pass for a line of the master's own, such as
+`apply:` or `retry:`:
+
+- a value that belongs on one line (a commit subject, a check's detail, a
+  log line, a name) is kept on one line: its line breaks (also U+0085,
+  U+2028 and U+2029) and other control characters become spaces, and it
+  is cut to 300 characters, ending with `…`;
+- the further lines of an error or of a reason are indented by four
+  spaces (at most 10 lines and 1000 bytes);
+- the lists `applied:`, `not applied:` and `serves:` show at most 10
+  entries, then `… and <k> more`;
+- control characters (but line breaks and tabs) and format characters
+  such as U+202E are dropped; a title stays on one line and is cut to 200
+  characters.
+
+A text is at most 4000 bytes. The master's own lines at the end (`apply:`,
+`applying now`, `retry:`, `rollback:`, `revision:`, `took:`, `by:`) are
+always kept: when the rest is too long, the oldest log lines of a failed
+step are left out first (a line `  …` says so), then the rest is cut and
+ends with `… (cut)`, just before those lines.
+
+## When onenotify fails
+
+A notification that cannot be handed over stops nothing: it is a warning
+in the master's log with the kind, the title and what onenotify printed on
+stderr (cut, its control characters escaped), and the master goes on.
+
+- onenotify gets 15 seconds per message (longer than the 10 seconds it
+  waits itself for another run of onenotify); one that does not finish is
+  stopped.
+- Exit code `1` of onenotify means the message is queued but a channel did
+  not deliver it yet: it goes out with onenotify's next run, or lies in its
+  failed store when the channel keeps failing. That is no failure of the
+  master: it is an INFO line (`notification queued by onenotify: a channel
+  did not deliver it yet`) with the kind and the title.
+- The master never waits for onenotify: notifications wait in a queue of
+  256 and are sent one after another. When the queue is full, a
+  notification is dropped with a warning that counts the drops
+  (`notification dropped: too many are waiting`).
+- When the master stops, what is queued is sent for at most 5 seconds; the
+  rest is dropped with a warning.
+
+## Test the setup
+
+Send a message by hand, as the user the master runs as, with the values of
+the `notify` section:
+
+```sh
+echo "a test from the master" | onenotify --config=/etc/onenotify/config.yaml send --title="TEST onedeploy" --level=info --text-file=- --tag=deploy
+```
+
+`onedeploy server validate` checks the section and warns about a command
+it cannot find. The events of automation are also in the master's log, one
+line each (`msg=event`), whether or not notifications are on; see
+[automation](/automation#events).
