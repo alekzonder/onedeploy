@@ -91,7 +91,7 @@ A broken file is reported with its error, and the exit code is 1:
 ```console
 $ onedeploy validate .onedeploy.yaml
 FAIL  .onedeploy.yaml
-    .onedeploy.yaml: service "web": build and artifact are mutually exclusive
+    .onedeploy.yaml: service "web": artifact is required: the service is in an environment
 onedeploy: 1 of 1 files failed
 ```
 

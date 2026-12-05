@@ -385,7 +385,7 @@ func TestRotationWhileAPlanWaitsIsPlannedOnce(t *testing.T) {
 	e.withDeployRunner()
 	e.hello()
 	_, stopped, cancel := e.start()
-	doc := strings.Replace(string(devRelease("14")), "      build: dev\n", "      build: dev\n      secrets: [db_password]\n", 1)
+	doc := strings.Replace(string(devRelease("14")), "      artifact: { ref: registry.example/crafter/dev }\n", "      artifact: { ref: registry.example/crafter/dev }\n      secrets: [db_password]\n", 1)
 	if code, body := e.do("POST", "/api/v1/products/crafter/releases", e.publisher, []byte(doc)); code != 201 {
 		t.Fatalf("push: %d %s", code, body)
 	}

@@ -353,16 +353,18 @@ spec:
     module: fake
   services:
     web:
+      artifact: { ref: shop/web }
       environments:
         testing:
           where: { role: web }
           params: { %s }
     worker:
+      artifact: { ref: shop/worker }
       environments:
         testing: {}
 artifacts:
-  web:    { module: fake, ref: shop/web,    version: "%s" }
-  worker: { module: fake, ref: shop/worker, version: "%s" }
+  shop/web: { version: "%s" }
+  shop/worker: { version: "%s" }
 `, commit, web, webParams, web, worker)
 }
 
@@ -800,17 +802,19 @@ spec:
     module: fake
   services:
     web:
+      artifact: { ref: shop/web }
       environments:
         testing:
           params: { %s }
         production: {}
     worker:
+      artifact: { ref: shop/worker }
       environments:
         testing: {}
         production: {}
 artifacts:
-  web:    { module: fake, ref: shop/web,    version: "%s" }
-  worker: { module: fake, ref: shop/worker, version: "%s" }
+  shop/web: { version: "%s" }
+  shop/worker: { version: "%s" }
 `, commit, web, webParams, web, worker)
 }
 
@@ -1194,8 +1198,8 @@ func (w *world) autoNextRelease() {
 // plan or a deployment, and production gets its plan.
 func (w *world) autoProductionOnly() {
 	t := w.t
-	doc := strings.Replace(autoReleaseDoc(commit(5), "4", "1", ""), "    worker:\n      environments:\n        testing: {}\n        production: {}\n",
-		"    worker:\n      environments:\n        testing: {}\n        production:\n          params: { release_timeout_ms: 5000 }\n", 1)
+	doc := strings.Replace(autoReleaseDoc(commit(5), "4", "1", ""), "    worker:\n      artifact: { ref: shop/worker }\n      environments:\n        testing: {}\n        production: {}\n",
+		"    worker:\n      artifact: { ref: shop/worker }\n      environments:\n        testing: {}\n        production:\n          params: { release_timeout_ms: 5000 }\n", 1)
 	testingPlans, testingDeployments := len(w.plansOf("testing")), len(w.deploymentsOf("testing"))
 	mustContain(t, "push 5", w.push(doc), "release 5 of shop accepted")
 	w.waitVerified("testing", 5)

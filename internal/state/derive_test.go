@@ -38,7 +38,7 @@ func TestDeriveFromExample(t *testing.T) {
 		t.Fatalf("services: %v", slices.Sorted(maps.Keys(s.Services)))
 	}
 	dev := s.Services["dev"]
-	want := Artifact{Ref: "registry.example.internal/crafter/dev", Version: "14", Revision: rel.Artifacts["dev"].Revision}
+	want := Artifact{Ref: "registry.example.internal/crafter/dev", Version: "14", Revision: rel.Artifacts[devRef].Revision}
 	if dev.Artifact != want || dev.Module != "docker" {
 		t.Fatalf("dev artifact: %+v", dev)
 	}
@@ -86,23 +86,40 @@ func TestDerivePinAppliesToFixedArtifact(t *testing.T) {
 	}
 }
 
-func TestDeriveMissingArtifact(t *testing.T) {
-	rel := exampleRelease(t)
-	delete(rel.Artifacts, "probe")
-	_, err := Derive(rel, 1, "testing", nil)
-	if err == nil || err.Error() != `service probe: the release has no artifact of build "probe"` {
-		t.Fatalf("err: %v", err)
+const (
+	devRef   = "registry.example.internal/crafter/dev"
+	probeRef = "registry.example.internal/crafter/probe"
+)
+
+func TestDeriveTakesTheArtifactOfTheImage(t *testing.T) {
+	s, err := Derive(exampleRelease(t), 1, "testing", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Artifact{Ref: probeRef, Version: "5", Revision: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", Modified: true}
+	if a := s.Services["probe"].Artifact; a != want {
+		t.Fatalf("probe: %+v", a)
+	}
+	if s.Services["probe"].Module != "docker" {
+		t.Fatalf("probe module: %q", s.Services["probe"].Module)
 	}
 }
 
-func TestDeriveModuleMismatch(t *testing.T) {
+func TestDerivePinClearsCommitAndMark(t *testing.T) {
+	s, err := Derive(exampleRelease(t), 1, "testing", map[string]string{"probe": "3"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := s.Services["probe"].Artifact; a != (Artifact{Ref: probeRef, Version: "3"}) {
+		t.Fatalf("probe: %+v", a)
+	}
+}
+
+func TestDeriveMissingArtifact(t *testing.T) {
 	rel := exampleRelease(t)
-	a := rel.Artifacts["dev"]
-	a.Module = "command"
-	rel.Artifacts["dev"] = a
+	delete(rel.Artifacts, probeRef)
 	_, err := Derive(rel, 1, "testing", nil)
-	want := `service dev: module docker, but the artifact of build "dev" is of module command`
-	if err == nil || err.Error() != want {
+	if err == nil || err.Error() != `service probe: the release has no artifact of registry.example.internal/crafter/probe` {
 		t.Fatalf("err: %v", err)
 	}
 }

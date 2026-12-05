@@ -40,11 +40,12 @@ spec:
   services:
     web:
       module: fake
+      artifact: { ref: shop/web }
       secrets: [db_password]
       environments:
         testing: {}
 artifacts:
-  web: { module: fake, ref: shop/web, version: "%d" }
+  shop/web: { version: "%d" }
 `, commit(n), n, n)
 }
 

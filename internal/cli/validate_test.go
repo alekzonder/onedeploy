@@ -67,6 +67,14 @@ func TestValidateReportsFailure(t *testing.T) {
 	}
 }
 
+func TestValidateRejectsBuild(t *testing.T) {
+	f := writeFile(t, "spec.yaml", "product: shop\nservices:\n  web:\n    module: docker\n    build: web\n    artifact: { ref: shop/web }\n    environments:\n      prod: {}\n")
+	code, out, _ := run("validate", f)
+	if code != 1 || out != "FAIL  "+f+"\n    .onedeploy.yaml: line 5: unknown key \"build\"\n" {
+		t.Errorf("code=%d out=%q", code, out)
+	}
+}
+
 func TestValidateUnreadableFile(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "nope.yaml")
 	code, out, _ := run("validate", missing)
@@ -134,11 +142,12 @@ spec:
   services:
     web:
       module: fake
+      artifact: { ref: img }
       environments:
         prod:
           params: { bogus: 1 }
 artifacts:
-  web: { module: fake, ref: img, version: "1", revision: abc }
+  img: { version: "1", revision: abc }
 `)
 	code, out, _ := run("validate", "--modules", dir, rel)
 	if code != 1 || !strings.Contains(out, "FAIL  "+rel) || !strings.Contains(out, "bogus") {
@@ -204,7 +213,7 @@ func TestValidateIncompatibleModule(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "onedeploy-odd"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	f := writeFile(t, "s.yaml", "product: shop\nservices:\n  web:\n    module: odd\n    environments:\n      prod: {}\n")
+	f := writeFile(t, "s.yaml", "product: shop\nservices:\n  web:\n    module: odd\n    artifact: { ref: img }\n    environments:\n      prod: {}\n")
 	code, out, _ := run("validate", "--modules", dir, f)
 	if code != 1 || !strings.Contains(out, "incompatible protocol") {
 		t.Errorf("code=%d out=%q", code, out)
@@ -249,15 +258,15 @@ func TestValidateGuessesFromTopLevelKeysOnly(t *testing.T) {
 }
 
 // I6: a release from which a state cannot be derived is refused.
-func TestValidateRefusesAReleaseWithoutTheArtifactOfABuild(t *testing.T) {
+func TestValidateRefusesAReleaseWithoutTheArtifactOfAnImage(t *testing.T) {
 	data, err := os.ReadFile(examplesDir + "release.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
 	text := string(data)
-	rel := writeFile(t, "release.yaml", text[:strings.LastIndex(text, "  probe:")])
+	rel := writeFile(t, "release.yaml", text[:strings.LastIndex(text, "  registry.example.internal/crafter/probe:")])
 	code, out, _ := run("validate", rel)
-	if code != 1 || !strings.Contains(out, `service probe: the release has no artifact of build "probe"`) {
+	if code != 1 || !strings.Contains(out, `service probe: the release has no artifact of registry.example.internal/crafter/probe`) {
 		t.Errorf("code=%d out=%q", code, out)
 	}
 }

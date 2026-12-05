@@ -376,12 +376,12 @@ spec:
   services:
     web:
       module: fake
-      build: web
+      artifact: { ref: img/web }
       environments:
         testing: {}
         production: {}
 %sartifacts:
-  web: { module: fake, ref: img/web, version: "%s", revision: 1111111111111111111111111111111111111111 }
+  img/web: { version: "%s", revision: 1111111111111111111111111111111111111111 }
 `
 
 // release stores a release with web at the version and triggers the
@@ -989,7 +989,7 @@ func TestSecretsOutageNotifiesOnce(t *testing.T) {
 	w := newWorld(t, map[string]config.Environment{"testing": {Deploy: config.DeployAuto}})
 	o := &outage{}
 	w.pl.WithSecrets(o, secrets.DefaultPath)
-	w.releaseDoc(strings.Replace(fmt.Sprintf(releaseDoc, "", "1"), "      build: web\n", "      build: web\n      secrets: [db_password]\n", 1))
+	w.releaseDoc(strings.Replace(fmt.Sprintf(releaseDoc, "", "1"), "      artifact: { ref: img/web }\n", "      artifact: { ref: img/web }\n      secrets: [db_password]\n", 1))
 	w.settle()
 	for range 5 {
 		w.trigger("testing")

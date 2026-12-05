@@ -21,10 +21,87 @@ func example(t *testing.T) *File {
 	return f
 }
 
-func TestParseExample(t *testing.T) {
+func TestExampleFile(t *testing.T) {
 	f := example(t)
 	if f.Product != "crafter" || len(f.Services) != 3 {
 		t.Fatalf("product %q, %d services", f.Product, len(f.Services))
+	}
+	if a := f.Services["dev"].Artifact; a == nil || *a != (Artifact{Ref: "registry.example.internal/crafter/dev"}) {
+		t.Fatalf("dev artifact: %+v", a)
+	}
+	want := []string{"registry.example.internal/crafter/dev", "registry.example.internal/crafter/probe"}
+	if got := f.Followed(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("followed: %v", got)
+	}
+}
+
+func TestParseErrors(t *testing.T) {
+	cases := []struct{ name, doc, want string }{
+		{"build", "product: p\ndefaults:\n  module: docker\nservices:\n  web:\n    artifact: {ref: shop/web}\n    environments:\n      e: {}\n    build: web\n",
+			`.onedeploy.yaml: line 9: unknown key "build"`},
+		{"no artifact", "product: p\nservices:\n  web:\n    module: docker\n    environments:\n      e: {}\n",
+			`.onedeploy.yaml: service "web": artifact is required: the service is in an environment`},
+		{"artifact without ref", "product: p\nservices:\n  web:\n    module: docker\n    artifact: {version: \"1\"}\n",
+			`.onedeploy.yaml: service "web": artifact needs ref`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := Parse([]byte(c.doc))
+			if err == nil || err.Error() != c.want {
+				t.Fatalf("got %v, want %q", err, c.want)
+			}
+		})
+	}
+}
+
+func TestArtifactNotRequiredOutsideEnvironments(t *testing.T) {
+	f, err := Parse([]byte(`product: p
+defaults: {module: docker}
+services:
+  idle: {}
+  off:
+    environments:
+      e: {enabled: false}
+  web:
+    artifact: {ref: shop/web}
+    environments:
+      e: {}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.Followed(); !reflect.DeepEqual(got, []string{"shop/web"}) {
+		t.Fatalf("followed: %v", got)
+	}
+	if f.Services["idle"].InAnEnvironment() || f.Services["off"].InAnEnvironment() || !f.Services["web"].InAnEnvironment() {
+		t.Fatal("InAnEnvironment")
+	}
+}
+
+func TestFollowedListsASharedImageOnce(t *testing.T) {
+	f, err := Parse([]byte(`product: p
+defaults: {module: docker}
+services:
+  web:
+    artifact: {ref: shop/web}
+    environments: {e: {}}
+  worker:
+    artifact: {ref: shop/web}
+    environments: {e: {}}
+  api:
+    artifact: {ref: shop/api}
+    environments: {e: {}}
+  redis:
+    artifact: {ref: redis, version: "7.4"}
+    environments: {e: {}}
+  later:
+    artifact: {ref: shop/later}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.Followed(); !reflect.DeepEqual(got, []string{"shop/api", "shop/web"}) {
+		t.Fatalf("followed: %v", got)
 	}
 }
 
@@ -54,9 +131,8 @@ func TestValidate(t *testing.T) {
 		{"secret name", "product: p\nservices: {a: {module: m, secrets: [DB]}}", `service "a"`},
 		{"environment secret name", "product: p\nservices: {a: {module: m, environments: {e: {secrets: [DB]}}}}", `service "a"`},
 		{"no module", "product: p\nservices: {a: {}}", `service "a"`},
-		{"build and artifact", "product: p\nservices: {a: {module: m, build: b, artifact: {ref: r, version: \"1\"}}}", `service "a"`},
 		{"artifact without ref", "product: p\nservices: {a: {module: m, artifact: {version: \"1\"}}}", `service "a"`},
-		{"artifact without version", "product: p\nservices: {a: {module: m, artifact: {ref: r}}}", `service "a"`},
+		{"version empty", "product: p\nservices: {a: {module: m, artifact: {ref: r, version: \"\"}}}", `line 2: artifact.version must not be empty`},
 		{"module path", "product: p\nservices: {a: {module: x/../../tool}}", `module name "x/../../tool"`},
 		{"defaults module path", "product: p\ndefaults: {module: ../tool}\nservices: {a: {}}", `module name "../tool"`},
 		{"ref flag", "product: p\nservices: {a: {module: m, artifact: {ref: --help, version: \"1\"}}}", `artifact.ref "--help"`},
@@ -90,7 +166,7 @@ func TestResolve(t *testing.T) {
 	}
 
 	dev := testing_["dev"]
-	if dev.Module != "docker" || dev.Build != "dev" || dev.Artifact != nil {
+	if dev.Module != "docker" || dev.Artifact != (Artifact{Ref: "registry.example.internal/crafter/dev"}) {
 		t.Fatalf("dev: %+v", dev)
 	}
 	if dev.Params["port"] != json.Number("3000") || dev.Params["replicas"] != json.Number("1") ||
@@ -100,10 +176,10 @@ func TestResolve(t *testing.T) {
 	if !reflect.DeepEqual(dev.Secrets, []string{"db_password"}) || !reflect.DeepEqual(dev.Where, map[string]string{"role": "web"}) {
 		t.Fatalf("dev secrets/where: %+v", dev)
 	}
-	if p := testing_["probe"]; p.Build != "probe" || p.Module != "docker" {
+	if p := testing_["probe"]; p.Artifact.Ref != "registry.example.internal/crafter/probe" || p.Module != "docker" {
 		t.Fatalf("probe: %+v", p)
 	}
-	if r := testing_["redis"]; r.Artifact == nil || *r.Artifact != (Artifact{Ref: "redis", Version: "7.4"}) || r.Build != "" {
+	if r := testing_["redis"]; r.Artifact != (Artifact{Ref: "redis", Version: "7.4"}) {
 		t.Fatalf("redis: %+v", r)
 	}
 }
@@ -116,6 +192,7 @@ services:
     environments:
       e: {enabled: false}
   none:
+    artifact: {ref: shop/none}
     secrets: [db_password]
     environments:
       e: {secrets: []}
@@ -172,7 +249,7 @@ func TestUnknownKeyErrorHasNoGoTypes(t *testing.T) {
 }
 
 func TestParamsKeepTheirText(t *testing.T) {
-	f, err := Parse([]byte("product: p\ndefaults: {module: m, params: {env: {VERSION: 1.10, RATIO: 0.50}}}\nservices:\n  s:\n    environments:\n      e: {params: {env: {RATIO: 0.250}}}\n"))
+	f, err := Parse([]byte("product: p\ndefaults: {module: m, params: {env: {VERSION: 1.10, RATIO: 0.50}}}\nservices:\n  s:\n    artifact: {ref: shop/s}\n    environments:\n      e: {params: {env: {RATIO: 0.250}}}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}

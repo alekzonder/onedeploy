@@ -23,13 +23,13 @@ spec:
   services:
     dev:
       module: docker
-      build: dev
+      artifact: { ref: registry.example/crafter/dev }
       where: { role: web }
       environments:
         testing: {}
         production: {}
 artifacts:
-  dev: { module: docker, ref: registry.example/crafter/dev, version: "%s", revision: 9f8e7d6c5b4a39281706f5e4d3c2b1a098765432 }
+  registry.example/crafter/dev: { version: "%s", revision: 9f8e7d6c5b4a39281706f5e4d3c2b1a098765432 }
 `, version))
 }
 

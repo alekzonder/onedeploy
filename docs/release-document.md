@@ -1,13 +1,13 @@
 ---
 title: The release document
-description: What onebuilder publishes for a commit - the product file and the artifact of every build. Every key and rule.
+description: A release - the product file and the version of every image the product follows. Every key and rule.
 ---
 
-A release is the document onebuilder publishes after it built a commit: the
-commit itself, the parsed `.onedeploy.yaml` of that commit and the complete
-set of artifacts, one per build, each with its own version and its own
-commit. onedeploy takes releases as they are and never changes them. From a
-release and an environment it derives a [state](/state).
+A release is a complete set: the parsed [product file](/product-file) and
+one artifact per image the product [follows](/product-file#followed-images),
+keyed by the image's `ref`, each with its own version and the commit it was
+built from. onedeploy takes releases as they are and never changes them.
+From a release and an environment it derives a [state](/state).
 
 Check a release with `onedeploy validate release.yaml`. The kind is guessed
 when the file has the top-level keys `format` and `artifacts`; a release
@@ -35,7 +35,7 @@ spec:                                                # the parsed .onedeploy.yam
   services:
     dev:
       module: docker
-      build: dev
+      artifact: { ref: registry.example.internal/crafter/dev }
       params:
         port: 3000
       secrets: [db_password]
@@ -54,6 +54,7 @@ spec:                                                # the parsed .onedeploy.yam
             replicas: 2
             env: { BASE_URL: "https://crafter.example" }
     probe:
+      artifact: { ref: registry.example.internal/crafter/probe }
       environments:
         testing: {}
     redis:
@@ -62,16 +63,18 @@ spec:                                                # the parsed .onedeploy.yam
         rollout: { strategy: recreate }
       environments:
         testing: {}
-artifacts:                                           # the current version of every build
-  dev:   { module: docker, ref: registry.example.internal/crafter/dev,   version: "14", revision: 9f8e7d6c5b4a39281706f5e4d3c2b1a098765432 }
-  probe: { module: docker, ref: registry.example.internal/crafter/probe, version: "5",  revision: a1b2c3d4e5f60718293a4b5c6d7e8f9012345678 }
+description: { ref: registry.example.internal/crafter/deploy-config, version: "4", revision: 77aa0015c0ffee0077aa0015c0ffee0077aa0015 }
+artifacts:                                           # by image, one per image the services follow
+  registry.example.internal/crafter/dev:   { version: "14", revision: 9f8e7d6c5b4a39281706f5e4d3c2b1a098765432 }
+  registry.example.internal/crafter/probe: { version: "5",  revision: a1b2c3d4e5f60718293a4b5c6d7e8f9012345678, modified: true }
 ```
 
-Note the two kinds of commit: `revision` is the commit the whole release was
-made at; the `revision` of an artifact is the commit that artifact was
-built from, and it can be older: `dev` was last built at `9f8e7d6`, `probe`
-at the commit of the release. A service that did not change keeps its
-artifact.
+Note the kinds of commit: `revision`, when present, is the commit the
+release was made at; the `revision` of an artifact is the commit that image
+was built from, and it can be older: `dev` was last built at `9f8e7d6`,
+`probe` at the commit of the release, from a working tree with uncommitted
+changes (`modified: true`). An image that did not change keeps its
+artifact. `description` names the image the product file was read from.
 
 ## Keys
 
@@ -79,44 +82,47 @@ artifact.
 |---|---|---|---|
 | `format` | integer | yes | The version of the document. Only `1` is accepted: `unsupported release format 2`. |
 | `product` | string | yes | The product, following the [name rules](/product-file#names). Must be the same as `spec.product`. |
-| `revision` | string | yes | The full commit the release was made at. |
+| `revision` | string | no | The full commit the release was made at. |
 | `subject` | string | no | The subject line of that commit, for people. |
 | `created` | timestamp | yes | When the release was made, an RFC 3339 time such as `2026-12-03T10:00:00Z`. A missing key is an error (`release: created is required`) and so is a value that is not a time. The digest uses the time in UTC. |
 | `spec` | mapping | yes | The content of `.onedeploy.yaml` of that commit, read as strictly as the file itself: see [the product file](/product-file). All of its rules and errors apply, and its errors are prefixed `spec:`. |
-| `artifacts` | mapping build name to artifact | no | One artifact per onebuilder build. May be missing or empty when every service has its own `artifact`; but a file without it is not guessed to be a release. |
+| `description` | mapping | no | The image the product file was read from: `ref`, `version` (both required, the version quoted), `revision` and `modified` as in an [artifact](#artifacts). Absent in a document written by hand. |
+| `artifacts` | mapping image ref to artifact | no | One artifact per followed image. May be missing or empty when no service follows an image; but a file without it is not guessed to be a release. |
 
 ### Artifacts
 
-The key is the name of the build, which is what `build` of a service refers
-to (the name of the service when `build` is not set).
+The key is the `ref` of the image, as `artifact.ref` of the services that
+follow it says (for the docker module the image name without a tag). It
+follows the rules of `artifact.ref`. The module of a service comes from
+the product file only.
 
 | Key | Type | Required | Meaning |
 |---|---|---|---|
-| `module` | string | yes | The module that runs this artifact, a [name](/product-file#names). Must be the module of every service that uses the build. |
-| `ref` | string | yes | Where the artifact is, for the docker module the image name without a tag. |
-| `version` | string, quoted | yes | The version onebuilder gave it. |
-| `revision` | string | no | The commit the artifact was built from. |
+| `version` | string, quoted | yes | The version of the image. |
+| `revision` | string | no | The commit the image was built from. |
+| `modified` | boolean | no | `true` when the image was built from a working tree with uncommitted changes; left out means not. |
 
 ## Rules and errors
 
 | Rule | Error |
 |---|---|
 | The file is empty | `release is empty` |
-| A key is unknown, at the top level or in an artifact | `release: line 3: unknown key "colour"`, `release: line 46: artifact: unknown key "digest"` |
+| A key is unknown, at the top level or in an artifact | `release: line 3: unknown key "colour"`, `release: line 47: artifact: unknown key "module"` |
 | A value of the wrong kind (a list where a mapping goes, a word where a number goes) | `release: line 1: wrong kind of value: a mapping is expected` |
 | `format` is not 1 | `unsupported release format 2` |
 | `product` breaks the name rules | `release: product name "Shop": must match ...` |
-| `revision` is missing | `release: revision is required` |
 | `created` is missing | `release: created is required` |
 | The file holds more than one YAML document | `release holds more than one YAML document` |
 | `spec` is missing | `release: spec is required` |
-| `spec` is wrong | `spec: service "web": build and artifact are mutually exclusive` |
+| `spec` is wrong | `spec: service "web": artifact needs ref` |
 | `spec.product` differs from `product` | `release: spec.product "other" differs from product "crafter"` |
-| An artifact lacks `module`, `ref` or `version` | `release: artifact "dev" needs module, ref and version` |
-| An artifact `version` is not a quoted string | `release: line 45: artifact version must be a quoted string, got "14"` |
-| An artifact's `module` breaks the name rules, or its `ref` or `version` is empty, has whitespace or begins with `-` | `release: artifact dev: module name "../tool": must match ...`, `release: artifact dev: artifact.ref "--help" must not begin with "-"` |
-| A service that is in an environment and has no `artifact` of its own has no artifact of its build | `release: service probe: the release has no artifact of build "probe"` |
-| ... or the artifact of its build is of another module | `release: service dev: module command, but the artifact of build "dev" is of module docker` |
+| An artifact lacks `version` | `release: artifact "registry.example.internal/crafter/dev" needs version` |
+| An artifact `version` is not a quoted string | `release: line 47: artifact version must be a quoted string, got "14"` |
+| An artifact `modified` is not `true` or `false` | `release: line 48: artifact modified must be true or false, got "yes"` |
+| The key of an artifact, or its `version`, is empty, has whitespace or begins with `-` | `release: artifact --help: artifact.ref "--help" must not begin with "-"` |
+| `description` lacks `ref` or `version` | `release: description needs ref and version` |
+| `description.ref` or `description.version` is empty, has whitespace or begins with `-` | `release: description: artifact.ref "--help" must not begin with "-"` |
+| A service that follows its image (in an environment, `artifact` without `version`) has no artifact of that image | `release: service probe: the release has no artifact of registry.example.internal/crafter/probe` |
 | `created` is not a time | `release: parsing time "yesterday" as "2006-01-02T15:04:05Z07:00": ...` |
 
 Versions are quoted for the same reason as in the product file: `14` is
@@ -127,7 +133,8 @@ fine, but `7.4` would be a number, and `7.10` would become `7.1`.
 A release has a digest: the sha256, in hex, of its content written as JSON
 with the keys sorted. It does not depend on the order of keys, on
 whitespace, or on the time zone of `created`, so two files with the same
-content have the same digest. A number in params counts by its text: `3` and
+content have the same digest. Every key counts, `description` and
+`modified` too. A number in params counts by its text: `3` and
 `3.0` give different digests. The digest is a function of the
 code (`Release.Digest`); the master stores it with every release
 (`onedeploy release show` prints it) and uses it to recognize a release it
@@ -237,11 +244,12 @@ the docker module in [who is trusted](/modules/docker#who-is-trusted).
 
 ## From a release to a state
 
-Which service runs which artifact is decided by [deriving a
+Which service runs which version is decided by [deriving a
 state](/state#deriving-a-state-from-a-release): the services of the product
-file that are in an environment, merged with the defaults, and for each the
-artifact of its build taken from `artifacts` (or the service's own
-`artifact`). A release is only accepted when this works for every
-environment: every service that is in an environment and has no `artifact`
-of its own has the artifact of its build, of its module. A release from which
-a state cannot be derived is refused when it is read, by `validate` too.
+file that are in an environment, merged with the defaults, and for each
+that follows its image the version, `revision` and `modified` of the
+artifact of that image taken from `artifacts` (a service with a `version`
+of its own runs that version). A release is only accepted when this works
+for every environment: every followed image has its artifact. A release
+from which a state cannot be derived is refused when it is read, by
+`validate` too.

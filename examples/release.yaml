@@ -14,7 +14,7 @@ spec:                                                # the parsed .onedeploy.yam
   services:
     dev:
       module: docker
-      build: dev
+      artifact: { ref: registry.example.internal/crafter/dev }
       params:
         port: 3000
       secrets: [db_password]
@@ -33,6 +33,7 @@ spec:                                                # the parsed .onedeploy.yam
             replicas: 2
             env: { BASE_URL: "https://crafter.example" }
     probe:
+      artifact: { ref: registry.example.internal/crafter/probe }
       environments:
         testing: {}
     redis:
@@ -41,6 +42,7 @@ spec:                                                # the parsed .onedeploy.yam
         rollout: { strategy: recreate }
       environments:
         testing: {}
-artifacts:                                           # the current version of every build
-  dev:   { module: docker, ref: registry.example.internal/crafter/dev,   version: "14", revision: 9f8e7d6c5b4a39281706f5e4d3c2b1a098765432 }
-  probe: { module: docker, ref: registry.example.internal/crafter/probe, version: "5",  revision: a1b2c3d4e5f60718293a4b5c6d7e8f9012345678 }
+description: { ref: registry.example.internal/crafter/deploy-config, version: "4", revision: 77aa0015c0ffee0077aa0015c0ffee0077aa0015 }
+artifacts:                                           # by image, one per image the services follow
+  registry.example.internal/crafter/dev:   { version: "14", revision: 9f8e7d6c5b4a39281706f5e4d3c2b1a098765432 }
+  registry.example.internal/crafter/probe: { version: "5",  revision: a1b2c3d4e5f60718293a4b5c6d7e8f9012345678, modified: true }

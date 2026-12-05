@@ -113,7 +113,7 @@ func TestSecretsCheckResolvesLatest(t *testing.T) {
 	}
 
 	// A release names no versions: the latest, also with --latest-secrets.
-	doc := strings.Replace(fmt.Sprintf(releaseDoc, "2"), "      build: web\n", "      build: web\n      secrets: [db_password]\n", 1)
+	doc := strings.Replace(fmt.Sprintf(releaseDoc, "2"), "      artifact: { ref: img/web }\n", "      artifact: { ref: img/web }\n      secrets: [db_password]\n", 1)
 	rel, err := release.Parse([]byte(doc))
 	if err != nil {
 		t.Fatal(err)

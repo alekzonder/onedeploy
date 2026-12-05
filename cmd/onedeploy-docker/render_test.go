@@ -254,7 +254,7 @@ func TestRenderEnvFileIsContentAddressed(t *testing.T) {
 
 func TestEnvFromYAMLArrivesVerbatim(t *testing.T) {
 	productFile := func(params string) []byte {
-		return []byte("product: crafter\ndefaults: {module: docker}\nservices:\n  dev:\n    environments:\n      testing:\n        params: " + params + "\n")
+		return []byte("product: crafter\ndefaults: {module: docker}\nservices:\n  dev:\n    artifact: {ref: crafter/dev}\n    environments:\n      testing:\n        params: " + params + "\n")
 	}
 	resolve := func(params string) []byte {
 		t.Helper()

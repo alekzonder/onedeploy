@@ -67,8 +67,8 @@ var _ secrets.Meta = (*vault)(nil)
 // secretDoc is a release of web at the version, whose web names the
 // secrets in testing and production.
 func secretDoc(version string, names ...string) string {
-	return strings.Replace(fmt.Sprintf(releaseDoc, "", version), "      build: web\n",
-		"      build: web\n      secrets: ["+strings.Join(names, ", ")+"]\n", 1)
+	return strings.Replace(fmt.Sprintf(releaseDoc, "", version), "      artifact: { ref: img/web }\n",
+		"      artifact: { ref: img/web }\n      secrets: ["+strings.Join(names, ", ")+"]\n", 1)
 }
 
 // productionOnlyDoc is a release of web at the version whose production

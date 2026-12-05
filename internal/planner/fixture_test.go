@@ -186,14 +186,14 @@ spec:
   services:
     web:
       module: fake
-      build: web
+      artifact: { ref: img/web }
       where: { role: web }
       environments:
         prod: { params: { port: 80 } }
         staging: {}
         test: {}
 artifacts:
-  web: { module: fake, ref: img/web, version: "%s", revision: 1111111111111111111111111111111111111111 }
+  img/web: { version: "%s", revision: 1111111111111111111111111111111111111111 }
 `
 
 // release stores an accepted release with the web version and returns its number.

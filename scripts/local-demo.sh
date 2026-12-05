@@ -429,6 +429,7 @@ spec:
   services:
     ${SERVICE}:
       module: docker
+      artifact: { ref: ${IMAGE} }
       secrets: [${SECRET}]
       params:
         port: 3000
@@ -446,7 +447,7 @@ spec:
         testing: {}
         production: {}
 artifacts:
-  ${SERVICE}: { module: docker, ref: ${IMAGE}, version: "${version}", revision: ${commit} }
+  ${IMAGE}: { version: "${version}", revision: ${commit} }
 EOF
 }
 

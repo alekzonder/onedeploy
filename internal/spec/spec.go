@@ -31,14 +31,15 @@ type Defaults struct {
 	Params params.Map `yaml:"params,omitempty" json:"params,omitempty"`
 }
 
-// Artifact is a third-party artifact whose version is set in the file.
+// Artifact is the image a service runs. Without a version the service
+// follows the image: its version comes from the release.
 type Artifact struct {
 	Ref     string `yaml:"ref" json:"ref"`
-	Version string `yaml:"version" json:"version"`
+	Version string `yaml:"version,omitempty" json:"version,omitempty"` // "" = follow the newest version in the registry
 }
 
 // UnmarshalYAML reads an artifact, rejecting unknown keys and a version that
-// is not a quoted string (7.4 would silently become a float).
+// is not a quoted string (7.4 would silently become a float) or is empty.
 func (a *Artifact) UnmarshalYAML(n *yaml.Node) error {
 	if n.Kind != yaml.MappingNode {
 		return fmt.Errorf("line %d: artifact must be a mapping", n.Line)
@@ -54,6 +55,9 @@ func (a *Artifact) UnmarshalYAML(n *yaml.Node) error {
 			if v.Tag != "!!str" {
 				return fmt.Errorf("line %d: artifact version must be a quoted string, got %q", v.Line, v.Value)
 			}
+			if v.Value == "" { // absent follows the registry; empty is a mistake
+				return fmt.Errorf("line %d: %w", v.Line, names.CheckArtifact("artifact.version", ""))
+			}
 			a.Version = v.Value
 		default:
 			return fmt.Errorf("line %d: artifact: unknown key %q", k.Line, k.Value)
@@ -62,10 +66,30 @@ func (a *Artifact) UnmarshalYAML(n *yaml.Node) error {
 	return nil
 }
 
+// MarshalYAML writes the artifact as UnmarshalYAML reads it: the version
+// quoted.
+func (a Artifact) MarshalYAML() (any, error) {
+	n := &yaml.Node{Kind: yaml.MappingNode, Style: yaml.FlowStyle}
+	n.Content = append(n.Content, PlainNode("ref"), PlainNode(a.Ref))
+	if a.Version != "" {
+		n.Content = append(n.Content, PlainNode("version"), QuotedNode(a.Version))
+	}
+	return n, nil
+}
+
+// PlainNode is a string scalar written as the YAML encoder chooses.
+func PlainNode(s string) *yaml.Node {
+	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: s}
+}
+
+// QuotedNode is a string scalar written in double quotes.
+func QuotedNode(s string) *yaml.Node {
+	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: s, Style: yaml.DoubleQuotedStyle}
+}
+
 // Service is one service of the product.
 type Service struct {
 	Module       string                 `yaml:"module,omitempty" json:"module,omitempty"`
-	Build        string                 `yaml:"build,omitempty" json:"build,omitempty"`
 	Artifact     *Artifact              `yaml:"artifact,omitempty" json:"artifact,omitempty"`
 	Params       params.Map             `yaml:"params,omitempty" json:"params,omitempty"`
 	Secrets      []string               `yaml:"secrets,omitempty" json:"secrets,omitempty"`
@@ -203,17 +227,6 @@ func (f *File) validateService(s Service) error {
 			return err
 		}
 	}
-	if s.Artifact != nil {
-		if s.Build != "" {
-			return errors.New("build and artifact are mutually exclusive")
-		}
-		if s.Artifact.Ref == "" || s.Artifact.Version == "" {
-			return errors.New("artifact needs both ref and version")
-		}
-		if err := CheckArtifact(s.Artifact.Ref, s.Artifact.Version); err != nil {
-			return err
-		}
-	}
 	if err := checkSecrets(s.Secrets); err != nil {
 		return err
 	}
@@ -227,7 +240,51 @@ func (f *File) validateService(s Service) error {
 			}
 		}
 	}
+	return checkServiceArtifact(s)
+}
+
+// checkServiceArtifact requires an artifact with a ref of a service that
+// is in an environment; a version, when given, is checked too.
+func checkServiceArtifact(s Service) error {
+	if s.Artifact == nil {
+		if s.InAnEnvironment() {
+			return errors.New("artifact is required: the service is in an environment")
+		}
+		return nil
+	}
+	if s.Artifact.Ref == "" {
+		return errors.New("artifact needs ref")
+	}
+	if err := names.CheckArtifact("artifact.ref", s.Artifact.Ref); err != nil {
+		return err
+	}
+	if s.Artifact.Version != "" {
+		return names.CheckArtifact("artifact.version", s.Artifact.Version)
+	}
 	return nil
+}
+
+// InAnEnvironment reports whether the service is enabled in at least one
+// environment.
+func (s Service) InAnEnvironment() bool {
+	for _, env := range s.Environments {
+		if env.Enabled == nil || *env.Enabled {
+			return true
+		}
+	}
+	return false
+}
+
+// Followed are the refs of the images the product follows: artifact.ref of
+// every service that is in an environment and has no version; sorted, each once.
+func (f *File) Followed() []string {
+	seen := map[string]bool{}
+	for _, s := range f.Services {
+		if s.Artifact != nil && s.Artifact.Version == "" && s.InAnEnvironment() {
+			seen[s.Artifact.Ref] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(seen))
 }
 
 // CheckArtifact checks the ref and the version of an artifact by
@@ -251,8 +308,7 @@ func checkSecrets(list []string) error {
 // Resolved is one service in one environment after defaults and merging.
 type Resolved struct {
 	Module   string
-	Build    string    // "" when Artifact is set
-	Artifact *Artifact // the service's own artifact, or nil
+	Artifact Artifact // Version "" = the version of the release's artifact of the image
 	Params   params.Map
 	Secrets  []string // sorted
 	Where    map[string]string
@@ -269,26 +325,19 @@ func (f *File) Resolve(environment string) (map[string]Resolved, error) {
 		if !ok || (env.Enabled != nil && !*env.Enabled) {
 			continue
 		}
-		out[name] = f.resolveService(name, s, env)
+		out[name] = f.resolveService(s, env)
 	}
 	return out, nil
 }
 
-func (f *File) resolveService(name string, s Service, env Environment) Resolved {
+func (f *File) resolveService(s Service, env Environment) Resolved {
 	r := Resolved{
-		Module: s.Module,
-		Build:  s.Build,
-		Params: params.Merge(params.Merge(f.Defaults.Params, s.Params), env.Params),
+		Module:   s.Module,
+		Artifact: *s.Artifact, // validated: a service in an environment has one
+		Params:   params.Merge(params.Merge(f.Defaults.Params, s.Params), env.Params),
 	}
 	if r.Module == "" {
 		r.Module = f.Defaults.Module
-	}
-	if s.Artifact != nil {
-		a := *s.Artifact
-		r.Artifact = &a
-		r.Build = ""
-	} else if r.Build == "" {
-		r.Build = name
 	}
 	secrets := s.Secrets
 	if env.Secrets != nil {

@@ -161,10 +161,11 @@ The state of an environment E is derived from a release (`state.Derive`):
 1. Take the services of the release's `spec` that are in E and not disabled
    there, and merge their `defaults`, `params`, `secrets` and `where` as
    described in [the product file](/product-file#how-environments-are-merged).
-2. The artifact of a service is the artifact of its build (`build`, by
-   default the name of the service) from the release's `artifacts`: `ref`,
-   `version` and `revision` as they are. A service with its own `artifact`
-   uses that one, without a revision.
+2. A service that follows its image (its `artifact` has no `version`)
+   gets its `ref` and the `version`, `revision` and `modified` of the
+   artifact of that image in the release's `artifacts`. A service whose
+   `artifact` has a `version` gets `ref` and `version`, without a revision.
+   The module of a service comes from the product file only.
 3. Apply the pins: a pin is a version for one service, and it replaces the
    `version` of the artifact (the `ref` stays) and clears its `revision`,
    because the pinned version was not built from that commit (the `modified`
@@ -176,9 +177,8 @@ The state of an environment E is derived from a release (`state.Derive`):
    store; `revision` is left unset.
 
 Deriving fails, naming the service, when the release has no artifact of the
-service's build (`service dev: the release has no artifact of build "dev"`),
-and when the module of the service differs from the module of that artifact
-(`service dev: module docker, but the artifact of build "dev" is of module command`).
+image the service follows (`service probe: the release has no artifact of
+registry.example.internal/crafter/probe`).
 
 The master derives a state this way for every plan from a release
 (`onedeploy plan`, see [plan and apply](/plan-and-apply#where-the-target-comes-from)),

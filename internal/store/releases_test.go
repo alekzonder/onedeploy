@@ -77,6 +77,24 @@ func TestAddReleaseIsIdempotentByDigest(t *testing.T) {
 	}
 }
 
+func TestAddReleaseWithoutRevision(t *testing.T) {
+	s, _ := openTemp(t)
+	_, doc := releaseDoc(t, "crafter", "a")
+	doc = []byte(strings.Replace(string(doc), "revision: a1b2c3d4e5f60718293a4b5c6d7e8f9012345678   #", "#", 1))
+	rel, err := release.Parse(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, added, err := s.AddRelease(rel, doc)
+	if err != nil || !added || row.Revision != "" {
+		t.Fatalf("%+v added=%v %v", row, added, err)
+	}
+	got, err := s.Release("crafter", row.Number)
+	if err != nil || got == nil || got.Revision != "" {
+		t.Fatalf("Release: %+v %v", got, err)
+	}
+}
+
 func TestAddReleaseConcurrentSameDigest(t *testing.T) {
 	s, _ := openTemp(t)
 	rel, doc := releaseDoc(t, "crafter", "a")

@@ -9,8 +9,9 @@ import (
 )
 
 // Derive builds the state of one environment from a release. pins maps a
-// service to a version. Secret versions are left 0; Artifact.Revision is the
-// release's, or "" for a pinned or fixed version.
+// service to a version. Secret versions are left 0. A service that follows
+// its image gets the version, the commit and the mark of the release's
+// artifact of that image; a fixed or pinned version has no commit or mark.
 func Derive(rel *release.Release, number int, environment string, pins map[string]string) (*State, error) {
 	resolved, err := rel.Spec.Resolve(environment)
 	if err != nil {
@@ -35,17 +36,14 @@ func Derive(rel *release.Release, number int, environment string, pins map[strin
 				svc.Secrets[secret] = 0
 			}
 		}
-		if r.Artifact != nil {
+		if r.Artifact.Version != "" {
 			svc.Artifact = Artifact{Ref: r.Artifact.Ref, Version: r.Artifact.Version}
 		} else {
-			a, ok := rel.Artifacts[r.Build]
+			a, ok := rel.Artifacts[r.Artifact.Ref]
 			if !ok {
-				return nil, fmt.Errorf("service %s: the release has no artifact of build %q", name, r.Build)
+				return nil, fmt.Errorf("service %s: the release has no artifact of %s", name, r.Artifact.Ref)
 			}
-			if a.Module != r.Module {
-				return nil, fmt.Errorf("service %s: module %s, but the artifact of build %q is of module %s", name, r.Module, r.Build, a.Module)
-			}
-			svc.Artifact = Artifact{Ref: a.Ref, Version: a.Version, Revision: a.Revision}
+			svc.Artifact = Artifact{Ref: r.Artifact.Ref, Version: a.Version, Revision: a.Revision, Modified: a.Modified}
 		}
 		if v, ok := pins[name]; ok {
 			svc.Artifact.Version = v

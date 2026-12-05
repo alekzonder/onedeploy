@@ -25,7 +25,7 @@ spec:
   services:
     dev:
       module: docker
-      build: dev
+      artifact: { ref: registry.example/crafter/dev }
       environments:
         testing: {}
 artifacts: {}

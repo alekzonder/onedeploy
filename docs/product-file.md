@@ -4,8 +4,9 @@ description: .onedeploy.yaml, the file a product keeps in its repository - every
 ---
 
 A product describes itself in `.onedeploy.yaml` in the root of its
-repository: which services it has, which module deploys each, with which
-params, and in which environments each service exists. onebuilder reads the
+repository: which services it has, which image each runs, which module
+deploys each, with which params, and in which environments each service
+exists. onebuilder reads the
 file when it builds a commit and puts its parsed content into the
 [release document](/release-document); from there it reaches the
 [state](/state) of an environment.
@@ -30,7 +31,7 @@ defaults:                 # for every service, unless it sets its own
 services:
   dev:
     module: docker        # defaults to the one from defaults
-    build: dev            # the onebuilder build whose artifact is run; defaults to the service name
+    artifact: { ref: registry.example.internal/crafter/dev }   # no version: follows the newest one in the registry
     params:               # common to all environments
       port: 3000
     secrets: [db_password]
@@ -50,11 +51,12 @@ services:
           env: { BASE_URL: "https://crafter.example" }
 
   probe:
+    artifact: { ref: registry.example.internal/crafter/probe }
     environments:
       testing: {}                     # present in testing, absent in production
 
   redis:
-    artifact: { ref: redis, version: "7.4" }   # a third-party image: the version is set here, there is no build
+    artifact: { ref: redis, version: "7.4" }   # a third-party image: the version is set here and never follows the registry
     params:
       rollout: { strategy: recreate }          # a single copy: roll out with a stop
     environments:
@@ -85,8 +87,7 @@ The key is the name of the service (see [names](#names)).
 | Key | Type | Meaning |
 |---|---|---|
 | `module` | string | The module that deploys the service, for example `docker`. Required unless `defaults.module` is set. |
-| `build` | string | The name of the onebuilder build whose artifact the service runs. Defaults to the name of the service. Cannot be used together with `artifact`. |
-| `artifact` | mapping `ref`, `version` | A third-party artifact whose version is written here and which no build produces. Both keys are required, and `version` must be a quoted string. Cannot be used together with `build`. |
+| `artifact` | mapping `ref`, `version` | The image the service runs. `ref` is required: where the image is, for the docker module the image name without a tag. Without `version` the service [follows the image](#followed-images): its version comes from the release. With `version` (a quoted string) the version is fixed here, for example for a third-party image. Required for a service that is in an environment. |
 | `params` | mapping | Params of the module, common to all environments. Their content is the business of the module, see [docker](/modules/docker). |
 | `secrets` | list of strings | The names of the secrets the service needs. See [names](#names). |
 | `where` | mapping string to string | Labels a host must have to run the service: the master places the service on the agents whose `labels` contain every entry (see [what an agent serves](/agent#what-an-agent-serves)). The values are strings. |
@@ -117,7 +118,7 @@ For the example above, in `testing` the service `dev` gets:
 
 ```yaml
 module: docker
-build: dev
+artifact: { ref: registry.example.internal/crafter/dev }
 params:
   port: 3000
   networks: [crafter]          # from defaults
@@ -135,7 +136,7 @@ and in `production`:
 
 ```yaml
 module: docker
-build: dev
+artifact: { ref: registry.example.internal/crafter/dev }
 params:
   port: 3000
   networks: [crafter]
@@ -144,9 +145,8 @@ params:
 secrets: [db_password]         # `where` is not set at all
 ```
 
-`probe` and `redis` exist only in `testing`. `probe` has no `build` and no
-`artifact`, so its build is `probe`, the name of the service. `redis` has an
-`artifact`, so it has no build.
+`probe` and `redis` exist only in `testing`. `dev` and `probe` follow their
+images; `redis` runs `7.4` of `redis` wherever it is.
 
 A list does not merge. If `defaults.params.networks` is `[crafter]` and an
 environment sets `networks: [edge]`, the result is `[edge]`, not both.
@@ -154,6 +154,21 @@ environment sets `networks: [edge]`, the result is `[edge]`, not both.
 The same rule applies to the secrets and `where` of an environment: what
 the environment sets replaces what the service sets, it is not added to it.
 The secrets of a resolved service are sorted.
+
+## Followed images
+
+A service whose `artifact` has no `version` follows its image: which
+version it runs is not written in the product file but taken from the
+[release](/release-document#artifacts), which holds one artifact per
+followed image, keyed by its `ref`. The product follows the `ref` of every
+such service that is in an environment (enabled in at least one); several
+services may follow the same image, and they then run the same version. In
+the example the product follows `registry.example.internal/crafter/dev` and
+`registry.example.internal/crafter/probe`; `redis` is not followed, its
+version is fixed.
+
+A service that is in no environment (or only with `enabled: false`) needs
+no `artifact` and is not followed.
 
 ## How values in params are read
 
@@ -197,11 +212,13 @@ Reading the file fails, and the error says why, when:
 | A key appears twice in a mapping | `mapping key "params" already defined at line 5` |
 | `artifact` has a key other than `ref` and `version` | `line 5: artifact: unknown key "digest"` |
 | `artifact.version` is not a quoted string | `line 5: artifact version must be a quoted string, got "7.4"` |
-| `artifact` lacks `ref` or `version` | `service "web": artifact needs both ref and version` |
-| `build` and `artifact` are both set | `service "web": build and artifact are mutually exclusive` |
+| `artifact.version` is given but empty | `line 5: artifact.version must not be empty` |
+| A service enabled in an environment has no `artifact` | `service "web": artifact is required: the service is in an environment` |
+| `artifact` lacks `ref` | `service "web": artifact needs ref` |
+| `build` is set (there is no such key: a service names its image in `artifact`) | `.onedeploy.yaml: line 9: unknown key "build"` |
 | A service has no module | `service "web": module is not set and there is no defaults.module` |
 | A module name breaks the [name rules](#names) | `service "web": module name "x/../tool": must match ^[a-z0-9][a-z0-9-]*$ and be at most 40 characters` (in `defaults`: `defaults: module name ...`) |
-| `artifact.ref` or `artifact.version` is empty, has whitespace or a control character, or begins with `-` | `service "web": artifact.ref "--help" must not begin with "-"` |
+| `artifact.ref` or `artifact.version` has whitespace or a control character, or begins with `-` | `service "web": artifact.ref "--help" must not begin with "-"` |
 | There are no services | `no services` |
 | A name breaks the [name rules](#names) | `product name "Shop": must match ^[a-z0-9][a-z0-9-]*$ and be at most 40 characters` |
 | A secret name breaks the rules | `service "web": secret name "Db_Pass": must match ^[a-z][a-z0-9_]*$` |
