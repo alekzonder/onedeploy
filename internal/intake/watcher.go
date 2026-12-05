@@ -47,7 +47,7 @@ type Watcher struct {
 	pingFloor time.Duration            // see pingFloor; tests set 0
 	wake      map[string]chan struct{} // by product with release.ref; one ping waits at most
 	// accept stores a document: Accept; tests replace it.
-	accept func(st *store.Store, cfg *config.Config, product string, doc []byte) (store.ReleaseRow, bool, error)
+	accept func(st *store.Store, cfg *config.Config, product string, doc []byte, by string) (store.ReleaseRow, bool, error)
 }
 
 // NewWatcher makes the watcher of the products of cfg that have
@@ -221,7 +221,7 @@ func (w *Watcher) look(ctx context.Context, p *watch) error {
 	if err != nil {
 		return err
 	}
-	row, added, err := w.accept(w.st, w.cfg, p.product, doc)
+	row, added, err := w.accept(w.st, w.cfg, p.product, doc, By)
 	if err != nil {
 		return fmt.Errorf("store the release from %s@%s: %w", p.rel.Ref, digest, err)
 	}

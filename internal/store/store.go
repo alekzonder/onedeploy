@@ -25,8 +25,18 @@ var schema2 string
 //go:embed schema3.sql
 var schema3 string
 
+//go:embed schema4.sql
+var schema4 string
+
 // migrations[i] brings the database to version i+1.
-var migrations = []string{schema1, schema2, schema3}
+var migrations = []string{schema1, schema2, schema3, schema4}
+
+// ErrOldDatabase is returned by Open for a database written by onedeploy
+// 0.1.0 (schema versions 1 to 3): nothing is migrated.
+var ErrOldDatabase = errors.New("the database was made by onedeploy 0.1.0")
+
+// oldSchemaVersions is the highest schema version 0.1.0 and its development wrote.
+const oldSchemaVersions = 3
 
 // Store is an open database.
 type Store struct {
@@ -116,6 +126,9 @@ func (s *Store) migrate() error {
 		cur = 0
 	} else if err != nil {
 		return err
+	}
+	if cur >= 1 && cur <= oldSchemaVersions {
+		return fmt.Errorf("%w (schema version %d): this version cannot use it and migrates nothing. Stop the master, move the file away and start again: the new database starts empty (tokens, releases, history)", ErrOldDatabase, cur)
 	}
 	if cur > len(migrations) {
 		return fmt.Errorf("the schema version is %d, this program knows up to %d: use a newer onedeploy", cur, len(migrations))

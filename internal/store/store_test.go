@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -33,10 +34,10 @@ func version(t *testing.T, s *Store) int {
 func TestOpenCreatesSchema(t *testing.T) {
 	s, path := openTemp(t)
 	v := version(t, s)
-	if v < 1 {
+	if v != 4 {
 		t.Fatalf("version %d", v)
 	}
-	for _, table := range []string{"tokens", "releases", "environments", "revisions", "plans",
+	for _, table := range []string{"build_outcomes", "build_reports", "tokens", "releases", "environments", "revisions", "plans",
 		"deployments", "steps", "tasks", "logs", "agents", "agent_services", "audit"} {
 		var n int
 		if err := s.db.QueryRow(`SELECT COUNT(*) FROM ` + table).Scan(&n); err != nil {
@@ -166,5 +167,54 @@ func TestIsBusy(t *testing.T) {
 	err := busyError(t)
 	if !isBusy(fmt.Errorf("migration 1: %w", err)) {
 		t.Errorf("a wrapped SQLITE_BUSY error is busy: %v", err)
+	}
+}
+
+// databaseOf010 writes a database as 0.1.0 or its development did, at the
+// schema version given: migrations 1 to version, executed as written.
+func databaseOf010(t *testing.T, version int) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "old.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	stmts := []string{`CREATE TABLE schema_version (version INTEGER NOT NULL)`}
+	stmts = append(stmts, migrations[:version]...)
+	stmts = append(stmts, fmt.Sprintf(`INSERT INTO schema_version(version) VALUES (%d)`, version))
+	for _, q := range stmts {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatalf("%.60s: %v", q, err)
+		}
+	}
+	return path
+}
+
+func TestOpenRefusesADatabaseOf010(t *testing.T) {
+	for _, v := range []int{1, 2, 3} {
+		path := databaseOf010(t, v)
+		_, err := Open(path)
+		if !errors.Is(err, ErrOldDatabase) {
+			t.Fatalf("version %d: err=%v", v, err)
+		}
+		for _, want := range []string{"database " + path + ":", "the database was made by onedeploy 0.1.0 (schema version " + fmt.Sprint(v) + ")", "migrates nothing", "starts empty"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("version %d: the message lacks %q: %v", v, want, err)
+			}
+		}
+		db, err := sql.Open("sqlite", "file:"+path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got int
+		if err := db.QueryRow(`SELECT version FROM schema_version`).Scan(&got); err != nil || got != v {
+			t.Errorf("version %d: the file says %d (%v)", v, got, err)
+		}
+		var n int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name = 'build_outcomes'`).Scan(&n); err != nil || n != 0 {
+			t.Errorf("version %d: build_outcomes exists (%d, %v)", v, n, err)
+		}
+		_ = db.Close()
 	}
 }

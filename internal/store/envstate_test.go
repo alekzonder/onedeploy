@@ -1,9 +1,7 @@
 package store
 
 import (
-	"database/sql"
 	"errors"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -12,111 +10,16 @@ import (
 	"github.com/alekzonder/onedeploy/internal/state"
 )
 
-// oldDatabase builds a database as the first release wrote it: migration 1
-// alone, one row in every table.
-func oldDatabase(t *testing.T) string {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "old.db")
-	db, err := sql.Open("sqlite", "file:"+path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stmts := []string{
-		`CREATE TABLE schema_version (version INTEGER NOT NULL)`,
-		migrations[0],
-		`INSERT INTO schema_version(version) VALUES (1)`,
-		`INSERT INTO tokens(kind, name, hash, created) VALUES ('admin', 'root', 'h', '2026-01-01T00:00:00Z')`,
-		`INSERT INTO releases(product, number, revision, digest, created, received, status, doc) VALUES ('shop', 1, 'r', 'd', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'accepted', '{}')`,
-		`INSERT INTO environments(product, environment, desired_revision) VALUES ('shop', 'prod', 3)`,
-		`INSERT INTO revisions(product, environment, number, source, content_hash, doc, created, by_name) VALUES ('shop', 'prod', 3, 'manual', 'h', '{}', '2026-01-01T00:00:00Z', 'x')`,
-		`INSERT INTO plans(product, environment, source, status, created, by_name) VALUES ('shop', 'prod', 'manual', 'ready', '2026-01-01T00:00:00Z', 'x')`,
-		`INSERT INTO deployments(plan_id, product, environment, status, started, by_name) VALUES (1, 'shop', 'prod', 'succeeded', '2026-01-01T00:00:00Z', 'x')`,
-		`INSERT INTO steps(deployment_id, seq, agent, service, kind, status) VALUES (1, 1, 'a1', 'web', 'release', 'done')`,
-		`INSERT INTO tasks(agent, kind, request, status, deployment_id, created) VALUES ('a1', 'release', '{}', 'done', 1, '2026-01-01T00:00:00Z')`,
-		`INSERT INTO logs(deployment_id, seq, time, text) VALUES (1, 1, '2026-01-01T00:00:00Z', 'hi')`,
-		`INSERT INTO agents(name, version, registered, last_seen) VALUES ('a1', '1', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
-		`INSERT INTO agent_services(agent, product, environment, service, module, updated) VALUES ('a1', 'shop', 'prod', 'web', 'docker', '2026-01-01T00:00:00Z')`,
-		`INSERT INTO audit(time, token_name, action) VALUES ('2026-01-01T00:00:00Z', 'root', 'x')`,
-	}
-	for _, q := range stmts {
-		if _, err := db.Exec(q); err != nil {
-			t.Fatalf("%.60s: %v", q, err)
-		}
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return path
-}
-
-func TestMigrationFrom1(t *testing.T) {
-	path := oldDatabase(t)
-	s, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if v := version(t, s); v != len(migrations) {
-		t.Fatalf("version %d", v)
-	}
-	checkMigrated(t, s)
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	s2, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = s2.Close() }()
-	if v := version(t, s2); v != len(migrations) {
-		t.Errorf("version %d after the second open", v)
-	}
-	checkMigrated(t, s2)
-	var rows int
-	if err := s2.db.QueryRow(`SELECT COUNT(*) FROM schema_version`).Scan(&rows); err != nil || rows != 1 {
-		t.Errorf("schema_version rows=%d err=%v", rows, err)
-	}
-}
-
-func checkMigrated(t *testing.T, s *Store) {
-	t.Helper()
-	var (
-		desired, hold, verified, notified int
-		by, reason, hash, outcome, agents string
-	)
-	if err := s.db.QueryRow(`SELECT desired_revision, hold, hold_by, hold_reason, verified_release, auto_target_hash, auto_outcome, auto_agents, auto_notified
-		FROM environments WHERE product = 'shop' AND environment = 'prod'`).
-		Scan(&desired, &hold, &by, &reason, &verified, &hash, &outcome, &agents, &notified); err != nil {
-		t.Fatal(err)
-	}
-	if desired != 3 || hold != 0 || by != "" || reason != "" || verified != 0 || hash != "" || outcome != "" || agents != "" || notified != 0 {
-		t.Errorf("environments row: %d %d %q %q %d %q %q %q %d", desired, hold, by, reason, verified, hash, outcome, agents, notified)
-	}
-	p, err := s.Plan(1)
-	if err != nil || p.Auto || p.Status != "ready" || p.Source != "manual" {
-		t.Errorf("plan %+v %v", p, err)
-	}
-	if pins, err := s.Pins("shop", "prod"); err != nil || len(pins) != 0 {
-		t.Errorf("pins %v %v", pins, err)
-	}
-	for table, want := range map[string]int{"tokens": 1, "releases": 1, "environments": 1, "revisions": 1, "plans": 1,
-		"deployments": 1, "steps": 1, "tasks": 1, "logs": 1, "agents": 1, "agent_services": 1, "audit": 1, "pins": 0} {
-		var n int
-		if err := s.db.QueryRow(`SELECT COUNT(*) FROM ` + table).Scan(&n); err != nil || n != want {
-			t.Errorf("table %s: %d rows, want %d (%v)", table, n, want, err)
-		}
-	}
-}
-
-func TestOpenRejectsVersion4(t *testing.T) {
+func TestOpenRejectsVersion5(t *testing.T) {
 	s, path := openTemp(t)
-	if _, err := s.db.Exec(`UPDATE schema_version SET version = 4`); err != nil {
+	if _, err := s.db.Exec(`UPDATE schema_version SET version = 5`); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
 	_, err := Open(path)
-	if err == nil || !strings.Contains(err.Error(), "the schema version is 4, this program knows up to 3: use a newer onedeploy") {
+	if err == nil || !strings.Contains(err.Error(), "the schema version is 5, this program knows up to 4: use a newer onedeploy") {
 		t.Fatalf("err=%v", err)
 	}
 }
@@ -458,76 +361,6 @@ func TestVerifyReleaseOnlyWithoutHold(t *testing.T) {
 	}
 	if grew, err := s.VerifyRelease("shop", "prod", 5); err != nil || !grew {
 		t.Fatalf("after hold: %v %v", grew, err)
-	}
-}
-
-// TestMigrationFrom2WithData: a database of version 2 with the data of
-// automation (hold, the verified release, the last attempt, pins, a plan
-// of automation) is migrated to 3 and every row reads back as it was; the
-// release of the last attempt, which version 2 did not keep, is 0.
-func TestMigrationFrom2WithData(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "v2.db")
-	db, err := sql.Open("sqlite", "file:"+path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stmts := []string{
-		`CREATE TABLE schema_version (version INTEGER NOT NULL)`,
-		migrations[0],
-		migrations[1],
-		`INSERT INTO schema_version(version) VALUES (2)`,
-		`INSERT INTO environments(product, environment, desired_revision, hold, hold_by, hold_reason, verified_release,
-			auto_target_hash, auto_outcome, auto_agents, auto_notified)
-			VALUES ('shop', 'prod', 3, 1, 'alice', 'db migration', 7, 'abc', 'plan-failed', 'a1,a2', 1)`,
-		`INSERT INTO pins(product, environment, service, version, by_name, created) VALUES ('shop', 'prod', 'web', '1.2', 'bob', '2026-01-01T00:00:00Z')`,
-		`INSERT INTO plans(product, environment, source, status, base_revision, target, actions, checks, warnings, created, by_name, auto)
-			VALUES ('shop', 'prod', 'release 7', 'failed', 3, '{"format":1,"product":"shop","environment":"prod","services":{}}',
-			'[]', '[{"name":"secrets","ok":false,"details":["service web: secret db does not exist"]}]', '[]', '2026-01-01T00:00:00Z', 'automation', 1)`,
-	}
-	for _, q := range stmts {
-		if _, err := db.Exec(q); err != nil {
-			t.Fatalf("%.60s: %v", q, err)
-		}
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	s, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = s.Close() }()
-	if v := version(t, s); v != 3 {
-		t.Fatalf("version %d", v)
-	}
-	es, err := s.EnvState("shop", "prod")
-	want := EnvState{Hold: true, HoldBy: "alice", HoldReason: "db migration", VerifiedRelease: 7, AutoTargetHash: "abc",
-		AutoOutcome: "plan-failed", AutoAgents: "a1,a2", AutoNotified: true}
-	if err != nil || es != want {
-		t.Errorf("environment: %+v %v\nwant %+v", es, err, want)
-	}
-	if pins, err := s.Pins("shop", "prod"); err != nil || !reflect.DeepEqual(pins, map[string]string{"web": "1.2"}) {
-		t.Errorf("pins %v %v", pins, err)
-	}
-	checkMigratedPlan(t, s)
-	if err := s.SetAutoAttempt("shop", "prod", AutoAttempt{TargetHash: "def", TargetRelease: 8, Outcome: "applied"}); err != nil {
-		t.Fatal(err)
-	}
-	if es, err := s.EnvState("shop", "prod"); err != nil || es.AutoTargetRelease != 8 || es.AutoTargetHash != "def" || !es.Hold {
-		t.Errorf("after an attempt: %+v %v", es, err)
-	}
-}
-
-// checkMigratedPlan checks the plan of automation of TestMigrationFrom2WithData.
-func checkMigratedPlan(t *testing.T, s *Store) {
-	t.Helper()
-	p, err := s.NewestAutoPlan("shop", "prod")
-	if err != nil || p == nil {
-		t.Fatalf("plan %+v %v", p, err)
-	}
-	if p.ID != 1 || !p.Auto || p.Status != "failed" || p.Source != "release 7" || p.By != "automation" ||
-		p.Target == nil || p.Target.Product != "shop" || len(p.Checks) != 1 || p.Checks[0].OK {
-		t.Errorf("plan %+v", p)
 	}
 }
 

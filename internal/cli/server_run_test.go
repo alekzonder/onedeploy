@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"database/sql"
 	"io"
 	"net/http"
 	"os"
@@ -214,6 +215,29 @@ func TestServerCommandConfigError(t *testing.T) {
 	code, _, _ = runCommand(t, "server", "extra")
 	if code != 2 {
 		t.Errorf("an argument: %d", code)
+	}
+}
+
+func TestServerCommandRefusesADatabaseOf010(t *testing.T) {
+	path, dbPath := masterConfig(t, "")
+	if err := os.MkdirAll(filepath.Dir(dbPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", "file:"+dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE schema_version (version INTEGER NOT NULL); INSERT INTO schema_version(version) VALUES (3)`); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	code, _, errs := runCommand(t, "server", "-c", path)
+	if code != 1 || !strings.Contains(errs, "made by onedeploy 0.1.0") {
+		t.Errorf("server: %d %q", code, errs)
+	}
+	code, _, errs = runCommand(t, "server", "token", "list", "-c", path)
+	if code != 1 || !strings.Contains(errs, "made by onedeploy 0.1.0") {
+		t.Errorf("token list: %d %q", code, errs)
 	}
 }
 

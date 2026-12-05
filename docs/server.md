@@ -396,6 +396,20 @@ onedeploy: another onedeploy server is using /var/lib/onedeploy/onedeploy.db
 while the master runs. Keep the database on a local disk; the lock is not
 meant for network file systems.
 
+### A database of 0.1.0
+
+The database of onedeploy 0.1.0 cannot be used by this version, and nothing
+is migrated. The master (and `server token ...`) refuses to start on it and
+exits 1, without changing the file:
+
+```
+onedeploy: database /var/lib/onedeploy/onedeploy.db: the database was made by onedeploy 0.1.0 (schema version 3): this version cannot use it and migrates nothing. Stop the master, move the file away and start again: the new database starts empty (tokens, releases, history)
+```
+
+Stop the master, move `onedeploy.db` (and its `-wal` and `-shm` files) away
+and start again. The new database starts empty: create the tokens again, and
+the releases and the history begin anew.
+
 ### Stopping and restarting
 
 On SIGINT or SIGTERM the master stops gracefully: it stops taking new

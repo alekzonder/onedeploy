@@ -34,7 +34,7 @@ func (s *Server) pushRelease(c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	row, added, err := intake.Accept(s.st, s.cfg, product, doc)
+	row, added, err := intake.Accept(s.st, s.cfg, product, doc, c.tok.Name)
 	if err != nil {
 		return nil, err
 	}

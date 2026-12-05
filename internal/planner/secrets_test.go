@@ -16,6 +16,7 @@ import (
 	"github.com/alekzonder/onedeploy/internal/release"
 	"github.com/alekzonder/onedeploy/internal/secrets"
 	"github.com/alekzonder/onedeploy/internal/state"
+	"github.com/alekzonder/onedeploy/internal/store"
 )
 
 // fakeBao is the metadata side of an OpenBao KV v2 mount "kv": by path,
@@ -118,7 +119,7 @@ func TestSecretsCheckResolvesLatest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := f.st.AddRelease(rel, []byte(doc)); err != nil {
+	if _, _, err := f.st.AddRelease(rel, []byte(doc), store.MadeByPush, ""); err != nil {
 		t.Fatal(err)
 	}
 	for _, latest := range []bool{false, true} {

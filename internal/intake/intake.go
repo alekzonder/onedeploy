@@ -38,7 +38,7 @@ const Tag = "latest"
 // are stored as rejected already. A rejected document is parsed again on
 // every call: one that became valid is accepted. err is an unknown product
 // or a failure of the store, never a reason to reject.
-func Accept(st *store.Store, cfg *config.Config, product string, doc []byte) (row store.ReleaseRow, added bool, err error) {
+func Accept(st *store.Store, cfg *config.Config, product string, doc []byte, by string) (row store.ReleaseRow, added bool, err error) {
 	if _, ok := cfg.Products[product]; !ok {
 		return store.ReleaseRow{}, false, fmt.Errorf("unknown product %s", product)
 	}
@@ -49,7 +49,7 @@ func Accept(st *store.Store, cfg *config.Config, product string, doc []byte) (ro
 	if unusable != nil {
 		return st.AddRejectedRelease(product, unusable.Error(), doc)
 	}
-	return st.AddRelease(rel, doc)
+	return st.AddRelease(rel, doc, store.MadeByPush, by)
 }
 
 // Detail is the audit detail of what Accept did.

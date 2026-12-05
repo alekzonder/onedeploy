@@ -18,6 +18,14 @@ const (
 	ReleaseRejected = "rejected"
 )
 
+// How a release came to be (ReleaseRow.MadeBy).
+const (
+	MadeByReport   = "report"   // the master made it from a run report of the builder
+	MadeByRegistry = "registry" // the master took release.yaml of the release image
+	MadeByCreate   = "create"   // a person or a pipeline asked the master to make it
+	MadeByPush     = "push"     // a release document pushed to the master
+)
+
 // ReleaseRow is a row of releases.
 type ReleaseRow struct {
 	Product           string
@@ -28,9 +36,11 @@ type ReleaseRow struct {
 	Status            string    // accepted | rejected
 	Reason            string
 	Doc               []byte // the YAML as received
+	MadeBy            string // MadeByReport, MadeByRegistry, MadeByCreate or MadeByPush
+	By                string // the token of create and push; empty for the master's own
 }
 
-const releaseColumns = `product, number, revision, digest, subject, created, received, status, reason, doc`
+const releaseColumns = `product, number, revision, digest, subject, created, received, status, reason, doc, made_by, by_name`
 
 func scanRelease(r scanner) (ReleaseRow, error) {
 	var (
@@ -39,7 +49,7 @@ func scanRelease(r scanner) (ReleaseRow, error) {
 		doc               string
 	)
 	if err := r.Scan(&row.Product, &row.Number, &row.Revision, &row.Digest, &row.Subject,
-		&created, &received, &row.Status, &row.Reason, &doc); err != nil {
+		&created, &received, &row.Status, &row.Reason, &doc, &row.MadeBy, &row.By); err != nil {
 		return ReleaseRow{}, err
 	}
 	var err error
@@ -54,8 +64,10 @@ func scanRelease(r scanner) (ReleaseRow, error) {
 }
 
 // AddRelease stores an accepted release under the next number of its
-// product. The same digest again returns the existing row and added=false.
-func (s *Store) AddRelease(rel *release.Release, doc []byte) (row ReleaseRow, added bool, err error) {
+// product, recording how it came to be (madeBy) and by which token (by;
+// empty for the master's own). The same digest again returns the existing
+// row and added=false.
+func (s *Store) AddRelease(rel *release.Release, doc []byte, madeBy, by string) (row ReleaseRow, added bool, err error) {
 	digest := rel.Digest()
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -73,7 +85,7 @@ func (s *Store) AddRelease(rel *release.Release, doc []byte) (row ReleaseRow, ad
 	row = ReleaseRow{
 		Product: rel.Product, Revision: rel.Revision, Digest: digest, Subject: rel.Subject,
 		Created: rel.Created.UTC(), Received: s.now().UTC().Truncate(time.Second),
-		Status: ReleaseAccepted, Doc: doc,
+		Status: ReleaseAccepted, Doc: doc, MadeBy: madeBy, By: by,
 	}
 	if row.Number, err = insertRelease(tx, row); err != nil {
 		return ReleaseRow{}, false, fmt.Errorf("store the release of %s: %w", rel.Product, err)
@@ -123,9 +135,9 @@ func insertRelease(tx *sql.Tx, row ReleaseRow) (int, error) {
 	if err := tx.QueryRow(`SELECT COALESCE(MAX(number), 0) + 1 FROM releases WHERE product = ?`, row.Product).Scan(&n); err != nil {
 		return 0, err
 	}
-	_, err := tx.Exec(`INSERT INTO releases(`+releaseColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	_, err := tx.Exec(`INSERT INTO releases(`+releaseColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		row.Product, n, row.Revision, row.Digest, row.Subject, row.Created.UTC().Format(timeFormat),
-		row.Received.UTC().Format(timeFormat), row.Status, row.Reason, string(row.Doc))
+		row.Received.UTC().Format(timeFormat), row.Status, row.Reason, string(row.Doc), row.MadeBy, row.By)
 	return n, err
 }
 

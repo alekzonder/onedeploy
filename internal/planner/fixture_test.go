@@ -204,7 +204,7 @@ func (f *fixture) release(t *testing.T, version string) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	row, _, err := f.st.AddRelease(rel, doc)
+	row, _, err := f.st.AddRelease(rel, doc, store.MadeByPush, "")
 	if err != nil {
 		t.Fatal(err)
 	}

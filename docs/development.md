@@ -362,6 +362,10 @@ Rules the script keeps, and a change to it must keep:
   change of the JSON exchanged with modules needs a new protocol version.
 - A module decides nothing, keeps no history, sends nothing; a failed
   `release` leaves the previous version serving; every command is idempotent.
+- The schema of the master's database changes only by a new migration (the
+  next `internal/store/schemaN.sql`, added to `migrations`); the migrations
+  already there are frozen. A database made by 0.1.0 (schema versions 1 to 3)
+  is not migrated: `store.Open` refuses it with `store.ErrOldDatabase`.
 - Everything the program prints, logs or sends is English.
 
 ## Continuous integration

@@ -396,7 +396,7 @@ func (w *world) releaseDoc(doc string) int {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	row, _, err := w.st.AddRelease(rel, []byte(doc))
+	row, _, err := w.st.AddRelease(rel, []byte(doc), store.MadeByPush, "")
 	if err != nil {
 		w.t.Fatal(err)
 	}

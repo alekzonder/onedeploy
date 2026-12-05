@@ -33,7 +33,7 @@ func TestAddReleaseNumbersPerProduct(t *testing.T) {
 	s.now = func() time.Time { return clock }
 	for i, c := range []struct{ product, subject string }{{"crafter", "a"}, {"crafter", "b"}, {"other", "a"}} {
 		rel, doc := releaseDoc(t, c.product, c.subject)
-		row, added, err := s.AddRelease(rel, doc)
+		row, added, err := s.AddRelease(rel, doc, MadeByPush, "")
 		if err != nil || !added {
 			t.Fatalf("%d: %v added=%v", i, err, added)
 		}
@@ -67,11 +67,11 @@ func TestAddReleaseNumbersPerProduct(t *testing.T) {
 func TestAddReleaseIsIdempotentByDigest(t *testing.T) {
 	s, _ := openTemp(t)
 	rel, doc := releaseDoc(t, "crafter", "a")
-	first, added, err := s.AddRelease(rel, doc)
+	first, added, err := s.AddRelease(rel, doc, MadeByPush, "")
 	if err != nil || !added {
 		t.Fatal(err, added)
 	}
-	again, added, err := s.AddRelease(rel, doc)
+	again, added, err := s.AddRelease(rel, doc, MadeByPush, "")
 	if err != nil || added || again.Number != first.Number {
 		t.Fatalf("again: %+v added=%v %v", again, added, err)
 	}
@@ -85,7 +85,7 @@ func TestAddReleaseWithoutRevision(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	row, added, err := s.AddRelease(rel, doc)
+	row, added, err := s.AddRelease(rel, doc, MadeByPush, "")
 	if err != nil || !added || row.Revision != "" {
 		t.Fatalf("%+v added=%v %v", row, added, err)
 	}
@@ -105,7 +105,7 @@ func TestAddReleaseConcurrentSameDigest(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			row, added, err := s.AddRelease(rel, doc)
+			row, added, err := s.AddRelease(rel, doc, MadeByPush, "")
 			if err != nil || row.Number != 1 {
 				t.Errorf("%+v %v", row, err)
 			}
@@ -132,11 +132,11 @@ func TestSameRevisionOtherContentIsNewRelease(t *testing.T) {
 	if a.Revision != b.Revision {
 		t.Fatal("the test needs one commit")
 	}
-	r1, _, err := s.AddRelease(a, docA)
+	r1, _, err := s.AddRelease(a, docA, MadeByPush, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	r2, added, err := s.AddRelease(b, docB)
+	r2, added, err := s.AddRelease(b, docB, MadeByPush, "")
 	if err != nil || !added || r2.Number != r1.Number+1 {
 		t.Fatalf("%+v added=%v %v", r2, added, err)
 	}
@@ -148,7 +148,7 @@ func TestRejectedReleaseIsNotLatest(t *testing.T) {
 		t.Fatalf("empty: %+v %v", got, err)
 	}
 	rel, doc := releaseDoc(t, "crafter", "a")
-	if _, _, err := s.AddRelease(rel, doc); err != nil {
+	if _, _, err := s.AddRelease(rel, doc, MadeByPush, ""); err != nil {
 		t.Fatal(err)
 	}
 	for i, junk := range []string{"junk", "junk", "other junk"} { // one row per document
@@ -169,7 +169,7 @@ func TestRejectedReleaseIsNotLatest(t *testing.T) {
 		t.Fatalf("list: %+v", list)
 	}
 	rel2, doc2 := releaseDoc(t, "crafter", "b")
-	row, _, err := s.AddRelease(rel2, doc2)
+	row, _, err := s.AddRelease(rel2, doc2, MadeByPush, "")
 	if err != nil || row.Number != 4 {
 		t.Fatalf("after rejected: %+v %v", row, err)
 	}
@@ -188,5 +188,28 @@ func TestRejectedDocumentIsKeptByteForByte(t *testing.T) {
 	}
 	if string(got.Doc) != string(doc) {
 		t.Fatalf("document changed:\n got %q\nwant %q", got.Doc, doc)
+	}
+}
+
+func TestAddReleaseRecordsWhoMadeIt(t *testing.T) {
+	s, _ := openTemp(t)
+	rel, doc := releaseDoc(t, "crafter", "a")
+	row, added, err := s.AddRelease(rel, doc, MadeByCreate, "alice")
+	if err != nil || !added || row.MadeBy != MadeByCreate || row.By != "alice" {
+		t.Fatalf("%+v added=%v %v", row, added, err)
+	}
+	got, err := s.Release("crafter", row.Number)
+	if err != nil || got == nil || got.MadeBy != MadeByCreate || got.By != "alice" {
+		t.Fatalf("Release: %+v %v", got, err)
+	}
+	list, err := s.Releases("crafter", 0)
+	if err != nil || len(list) != 1 || list[0].MadeBy != MadeByCreate || list[0].By != "alice" {
+		t.Fatalf("Releases: %+v %v", list, err)
+	}
+	// The master's own release has no token.
+	rel2, doc2 := releaseDoc(t, "crafter", "b")
+	row2, _, err := s.AddRelease(rel2, doc2, MadeByReport, "")
+	if err != nil || row2.MadeBy != MadeByReport || row2.By != "" {
+		t.Fatalf("%+v %v", row2, err)
 	}
 }

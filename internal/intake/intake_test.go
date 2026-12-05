@@ -172,25 +172,25 @@ func TestAcceptStoresRejectedOnce(t *testing.T) {
 	st := openStore(t)
 	cfg := testConfig("", 0)
 	for i := range 2 {
-		row, added, err := Accept(st, cfg, "crafter", []byte("format: 2\n"))
+		row, added, err := Accept(st, cfg, "crafter", []byte("format: 2\n"), "")
 		if err != nil || row.Status != store.ReleaseRejected || row.Number != 1 || added != (i == 0) || row.Reason == "" {
 			t.Fatalf("rejected %d: %+v %v %v", i, row, added, err)
 		}
 	}
 	// Another product's release is rejected for this one.
 	other := bytes.ReplaceAll(exampleRelease(t, "a"), []byte("crafter"), []byte("flat683"))
-	row, added, err := Accept(st, cfg, "crafter", other)
+	row, added, err := Accept(st, cfg, "crafter", other, "")
 	if err != nil || !added || row.Status != store.ReleaseRejected || row.Reason != "the release is of product flat683, not of crafter" {
 		t.Fatalf("other product: %+v %v %v", row, added, err)
 	}
 	doc := exampleRelease(t, "a")
 	for i := range 2 {
-		row, added, err := Accept(st, cfg, "crafter", doc)
+		row, added, err := Accept(st, cfg, "crafter", doc, "")
 		if err != nil || row.Status != store.ReleaseAccepted || row.Number != 3 || added != (i == 0) {
 			t.Fatalf("accepted %d: %+v %v %v", i, row, added, err)
 		}
 	}
-	if _, _, err := Accept(st, cfg, "nosuch", doc); err == nil {
+	if _, _, err := Accept(st, cfg, "nosuch", doc, ""); err == nil {
 		t.Error("an unknown product")
 	}
 	if rows, _ := st.Releases("crafter", 0); len(rows) != 3 {
@@ -381,14 +381,14 @@ func TestWatcherRetriesAfterAStoreError(t *testing.T) {
 	var mu sync.Mutex
 	fails := 2
 	h.configure = func(w *Watcher) {
-		w.accept = func(st *store.Store, cfg *config.Config, product string, doc []byte) (store.ReleaseRow, bool, error) {
+		w.accept = func(st *store.Store, cfg *config.Config, product string, doc []byte, by string) (store.ReleaseRow, bool, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			if fails > 0 {
 				fails--
 				return store.ReleaseRow{}, false, fmt.Errorf("database is locked")
 			}
-			return Accept(st, cfg, product, doc)
+			return Accept(st, cfg, product, doc, "")
 		}
 	}
 	h.run()
