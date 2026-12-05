@@ -60,6 +60,9 @@ Prints "release <n> of <product> accepted", or "already known as release
 another product) is refused and not stored, and takes no number: the
 command prints "release of <product> refused: <reason>" and exits 1.
 
+It takes a user token: a publisher token may only send the builder's
+report (the master answers 403).
+
 Flags:
   -f, --file   the release document; - reads it from stdin (required)
 
@@ -157,14 +160,13 @@ func (a *app) releaseCheckCmd() *cobra.Command {
 		Short: "Ask the master to look at the registry now",
 		Long: `Asks the master to read the set of the product in the registry now (the
 description image <registry.description>:latest and the images its
-services follow), instead of at its next registry.interval (the "ping" a
-build system sends after it published images). The master answers at
-once and looks in the background. Nothing is lost if the ping is: the
-master looks every registry.interval anyway.
+services follow), instead of at its next registry.interval (the "ping").
+The master answers at once and looks in the background. Nothing is lost
+if the ping is: the master looks every registry.interval anyway.
 
 A product without a registry section takes releases only by "release
-push": the master answers 409. A user token or the publisher token of the
-product may ask.
+push": the master answers 409. It takes a user token: a publisher token
+may only send the builder's report, which makes the master look anyway.
 
 Prints "asked the master to check <ref> now".
 

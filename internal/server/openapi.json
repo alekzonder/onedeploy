@@ -6,10 +6,87 @@
     "description": "The HTTP API of the onedeploy master. Every answer that is not a success is an Error object. Every mutating call is written to the audit log under the name of its token (x-onedeploy-audit-action names the action). Times are UTC, RFC 3339. The agent routes (/api/v1/agent/...) are the master-agent protocol, version 1 (api.ProtocolVersion, not the module protocol): the hello carries the protocol and the master refuses another (409); every later call of the agent carries the session of its last accepted hello in the X-Onedeploy-Session header (else 409: send hello first). On these routes the master ignores fields of the body it does not know; adding an optional field does not change the protocol version, anything else does, and the master is upgraded first."
   },
   "paths": {
+    "/api/v1/products/{product}/builds/report": {
+      "post": {
+        "summary": "Take the builder's report of a run",
+        "description": "The builder sends one report per run: how every build of a commit ended. The master reads format (1 only), revision (at most 200 bytes), subject (cut to 300 characters, control characters become spaces), complete, builds_error and, of every build, build (1 to 200 bytes, no control characters) and status; every other key is ignored, at every level. At most 500 builds; a build named twice counts by its last entry. built and skipped are done; failed, gave_up, blocked, no status and every status the master does not know are not done. builds_error with any value but null, false or \"\" means the builds could not be read: not done. The master stores the outcome of every build named (a complete report without builds_error first forgets the others) and the report, and looks at the set of the product in the registry now; the same bytes again change nothing. Versions are never taken from a report. A product without a registry section takes reports too. A publisher token may report the builds of the product of its name only.",
+        "parameters": [
+          {
+            "name": "product",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]*$",
+              "maxLength": 40
+            },
+            "description": "The product.",
+            "required": true
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "The builder's report, read as it is: unknown keys are ignored.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BuildReport"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "The report was taken.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuildReportResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The report cannot be read; the error says why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "413": {
+            "$ref": "#/components/responses/E413"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-onedeploy-token-kinds": [
+          "user",
+          "publisher"
+        ],
+        "x-onedeploy-audit-action": "build.report"
+      }
+    },
     "/api/v1/products/{product}/releases": {
       "post": {
         "summary": "Push a release document",
-        "description": "A document that cannot be a release (it does not parse, or it is of another product) is answered 422 with the reason as the error; nothing is stored and it takes no number. A publisher token may push releases of the product of its name only.",
+        "description": "A document that cannot be a release (it does not parse, or it is of another product) is answered 422 with the reason as the error; nothing is stored and it takes no number. A user token only: a publisher token may only report builds.",
         "parameters": [
           {
             "name": "product",
@@ -83,8 +160,7 @@
           }
         ],
         "x-onedeploy-token-kinds": [
-          "user",
-          "publisher"
+          "user"
         ],
         "x-onedeploy-audit-action": "release.push"
       },
@@ -158,7 +234,7 @@
     "/api/v1/products/{product}/releases/check": {
       "post": {
         "summary": "Ask the master to look at the registry now (the ping)",
-        "description": "The master reads the set of the product in the registry (the description image <registry.description>:latest and the images its services follow) in the background, at once instead of at the next registry.interval. Several pings while a look runs make one more look. The body is absent, empty or {}. A publisher token may ping the product of its name only.",
+        "description": "The master reads the set of the product in the registry (the description image <registry.description>:latest and the images its services follow) in the background, at once instead of at the next registry.interval. Several pings while a look runs make one more look. The body is absent, empty or {}. A user token only: a publisher token may only report builds.",
         "parameters": [
           {
             "name": "product",
@@ -227,8 +303,7 @@
           }
         ],
         "x-onedeploy-token-kinds": [
-          "user",
-          "publisher"
+          "user"
         ],
         "x-onedeploy-audit-action": "release.check"
       }
@@ -3383,6 +3458,80 @@
           "checking",
           "ref"
         ]
+      },
+      "BuildReport": {
+        "type": "object",
+        "description": "What the master reads of the builder's report; every other key is ignored.",
+        "required": [
+          "format"
+        ],
+        "properties": {
+          "format": {
+            "type": "integer",
+            "const": 1,
+            "description": "The format of the report: 1."
+          },
+          "revision": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "The commit the run built."
+          },
+          "subject": {
+            "type": "string",
+            "description": "The subject of the commit; cut to 300 characters."
+          },
+          "complete": {
+            "type": "boolean",
+            "description": "true when the run looked at every build: the outcomes of builds it does not name are forgotten."
+          },
+          "builds_error": {
+            "description": "Any value but null, false or \"\": the builder could not read the list of builds (a string says why)."
+          },
+          "builds": {
+            "type": "array",
+            "maxItems": 500,
+            "description": "The outcome of every build of the run.",
+            "items": {
+              "type": "object",
+              "required": [
+                "build"
+              ],
+              "properties": {
+                "build": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "description": "The name of the build."
+                },
+                "status": {
+                  "type": "string",
+                  "description": "built or skipped (done); failed, gave_up, blocked or any other (not done)."
+                }
+              }
+            }
+          }
+        }
+      },
+      "BuildReportResult": {
+        "type": "object",
+        "description": "The answer to a build report.",
+        "required": [
+          "clean",
+          "not_done"
+        ],
+        "properties": {
+          "clean": {
+            "type": "boolean",
+            "description": "true when the builds could be read and every build the report names is done."
+          },
+          "not_done": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What is not done: \"web failed\", \"the builds could not be read: <text>\"; empty when clean."
+          }
+        }
       },
       "NextImage": {
         "type": "object",

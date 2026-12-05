@@ -37,7 +37,7 @@ func TestPushRelease(t *testing.T) {
 	if code != 201 || res.Number != 1 || !res.Added {
 		t.Fatalf("first push: %d %s", code, body)
 	}
-	code, body = e.do("POST", "/api/v1/products/crafter/releases", e.publisher, doc)
+	code, body = e.do("POST", "/api/v1/products/crafter/releases", e.user, doc)
 	res = api.PushResult{}
 	decode(t, body, &res)
 	if code != 200 || res.Number != 1 || res.Added {
@@ -245,11 +245,11 @@ func TestCheckReleases(t *testing.T) {
 	}
 }
 
-func TestPublisherMayPing(t *testing.T) {
+func TestPingMakesTheMasterLook(t *testing.T) {
 	reg := rt.New(t, "crafter/deploy-config")
 	e := newEnvWith(t, registryConfig(reg))
 	e.s.startBackground()
-	code, body := e.do("POST", "/api/v1/products/crafter/releases/check", e.publisher, nil)
+	code, body := e.do("POST", "/api/v1/products/crafter/releases/check", e.user, nil)
 	if code != 202 {
 		t.Fatalf("%d %s", code, body)
 	}
@@ -257,9 +257,10 @@ func TestPublisherMayPing(t *testing.T) {
 	waitFor(t, "a look at the description", func() bool {
 		return reg.Count(http.MethodHead, "/crafter/deploy-config/manifests/latest") > 0
 	})
-	// The publisher of crafter may not ping another product.
-	if code, body = e.do("POST", "/api/v1/products/flat683/releases/check", e.publisher, nil); code != 403 {
-		t.Fatalf("other product: %d %s", code, body)
+	// A publisher may not ping (TestPublisherTokenReportsOnly), nor may
+	// an agent.
+	if code, body = e.do("POST", "/api/v1/products/crafter/releases/check", e.publisher, nil); code != 403 {
+		t.Fatalf("publisher: %d %s", code, body)
 	}
 	if code, body = e.do("POST", "/api/v1/products/crafter/releases/check", e.agent, nil); code != 403 {
 		t.Fatalf("agent: %d %s", code, body)

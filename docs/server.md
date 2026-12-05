@@ -272,7 +272,7 @@ Every caller of the master presents a token. There are three kinds:
 |---|---|---|
 | `user` | the name of a person | the client commands of that person |
 | `agent` | the name of an agent | one agent; it may serve only the pairs `<product>/<environment>` given when the token is created |
-| `publisher` | a product of the configuration | the CI of that product, to publish releases |
+| `publisher` | a product of the configuration | the builder of that product, to send its [reports](/release-document#the-builders-report); it may call nothing else (`POST /api/v1/products/<product>/builds/report` of its own product only); pushing a release and the ping take a `user` token |
 
 A token is `od_` followed by 40 hexadecimal characters. It is shown once,
 when it is created; the master stores only its SHA-256 hash, so a lost token

@@ -234,8 +234,9 @@ func (s *Server) routeTable() []route {
 	user := []store.TokenKind{store.KindUser}
 	agent := []store.TokenKind{store.KindAgent}
 	return []route{
-		{"POST /api/v1/products/{product}/releases", []store.TokenKind{store.KindUser, store.KindPublisher}, "release.push", s.pushRelease},
-		{"POST /api/v1/products/{product}/releases/check", []store.TokenKind{store.KindUser, store.KindPublisher}, "release.check", s.checkReleases},
+		{"POST /api/v1/products/{product}/builds/report", []store.TokenKind{store.KindUser, store.KindPublisher}, "build.report", s.buildReport},
+		{"POST /api/v1/products/{product}/releases", user, "release.push", s.pushRelease},
+		{"POST /api/v1/products/{product}/releases/check", user, "release.check", s.checkReleases},
 		{"GET /api/v1/products/{product}/releases/next", user, "", s.nextRelease},
 		{"POST /api/v1/products/{product}/releases/next", user, "release.create", s.createRelease},
 		{"GET /api/v1/products/{product}/releases", user, "", s.listReleases},

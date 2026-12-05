@@ -396,6 +396,16 @@ type CheckResult struct {
 	Ref string `json:"ref"`
 }
 
+// BuildReportResult answers a report of the builder.
+type BuildReportResult struct {
+	// Clean is true when the builds could be read and every build the
+	// report names is done (built or skipped).
+	Clean bool `json:"clean"`
+	// NotDone lists what is not done, by build: "web failed"; empty when
+	// clean.
+	NotDone []string `json:"not_done"`
+}
+
 // ReleaseImage is one image of a release: the description or an artifact.
 type ReleaseImage struct {
 	// Ref is the image without the tag.

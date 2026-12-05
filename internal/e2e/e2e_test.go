@@ -105,7 +105,6 @@ type world struct {
 	modules string // the fake module's directory
 	url     string
 	user    string // alice's token
-	pub     string // the publisher token of shop
 	master  *process
 	agents  map[string]*process
 	// agentExtra ends the agent.yaml of every agent started (top-level
@@ -170,7 +169,6 @@ products:
   shop:
 %s%s`, logLevel, shop, extra))
 	w.user = w.token("--kind", "user", "--name", "alice")
-	w.pub = w.token("--kind", "publisher", "--name", "shop")
 	w.startMaster()
 	t.Setenv("ONEDEPLOY_SERVER", w.url)
 	t.Setenv("ONEDEPLOY_TOKEN", w.user)
@@ -369,11 +367,11 @@ artifacts:
 
 func commit(n int) string { return fmt.Sprintf("%040x", n) }
 
-// push sends a release with the publisher token.
+// push sends a release with alice's token.
 func (w *world) push(doc string) string {
 	w.t.Helper()
 	f := w.write(fmt.Sprintf("releases/%d.yaml", time.Now().UnixNano()), doc)
-	return w.ok("--token", w.pub, "release", "push", "-f", f)
+	return w.ok("release", "push", "-f", f)
 }
 
 var planIDRE = regexp.MustCompile(`(?m)^plan (\d+) `)
@@ -649,7 +647,7 @@ func (w *world) audit() {
 	t := w.t
 	audit := w.ok("audit")
 	for _, re := range []string{
-		`shop \(publisher\)\s+release\.push\s+shop\s+ok\s+release 1 added`,
+		`alice \(user\)\s+release\.push\s+shop\s+ok\s+release 1 added`,
 		`alice \(user\)\s+plan\.create\s+shop/testing\s+ok\s+plan 5 ready \(rollback to 3\)`,
 		`alice \(user\)\s+plan\.apply\s+shop/testing\s+ok\s+deployment 4 of plan 4 started`,
 		`alice \(user\)\s+plan\.create\s+shop/testing\s+ok\s+plan 6 failed`,

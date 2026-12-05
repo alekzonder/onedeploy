@@ -35,7 +35,7 @@ artifacts:
 
 func (e *env) pushDev(version string) {
 	e.t.Helper()
-	if code, body := e.do("POST", "/api/v1/products/crafter/releases", e.publisher, devRelease(version)); code != 201 && code != 200 {
+	if code, body := e.do("POST", "/api/v1/products/crafter/releases", e.user, devRelease(version)); code != 201 && code != 200 {
 		e.t.Fatalf("push: %d %s", code, body)
 	}
 }

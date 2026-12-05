@@ -30,7 +30,7 @@ func (s *Server) authenticate(r *http.Request, rt route) (*store.Token, error) {
 	}
 	if tok.Kind == store.KindPublisher {
 		if product := r.PathValue("product"); product != tok.Name {
-			return tok, errorf(http.StatusForbidden, "the publisher token of %s may push releases of %s only, not of %s", tok.Name, tok.Name, product)
+			return tok, errorf(http.StatusForbidden, "the publisher token of %s may report the builds of %s only, not of %s", tok.Name, tok.Name, product)
 		}
 	}
 	return tok, nil

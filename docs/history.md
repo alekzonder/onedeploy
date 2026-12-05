@@ -260,13 +260,13 @@ master](/server#the-audit-log).
 
 ```console
 $ onedeploy audit shop
-TIME                 WHO               ACTION        ENVIRONMENT   RESULT  DETAIL
-2026-12-03 09:51:29  alice (user)      plan.create   shop/testing  ok      plan 7 ready
-2026-12-03 09:51:29  alice (user)      plan.create   shop/testing  ok      plan 6 failed
-2026-12-03 09:51:26  alice (user)      plan.apply    shop/testing  ok      deployment 5 of plan 5 started
-2026-12-03 09:51:26  alice (user)      plan.create   shop/testing  ok      plan 5 ready (rollback to 3)
-2026-12-03 09:51:25  alice (user)      plan.apply    shop/testing  ok      deployment 4 of plan 4 started
-2026-12-03 09:51:25  shop (publisher)  release.push  shop          ok      release 3 added, revision 0000000000000000000000000000000000000003
+TIME                 WHO           ACTION        ENVIRONMENT   RESULT  DETAIL
+2026-12-03 09:51:29  alice (user)  plan.create   shop/testing  ok      plan 7 ready
+2026-12-03 09:51:29  alice (user)  plan.create   shop/testing  ok      plan 6 failed
+2026-12-03 09:51:26  alice (user)  plan.apply    shop/testing  ok      deployment 5 of plan 5 started
+2026-12-03 09:51:26  alice (user)  plan.create   shop/testing  ok      plan 5 ready (rollback to 3)
+2026-12-03 09:51:25  alice (user)  plan.apply    shop/testing  ok      deployment 4 of plan 4 started
+2026-12-03 09:51:25  alice (user)  release.push  shop          ok      release 3 added, revision 0000000000000000000000000000000000000003
 ```
 
 ## The agent's journal

@@ -23,10 +23,10 @@ func (a *app) serverTokenCmd(configPath *string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "token",
 		Short: "Create, list and revoke the tokens of the master",
-		Long: `Tokens authenticate people (user), agents (agent) and CI pipelines that
-publish releases (publisher). The commands open the database of the master,
-<paths.data>/onedeploy.db of its configuration, directly: the master does not
-have to be running. A token is shown once, when it is created; only its
+		Long: `Tokens authenticate people (user), agents (agent) and the builder of a
+product, which may only send its reports of builds (publisher). The
+commands open the database of the master, <paths.data>/onedeploy.db of its
+configuration, directly: the master does not have to be running. A token is shown once, when it is created; only its
 SHA-256 hash is stored.`,
 		Example: "  onedeploy server token create --kind user --name alice\n  onedeploy server token list\n  onedeploy server token revoke 3",
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -76,7 +76,10 @@ can capture it; a note on stderr says it is shown only once. Only the hash is
 stored.
 
 Flags:
-  --kind    user, agent or publisher (required)
+  --kind    user, agent or publisher (required); a publisher token may only
+            send the builder's reports of its product
+            (POST /api/v1/products/<product>/builds/report); pushing a
+            release and "release check" take a user token
   --name    a user name, an agent name, or, for a publisher, a product of the
             configuration (required); no token of any kind can be named
             automation, the name plans and deployments of automation

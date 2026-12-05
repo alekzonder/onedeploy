@@ -11,8 +11,9 @@ description: Every onedeploy command with its flags, exit codes and output, and 
   [the agent](/agent).
 - **The client commands** talk to the master over its [HTTP API](/api): they
   push releases, plan, apply, roll back and look at what happened. They need
-  the address of the master and a `user` token (a `publisher` token is
-  enough for `release push`).
+  the address of the master and a `user` token (a `publisher` token may
+  only send the builder's [report](/release-document#the-builders-report),
+  which no command does).
 - **Local commands** need nothing but the files they read:
   [`validate`](#onedeploy-validate), [`module list`](#onedeploy-module-list),
   [`version`](#onedeploy-version).
@@ -213,8 +214,8 @@ onedeploy server validate -c ./server.yaml
 onedeploy server token
 ```
 
-Tokens authenticate people (user), agents (agent) and CI pipelines that
-publish releases (publisher). The commands open the database of the master,
+Tokens authenticate people (user), agents (agent) and the builder of a
+product, which may only send its reports of builds (publisher). The commands open the database of the master,
 `<paths.data>/onedeploy.db` of its configuration, directly: the master does not
 have to be running. A token is shown once, when it is created; only its
 SHA-256 hash is stored.
@@ -234,6 +235,11 @@ onedeploy server token create
 Creates a token and prints its plain text alone on stdout, so that a script
 can capture it; a note on stderr says it is shown only once. Only the hash is
 stored.
+
+A `publisher` token may only send the builder's reports of its product
+(`POST /api/v1/products/<product>/builds/report`, see [the builder's
+report](/release-document#the-builders-report)); pushing a release and
+`release check` take a `user` token.
 
 | Flag | Meaning |
 |---|---|
@@ -414,6 +420,9 @@ Prints `release <n> of <product> accepted`, or `already known as release
 another product) is refused and not stored, and takes no number: the
 command prints `release of <product> refused: <reason>` and exits 1.
 
+It takes a user token: a publisher token may only send the builder's
+report (the master answers 403).
+
 A client command: the master and the token come from [the usual places](#connecting-to-the-master).
 
 | Flag | Meaning |
@@ -437,14 +446,15 @@ Asks the master to read the [set of the
 product](/release-document#what-the-master-reads-in-the-registry) in the
 registry now (the description image `<registry.description>:latest` and
 the images its services follow), instead of at its next
-`registry.interval` (the "ping" a build system sends after it published
-images). The master answers at once and looks in the background. Nothing
+`registry.interval` (the "ping"). The master answers at once and looks in the background. Nothing
 is lost if the ping is: the master looks every `registry.interval` anyway.
 
 A product without a registry section takes releases only by `release
 push`: the master answers 409 (`product flat683 has no registry section:
-releases come only by "onedeploy release push"`). A user token or the
-publisher token of the product may ask.
+releases come only by "onedeploy release push"`). It takes a user token: a
+publisher token may only send the builder's
+[report](/release-document#the-builders-report), which makes the master
+look anyway.
 
 Prints `asked the master to check <ref> now`.
 

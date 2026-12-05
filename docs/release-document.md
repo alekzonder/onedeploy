@@ -275,6 +275,79 @@ password in clear anywhere else. They are never sent along a redirect to
 another host: a blob redirected to object storage is downloaded without
 them.
 
+## The builder's report
+
+The builder sends the master one report per run: how every build of a
+commit ended. It is a JSON body sent with the product's `publisher` token
+(a `user` token may send it too):
+
+```sh
+curl -s -X POST -H "Authorization: Bearer $PUBLISHER_TOKEN" \
+  -H 'Content-Type: application/json' --data-binary @report.json \
+  https://master.example.internal:8443/api/v1/products/crafter/builds/report
+```
+
+```json
+{
+  "format": 1,
+  "revision": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+  "subject": "fix login redirect",
+  "complete": true,
+  "builds": [
+    { "build": "api", "status": "built", "version": "15", "modified": false },
+    { "build": "web", "status": "failed", "stage": "test", "error": "exit code 1" },
+    { "build": "deploy-config", "status": "skipped" }
+  ]
+}
+```
+
+The master reads these keys and ignores every other, at every level (the
+builder sends more):
+
+| Key | Meaning |
+|---|---|
+| `format` | `1`; any other value, or none, is refused: `unsupported report format 2` |
+| `revision` | the commit of the run; at most 200 bytes |
+| `subject` | the subject of the commit; cut to 300 characters, control characters become spaces |
+| `complete` | `true` when the run looked at every build of the product |
+| `builds_error` | any value but `null`, `false` or `""`: the builder could not read its list of builds (a string says why) |
+| `builds[].build` | the name of the build: 1 to 200 bytes, no control characters (`build 3: the name is missing`) |
+| `builds[].status` | how the build ended |
+
+A build is **done** when its status is `built` or `skipped`. `failed`,
+`gave_up`, `blocked`, no status and every status the master does not know
+are **not done**. A report is **clean** when its builds could be read and
+every build it names is done; a report naming no build is clean. A build
+named twice counts by its last entry; a report has at most 500 builds.
+
+The master keeps the last outcome of every build of the product (its
+status, the commit and when it was reported) and the last report. A report
+updates the outcomes of the builds it names; a `complete` report without
+`builds_error` replaces them all, so a build removed from the repository
+is forgotten with the next complete report. Outcomes change only by
+reports, and stay until a report changes them: neither a release nor a new
+description resets them. The same bytes sent again change nothing.
+
+Versions never come from a report: the master takes them from the
+registry, and the report only says how a run on a commit ended. A report
+that changed something makes the master look at the registry at once (as a
+[ping](/cli#onedeploy-release-check)); what it then does with the set is
+in [the next release](/api#the-next-release): a clean report lets
+automation release the set, a build not done holds it. A product without a
+`registry` section takes reports too.
+
+The answer is 202 with whether the report is clean and what is not done:
+
+```json
+{"clean":false,"not_done":["web failed"]}
+```
+
+A report that cannot be read is 400 with the reason, and stores nothing.
+The call is audited as `build.report`: `report of a1b2c3d: 3 builds, not
+done: web failed`, `report of a1b2c3d: 3 builds, clean`, or `the same
+report again`. A `publisher` token may send only this, and only for its own
+product.
+
 ## Making a release by hand
 
 In either `release` mode a person (or a pipeline with a user token) can make

@@ -42,14 +42,14 @@ may call it ([the table](#routes)):
 
 | Kind | Who uses it | What it may call |
 |---|---|---|
-| `user` | a person, through the client commands | everything below `/api/v1/` except the routes of the agents: releases, plans, deployments, states, status, pins, hold, agents, audit; it may also push releases |
-| `publisher` | the CI of one product | only `POST /api/v1/products/{product}/releases` and `POST /api/v1/products/{product}/releases/check`, and only for its own product: `the publisher token of crafter may push releases of crafter only, not of flat683` |
+| `user` | a person, through the client commands | everything below `/api/v1/` except the routes of the agents: releases, plans, deployments, states, status, pins, hold, agents, audit; it may also push releases, ping and send build reports |
+| `publisher` | the builder of one product | only `POST /api/v1/products/{product}/builds/report`, and only for its own product: `the publisher token of crafter may report the builds of crafter only, not of flat683`; pushing a release, the ping and the next release take a user token |
 | `agent` | one agent | only the routes below `/api/v1/agent/`, and in its hello only the pairs `<product>/<environment>` given when the token was made |
 
 Without a token or with an unknown one the answer is 401: `a token is
 required: send it as Authorization: Bearer <token>`, `the token is unknown
 or revoked`. A token of the wrong kind is 403: `a publisher token may not
-call GET /api/v1/agents`. The master stores only the SHA-256 hash of a
+call POST /api/v1/products/crafter/releases`. The master stores only the SHA-256 hash of a
 token; tokens and the `Authorization` header never appear in its logs, its
 answers or the audit log.
 
@@ -79,7 +79,7 @@ The codes:
 
 | Code | When |
 |---|---|
-| 400 | a bad request: a body that is not the expected JSON (`request body: json: unknown field "colour"`), a bad number or duration in the path or the query (`limit "0": must be a number from 1 to 1000`) |
+| 400 | a bad request: a body that is not the expected JSON (`request body: json: unknown field "colour"`), a build report that cannot be read (`unsupported report format 2`), a bad number or duration in the path or the query (`limit "0": must be a number from 1 to 1000`) |
 | 401 | no token, or an unknown or revoked one |
 | 403 | a token of a kind the route does not allow, a publisher of another product, an agent that names pairs its token does not allow |
 | 404 | an unknown product, environment, release, revision, plan, deployment, agent or task; an unknown route: `no such route: GET /api/v1/nope` |
@@ -123,10 +123,10 @@ variables; with TLS add `--cacert ca.pem` when the certificate has its own CA.
 
 ### Push a release
 
-A publisher (or a user) sends the release document as it is:
+A user sends the release document as it is (a publisher token may not):
 
 ```sh
-curl -s -X POST -H "Authorization: Bearer $PUBLISHER_TOKEN" \
+curl -s -X POST -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/yaml' --data-binary @release.yaml \
   http://127.0.0.1:8443/api/v1/products/crafter/releases
 ```
@@ -148,14 +148,15 @@ release asked for also lists its `description` and its `artifacts` (`ref`,
 
 ### Ping
 
-A build system that published images asks the master to read the
+A person or a pipeline with a user token asks the master to read the
 [set of the product](/release-document#what-the-master-reads-in-the-registry)
-in the registry now instead of at its next `registry.interval`. The call
+in the registry now instead of at its next `registry.interval` (the builder
+needs no ping: its [report](#build-report) makes the master look). The call
 carries no data (no body, or `{}`): the master reads the images itself. It
 answers at once and looks in the background:
 
 ```sh
-curl -s -X POST -H "Authorization: Bearer $PUBLISHER_TOKEN" \
+curl -s -X POST -H "Authorization: Bearer $TOKEN" \
   http://127.0.0.1:8443/api/v1/products/crafter/releases/check
 ```
 
@@ -170,6 +171,33 @@ look 2 s after it. A product without a `registry` section is 409: `product
 flat683 has no registry section: releases come only by "onedeploy release
 push"`. A lost ping loses nothing: the master looks every
 `registry.interval` anyway.
+
+### Build report
+
+The builder sends one report per run, with the publisher token of the
+product: how every build of a commit ended. The body is read as it is;
+keys the master does not read are ignored. The keys, the statuses and what
+the master keeps are in [the builder's
+report](/release-document#the-builders-report).
+
+```sh
+curl -s -X POST -H "Authorization: Bearer $PUBLISHER_TOKEN" \
+  -H 'Content-Type: application/json' --data-binary @report.json \
+  http://127.0.0.1:8443/api/v1/products/crafter/builds/report
+```
+
+```json
+{"clean":false,"not_done":["web failed"]}
+```
+
+202 with `clean` (the builds could be read and every build named is done)
+and `not_done` (`web failed`, `the builds could not be read: <text>`;
+empty when clean). A report that changed something makes the master look
+at the registry now; the same bytes again change nothing. 400 with the
+reason for a report that cannot be read (`unsupported report format 2`,
+`build 3: the name is missing`), 404 for an unknown product. A product
+without a `registry` section takes reports too. Versions never come from a
+report.
 
 ### The next release
 
@@ -524,8 +552,9 @@ this agent speaks 1: upgrade the agent`, and keeps trying with its backoff
 The rule of compatibility: **adding an optional field** to a body of the
 agent routes **does not change the number**, because on these routes both
 sides ignore fields they do not know, and no schema of their bodies in the
-[OpenAPI document](#the-reference) forbids them (the user and publisher
-routes refuse them: `request body: json: unknown field "colour"`). Anything else (a new
+[OpenAPI document](#the-reference) forbids them (the user routes refuse
+them: `request body: json: unknown field "colour"`; the build report ignores
+the keys it does not read, as a contract with the builder). Anything else (a new
 required field, a field whose meaning changes, a new rule) is a new number.
 Upgrade the master first, then the agents.
 
@@ -547,8 +576,9 @@ action written to the audit log, `-` when the call is not audited.
 
 | Route | Tokens | Audit | What it does |
 |---|---|---|---|
-| `POST /api/v1/products/{product}/releases` | user, publisher | `release.push` | Push a release document (YAML body); 201 new (triggers automation), 200 known, 422 refused (not stored) |
-| `POST /api/v1/products/{product}/releases/check` | user, publisher | `release.check` | The ping: read the set of the product in the registry now; no body or `{}`; 202 `{"checking":true,"ref":"…"}`, 409 without a `registry` section |
+| `POST /api/v1/products/{product}/builds/report` | user, publisher | `build.report` | The builder's report of a run (JSON, unknown keys ignored); 202 `{"clean":false,"not_done":["web failed"]}`, 400 unreadable; makes the master look at the registry |
+| `POST /api/v1/products/{product}/releases` | user | `release.push` | Push a release document (YAML body); 201 new (triggers automation), 200 known, 422 refused (not stored) |
+| `POST /api/v1/products/{product}/releases/check` | user | `release.check` | The ping: read the set of the product in the registry now; no body or `{}`; 202 `{"checking":true,"ref":"…"}`, 409 without a `registry` section |
 | `GET /api/v1/products/{product}/releases/next` | user | - | The next release: the set in the registry against the last release; looks now unless `remembered=true`; 409 `no_registry` |
 | `POST /api/v1/products/{product}/releases/next` | user | `release.create` | Make a release of the set of the last look; body none, `{}` or `{"key":"…"}`; 201 `{"number":9}` (triggers automation), 409 `nothing_new` / `set_changed` / `no_registry`, 422 the set cannot make one, 503 not read yet |
 | `GET /api/v1/products/{product}/releases` | user | - | List the releases of a product, newest first; `limit` |
