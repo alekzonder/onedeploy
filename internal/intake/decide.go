@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/alekzonder/onedeploy/internal/release"
+	"github.com/alekzonder/onedeploy/internal/state"
 	"github.com/alekzonder/onedeploy/internal/store"
 )
 
@@ -125,7 +126,7 @@ func notDone(outcomes []store.BuildOutcome, rep *store.BuildReport) []string {
 }
 
 // short is a commit as it is shown: its first 7 characters.
-func short(commit string) string { return commit[:min(len(commit), 7)] }
+func short(commit string) string { return state.ShortCommit(commit) }
 
 // hhmm is a time as a decision shows it: "10:22 UTC".
 func hhmm(t time.Time) string { return t.UTC().Format("15:04") + " UTC" }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/alekzonder/onedeploy/internal/api"
 	"github.com/alekzonder/onedeploy/internal/intake"
+	"github.com/alekzonder/onedeploy/internal/state"
 	"github.com/alekzonder/onedeploy/internal/store"
 )
 
@@ -72,7 +73,7 @@ func buildText(b intake.ReportBuild) string {
 func reportDetail(r *intake.Report, notDone []string) string {
 	what := "report"
 	if r.Revision != "" {
-		what = "report of " + r.Revision[:min(len(r.Revision), 7)]
+		what = "report of " + state.ShortCommit(r.Revision)
 	}
 	builds := fmt.Sprintf("%d builds", len(r.Builds))
 	if len(r.Builds) == 1 {

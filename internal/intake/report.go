@@ -19,6 +19,7 @@ const ReportFormat = 1
 const (
 	MaxReportBuilds = 500 // builds in one report
 	MaxBuildName    = 200 // bytes of a build's name, and of the revision
+	MaxBuildStatus  = 40  // bytes of a build's status
 )
 
 // maxReportSubject is how many characters of the subject are kept.
@@ -82,6 +83,9 @@ func ParseReport(data []byte) (*Report, error) {
 	if len(raw.Revision) > MaxBuildName {
 		return nil, fmt.Errorf("the revision is longer than %d bytes", MaxBuildName)
 	}
+	if strings.IndexFunc(raw.Revision, controlOrFormat) >= 0 {
+		return nil, errors.New("the revision has a control or format character")
+	}
 	if len(raw.Builds) > MaxReportBuilds {
 		return nil, fmt.Errorf("the report has %d builds, at most %d", len(raw.Builds), MaxReportBuilds)
 	}
@@ -90,13 +94,8 @@ func ParseReport(data []byte) (*Report, error) {
 		Complete: raw.Complete, BuildsError: buildsError(raw.BuildsError)}
 	byName := map[string]string{}
 	for i, b := range raw.Builds {
-		switch {
-		case b.Build == "":
-			return nil, fmt.Errorf("build %d: the name is missing", i+1)
-		case len(b.Build) > MaxBuildName:
-			return nil, fmt.Errorf("build %d: the name is longer than %d bytes", i+1, MaxBuildName)
-		case strings.IndexFunc(b.Build, unicode.IsControl) >= 0:
-			return nil, fmt.Errorf("build %d: the name has a control character", i+1)
+		if err := checkBuild(b.Build, b.Status); err != nil {
+			return nil, fmt.Errorf("build %d: %w", i+1, err)
 		}
 		byName[b.Build] = b.Status
 	}
@@ -106,6 +105,28 @@ func ParseReport(data []byte) (*Report, error) {
 	slices.SortFunc(r.Builds, func(a, b ReportBuild) int { return strings.Compare(a.Build, b.Build) })
 	return r, nil
 }
+
+// checkBuild checks the name and the status of a build of a report.
+func checkBuild(name, status string) error {
+	switch {
+	case name == "":
+		return errors.New("the name is missing")
+	case len(name) > MaxBuildName:
+		return fmt.Errorf("the name is longer than %d bytes", MaxBuildName)
+	case strings.IndexFunc(name, controlOrFormat) >= 0:
+		return errors.New("the name has a control or format character")
+	case len(status) > MaxBuildStatus:
+		return fmt.Errorf("the status is longer than %d bytes", MaxBuildStatus)
+	case strings.IndexFunc(status, func(r rune) bool { return !unicode.IsPrint(r) || unicode.IsSpace(r) }) >= 0:
+		return errors.New("the status may hold only printable characters other than spaces")
+	}
+	return nil
+}
+
+// controlOrFormat is true for a control character and for a Unicode
+// format character (Cf: U+200B, U+202E, ...), which is invisible or
+// reorders text where it is read.
+func controlOrFormat(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }
 
 // checkFormat accepts format 1 only.
 func checkFormat(raw json.RawMessage) error {
@@ -136,11 +157,11 @@ func buildsError(raw json.RawMessage) string {
 	return noBuildsText
 }
 
-// cleanText is a text of a report as it is kept: its control characters
-// become spaces, and it is cut to maxReportSubject characters.
+// cleanText is a text of a report as it is kept: its control and format
+// characters become spaces, and it is cut to maxReportSubject characters.
 func cleanText(s string) string {
 	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if controlOrFormat(r) {
 			return ' '
 		}
 		return r

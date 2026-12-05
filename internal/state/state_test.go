@@ -307,3 +307,21 @@ func TestModifiedDoesNotCount(t *testing.T) {
 		t.Errorf("diff: %+v", c)
 	}
 }
+
+func TestShortCommit(t *testing.T) {
+	for in, want := range map[string]string{
+		"":         "",
+		"a1b2c3d":  "a1b2c3d",
+		"a1b2c3d4": "a1b2c3d",
+		"жжжжжжжж": "жжжжжжж",
+		"abcdefж":  "abcdefж",
+		"abcdefжx": "abcdefж",
+	} {
+		if got := ShortCommit(in); got != want {
+			t.Errorf("ShortCommit(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := CommitText("жжжжжжжж", true); got != "жжжжжжж, modified tree" {
+		t.Errorf("CommitText %q", got)
+	}
+}

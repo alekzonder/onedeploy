@@ -106,7 +106,14 @@ func TestParseReportRefuses(t *testing.T) {
 		{`{"format":1} {}`, "the report is not JSON: "},
 		{`{"format":1,"builds":[{"status":"built"}]}`, "build 1: the name is missing"},
 		{`{"format":1,"builds":[{"build":"a","status":"built"},{"build":"b"},{"build":""}]}`, "build 3: the name is missing"},
-		{`{"format":1,"builds":[{"build":"a\nb","status":"built"}]}`, "build 1: the name has a control character"},
+		{`{"format":1,"builds":[{"build":"a\nb","status":"built"}]}`, "build 1: the name has a control or format character"},
+		{`{"format":1,"builds":[{"build":"we\u200bb","status":"built"}]}`, "build 1: the name has a control or format character"},
+		{`{"format":1,"builds":[{"build":"web","status":"` + strings.Repeat("f", 41) + `"}]}`, "build 1: the status is longer than 40 bytes"},
+		{`{"format":1,"builds":[{"build":"web","status":"fail\ned"}]}`, "build 1: the status may hold only printable characters other than spaces"},
+		{`{"format":1,"builds":[{"build":"web","status":"\u202ebuilt"}]}`, "build 1: the status may hold only printable characters other than spaces"},
+		{`{"format":1,"builds":[{"build":"web","status":"gave up"}]}`, "build 1: the status may hold only printable characters other than spaces"},
+		{`{"format":1,"revision":"\u001b[31ma1b2c3d"}`, "the revision has a control or format character"},
+		{`{"format":1,"revision":"a1b2\u200bc3d"}`, "the revision has a control or format character"},
 		{`{"format":1,"builds":[{"build":"` + strings.Repeat("a", 201) + `"}]}`, "build 1: the name is longer than 200 bytes"},
 		{`{"format":1,"builds":[` + strings.Join(many, ",") + `]}`, "the report has 501 builds, at most 500"},
 		{`{"format":1,"builds":[{"build":"a","status":1}]}`, "the report: builds.status: a number where a string is expected"},
@@ -123,6 +130,11 @@ func TestParseReportRefuses(t *testing.T) {
 	// 500 builds are allowed.
 	if _, err := ParseReport([]byte(`{"format":1,"builds":[` + strings.Join(many[:500], ",") + `]}`)); err != nil {
 		t.Errorf("500 builds: %v", err)
+	}
+	// A short status the master does not know is accepted, and not done.
+	r, err := ParseReport([]byte(`{"format":1,"builds":[{"build":"web","status":"` + strings.Repeat("q", 40) + `"},{"build":"api","status":"queued"}]}`))
+	if err != nil || len(r.Builds) != 2 || r.Builds[0].Status != "queued" || Done(r.Builds[0].Status) || r.Clean() {
+		t.Errorf("unknown statuses: %+v, %v", r, err)
 	}
 	// A name of 200 bytes is allowed.
 	if _, err := ParseReport([]byte(`{"format":1,"builds":[{"build":"` + strings.Repeat("a", 200) + `"}]}`)); err != nil {
@@ -154,6 +166,10 @@ func TestParseReportCleansTheSubject(t *testing.T) {
 	r := mustParseReport(t, `{"format":1,"subject":"fix\tlogin\nredirect\u0007"}`)
 	if r.Subject != "fix login redirect " {
 		t.Errorf("subject %q", r.Subject)
+	}
+	r = mustParseReport(t, `{"format":1,"subject":"fix\u202elogin\u200b","builds_error":"no\u202ebuilds"}`)
+	if r.Subject != "fix login " || r.BuildsError != "no builds" {
+		t.Errorf("format characters: subject %q, builds_error %q", r.Subject, r.BuildsError)
 	}
 	long := strings.Repeat("ж", 301)
 	r = mustParseReport(t, `{"format":1,"subject":"`+long+`"}`)

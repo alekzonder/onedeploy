@@ -33,15 +33,25 @@ type Artifact struct {
 	Modified bool   `yaml:"modified,omitempty" json:"modified,omitempty"` // built from a tree with uncommitted changes
 }
 
+// ShortCommit is a commit as it is shown: its first 7 characters, cut at
+// a character boundary.
+func ShortCommit(commit string) string {
+	n := 0
+	for i := range commit {
+		if n == 7 {
+			return commit[:i]
+		}
+		n++
+	}
+	return commit
+}
+
 // CommitText is what stands in brackets after a version: the first 7
 // characters of the commit, "modified tree", both joined by ", ", or "".
 func CommitText(revision string, modified bool) string {
 	var parts []string
 	if revision != "" {
-		if len(revision) > 7 {
-			revision = revision[:7]
-		}
-		parts = append(parts, revision)
+		parts = append(parts, ShortCommit(revision))
 	}
 	if modified {
 		parts = append(parts, "modified tree")

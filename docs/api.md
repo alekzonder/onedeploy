@@ -195,7 +195,9 @@ and `not_done` (`web failed`, `the builds could not be read: <text>`;
 empty when clean). A report that changed something makes the master look
 at the registry now; the same bytes again change nothing. 400 with the
 reason for a report that cannot be read (`unsupported report format 2`,
-`build 3: the name is missing`), 404 for an unknown product. A product
+`build 3: the name is missing`), also for a status longer than 40 bytes or
+with a space, a control or a format character, and for a control or format
+character in `revision` or a build's name; 404 for an unknown product. A product
 without a `registry` section takes reports too. Versions never come from a
 report.
 

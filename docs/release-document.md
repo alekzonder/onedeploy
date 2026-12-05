@@ -308,12 +308,12 @@ builder sends more):
 | Key | Meaning |
 |---|---|
 | `format` | `1`; any other value, or none, is refused: `unsupported report format 2` |
-| `revision` | the commit of the run; at most 200 bytes |
-| `subject` | the subject of the commit; cut to 300 characters, control characters become spaces |
+| `revision` | the commit of the run; at most 200 bytes, no control or format characters |
+| `subject` | the subject of the commit; cut to 300 characters, control and format characters become spaces |
 | `complete` | `true` when the run looked at every build of the product |
 | `builds_error` | any value but `null`, `false` or `""`: the builder could not read its list of builds (a string says why) |
-| `builds[].build` | the name of the build: 1 to 200 bytes, no control characters (`build 3: the name is missing`) |
-| `builds[].status` | how the build ended |
+| `builds[].build` | the name of the build: 1 to 200 bytes, no control or format characters (`build 3: the name is missing`) |
+| `builds[].status` | how the build ended: at most 40 bytes of printable characters, no spaces (`build 3: the status is longer than 40 bytes`) |
 
 A build is **done** when its status is `built` or `skipped`. `failed`,
 `gave_up`, `blocked`, no status and every status the master does not know
