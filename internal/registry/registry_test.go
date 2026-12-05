@@ -517,6 +517,19 @@ func TestLabelsRefusesABadConfig(t *testing.T) {
 	}
 }
 
+// A registry that sends more config than the manifest declared, and more
+// than the bound, serves a bad image, not a failure to try again.
+func TestLabelsRefusesAConfigLargerThanTheBound(t *testing.T) {
+	r := rt.New(t, "crafter/api")
+	cfg := r.Blob(rt.OCIConfig, bytes.Repeat([]byte{' '}, MaxConfig+100))
+	cfg.Size = 2
+	r.PutManifest("latest", rt.OCIManifest, rt.ImageManifest(cfg, r.Blob(rt.OCILayerGz, rt.Gzip(rt.Tar()))))
+	_, err := newClient(t, r.Ref(), "", "").Labels(context.Background(), "latest")
+	if !errors.Is(err, ErrBadImage) || !strings.Contains(err.Error(), "larger than") {
+		t.Errorf("Labels = %v, want ErrBadImage", err)
+	}
+}
+
 func TestLabelsNotFound(t *testing.T) {
 	r := rt.New(t, "crafter/api")
 	if _, err := newClient(t, r.Ref(), "", "").Labels(context.Background(), "latest"); !errors.Is(err, ErrNotFound) {

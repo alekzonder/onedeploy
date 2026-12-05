@@ -323,10 +323,10 @@ func (c *Client) Labels(ctx context.Context, reference string) (map[string]strin
 		return nil, badImagef("%s:%s: the config is larger than %d bytes (%d)", c.ref, reference, MaxConfig, m.Config.Size)
 	}
 	data, err := c.blob(ctx, m.Config.Digest, MaxConfig+1)
-	if err != nil {
+	if err != nil && !errors.Is(err, errTooLarge) {
 		return nil, err
 	}
-	if len(data) > MaxConfig {
+	if err != nil || len(data) > MaxConfig {
 		return nil, badImagef("%s:%s: the config is larger than %d bytes", c.ref, reference, MaxConfig)
 	}
 	var cfg struct {
@@ -540,6 +540,13 @@ type boundedReader struct {
 }
 
 var errTooLarge = errors.New("the stream is too large")
+
+// tooLarge is the error of an answer larger than its bound: it is
+// errTooLarge, with its own text.
+type tooLarge struct{ msg string }
+
+func (e *tooLarge) Error() string        { return e.msg }
+func (e *tooLarge) Is(target error) bool { return target == errTooLarge }
 
 func (b *boundedReader) Read(p []byte) (int, error) {
 	if b.left <= 0 {
@@ -800,7 +807,7 @@ func readBounded(r io.Reader, max int64, what string) ([]byte, error) {
 		return nil, fmt.Errorf("%s: read the answer: %w", what, err)
 	}
 	if int64(len(data)) > max {
-		return nil, fmt.Errorf("%s: the answer is larger than %d bytes", what, max)
+		return nil, &tooLarge{msg: fmt.Sprintf("%s: the answer is larger than %d bytes", what, max)}
 	}
 	return data, nil
 }
