@@ -43,14 +43,16 @@ type manifest struct {
 	body      []byte
 }
 
-// Registry is a fake registry serving one repository, Name.
+// Registry is a fake registry serving every repository pushed to: Name, the
+// one of New, and any other named by PushLabelled, TagAs or Untag.
 type Registry struct {
 	*httptest.Server
 	Name string
 
 	mu             sync.Mutex
-	manifests      map[string]manifest // by tag and by digest
-	blobs          map[string][]byte   // by digest
+	manifests      map[string]map[string]manifest // by repository, then by tag and by digest
+	blobs          map[string][]byte              // by digest, shared by the repositories
+	hold           chan struct{}                  // non-nil: requests wait until it is closed
 	basicUser      string
 	basicPass      string
 	bearer         bool
@@ -72,7 +74,7 @@ type Registry struct {
 // test ends.
 func New(t *testing.T, name string) *Registry {
 	t.Helper()
-	r := &Registry{Name: name, manifests: map[string]manifest{}, blobs: map[string][]byte{}, token: "fake-registry-token"}
+	r := &Registry{Name: name, manifests: map[string]map[string]manifest{name: {}}, blobs: map[string][]byte{}, token: "fake-registry-token"}
 	r.Server = httptest.NewServer(http.HandlerFunc(r.serve))
 	t.Cleanup(r.Close)
 	return r
@@ -80,6 +82,11 @@ func New(t *testing.T, name string) *Registry {
 
 // Ref is the reference of the repository: host:port/name.
 func (r *Registry) Ref() string { return strings.TrimPrefix(r.URL, "http://") + "/" + r.Name }
+
+// RefOf is the reference of the repository repo: host:port/repo.
+func (r *Registry) RefOf(repo string) string {
+	return strings.TrimPrefix(r.URL, "http://") + "/" + repo
+}
 
 // UseBasic makes the registry require Basic auth with these credentials.
 func (r *Registry) UseBasic(user, pass string) {
@@ -213,14 +220,53 @@ func (r *Registry) StaleGet(tag, mediaType string, body []byte) {
 func (r *Registry) PutManifestAs(reference, mediaType string, body []byte) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.manifests[reference] = manifest{mediaType, body}
+	r.repo(r.Name)[reference] = manifest{mediaType, body}
+}
+
+// repo is the manifests of a repository, made when there are none; the
+// caller holds r.mu.
+func (r *Registry) repo(name string) map[string]manifest {
+	m := r.manifests[name]
+	if m == nil {
+		m = map[string]manifest{}
+		r.manifests[name] = m
+	}
+	return m
+}
+
+// TagAs makes tag name the stored manifest digest in repo.
+func (r *Registry) TagAs(repo, tag, digest string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	m, ok := r.repo(repo)[digest]
+	if !ok {
+		panic("registrytest: no manifest " + digest + " in " + repo)
+	}
+	r.repo(repo)[tag] = m
+}
+
+// Untag removes a tag of repo; the manifest stays under its digest.
+func (r *Registry) Untag(repo, tag string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.repo(repo), tag)
+}
+
+// Hold makes every request wait, until release is called.
+func (r *Registry) Hold() (release func()) {
+	ch := make(chan struct{})
+	r.mu.Lock()
+	r.hold = ch
+	r.mu.Unlock()
+	var once sync.Once
+	return func() { once.Do(func() { close(ch) }) }
 }
 
 // Manifest is the manifest stored under a reference; nil when none.
 func (r *Registry) Manifest(reference string) []byte {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.manifests[reference].body
+	return r.manifests[r.Name][reference].body
 }
 
 // NoDigestHeader makes the registry answer manifests without the
@@ -292,11 +338,17 @@ func (r *Registry) PutManifest(tag, mediaType string, body []byte) string {
 	d := Digest(body)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.manifests[d] = manifest{mediaType, body}
-	if tag != "" {
-		r.manifests[tag] = manifest{mediaType, body}
-	}
+	r.putManifest(r.Name, d, tag, manifest{mediaType, body})
 	return d
+}
+
+// putManifest stores m in repo under its digest d and, if not empty, tag;
+// the caller holds r.mu.
+func (r *Registry) putManifest(repo, d, tag string, m manifest) {
+	r.repo(repo)[d] = m
+	if tag != "" {
+		r.repo(repo)[tag] = m
+	}
 }
 
 // Descriptor is an OCI content descriptor.
@@ -374,6 +426,24 @@ func (r *Registry) PushImage(tag string, layers ...[]byte) string {
 	return r.PutManifest(tag, OCIManifest, ImageManifest(config, ds...))
 }
 
+// PushLabelled stores in repo an image whose config has the labels and whose
+// one gzip layer holds the files, under tag; it returns the manifest digest.
+func (r *Registry) PushLabelled(repo, tag string, labels map[string]string, files ...File) string {
+	cfg, _ := json.Marshal(map[string]any{
+		"architecture": "amd64", "os": "linux",
+		"config": map[string]any{"Labels": labels},
+		"rootfs": map[string]any{"type": "layers"},
+	})
+	config := r.Blob(OCIConfig, cfg)
+	layer := r.Blob(OCILayerGz, Gzip(Tar(files...)))
+	body := ImageManifest(config, layer)
+	d := Digest(body)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.putManifest(repo, d, tag, manifest{OCIManifest, body})
+	return d
+}
+
 // PushRelease stores the image onebuilder publishes, FROM scratch with the
 // single file /release.yaml, under the tag; it returns the digest of its
 // manifest.
@@ -383,6 +453,16 @@ func (r *Registry) PushRelease(tag string, doc []byte) string {
 
 func (r *Registry) serve(w http.ResponseWriter, req *http.Request) {
 	r.record("registry", req)
+	r.mu.Lock()
+	hold := r.hold
+	r.mu.Unlock()
+	if hold != nil {
+		select {
+		case <-hold:
+		case <-req.Context().Done():
+			return
+		}
+	}
 	if !r.authorized(w, req) {
 		return
 	}
@@ -393,8 +473,11 @@ func (r *Registry) serve(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, http.StatusText(fail), fail)
 		return
 	}
-	rest, ok := strings.CutPrefix(req.URL.Path, "/v2/"+r.Name+"/")
-	if !ok {
+	repo, rest, ok := splitPath(req.URL.Path)
+	r.mu.Lock()
+	_, known := r.manifests[repo]
+	r.mu.Unlock()
+	if !ok || !known {
 		notFound(w, "NAME_UNKNOWN")
 		return
 	}
@@ -404,8 +487,8 @@ func (r *Registry) serve(w http.ResponseWriter, req *http.Request) {
 	case strings.HasPrefix(rest, "manifests/"):
 		reference := strings.TrimPrefix(rest, "manifests/")
 		r.mu.Lock()
-		m, ok := r.manifests[reference]
-		if stale, isStale := r.staleGet[reference]; isStale && req.Method == http.MethodGet {
+		m, ok := r.manifests[repo][reference]
+		if stale, isStale := r.staleGet[reference]; isStale && repo == r.Name && req.Method == http.MethodGet {
 			m = stale
 		}
 		r.mu.Unlock()
@@ -438,6 +521,21 @@ func (r *Registry) serve(w http.ResponseWriter, req *http.Request) {
 	default:
 		notFound(w, "UNSUPPORTED")
 	}
+}
+
+// splitPath splits /v2/<repo>/manifests/<ref> or /v2/<repo>/blobs/<digest>
+// into the repository and "manifests/<ref>" or "blobs/<digest>".
+func splitPath(p string) (repo, rest string, ok bool) {
+	p, ok = strings.CutPrefix(p, "/v2/")
+	if !ok {
+		return "", "", false
+	}
+	for _, kind := range []string{"/manifests/", "/blobs/"} {
+		if i := strings.LastIndex(p, kind); i > 0 {
+			return p[:i], p[i+1:], true
+		}
+	}
+	return "", "", false
 }
 
 func notFound(w http.ResponseWriter, code string) {

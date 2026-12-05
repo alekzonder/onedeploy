@@ -47,6 +47,8 @@ const (
 	MaxManifest = 1 << 20
 	// MaxLayer bounds a layer, compressed and decompressed alike.
 	MaxLayer = 10 << 20
+	// MaxConfig bounds an image config.
+	MaxConfig = 1 << 20
 	// MaxFile bounds the file read from the layers.
 	MaxFile = 1 << 20
 	// maxRedirects bounds the redirects of a blob download.
@@ -124,7 +126,7 @@ func CheckRef(ref string) error {
 }
 
 func parseRef(ref string) (scheme, host, name string, err error) {
-	const want = "must be host[:port]/path, such as registry.example.org/crafter/onedeploy-release"
+	const want = "must be host[:port]/path, such as registry.example.org/crafter/api"
 	switch {
 	case strings.Contains(ref, "://"):
 		return "", "", "", fmt.Errorf("ref %q: %s, without a scheme", ref, want)
@@ -152,6 +154,18 @@ func parseRef(ref string) (scheme, host, name string, err error) {
 		scheme = "http"
 	}
 	return scheme, host, name, nil
+}
+
+// ValidTag reports whether tag is a tag as Digest and File accept it.
+func ValidTag(tag string) bool { return tagRE.MatchString(tag) }
+
+// HostOf is the host[:port] of a valid ref (see CheckRef), "" otherwise.
+func HostOf(ref string) string {
+	_, host, _, err := parseRef(ref)
+	if err != nil {
+		return ""
+	}
+	return host
 }
 
 // IsPlainHTTP reports whether the registry of a valid ref is reached by
@@ -228,7 +242,7 @@ func (c *Client) url(kind, reference string) string {
 // header of a HEAD, else the SHA-256 of the manifest read with a GET.
 // ErrNotFound when the registry has no such tag or repository.
 func (c *Client) Digest(ctx context.Context, tag string) (string, error) {
-	if !tagRE.MatchString(tag) {
+	if !ValidTag(tag) {
 		return "", fmt.Errorf("tag %q is not a valid tag", tag)
 	}
 	u := c.url("manifests", tag)
@@ -260,34 +274,16 @@ func (c *Client) Digest(ctx context.Context, tag string) (string, error) {
 // has no such tag; ErrBadImage when the image's content cannot give the
 // file.
 func (c *Client) File(ctx context.Context, tag, name string) ([]byte, error) {
-	if !tagRE.MatchString(tag) && !digestRE.MatchString(tag) {
+	if !ValidTag(tag) && !digestRE.MatchString(tag) {
 		return nil, fmt.Errorf("%q is neither a valid tag nor a sha256 digest", tag)
 	}
 	want, ok := entryName(name)
 	if !ok {
 		return nil, fmt.Errorf("file name %q must not have a .. element", name)
 	}
-	body, mediaType, err := c.manifest(ctx, tag)
+	m, err := c.imageManifest(ctx, tag)
 	if err != nil {
 		return nil, err
-	}
-	if mediaType == MediaOCIIndex || mediaType == MediaDockerList {
-		d, err := pickManifest(body)
-		if err != nil {
-			return nil, badImagef("%s:%s: %v", c.ref, tag, err)
-		}
-		if body, mediaType, err = c.manifest(ctx, d); err != nil {
-			return nil, err
-		}
-	}
-	if mediaType != MediaOCIManifest && mediaType != MediaDockerManifest {
-		return nil, badImagef("%s:%s: the manifest is of type %q, not an image manifest", c.ref, tag, mediaType)
-	}
-	var m struct {
-		Layers []descriptor `json:"layers"`
-	}
-	if err := json.Unmarshal(body, &m); err != nil {
-		return nil, badImagef("%s:%s: the manifest is not the JSON of an image manifest", c.ref, tag)
 	}
 	if len(m.Layers) > MaxLayers {
 		return nil, badImagef("%s:%s: the image has %d layers, more than %d: a release image has one", c.ref, tag, len(m.Layers), MaxLayers)
@@ -305,6 +301,78 @@ func (c *Client) File(ctx context.Context, tag, name string) ([]byte, error) {
 		}
 	}
 	return nil, badImagef("the image %s:%s has no file %s", c.ref, tag, want)
+}
+
+// Labels reads config.Labels of the image config of a tag or of the sha256
+// digest of a manifest. An index gives its first manifest that is not an
+// attestation, as File does. An image without labels gives an empty map.
+// ErrNotFound: no such tag. ErrBadImage: not an image manifest, a config
+// larger than MaxConfig, a config that is not JSON.
+func (c *Client) Labels(ctx context.Context, reference string) (map[string]string, error) {
+	if !ValidTag(reference) && !digestRE.MatchString(reference) {
+		return nil, fmt.Errorf("%q is neither a valid tag nor a sha256 digest", reference)
+	}
+	m, err := c.imageManifest(ctx, reference)
+	if err != nil {
+		return nil, err
+	}
+	if !digestRE.MatchString(m.Config.Digest) {
+		return nil, badImagef("%s:%s: the config has the digest %q, not sha256", c.ref, reference, m.Config.Digest)
+	}
+	if m.Config.Size > MaxConfig {
+		return nil, badImagef("%s:%s: the config is larger than %d bytes (%d)", c.ref, reference, MaxConfig, m.Config.Size)
+	}
+	data, err := c.blob(ctx, m.Config.Digest, MaxConfig+1)
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > MaxConfig {
+		return nil, badImagef("%s:%s: the config is larger than %d bytes", c.ref, reference, MaxConfig)
+	}
+	var cfg struct {
+		Config struct {
+			Labels map[string]string `json:"Labels"`
+		} `json:"config"`
+	}
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return nil, badImagef("%s:%s: the config is not the JSON of an image config", c.ref, reference)
+	}
+	if cfg.Config.Labels == nil {
+		return map[string]string{}, nil
+	}
+	return cfg.Config.Labels, nil
+}
+
+// imageManifest resolves a tag or a digest to the image manifest: an index
+// gives its first manifest that is not an attestation.
+func (c *Client) imageManifest(ctx context.Context, reference string) (*imageDoc, error) {
+	body, mediaType, err := c.manifest(ctx, reference)
+	if err != nil {
+		return nil, err
+	}
+	if mediaType == MediaOCIIndex || mediaType == MediaDockerList {
+		d, err := pickManifest(body)
+		if err != nil {
+			return nil, badImagef("%s:%s: %v", c.ref, reference, err)
+		}
+		if body, mediaType, err = c.manifest(ctx, d); err != nil {
+			return nil, err
+		}
+	}
+	if mediaType != MediaOCIManifest && mediaType != MediaDockerManifest {
+		return nil, badImagef("%s:%s: the manifest is of type %q, not an image manifest", c.ref, reference, mediaType)
+	}
+	var m imageDoc
+	if err := json.Unmarshal(body, &m); err != nil {
+		return nil, badImagef("%s:%s: the manifest is not the JSON of an image manifest", c.ref, reference)
+	}
+	return &m, nil
+}
+
+// imageDoc is the part of an image manifest that is read.
+type imageDoc struct {
+	Config descriptor   `json:"config"`
+	Layers []descriptor `json:"layers"`
 }
 
 // entryName is a name of a file in a layer without a leading / or ./;
@@ -397,7 +465,7 @@ func (c *Client) fileInLayer(ctx context.Context, d descriptor, want string) ([]
 	if d.Size > MaxLayer {
 		return nil, layerLacks, badImagef("%s: the layer %s is larger than %d bytes (%d)", c.ref, d.Digest, MaxLayer, d.Size)
 	}
-	data, err := c.blob(ctx, d.Digest)
+	data, err := c.blob(ctx, d.Digest, MaxLayer)
 	if err != nil {
 		return nil, layerLacks, err
 	}
@@ -491,11 +559,11 @@ func (b *boundedReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// blob downloads a blob, at most MaxLayer bytes, and checks it against its
+// blob downloads a blob, at most max bytes, and checks it against its
 // digest. A redirect (registries send blobs from object storage) is
 // followed, at most maxRedirects times, with the credentials only when it
 // stays on the registry itself.
-func (c *Client) blob(ctx context.Context, digest string) ([]byte, error) {
+func (c *Client) blob(ctx context.Context, digest string, max int64) ([]byte, error) {
 	u := c.url("blobs", digest)
 	resp, err := c.call(ctx, http.MethodGet, u, nil)
 	if err != nil {
@@ -524,7 +592,7 @@ func (c *Client) blob(ctx context.Context, digest string) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, statusError(http.MethodGet, u, resp)
 	}
-	data, err := readBounded(resp.Body, MaxLayer, "GET "+redact(u))
+	data, err := readBounded(resp.Body, max, "GET "+redact(u))
 	if err != nil {
 		return nil, err
 	}

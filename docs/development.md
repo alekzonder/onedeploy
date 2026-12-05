@@ -61,7 +61,7 @@ Every directory `cmd/onedeploy-<name>` is built as a module.
 | `internal/server/config` | the master's `server.yaml` |
 | `internal/server/tasks` | the queue of tasks the master hands to agents |
 | `internal/secrets` | the secrets provider, OpenBao KV v2: versions for the master, values for the agent; `baotest`: a KV v2 mount in memory for the tests and [the OpenBao stand-in](#the-openbao-stand-in) |
-| `internal/registry` | the minimal client of a docker registry: the digest of a tag, one file of an image; `registrytest`: a fake registry for tests |
+| `internal/registry` | the minimal client of a docker registry: the digest of a tag, the labels of an image, one file of an image; `registrytest`: a fake registry for tests that serves every repository pushed to |
 | `internal/intake` | taking releases in: pushed ones and the watcher of `release.ref` |
 | `internal/notify` | the texts of the notifications and their sender, `onenotify send` |
 | `internal/planner` | making plans: placement, checks, actions |
@@ -242,6 +242,14 @@ may have several path components. Errors are the registry's JSON errors
 the tag schema, as it does with other registries. Its tests replay what
 Docker 29 sends for a push and a pull and read the result with
 `internal/registry`; they use no docker.
+
+The images it stores are read by the registry client with `Labels` (the
+labels of the image config, which is read like a layer, by its digest and
+at most 1 MiB), `Digest` and `File`. The fake registry of the Go tests
+(`internal/registry/registrytest`) is not this program: it serves every
+repository pushed to (`PushLabelled` stores an image with a labelled
+config and one layer of files), can tag and untag a manifest, and can hold
+every request until a test releases it.
 
 ## The OpenBao stand-in
 

@@ -606,3 +606,27 @@ func TestUploadsOfAnEarlierRunAreRemoved(t *testing.T) {
 		t.Errorf("uploads after a new start: %v %v", entries, err)
 	}
 }
+
+func TestProductClientReadsLabels(t *testing.T) {
+	srv := start(t, t.TempDir())
+	const name = "onedeploy-demo/api"
+	labels := map[string]string{"org.opencontainers.image.version": "1.4.0", "io.onebuilder.modified": "true"}
+	config, _ := json.Marshal(map[string]any{"architecture": "amd64", "os": "linux",
+		"config": map[string]any{"Labels": labels}, "rootfs": map[string]any{"type": "layers"}})
+	layer := registrytest.Gzip(registrytest.Tar(registrytest.File{Name: ".onedeploy.yaml", Body: []byte("x")}))
+	ld := pushChunked(t, srv, name, layer)
+	cd := pushMonolithic(t, srv, name, config)
+	md := putManifest(t, srv, name, "latest", registrytest.OCIManifest, registrytest.ImageManifest(
+		registrytest.Descriptor{MediaType: registrytest.OCIConfig, Digest: cd, Size: int64(len(config))},
+		registrytest.Descriptor{MediaType: registrytest.OCILayerGz, Digest: ld, Size: int64(len(layer))}))
+	c, err := registry.New(strings.TrimPrefix(srv.URL, "http://")+"/"+name, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range []string{"latest", md} {
+		got, err := c.Labels(context.Background(), ref)
+		if err != nil || len(got) != 2 || got["org.opencontainers.image.version"] != "1.4.0" || got["io.onebuilder.modified"] != "true" {
+			t.Fatalf("Labels(%s) = %v, %v", ref, got, err)
+		}
+	}
+}

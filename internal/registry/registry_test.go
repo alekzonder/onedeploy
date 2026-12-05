@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	rt "github.com/alekzonder/onedeploy/internal/registry/registrytest"
 )
@@ -428,5 +429,168 @@ func TestNewChecksTheRef(t *testing.T) {
 	}
 	if _, err := New("127.0.0.1:5000/a", "", "", "/etc/ca.pem"); err == nil || !strings.Contains(err.Error(), "ca_file") {
 		t.Errorf("ca_file with http: %v", err)
+	}
+}
+
+var contractLabels = map[string]string{
+	"org.opencontainers.image.version":  "1.4.0",
+	"org.opencontainers.image.revision": "0123abcd",
+	"io.onebuilder.modified":            "true",
+}
+
+func TestLabels(t *testing.T) {
+	ctx := context.Background()
+	r := rt.New(t, "crafter/api")
+	r.UseBasic("pull", "s3cret")
+	d := r.PushLabelled("crafter/api", "latest", contractLabels, rt.File{Name: ".onedeploy.yaml", Body: []byte("x")})
+	c := newClient(t, r.Ref(), "pull", "s3cret")
+	for _, ref := range []string{"latest", d} {
+		got, err := c.Labels(ctx, ref)
+		if err != nil || len(got) != 3 {
+			t.Fatalf("Labels(%s) = %v %v", ref, got, err)
+		}
+		for k, v := range contractLabels {
+			if got[k] != v {
+				t.Errorf("Labels(%s)[%s] = %q, want %q", ref, k, got[k], v)
+			}
+		}
+	}
+	for _, q := range r.Requests() {
+		if q.Server == "registry" && !strings.HasPrefix(q.Auth, "Basic ") {
+			t.Errorf("a request without Basic auth: %+v", q)
+		}
+	}
+	if _, err := c.Labels(ctx, "not a tag"); err == nil {
+		t.Error("an invalid reference accepted")
+	}
+}
+
+func TestLabelsFromIndex(t *testing.T) {
+	r := rt.New(t, "crafter/api")
+	imgD := r.PushLabelled("crafter/api", "", map[string]string{"org.opencontainers.image.version": "2"})
+	attD := r.PushLabelled("crafter/api", "", map[string]string{"org.opencontainers.image.version": "attestation"})
+	index := rt.Index(
+		rt.Descriptor{MediaType: rt.OCIManifest, Digest: attD, Size: 1,
+			Annotations: map[string]string{"vnd.docker.reference.type": "attestation-manifest"}},
+		rt.Descriptor{MediaType: rt.OCIManifest, Digest: imgD, Size: 1},
+	)
+	r.PutManifest("latest", rt.OCIIndex, index)
+	got, err := newClient(t, r.Ref(), "", "").Labels(context.Background(), "latest")
+	if err != nil || got["org.opencontainers.image.version"] != "2" {
+		t.Fatalf("Labels = %v %v", got, err)
+	}
+}
+
+func TestLabelsOfAnImageWithoutLabels(t *testing.T) {
+	r := rt.New(t, "crafter/api")
+	r.PushImage("latest", rt.Gzip(rt.Tar()))
+	got, err := newClient(t, r.Ref(), "", "").Labels(context.Background(), "latest")
+	if err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("Labels = %#v %v, want an empty map", got, err)
+	}
+}
+
+func TestLabelsRefusesABadConfig(t *testing.T) {
+	ctx := context.Background()
+	r := rt.New(t, "crafter/api")
+	c := newClient(t, r.Ref(), "", "")
+	push := func(tag string, cfg rt.Descriptor) {
+		r.PutManifest(tag, rt.OCIManifest, rt.ImageManifest(cfg, r.Blob(rt.OCILayerGz, rt.Gzip(rt.Tar()))))
+	}
+	push("huge", r.Blob(rt.OCIConfig, bytes.Repeat([]byte{' '}, MaxConfig+1)))
+	push("notjson", r.Blob(rt.OCIConfig, []byte("not json")))
+	// The size in the manifest is a lie: the download is bounded all the same.
+	huge := r.Blob(rt.OCIConfig, bytes.Repeat([]byte{' '}, MaxConfig+1))
+	huge.Size = 2
+	push("lying", huge)
+	for _, tag := range []string{"huge", "notjson", "lying"} {
+		if _, err := c.Labels(ctx, tag); !errors.Is(err, ErrBadImage) {
+			t.Errorf("%s: %v, want ErrBadImage", tag, err)
+		}
+	}
+	// A config that does not match its digest is not a bad image.
+	cfg := r.Blob(rt.OCIConfig, []byte(`{}`))
+	r.PutBlobAs(cfg.Digest, []byte(`{"config":{"Labels":{"a":"b"}}}`))
+	push("tampered", cfg)
+	if _, err := c.Labels(ctx, "tampered"); err == nil || errors.Is(err, ErrBadImage) || !strings.Contains(err.Error(), "does not match its digest") {
+		t.Errorf("tampered config: %v", err)
+	}
+}
+
+func TestLabelsNotFound(t *testing.T) {
+	r := rt.New(t, "crafter/api")
+	if _, err := newClient(t, r.Ref(), "", "").Labels(context.Background(), "latest"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("no tag: %v", err)
+	}
+}
+
+func TestValidTag(t *testing.T) {
+	for _, tag := range []string{"15", "v1.2-rc_1", "latest", "_x", strings.Repeat("a", 128)} {
+		if !ValidTag(tag) {
+			t.Errorf("%q rejected", tag)
+		}
+	}
+	for _, tag := range []string{"", "1 5", "-x", ".x", "a:b", strings.Repeat("a", 129)} {
+		if ValidTag(tag) {
+			t.Errorf("%q accepted", tag)
+		}
+	}
+}
+
+func TestHostOf(t *testing.T) {
+	for ref, want := range map[string]string{
+		"registry.example.org/crafter/api": "registry.example.org",
+		"127.0.0.1:5000/a":                 "127.0.0.1:5000",
+		"[::1]:5000/a":                     "[::1]:5000",
+		"":                                 "",
+		"registry.example.org":             "",
+		"https://registry.example.org/a":   "",
+		"registry.example.org/A/b":         "",
+		"registry.example.org/a:latest":    "",
+	} {
+		if got := HostOf(ref); got != want {
+			t.Errorf("HostOf(%q) = %q, want %q", ref, got, want)
+		}
+	}
+}
+
+func TestFakeServesSeveralRepositories(t *testing.T) {
+	ctx := context.Background()
+	r := rt.New(t, "crafter/release")
+	api := r.PushLabelled("crafter/api", "latest", map[string]string{"org.opencontainers.image.version": "1"},
+		rt.File{Name: "f", Body: []byte("api")})
+	r.PushLabelled("crafter/web", "latest", map[string]string{"org.opencontainers.image.version": "2"})
+	r.PushRelease("latest", []byte(doc))
+	for repo, version := range map[string]string{"crafter/api": "1", "crafter/web": "2"} {
+		c := newClient(t, r.RefOf(repo), "", "")
+		got, err := c.Labels(ctx, "latest")
+		if err != nil || got["org.opencontainers.image.version"] != version {
+			t.Errorf("%s: %v %v", repo, got, err)
+		}
+	}
+	if got, err := newClient(t, r.Ref(), "", "").File(ctx, "latest", "release.yaml"); err != nil || string(got) != doc {
+		t.Errorf("the repository of New: %q %v", got, err)
+	}
+	if _, err := newClient(t, r.RefOf("crafter/other"), "", "").Labels(ctx, "latest"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("an unknown repository: %v", err)
+	}
+	r.TagAs("crafter/api", "v1", api)
+	c := newClient(t, r.RefOf("crafter/api"), "", "")
+	if d, err := c.Digest(ctx, "v1"); err != nil || d != api {
+		t.Errorf("TagAs: %q %v", d, err)
+	}
+	r.Untag("crafter/api", "v1")
+	if _, err := c.Digest(ctx, "v1"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Untag: %v", err)
+	}
+	release := r.Hold()
+	ctx2, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	if _, err := c.Digest(ctx2, "latest"); err == nil {
+		t.Error("a request was answered while held")
+	}
+	release()
+	if _, err := c.Digest(ctx, "latest"); err != nil {
+		t.Errorf("after release: %v", err)
 	}
 }
