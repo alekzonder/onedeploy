@@ -366,6 +366,9 @@ wait_line_after() {
 
 # looks counts the looks of the master at the registry in the registry's
 # log: every look asks for the digest of the description's tag latest.
+# Every read of that tag is counted, a person's "release next" (and
+# "release create") included: no such command may run inside a wait_looks
+# window.
 looks() { grep -cE " (GET|HEAD) /v2/${PREFIX}/deploy-config/manifests/latest " "$WORK/registry/registry.log" || true; }
 
 looks_grew() { [ "$(looks)" -ge "$(($1 + $2))" ]; }
@@ -928,7 +931,9 @@ stage_approve() {
 
 	step "onedeploy release next: what a release would be made of now"
 	expect_next "ready: every build of $(short_of 1) is done" "the set is ready by the report"
-	expect_in "$OUT" "new" "the versions in the registry are new"
+	grep -Eq "^app +- +1  $(short_of 1) +new$" <<<"$OUT" || die "release next does not mark version 1 of app new:
+$OUT"
+	info "ok: the versions in the registry are new"
 	expect_in "$OUT" "create it:  onedeploy release create ${PRODUCT}" "release next says how to make the release"
 
 	step "onedeploy release create --yes: a person makes release 1"
@@ -1113,9 +1118,10 @@ stage_not_done() {
 # gets no number, is not stored and makes nothing.
 stage_refused() {
 	step "a pushed document that cannot be a release: refused, no number, nothing planned or notified"
-	local plans_before notes_before code=0
+	local plans_before notes_before from code=0
 	plans_before=$(od plans "$PRODUCT" | wc -l)
 	notes_before=$(notes_count)
+	from=$(looks)
 	pushed_doc 9 | sed 's/^format: 1$/format: 2/' >"$WORK/refused.yaml"
 	OUT=$(od release push -f "$WORK/refused.yaml" 2>&1) || code=$?
 	show "$OUT"
@@ -1124,6 +1130,11 @@ stage_refused() {
 	run_od releases "$PRODUCT"
 	[ "$(releases_count)" = 5 ] || die "the refused document got a number"
 	info "ok: the refused document got no number"
+	# A stored document would have made automation plan at once, and the
+	# next look would have released the registry's set over it: wait for
+	# that look before saying nothing happened.
+	wait_looks "$from" 1
+	[ "$(releases_count)" = 5 ] || die "a release was made after the refused document"
 	[ "$(od plans "$PRODUCT" | wc -l)" = "$plans_before" ] || die "a plan was made after the refused document"
 	info "ok: nothing was planned"
 	[ "$(notes_count)" = "$notes_before" ] || die "a notification was sent for the refused document"
