@@ -15,8 +15,29 @@ that plan is the environment's `deploy` mode, set in
 
 Plans and deployments of automation carry the name `automation` where a
 person's carry the name of their token (`by automation` in `plans`,
-`deployments` and `history`). Who can make automation deploy, through a
-release, is in [who can deploy](/release-document#who-can-deploy).
+`deployments` and `history`).
+
+Releases, which automation takes to the environments, come from three
+places, and automation treats them all alike:
+
+- the master makes them itself, with `release: auto` in
+  [server.yaml](/server#products), of the images the builder pushed to the
+  registry ([what the master reads in the
+  registry](/release-document#what-the-master-reads-in-the-registry)), when
+  the builder's [report](/release-document#the-builders-report) says every
+  build is done, or when nobody reported the versions within
+  `registry.wait` and no build is recorded as not done ([when a release is
+  made](/release-document#when-a-release-is-made));
+- a person makes them with [`onedeploy release
+  create`](/cli#onedeploy-release-create), in either mode, after
+  [`onedeploy release next`](/cli#onedeploy-release-next) showed what the
+  release would hold;
+- a person or a pipeline pushes a document with [`onedeploy release
+  push`](/cli#onedeploy-release-push).
+
+So who can make automation deploy is whoever holds a `user` token, and,
+with `release: auto`, whoever can push images to the registry of the
+product (the builder's `publisher` token only reports how its runs ended).
 
 A master upgraded from a version without automation starts with
 automation on for every environment: at the first start an environment
@@ -103,7 +124,8 @@ head line.
 
 An environment is reconciled when:
 
-- a release of its product is accepted;
+- a release of its product is accepted: pushed, made by `release create`,
+  or made by the master itself (`release: auto`);
 - one of its pins is set or removed;
 - a deployment of the environment ends;
 - the verified release of the environment its `after` names grows;
@@ -228,8 +250,10 @@ crafter/testing: plan 16 for release 16 failed its checks (secrets); retry with:
 When notify is enabled, each event is also sent as a
 [notification](/notifications) through onenotify, with the changed
 services, the source, and for a failure the step, its error and the last
-lines of its log; a rejected release and an agent that goes offline or
-comes back are notified too.
+lines of its log; an agent that goes offline or comes back is notified
+too, and so is, with `release: auto`, a set in the registry that cannot
+make a release (`release-failed`, before automation of the environments
+has anything to do).
 
 ## What status shows
 

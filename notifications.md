@@ -3,9 +3,9 @@ title: Notifications
 description: How the master tells people what happens through onenotify - the notify section of server.yaml, the seven kinds of notifications with their texts, what is never sent, and how to test the setup.
 ---
 
-The master tells people what happens: a plan is ready or failed, a
-deployment ended, a release was rejected, an agent went offline or came
-back. It hands every notification to
+The master tells people what happens: a set of images in the registry
+cannot make a release, a plan is ready or failed, a deployment ended, an
+agent went offline or came back. It hands every notification to
 [onenotify](https://github.com/alekzonder/onenotify), the tool of the same
 family that delivers to Telegram, mail or ntfy with its own queue and
 retries, as [onebuilder](https://github.com/alekzonder/onebuilder) does.
@@ -32,7 +32,7 @@ notify:
   config: ""                # onenotify's --config; empty: its default
   channels: []              # empty: every enabled channel of onenotify
   tags: [deploy]
-  on: [release-rejected, plan-ready, plan-failed, apply-succeeded, apply-failed, agent-offline, agent-online]
+  on: [release-failed, plan-ready, plan-failed, apply-succeeded, apply-failed, agent-offline, agent-online]
 ```
 
 | Key | Meaning | Default |
@@ -42,7 +42,7 @@ notify:
 | `notify.config` | onenotify's configuration file, relative to the directory of server.yaml | onenotify's default |
 | `notify.channels` | the channels to send to (`--channel`, repeated) | every enabled channel |
 | `notify.tags` | tags of every message (`--tag`, repeated) | none |
-| `notify.on` | the kinds to send, from the table below; an unknown kind is an error that names it | all seven |
+| `notify.on` | the kinds to send, from the table below; an unknown kind is an error that names it (`release-rejected`, which an earlier version sent, is one) | all seven |
 
 When notify is enabled and the command cannot be found, `onedeploy server
 validate` and the start of the master say so as a warning (`notify.command
@@ -53,11 +53,11 @@ installed`); the master starts anyway.
 
 | Kind | Level | Title | When |
 |---|---|---|---|
+| `release-failed` | `error` | `RELEASE FAILED crafter` | the set a product with `release: auto` reads in the registry cannot make a release; when the set and reason are first read (see [release-failed](#release-failed)) |
 | `plan-ready` | `info` | `PLAN crafter/production` | automation built a plan: it applies it now (`deploy: auto`) or it waits for `onedeploy apply` (`deploy: approve`) |
 | `plan-failed` | `error` | `PLAN FAILED crafter/testing` | a plan of automation failed its checks; once per target (see [automation](/automation#when-something-fails)) |
 | `apply-succeeded` | `ok` | `APPLIED crafter/testing` | a deployment applied, of automation or of a person |
 | `apply-failed` | `error` | `APPLY FAILED crafter/testing` | a deployment failed, of automation or of a person |
-| `release-rejected` | `error` | `RELEASE REJECTED crafter` | a release document that cannot be used was stored as rejected (pushed or taken from the registry); once per document |
 | `agent-offline` | `warning` | `AGENT OFFLINE host-b` | an agent was silent for `agent_timeout` |
 | `agent-online` | `ok` | `AGENT ONLINE host-b` | an agent that was offline calls again |
 
@@ -69,6 +69,41 @@ updated; the versions of its secrets that change follow on a line `secrets:
 db_password 3 -> 4`. A service on several hosts with the same change is one
 line. `source` is the release with its short commit and the first line of
 the commit message.
+
+An artifact built from a working tree with uncommitted changes carries the
+mark `modified tree` after its commit, `api: 14 (9f8e7d6) -> 16 (a1b2c3d,
+modified tree)`, or alone when the commit is unknown, `16 (modified tree)`.
+The mark is information for people: it changes nothing in what is deployed.
+
+### release-failed
+
+A product with `release: auto` whose set in the registry cannot make a
+release (see [When a release is made](/release-document#when-a-release-is-made)):
+the reason, the description image and every image its services follow,
+with the version and the short commit read from their labels, `not read`
+for an image whose version was not read. No release number is spent on
+such a set.
+
+```text
+[deploy-01] RELEASE FAILED crafter
+
+reason: description: service "web": artifact is required: the service is in an environment
+description: registry.example.internal/crafter/deploy-config 5 (77aa001)
+registry.example.internal/crafter/api: 15 (a1b2c3d, modified tree)
+registry.example.internal/crafter/web: not read
+look: onedeploy release next crafter
+```
+
+It is sent when a set (the versions read) and reason is read for the
+first time: the next looks at the same set are quiet, another set that
+cannot make a release is told about again. The master remembers only the
+last set and reason it told about, in memory only: a set that comes back
+after another one was told about is told again, and after a restart the
+same set may be told about once more. A set that waits for a
+tag that may still come (`waiting`) is not a failure and is not sent. A
+product with `release: approve` gets no `release-failed`: a person sees
+the reason in `onedeploy release next`. At most 30 images are listed, then
+`… and <k> more`.
 
 ### plan-ready
 
@@ -93,6 +128,21 @@ With `deploy: auto` the last line is `applying now`:
 [deploy-01] PLAN crafter/testing
 
 api: - -> 14 (9f8e7d6)
+dev: 12 (4c1a0b2) -> 14 (9f8e7d6)
+  secrets: api_key - -> 1, db_password 3 -> 4
+old: 12 (4c1a0b2) -> -
+worker: record of 14 is refreshed
+source: release 118 (a1b2c3d fix login redirect)
+warning: service dev: version 14 is not what testing runs now (testing runs 12)
+applying now
+```
+
+A plan with an artifact built from a modified tree:
+
+```text
+[deploy-01] PLAN crafter/testing
+
+api: 14 (9f8e7d6) -> 16 (a1b2c3d, modified tree)
 dev: 12 (4c1a0b2) -> 14 (9f8e7d6)
   secrets: api_key - -> 1, db_password 3 -> 4
 old: 12 (4c1a0b2) -> -
@@ -172,19 +222,6 @@ rollback: onedeploy rollback crafter testing
 by its error and the last 20 lines of its log, then what was applied and
 what was not.
 
-### release-rejected
-
-```text
-[deploy-01] RELEASE REJECTED crafter
-
-release: 119
-reason: artifacts: service dev: no artifact with module docker
-commit: a1b2c3d add the dev service
-```
-
-`commit` is what the document says, as far as it could be read; `unknown`
-when it names none.
-
 ### agent-offline and agent-online
 
 ```text
@@ -220,7 +257,7 @@ offline or comes back.
   them).
 
 Texts are built partly from what comes from outside (names, versions,
-commit messages, the reason of a rejected release, module errors, log
+commit messages, module errors, log
 lines), and none of it can pass for a line of the master's own, such as
 `apply:` or `retry:`:
 
@@ -237,7 +274,8 @@ lines), and none of it can pass for a line of the master's own, such as
   characters.
 
 A text is at most 4000 bytes. The master's own lines at the end (`apply:`,
-`applying now`, `retry:`, `rollback:`, `revision:`, `took:`, `by:`) are
+`applying now`, `retry:`, `rollback:`, `revision:`, `took:`, `by:`,
+`look:`) are
 always kept: when the rest is too long, the oldest log lines of a failed
 step are left out first (a line `  …` says so), then the rest is cut and
 ends with `… (cut)`, just before those lines.

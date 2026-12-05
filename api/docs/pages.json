@@ -88,7 +88,7 @@
       "route": "/getting-started",
       "title": "Getting started",
       "url": "https://alekzonder.github.io/onedeploy/getting-started",
-      "description": "Install onedeploy, validate documents, drive the docker module by hand, run a master and an agent and deploy, update and roll back a service, then let automation release from a registry with notifications and a secret; the local demo."
+      "description": "Install onedeploy, validate documents, drive the docker module by hand, run a master and an agent and deploy, update and roll back a service, then let the master make releases from the builder's images in a registry, with automation, notifications and a secret; the local demo."
     },
     {
       "contentType": "doc",
@@ -164,7 +164,7 @@
       "route": "/release-document",
       "title": "The release document",
       "url": "https://alekzonder.github.io/onedeploy/release-document",
-      "description": "What onebuilder publishes for a commit - the product file and the artifact of every build. Every key and rule."
+      "description": "A release - the product file and the version of every image the product follows. Every key and rule."
     },
     {
       "contentType": "doc",

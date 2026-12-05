@@ -23,10 +23,8 @@ its [HTTP API](/api).
 
 The product describes itself in a `.onedeploy.yaml` file in its repository.
 
-**onedeploy is under construction.** Every change is planned and applied by
-a person today; the automation comes next (see [Status](#status)).
-Everything in this documentation describes what is in the code now; what is
-planned is marked as such.
+Everything in this documentation describes what is in the code now; what
+the first version leaves out is listed under [Status](#status).
 
 ## The model in short
 
@@ -36,7 +34,8 @@ planned is marked as such.
 | Environment | A named place a product runs in: `testing`, `production`. Everything is tracked per pair product and environment. |
 | Service | One thing the product runs, deployed by one module. |
 | Product file | `.onedeploy.yaml` in the repository: the services, the module and the params of each, and the environments each one is in. See [the product file](/product-file). |
-| Release | A document onebuilder publishes for a commit: the product file of that commit and the artifact (image, version, commit) of every build. It never changes; the master numbers them per product. See [the release document](/release-document). |
+| Release | A document the master makes of what the registry holds: the product file read from the description image and the version (and commit) of every image the services follow. It never changes; the master numbers them per product. See [the release document](/release-document). |
+| Report | What the builder tells the master after a run: how every build of a commit ended. A clean report lets the master release; a failed build holds it. See [the builder's report](/release-document#the-builders-report). |
 | State | The complete, self-contained description of what should run in one environment of one product. It holds no reference to a release. See [the state document](/state). |
 | Revision | One state an environment was given, numbered per environment. The newest is the desired state. See [history](/history). |
 | Plan | What an apply would change on every host, with the results of checks, stored before anything is touched. See [plan and apply](/plan-and-apply). |
@@ -48,13 +47,15 @@ planned is marked as such.
 The path of a change:
 
 ```text
-git ─► onebuilder ─► registry (images) + release document
-                              │  onedeploy release push
-                              ▼
-            master: release ─► plan ─► apply ─► new revision
-                              │  tasks
-                              ▼
-            agent on each host ─► module (docker) ─► containers
+git ─► onebuilder ─► registry: the images of the services
+            │                  and the image with .onedeploy.yaml
+            │ the report of a run      ▲
+            ▼                          │ the master reads labels and the file
+          master: release N ◄──────────┘ (by itself, or "onedeploy release create")
+            │  plan ─► apply ─► new revision
+            │  tasks
+            ▼
+          agent on each host ─► module (docker) ─► containers
 ```
 
 ## Status
@@ -62,11 +63,12 @@ git ─► onebuilder ─► registry (images) + release document
 | | Works today | Not yet |
 |---|---|---|
 | Documents | The product file, the release and the state document: strict parsing, merging, `validate`, deriving a state from a release, comparing two states. | |
-| Master | `onedeploy server`: the store, the HTTP API with its OpenAPI document, tokens of three kinds, the audit log, releases (pushed, or taken from the registry: see [the release document](/release-document)), plans with checks (with the versions of secrets in OpenBao), deployments, revisions, rollback and retry. | Retention of old plans and deployments. |
+| Master | `onedeploy server`: the store, the HTTP API with its OpenAPI document, tokens of three kinds, the audit log, releases made from the registry by the master itself or by a person, and pushed ones (see [the release document](/release-document)), the builder's reports, plans with checks (with the versions of secrets in OpenBao), deployments, revisions, rollback and retry. | Retention of old plans and deployments. |
 | Agent | `onedeploy agent`: registration, long polls, tasks, its own state and journal, status reports, [secret files](/secrets) read from OpenBao. | |
 | Commands | The client commands: `release`, `plan`, `apply`, `rollback`, `retry`, `status`, `history`, `state`, `releases`, `plans`, `deployments`, `logs`, `agents`, `audit`, `pin`, `unpin`, `pins`, `hold`, `resume`; and `validate`, `module list`, `version`. See [the command line](/cli). | |
 | Modules | The protocol and the SDK `pkg/module`; the `docker` module with the rolling update. | |
-| Automation | [Automation](/automation): `deploy: auto` and `approve`, `after` and the verified release, the failure policy, the periodic look at the versions of secrets; [pins and hold](/plan-and-apply#pins-and-hold); [notifications](/notifications) through onenotify. | See [not there yet](/plan-and-apply#not-there-yet). |
+| Automation | [Automation](/automation): `deploy: auto` and `approve`, `after` and the verified release, the failure policy, the periodic look at the versions of secrets; [pins and hold](/plan-and-apply#pins-and-hold); [notifications](/notifications) through onenotify. | Healing a drift on the hosts, and acting for a host added to an environment: `status` shows both, a person plans and applies (see [what automation does not do](/automation#what-automation-does-not-do)). |
+| Interface | The [command line](/cli) and the [HTTP API](/api). | A web interface. |
 
 ## Where to go next
 
@@ -477,42 +479,53 @@ may call it ([the table](#routes)):
 
 | Kind | Who uses it | What it may call |
 |---|---|---|
-| `user` | a person, through the client commands | everything below `/api/v1/` except the routes of the agents: releases, plans, deployments, states, status, pins, hold, agents, audit; it may also push releases |
-| `publisher` | the CI of one product | only `POST /api/v1/products/{product}/releases` and `POST /api/v1/products/{product}/releases/check`, and only for its own product: `the publisher token of crafter may push releases of crafter only, not of flat683` |
+| `user` | a person, through the client commands | everything below `/api/v1/` except the routes of the agents: releases, plans, deployments, states, status, pins, hold, agents, audit; it may also push releases, ping and send build reports |
+| `publisher` | the builder of one product | only `POST /api/v1/products/{product}/builds/report`, and only for its own product: `the publisher token of crafter may report the builds of crafter only, not of flat683`; pushing a release, the ping and the next release take a user token |
 | `agent` | one agent | only the routes below `/api/v1/agent/`, and in its hello only the pairs `<product>/<environment>` given when the token was made |
 
 Without a token or with an unknown one the answer is 401: `a token is
 required: send it as Authorization: Bearer <token>`, `the token is unknown
 or revoked`. A token of the wrong kind is 403: `a publisher token may not
-call GET /api/v1/agents`. The master stores only the SHA-256 hash of a
+call POST /api/v1/products/crafter/releases`. The master stores only the SHA-256 hash of a
 token; tokens and the `Authorization` header never appear in its logs, its
 answers or the audit log.
 
 ## Errors
 
-A failure is answered with a status code and a JSON body with one field,
-`error`, a sentence for a person:
+A failure is answered with a status code and a JSON body whose field
+`error` is a sentence for a person:
 
 ```json
 {"error":"plan 2 is cancelled: only a ready plan can be applied"}
 ```
 
-A refused release push adds `number`, the number under which the rejected
-release was kept: `{"error":"release: created is required","number":3}`.
-Decide by the status code, never by the text:
+A release push that is refused is a 422 with the reason as `error`:
+`{"error":"release: created is required"}`. Decide by the status code,
+never by the text; where the code alone is not enough, a `reason` tells a
+program what kind of failure it is:
+
+| `reason` | Code | When |
+|---|---|---|
+| `agents_busy`, `agents_silent` | 503 | a plan was not built because agents did not answer in time (see [plan](#plan)) |
+| `task_ended` | 409 | log lines of a task that has ended |
+| `nothing_new` | 409 | a release of the next set asked for, and the last release has its versions (see [the next release](#the-next-release)) |
+| `set_changed` | 409 | a release of the next set asked for with a `key` that is no longer the set's |
+| `no_registry` | 409 | the next release of a product without a `registry` section |
+
+The codes:
 
 | Code | When |
 |---|---|
-| 400 | a bad request: a body that is not the expected JSON (`request body: json: unknown field "colour"`), a bad number or duration in the path or the query (`limit "0": must be a number from 1 to 1000`) |
+| 400 | a bad request: a body that is not the expected JSON (`request body: json: unknown field "colour"`), a build report that cannot be read (`unsupported report format 2`), a bad number or duration in the path or the query (`limit "0": must be a number from 1 to 1000`) |
 | 401 | no token, or an unknown or revoked one |
 | 403 | a token of a kind the route does not allow, a publisher of another product, an agent that names pairs its token does not allow |
 | 404 | an unknown product, environment, release, revision, plan, deployment, agent or task; an unknown route: `no such route: GET /api/v1/nope` |
 | 405 | a known path with another method; the `Allow` header lists the methods |
-| 409 | a conflict with the current state: `nothing to roll back to`, `plan 2 is cancelled: only a ready plan can be applied`, `the environment changed since this plan was built; build a new plan`, `deployment 4 is running for crafter/testing`, `agent web-2 is not registered: send hello first`; for an agent also another protocol or another host (see [the agents' side](#the-agents-side)) |
+| 409 | a conflict with the current state: `nothing new: the registry holds what release 8 of crafter has`, `nothing to roll back to`, `plan 2 is cancelled: only a ready plan can be applied`, `the environment changed since this plan was built; build a new plan`, `deployment 4 is running for crafter/testing`, `agent web-2 is not registered: send hello first`; for an agent also another protocol or another host (see [the agents' side](#the-agents-side)) |
 | 413 | a body larger than 4 MiB |
-| 422 | a request the master understood but cannot carry out: a rejected release, `unknown source "bogus"`, `nothing to retry: the last plan of crafter/testing did not fail`, a state file for another environment |
+| 422 | a request the master understood but cannot carry out: a release document that cannot be used, a release of a set that cannot make one (`waiting: …`, `cannot be made: …`), `unknown source "bogus"`, `nothing to retry: the last plan of crafter/testing did not fail`, a state file for another environment |
 | 500 | an internal error, `internal error; see the log of the master` |
-| 503 | `the master is stopping` |
+| 503 | `the master is stopping`; `the registry of crafter has not been read yet` |
 
 ## Long polls
 
@@ -547,10 +560,10 @@ variables; with TLS add `--cacert ca.pem` when the certificate has its own CA.
 
 ### Push a release
 
-A publisher (or a user) sends the release document as it is:
+A user sends the release document as it is (a publisher token may not):
 
 ```sh
-curl -s -X POST -H "Authorization: Bearer $PUBLISHER_TOKEN" \
+curl -s -X POST -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/yaml' --data-binary @release.yaml \
   http://127.0.0.1:8443/api/v1/products/crafter/releases
 ```
@@ -561,34 +574,168 @@ curl -s -X POST -H "Authorization: Bearer $PUBLISHER_TOKEN" \
 
 201 with `added: true` for a new release; 200 with `added: false` and the
 number it already has when the master has the same content already; 422 with
-`error` and `number` when the master rejects it (the rejected release is
-kept, once per document: the same document again answers with the same
-number; see [releases](/history#releases)).
+the reason as `error` when the document cannot be a release (it does not
+parse, or it is of another product): nothing is stored, it takes no number,
+and the audit entry of the call (`release.push`) is not ok and carries the
+reason. A release is listed with `made_by` (`report`, `registry`, `create`
+or `push`) and `by`, the name of the token of `create` and `push`; the one
+release asked for also lists its `description` and its `artifacts` (`ref`,
+`version`, `revision`, `modified`), sorted by `ref`; see
+[releases](/history#releases).
 
 ### Ping
 
-A build system that published a [release image](/release-document#how-a-release-reaches-the-master)
-asks the master to look at it now instead of at its next `release.interval`.
-The call carries no data (no body, or `{}`): the master reads the image
-itself. It answers at once and looks in the background:
+A person or a pipeline with a user token asks the master to read the
+[set of the product](/release-document#what-the-master-reads-in-the-registry)
+in the registry now instead of at its next `registry.interval` (the builder
+needs no ping: its [report](#build-report) makes the master look). The call
+carries no data (no body, or `{}`): the master reads the images itself. It
+answers at once and looks in the background:
 
 ```sh
-curl -s -X POST -H "Authorization: Bearer $PUBLISHER_TOKEN" \
+curl -s -X POST -H "Authorization: Bearer $TOKEN" \
   http://127.0.0.1:8443/api/v1/products/crafter/releases/check
 ```
 
 ```json
-{"checking":true,"ref":"registry.example.org/crafter/onedeploy-release"}
+{"checking":true,"ref":"registry.example.internal/crafter/deploy-config"}
 ```
 
-202 always for a product with `release.ref`; several pings while a look
-runs make one more look, and a ping within 2 s of the end of the last look
-is served by one look 2 s after it. A product without `release.ref` is 409: `product
-flat683 has no release.ref: releases are taken only by "onedeploy release
+`ref` is the product's `registry.description`. 202 always for a product
+with a `registry` section; several pings while a look runs make one more
+look, and a ping within 2 s of the end of the last look is served by one
+look 2 s after it. A product without a `registry` section is 409: `product
+flat683 has no registry section: releases come only by "onedeploy release
 push"`. A lost ping loses nothing: the master looks every
-`release.interval` anyway. The release taken is written to the audit log
-under the name `registry`, as a `release.push` whose detail ends with
-`from <ref>@<digest>`.
+`registry.interval` anyway.
+
+### Build report
+
+The builder sends one report per run, with the publisher token of the
+product: how every build of a commit ended. The body is read as it is;
+keys the master does not read are ignored. The keys, the statuses and what
+the master keeps are in [the builder's
+report](/release-document#the-builders-report).
+
+```sh
+curl -s -X POST -H "Authorization: Bearer $PUBLISHER_TOKEN" \
+  -H 'Content-Type: application/json' --data-binary @report.json \
+  http://127.0.0.1:8443/api/v1/products/crafter/builds/report
+```
+
+```json
+{"clean":false,"not_done":["web failed"]}
+```
+
+202 with `clean` (the builds could be read and every build named is done)
+and `not_done` (`web failed`, `the builds could not be read: <text>`;
+empty when clean). A report that changed something makes the master look
+at the registry now; the same bytes again change nothing. 400 with the
+reason for a report that cannot be read (`unsupported report format 2`,
+`build 3: the name is missing`), also for a status longer than 40 bytes or
+with a space, a control or a format character, and for a control or format
+character (U+2028 and U+2029 count as control characters) in `revision` or
+a build's name; control and format characters of `subject` and
+`builds_error` become spaces; 404 for an unknown product. A product keeps
+at most 2000 build outcomes (a report that is not complete adds the builds
+it names to the ones kept, a complete one replaces them): a report that
+would make it keep more is answered 422 (`the report would make crafter
+keep 2002 build outcomes, at most 2000: a complete report replaces them`)
+and stores nothing. A product
+without a `registry` section takes reports too. Versions never come from a
+report.
+
+### The next release
+
+A person sees what a release made now would hold, and makes it. The master
+looks at the set of the product in the registry and judges it against the
+last release (whoever made it), the outcomes of the builds and the last
+build report:
+
+```sh
+curl -s -H "Authorization: Bearer $TOKEN" \
+  http://127.0.0.1:8443/api/v1/products/crafter/releases/next
+```
+
+```json
+{"product":"crafter","mode":"approve","state":"ready","held":"report",
+ "line":"waiting for the report of the build until 10:22 UTC",
+ "key":"description=4\nregistry.example.internal/crafter/api=16\nregistry.example.internal/crafter/web=32",
+ "last":8,"looked":"2026-12-05T10:12:30Z","new":true,
+ "images":[
+  {"ref":"registry.example.internal/crafter/api","release":{"ref":"registry.example.internal/crafter/api","version":"15"},
+   "registry":{"ref":"registry.example.internal/crafter/api","version":"16","revision":"a1b2c3d"},"new":true},
+  {"ref":"registry.example.internal/crafter/web","release":{"ref":"registry.example.internal/crafter/web","version":"32"},
+   "registry":{"ref":"registry.example.internal/crafter/web","version":"32"},"new":false},
+  {"ref":"registry.example.internal/crafter/deploy-config","description":true,
+   "release":{"ref":"registry.example.internal/crafter/deploy-config","version":"4"},
+   "registry":{"ref":"registry.example.internal/crafter/deploy-config","version":"4"},"new":false}]}
+```
+
+`state` is the set against the last release:
+
+| `state` | `line` | A release can be made |
+|---|---|---|
+| `ready` | `ready: every build of a1b2c3d is done`, `ready: no report named these versions within 10m0s, and no build is recorded as not done` | yes; automation of a `release: auto` product makes it |
+| `ready` with `held: build` | `waiting: web failed at a1b2c3d (reported 10:12 UTC)`, `waiting: the builds of a1b2c3d could not be read (reported 10:12 UTC)` | yes, by a person; automation does not while a build is recorded as not done |
+| `ready` with `held: report` | `waiting for the report of the build until 10:22 UTC` | yes, by a person; automation waits for the report until `registry.wait` after the set last changed |
+| `nothing-new` | `nothing new` | no: the last release has these versions |
+| `waiting` | `waiting: <reason>` | no: an image or a version tag is missing; it may come |
+| `unusable` | `cannot be made: <reason>` | no: what is published cannot make a release |
+| `unread` | `the registry has not been read yet` | no |
+
+A ready set is released by automation when a clean build report, not used
+yet, arrived less than `registry.wait` ago (its commit goes into the
+release), or else when no build is recorded as not done and the set has
+not changed for `registry.wait`. A build recorded as not done holds the set
+for as long as it stays recorded. Times are UTC; commits are shown by their
+first 7 characters; at most three builds are named, then `(and N more)`.
+
+`images` pair every image of the set with the same ref in the last release
+(`release`, absent when it has none), the followed images by ref, then the
+description (`description: true`); `new` is set on an image the registry
+gave a version whose version differs from the last release's or that the
+last release lacks (never on an image not pushed yet), and on the answer
+when any image is new. `last` is the number of the last release, 0
+when there is none. `looked` is when the set shown was read. When the
+registry fails or does not answer within 15 s, the answer is still 200: the
+set of the last look that worked, with `registry_error` saying why the
+newest look failed. `?remembered=true` asks the registry nothing and
+answers the set of the last look (`state: unread` before the first one). A
+product without a `registry` section is 409 with the reason `no_registry`:
+`product flat683 has no registry section: releases come only by "onedeploy
+release push"`. Reading the next release is not audited.
+
+To make the release, send the `key` that was shown (or no body, or `{}`, to
+release whatever the master read at its last look; it does not look
+again):
+
+```sh
+curl -s -X POST -H "Authorization: Bearer $TOKEN" \
+  -d '{"key":"description=4\nregistry.example.internal/crafter/api=16\nregistry.example.internal/crafter/web=32"}' \
+  http://127.0.0.1:8443/api/v1/products/crafter/releases/next
+```
+
+```json
+{"number":9,"bypassed":"the report of the build until 10:22 UTC"}
+```
+
+201 with the number of the release, made by `create` under the name of the
+token, in either release mode; the commit and subject of the release are
+those of the clean report in force, none otherwise. `bypassed` says what
+held the set when a person made the release anyway; it is absent when
+nothing held it. The release triggers automation like a pushed one. The
+audit entry (`release.create`) says `release 9 made from the registry`,
+with `, around: <what held it>` when something did. A refusal spends no
+release number:
+
+| Code | `reason` | `error` |
+|---|---|---|
+| 409 | `nothing_new` | `nothing new: the registry holds what release 8 of crafter has` |
+| 409 | `set_changed` | `the registry changed since it was shown: run "onedeploy release next crafter" again` |
+| 409 | `no_registry` | `product flat683 has no registry section: releases come only by "onedeploy release push"` |
+| 422 | | the `line` of the set: `waiting: <reason>` or `cannot be made: <reason>` |
+| 503 | | `the registry of crafter has not been read yet`, followed by `: <why the look failed>` when one did |
 
 ### Plan
 
@@ -852,8 +999,9 @@ this agent speaks 1: upgrade the agent`, and keeps trying with its backoff
 The rule of compatibility: **adding an optional field** to a body of the
 agent routes **does not change the number**, because on these routes both
 sides ignore fields they do not know, and no schema of their bodies in the
-[OpenAPI document](#the-reference) forbids them (the user and publisher
-routes refuse them: `request body: json: unknown field "colour"`). Anything else (a new
+[OpenAPI document](#the-reference) forbids them (the user routes refuse
+them: `request body: json: unknown field "colour"`; the build report ignores
+the keys it does not read, as a contract with the builder). Anything else (a new
 required field, a field whose meaning changes, a new rule) is a new number.
 Upgrade the master first, then the agents.
 
@@ -875,8 +1023,11 @@ action written to the audit log, `-` when the call is not audited.
 
 | Route | Tokens | Audit | What it does |
 |---|---|---|---|
-| `POST /api/v1/products/{product}/releases` | user, publisher | `release.push` | Push a release document (YAML body); 201 new (triggers automation), 200 known, 422 rejected |
-| `POST /api/v1/products/{product}/releases/check` | user, publisher | `release.check` | The ping: look at the release image `<release.ref>:latest` now; no body or `{}`; 202 `{"checking":true,"ref":"…"}`, 409 without `release.ref` |
+| `POST /api/v1/products/{product}/builds/report` | user, publisher | `build.report` | The builder's report of a run (JSON, unknown keys ignored); 202 `{"clean":false,"not_done":["web failed"]}`, 400 unreadable; makes the master look at the registry |
+| `POST /api/v1/products/{product}/releases` | user | `release.push` | Push a release document (YAML body); 201 new (triggers automation), 200 known, 422 refused (not stored) |
+| `POST /api/v1/products/{product}/releases/check` | user | `release.check` | The ping: read the set of the product in the registry now; no body or `{}`; 202 `{"checking":true,"ref":"…"}`, 409 without a `registry` section |
+| `GET /api/v1/products/{product}/releases/next` | user | - | The next release: the set in the registry against the last release; looks now unless `remembered=true`; 409 `no_registry` |
+| `POST /api/v1/products/{product}/releases/next` | user | `release.create` | Make a release of the set of the last look; body none, `{}` or `{"key":"…"}`; 201 `{"number":9}` (triggers automation), 409 `nothing_new` / `set_changed` / `no_registry`, 422 the set cannot make one, 503 not read yet |
 | `GET /api/v1/products/{product}/releases` | user | - | List the releases of a product, newest first; `limit` |
 | `GET /api/v1/products/{product}/releases/{number}` | user | - | One release with its document; `number` may be `latest` |
 | `POST /api/v1/agent/hello` | agent | `agent.hello` | Register an agent; answers the heartbeat, the protocol and a session |
@@ -926,8 +1077,29 @@ that plan is the environment's `deploy` mode, set in
 
 Plans and deployments of automation carry the name `automation` where a
 person's carry the name of their token (`by automation` in `plans`,
-`deployments` and `history`). Who can make automation deploy, through a
-release, is in [who can deploy](/release-document#who-can-deploy).
+`deployments` and `history`).
+
+Releases, which automation takes to the environments, come from three
+places, and automation treats them all alike:
+
+- the master makes them itself, with `release: auto` in
+  [server.yaml](/server#products), of the images the builder pushed to the
+  registry ([what the master reads in the
+  registry](/release-document#what-the-master-reads-in-the-registry)), when
+  the builder's [report](/release-document#the-builders-report) says every
+  build is done, or when nobody reported the versions within
+  `registry.wait` and no build is recorded as not done ([when a release is
+  made](/release-document#when-a-release-is-made));
+- a person makes them with [`onedeploy release
+  create`](/cli#onedeploy-release-create), in either mode, after
+  [`onedeploy release next`](/cli#onedeploy-release-next) showed what the
+  release would hold;
+- a person or a pipeline pushes a document with [`onedeploy release
+  push`](/cli#onedeploy-release-push).
+
+So who can make automation deploy is whoever holds a `user` token, and,
+with `release: auto`, whoever can push images to the registry of the
+product (the builder's `publisher` token only reports how its runs ended).
 
 A master upgraded from a version without automation starts with
 automation on for every environment: at the first start an environment
@@ -1014,7 +1186,8 @@ head line.
 
 An environment is reconciled when:
 
-- a release of its product is accepted;
+- a release of its product is accepted: pushed, made by `release create`,
+  or made by the master itself (`release: auto`);
 - one of its pins is set or removed;
 - a deployment of the environment ends;
 - the verified release of the environment its `after` names grows;
@@ -1139,8 +1312,10 @@ crafter/testing: plan 16 for release 16 failed its checks (secrets); retry with:
 When notify is enabled, each event is also sent as a
 [notification](/notifications) through onenotify, with the changed
 services, the source, and for a failure the step, its error and the last
-lines of its log; a rejected release and an agent that goes offline or
-comes back are notified too.
+lines of its log; an agent that goes offline or comes back is notified
+too, and so is, with `release: auto`, a set in the registry that cannot
+make a release (`release-failed`, before automation of the environments
+has anything to do).
 
 ## What status shows
 
@@ -1205,8 +1380,9 @@ Source: https://alekzonder.github.io/onedeploy/cli
   [the agent](/agent).
 - **The client commands** talk to the master over its [HTTP API](/api): they
   push releases, plan, apply, roll back and look at what happened. They need
-  the address of the master and a `user` token (a `publisher` token is
-  enough for `release push`).
+  the address of the master and a `user` token (a `publisher` token may
+  only send the builder's [report](/release-document#the-builders-report),
+  which no command does).
 - **Local commands** need nothing but the files they read:
   [`validate`](#onedeploy-validate), [`module list`](#onedeploy-module-list),
   [`version`](#onedeploy-version).
@@ -1374,12 +1550,25 @@ current user) as a strict document and prints OK, the file, the products
 with their environments and the secrets provider. Unknown keys, a missing
 tls, a bad duration, a bad name, a wrong "after", an unknown secrets
 provider, a token file of the provider or a password or CA file of a
-product's release section that is missing or cannot be read, and a bad
-release.ref are errors; a token file of the provider or a password file
-that its group or anybody can read is a warning. A product with release.ref
-gets a line "release: <ref>:latest every <interval>". The files named by
-tls are not opened, and neither the provider, the registry nor any agent is
-contacted.
+product's registry section that is missing or cannot be read, a bad
+`registry.description`, a `release` other than `auto` or `approve`,
+`release: auto` without a registry section, and an unknown kind in
+`notify.on` are errors; a token file of the provider or a password file
+that its group or anybody can read, and an enabled notify whose command is
+not found, are warnings. Every product gets a line `release: auto|approve`;
+a product with a registry section gets a line `registry:
+<description>:latest every <interval>, wait <wait>`:
+
+```text
+OK ./server.yaml
+  product crafter: production, testing
+    release: auto
+    registry: registry.example.internal/crafter/deploy-config:latest every 30s, wait 10m0s
+  secrets: none
+```
+
+The files named by tls are not opened, and neither the provider, the
+registry nor any agent is contacted.
 
 Exit codes: 0 the configuration is valid, 2 it is not or cannot be read.
 
@@ -1394,8 +1583,8 @@ onedeploy server validate -c ./server.yaml
 onedeploy server token
 ```
 
-Tokens authenticate people (user), agents (agent) and CI pipelines that
-publish releases (publisher). The commands open the database of the master,
+Tokens authenticate people (user), agents (agent) and the builder of a
+product, which may only send its reports of builds (publisher). The commands open the database of the master,
 `<paths.data>/onedeploy.db` of its configuration, directly: the master does not
 have to be running. A token is shown once, when it is created; only its
 SHA-256 hash is stored.
@@ -1415,6 +1604,11 @@ onedeploy server token create
 Creates a token and prints its plain text alone on stdout, so that a script
 can capture it; a note on stderr says it is shown only once. Only the hash is
 stored.
+
+A `publisher` token may only send the builder's reports of its product
+(`POST /api/v1/products/<product>/builds/report`, see [the builder's
+report](/release-document#the-builders-report)); pushing a release and
+`release check` take a `user` token.
 
 | Flag | Meaning |
 |---|---|
@@ -1555,22 +1749,27 @@ onedeploy agent history --output json
 onedeploy release
 ```
 
-A release is the document onebuilder publishes for a commit of a product:
-the product file of that commit and the artifacts built from it. The master
-keeps every release it is given, numbered per product; one that cannot be
-used is kept as rejected, with the reason.
+A release is a document: the product file and the versions of the images
+the services follow. The master keeps every release, numbered per
+product, and says how each was made.
 
-A product with release.ref in the master's configuration has its releases
-taken from the registry: the image <ref>:latest holds /release.yaml, and the
-master looks at it every release.interval and when asked by "release
-check". "release push" gives the master a document directly. See [how a
-release reaches the master](/release-document#how-a-release-reaches-the-master).
+A product with a registry section in the master's configuration has its
+set read from the registry: the description image
+`<registry.description>:latest` and the images its services follow. The
+master looks at it every `registry.interval` and when asked by `release
+check`. `release next` shows what the registry holds against the last
+release and `release create` makes a release of it. `release push` gives the
+master a document written by hand; one that cannot be a release is refused
+and not stored. See [what the
+master reads in the registry](/release-document#what-the-master-reads-in-the-registry).
 
 A client command: the master and the token come from [the usual places](#connecting-to-the-master).
 
 ```sh
 onedeploy release push -f release.yaml
 onedeploy release check crafter
+onedeploy release next crafter
+onedeploy release create crafter
 onedeploy release show crafter latest
 ```
 
@@ -1586,8 +1785,18 @@ product key of the document. A document the master already has (the same
 content) is not stored again.
 
 Prints `release <n> of <product> accepted`, or `already known as release
-<n>`. A release the master rejects is stored as rejected; the command prints
-the reason and exits 1.
+<n>`. A document that cannot be a release (it does not parse, or it is of
+another product) is refused and not stored, and takes no number: the
+command prints `release of <product> refused: <reason>` and exits 1.
+
+In a product with `release: auto` a document pushed by hand is followed,
+at the next look, by a release of what the registry holds: the set is
+compared with the last release, whoever made it, unless a build is
+recorded as not done (see [when a release is
+made](/release-document#when-a-release-is-made)).
+
+It takes a user token: a publisher token may only send the builder's
+report (the master answers 403).
 
 A client command: the master and the token come from [the usual places](#connecting-to-the-master).
 
@@ -1595,7 +1804,7 @@ A client command: the master and the token come from [the usual places](#connect
 |---|---|
 | `-f, --file string` | the release document; - reads stdin |
 
-Exit codes: 0 accepted or already known, 1 rejected or the call failed, 2 a usage or configuration error.
+Exit codes: 0 accepted or already known, 1 refused or the call failed, 2 a usage or configuration error.
 
 ```sh
 onedeploy release push -f release.yaml
@@ -1608,18 +1817,19 @@ cat release.yaml | onedeploy release push -f - crafter
 onedeploy release check <product>
 ```
 
-Asks the master to look at the image `<release.ref>:latest` of the product
-now, instead of at its next `release.interval` (the "ping" a build system
-sends after it published a release image). The master answers at once and
-looks in the background: a new `/release.yaml` is taken as `release push`
-would take it; `onedeploy releases <product>` shows it a moment later.
-Nothing is lost if the ping is: the master looks every `release.interval`
-anyway.
+Asks the master to read the [set of the
+product](/release-document#what-the-master-reads-in-the-registry) in the
+registry now (the description image `<registry.description>:latest` and
+the images its services follow), instead of at its next
+`registry.interval` (the "ping"). The master answers at once and looks in the background. Nothing
+is lost if the ping is: the master looks every `registry.interval` anyway.
 
-A product without `release.ref` takes releases only by `release push`: the
-master answers 409 (`product flat683 has no release.ref: releases are taken
-only by "onedeploy release push"`). A user token or the publisher token of
-the product may ask.
+A product without a registry section takes releases only by `release
+push`: the master answers 409 (`product flat683 has no registry section:
+releases come only by "onedeploy release push"`). It takes a user token: a
+publisher token may only send the builder's
+[report](/release-document#the-builders-report), which makes the master
+look anyway.
 
 Prints `asked the master to check <ref> now`.
 
@@ -1629,11 +1839,108 @@ A client command: the master and the token come from [the usual places](#connect
 |---|---|
 | `-o, --output string` | output format: text or json (the API's JSON, indented) (default "text") |
 
-Exit codes: 0 asked, 1 the call failed (also: an unknown product, one without release.ref), 2 a usage or configuration error.
+Exit codes: 0 asked, 1 the call failed (also: an unknown product, one without a registry section), 2 a usage or configuration error.
 
 ```sh
 onedeploy release check crafter
 onedeploy release check crafter --output json
+```
+
+### onedeploy release next
+
+```
+onedeploy release next <product>
+```
+
+Looks at the registry through the master and shows the set of the product
+(the images its services follow and the description image) beside the last
+release: for every image its version and commit in the release and in the
+registry, `new` where they differ or the release lacks the image (not for
+an image the registry holds no version of yet). A row is
+named by the last element of the image's path; rows that would share a name
+show the whole ref. `NO RELEASE` stands for a product without a release.
+The description is the last row.
+
+```text
+               RELEASE 8      IN REGISTRY
+api            14  9f8e7d6    15  a1b2c3d, modified tree   new
+web            31  9f8e7d6    32  a1b2c3d                  new
+deploy-config  4   77aa001    4   77aa001
+
+ready: every build of a1b2c3d is done
+create it:  onedeploy release create crafter
+```
+
+After an empty line comes why the set cannot be read now, when the look
+failed (`registry: <error>; this is the look of <time> UTC`: the set shown
+is the one read before), and the [state of the
+set](/release-document#the-set) in one line: `ready: ...` (a release can be
+made), `nothing new`, `waiting: ...` (an image or a build is not there yet)
+or `cannot be made: ...` (the set is unusable). A ready set ends with the
+command that makes the release, `onedeploy release create`; `create it
+anyway` when automation would not make it now (a build is recorded as not
+done, or its report may still come).
+
+A client command: the master and the token come from [the usual places](#connecting-to-the-master).
+
+| Flag | Meaning |
+|---|---|
+| `-o, --output string` | output format: text or json (the API's JSON, indented) (default "text") |
+
+Exit codes: 0 the master answered (whatever the state of the set), 1 the call failed (also: an unknown product, one without a registry section), 2 a usage or configuration error.
+
+```sh
+onedeploy release next crafter
+onedeploy release next crafter --output json
+```
+
+### onedeploy release create
+
+```
+onedeploy release create <product> [--yes]
+```
+
+Asks the master to look at the registry, shows what `release next` shows
+(without the line that says how to create it) and, after a confirmation,
+makes the release of exactly the set shown: when the registry changed in the
+meantime the master refuses and says so. It works in either release mode.
+
+A set that is not ready (`nothing new`, `waiting: ...`, `cannot be made:
+...`) makes no release and takes no number: the command prints `no release
+made: <reason>` and exits 1. A ready set that automation would not make now
+(a build is recorded as not done, or its report may still come) is made
+after `automation would not make this release: <reason>` and the question:
+the person decides.
+
+Without `--yes` the input must be a terminal and the command asks on stderr
+`Make a release of <product> from these versions? [y/N]`; anything but `y` or
+`yes` is exit 1 and nothing is made. With `--yes`, when the newest look at
+the registry failed (the `registry: ...` line under the table), nothing is
+made and the command exits 1 with `no release made: the newest look at the
+registry failed: <error>; run without --yes to decide from the set of the
+last look that worked`: a script cannot weigh that line, a person asked
+without `--yes` can. It prints `release <n> of <product>
+made`. The release is recorded as made by `create` with the name of the
+token (see [making a release by
+hand](/release-document#making-a-release-by-hand)).
+
+The release is made of the set the master remembers, under the product's
+lock, which a look at the registry also holds: when the registry accepts
+the connection and does not answer, the command can wait up to 2 minutes
+(the bound of one look) behind that look before the release is made or
+refused.
+
+A client command: the master and the token come from [the usual places](#connecting-to-the-master).
+
+| Flag | Meaning |
+|---|---|
+| `--yes` | do not ask for a confirmation |
+
+Exit codes: 0 the release was made, 1 no release was made (the set is not ready, the answer was not yes, the registry changed, the newest look failed with `--yes`, the call failed), 2 a usage or configuration error (also: no `--yes` and the input is not a terminal).
+
+```sh
+onedeploy release create crafter
+onedeploy release create crafter --yes
 ```
 
 ### onedeploy release show
@@ -1642,9 +1949,23 @@ onedeploy release check crafter --output json
 onedeploy release show <product> <number|latest>
 ```
 
-Shows one release of a product: its status (accepted or rejected, with the
-reason), the commit, its subject, when it was made and received, and the
-digest of its content. latest is the newest accepted release.
+Shows one release of a product: how it was made (by automation from a
+report or from the versions in the registry, or by a person with `release
+create` or `release push`), the commit, its subject, when it was made and
+received, the digest of its content, the description image and the
+artifacts with their versions. latest is the newest release.
+
+```text
+release 9 of crafter  made by automation from the report of a1b2c3d
+  commit       a1b2c3d4e5f60718293a4b5c6d7e8f9012345678
+  subject      fix login redirect
+  created      2026-12-05 10:22:07
+  received     2026-12-05 10:22:07
+  digest       5b0c…
+  description  registry.example.internal/crafter/deploy-config  4 (77aa001)
+  artifact     registry.example.internal/crafter/api            15 (a1b2c3d, modified tree)
+  artifact     registry.example.internal/crafter/web            32 (a1b2c3d)
+```
 
 A client command: the master and the token come from [the usual places](#connecting-to-the-master).
 
@@ -1668,8 +1989,9 @@ onedeploy releases <product>
 ```
 
 Lists the releases of a product the master keeps, newest first: the number,
-accepted or rejected, the commit (first 7 characters), when the release was
-made and the subject of the commit.
+how it was made (`report`, `registry`, `create` or `push`), the commit
+(first 7 characters), when the release was made and the subject of the
+commit. The columns are `NUMBER  MADE  COMMIT  CREATED  SUBJECT`.
 
 A client command: the master and the token come from [the usual places](#connecting-to-the-master).
 
@@ -1729,6 +2051,13 @@ about:
 ```
   warning: service web: version 14 is not what testing runs now (testing runs 12)
 ```
+
+After the text output, also after "nothing to change", `plan` says on stderr
+when the registry holds versions newer than the last release of the product,
+as `status` does: `crafter: the registry holds versions newer than release
+8: onedeploy release next crafter`. The plan is not made of them; the line
+only says that a new release can be made. Nothing is printed with `--output
+json`, for a product without a registry section or when the call fails.
 
 A client command: the master and the token come from [the usual places](#connecting-to-the-master).
 
@@ -2187,6 +2516,15 @@ of 2 serving; status unknown: ...; agent offline, last report ...). Then
 the services no agent matches and the services still reported by agents
 that no longer serve the environment or are disabled (left).
 
+After the text output, for every product shown, `status` says on stderr when
+the registry holds versions newer than the last release: `crafter: the
+registry holds versions newer than release 8: onedeploy release next
+crafter` (`crafter: the registry holds versions and no release is made yet:
+onedeploy release next crafter` before the first release). The line is built
+of the last look the master remembers: the registry is not asked, and a
+product without a registry section, a registry not read yet or a failed call
+gives no line. `--output json` prints none.
+
 ```
 crafter/testing  auto  revision 7 (release 12)  SYNCED  HOLD (by alice: db migration)
   automation: off (hold)
@@ -2620,7 +2958,7 @@ names another. `onedeploy server validate` checks it.
 | `notify.config` | path | onenotify's default | onenotify's configuration file (`--config`). |
 | `notify.channels` | list of strings | every enabled channel | The channels to send to (`--channel`). |
 | `notify.tags` | list of strings | none | Tags of every message (`--tag`). |
-| `notify.on` | list of kinds | all seven | The kinds to send: `release-rejected`, `plan-ready`, `plan-failed`, `apply-succeeded`, `apply-failed`, `agent-offline`, `agent-online`. |
+| `notify.on` | list of kinds | all seven | The kinds to send: `release-failed`, `plan-ready`, `plan-failed`, `apply-succeeded`, `apply-failed`, `agent-offline`, `agent-online`. |
 | `secrets.provider` | `openbao` | none: no provider | The [secrets](/secrets) provider; without the section a service with secrets cannot be planned. |
 | `secrets.interval` | duration | `60s` | How often the master looks at the latest versions of the secrets the desired revisions name, and reconciles an environment whose secret has a new version. |
 | `secrets.params.addr` | URL | required | OpenBao, `https://` (`http://` to another host is a warning). |
@@ -2629,11 +2967,13 @@ names another. `onedeploy server validate` checks it.
 | `secrets.params.ca_file` | path | the system's CAs | A PEM CA of OpenBao's certificate. |
 | `secrets.params.path` | template | `onedeploy/{product}/{environment}/{service}/{name}` | The path of a secret in OpenBao; must contain `{name}`. |
 | `products` | mapping | none | The products the master serves; only these can be planned, have agents and take releases. |
-| `products.<product>.release.ref` | `host[:port]/path` | none: only `release push` | The release image in a docker registry, without a scheme, a tag or a digest; the master reads `<ref>:latest`, see [how a release reaches the master](/release-document#how-a-release-reaches-the-master). |
-| `products.<product>.release.interval` | duration, at least `5s` | `30s` | How often the master looks at `<ref>:latest`. |
-| `products.<product>.release.username` | string | none | The user of the registry; together with `password_file`. |
-| `products.<product>.release.password_file` | path | none | The registry's password, on one line. |
-| `products.<product>.release.ca_file` | path | the system's CAs | A PEM CA of the registry's certificate (https only). |
+| `products.<product>.release` | `auto`, `approve` | `approve` | Whether the master makes the releases of the sets it reads in the registry by itself (`auto`) or a person makes them (`approve`), see [when a release is made](/release-document#when-a-release-is-made); with `auto` a set that cannot make a release is notified (`release-failed`). An empty or null value (`release:`, `release: ~`) is `approve`. Another value: `release "sometimes": must be auto or approve`; a mapping: `release must be auto or approve; the registry is described by the registry section`; `auto` without `registry`: `release: auto needs the registry section: without it releases come only by "onedeploy release push"`. |
+| `products.<product>.registry.description` | `host[:port]/path` | none: only `release push` | The description image in a docker registry, without a scheme, a tag or a digest; the master reads the set of `<description>:latest`, see [what the master reads in the registry](/release-document#what-the-master-reads-in-the-registry). Required in the section (`registry.description is required`); a bad one: `registry.description ref "<ref>": ...`. |
+| `products.<product>.registry.interval` | duration, at least `5s` | `30s` | How often the master reads the set (`registry.interval "1s": must be at least 5s`). |
+| `products.<product>.registry.wait` | duration, at least `5s` | `10m` | How long the master waits for the report of a build of versions no report named, and how long a clean report is in force from its arrival (`registry.wait "0s": must be at least 5s`). Keep it longer than the longest run of the builder from its first push to its report (else automation releases a part of a run without the report) and shorter than the pause between the end of one run and the first push of the next (else the report of a run releases images of the next one); a product whose runs do not fit uses `release: approve`, see [choosing the wait](/release-document#choosing-the-wait). |
+| `products.<product>.registry.username` | string | none | The user of the registry of the description; together with `password_file` (`registry.username and registry.password_file go together: give both or neither`). |
+| `products.<product>.registry.password_file` | path | none | That registry's password, on one line; read at start and at `server validate`. |
+| `products.<product>.registry.ca_file` | path | the system's CAs | A PEM CA of that registry's certificate, https only (`registry.ca_file is only for https; <ref> is on a loopback host, reached by http`). |
 | `products.<product>.environments.<environment>.deploy` | `auto`, `approve` | `approve` | Whether [automation](/automation#auto-and-approve) applies its plans or leaves them for `onedeploy apply`. |
 | `products.<product>.environments.<environment>.after` | environment | none | The environment gets only releases [verified](/automation#after-and-the-verified-release) on this one; no cycles. |
 
@@ -2721,32 +3061,32 @@ Every directory `cmd/onedeploy-<name>` is built as a module.
 | `internal/names` | the name rules |
 | `internal/params` | free-form params: read as written, merge, compare |
 | `internal/spec` | the product file `.onedeploy.yaml` |
-| `internal/release` | the release document |
+| `internal/release` | the release document, its digest and how it was made |
 | `internal/state` | the state document, deriving and diffing |
 | `internal/schema` | JSON Schema validation of params |
 | `internal/modules` | finding modules and running them |
 | `internal/configfile` | what the configuration files of the master and the agent share (strict reading, paths, durations) |
 | `internal/api` | the types the master, the agent and the client exchange over HTTP |
-| `internal/store` | the master's SQLite database: the schema and its queries |
+| `internal/store` | the master's SQLite database: the schema, its migrations and its queries (releases with who made them, the builder's reports and the outcomes of builds) |
 | `internal/server` | the master's HTTP API: routes, tokens, the audit log, the OpenAPI document |
 | `internal/server/config` | the master's `server.yaml` |
 | `internal/server/tasks` | the queue of tasks the master hands to agents |
 | `internal/secrets` | the secrets provider, OpenBao KV v2: versions for the master, values for the agent; `baotest`: a KV v2 mount in memory for the tests and [the OpenBao stand-in](#the-openbao-stand-in) |
-| `internal/registry` | the minimal client of a docker registry: the digest of a tag, one file of an image; `registrytest`: a fake registry for tests |
-| `internal/intake` | taking releases in: pushed ones and the watcher of `release.ref` |
+| `internal/registry` | the minimal client of a docker registry: the digest of a tag, the labels of an image, one file of an image; `registrytest`: a fake registry for tests that serves every repository pushed to |
+| `internal/intake` | taking releases in: pushed ones; the reader of the set of a product in the registry; the builder's report; the decision on a set; the watcher that looks at the registry and makes the releases of `release: auto` |
 | `internal/notify` | the texts of the notifications and their sender, `onenotify send` |
 | `internal/planner` | making plans: placement, checks, actions |
 | `internal/deployer` | applying plans: deployments, their steps, resuming after a restart |
 | `internal/reconciler` | automation: the eligible release, the plans and deployments of automation, the failure policy, the events |
 | `internal/client` | the client of the HTTP API, used by the commands |
 | `internal/agent` | the agent: hello, long polls, tasks, its state and journal |
-| `internal/e2e` | the end-to-end test of the master, agents and the commands |
+| `internal/e2e` | the end-to-end test of the master, agents and the commands: automation, releases from a fake registry with the builder's reports, secrets with fakes |
 | `internal/testmods` | module executables for tests, including a fake one; `registry`: [the test registry](#the-test-registry); `openbao`: [the OpenBao stand-in](#the-openbao-stand-in); `fakeonenotify`: an onenotify that records its calls |
 | `internal/cli` | the commands |
 | `internal/installsh` | tests of `install.sh` |
 | `docs/` | user documentation, built into the site by Blume; `docs/superpowers/` holds the design and the plans and is not published |
-| `install.sh`, `scripts/`, `.github/workflows/` | the installer, documentation scripts, the local demo (`scripts/local-demo.sh`), CI |
-| `examples/` | one document of each kind, checked by the tests; `examples/systemd/` the units of the master and the agent |
+| `install.sh`, `scripts/`, `.github/workflows/` | the installer, documentation scripts, the local demo (`scripts/local-demo.sh`: releases from the test registry and the builder's reports played with `docker build`, `docker push` and `curl`), CI |
+| `examples/` | one document of each kind (the product file, a release, a state) and the configuration files of the master and the agent, checked by the tests; `examples/systemd/` the units of the master and the agent |
 
 ## How things are tested
 
@@ -2794,15 +3134,27 @@ fake module instead of docker. It pushes releases, plans, applies, makes a
 manual change, fails a release on purpose, rolls back, takes an agent
 offline and disables it, and checks the plans, the files on the hosts, the
 status, the history, the audit log and the agent's journal. Further tests
-there run automation (`TestE2EAutomation`), take a release from a fake
-registry (`TestE2EReleaseFromRegistry`) and follow a secret from a fake
+there run automation (`TestE2EAutomation`); make releases from the images
+in a fake registry (`internal/registry/registrytest`) and the builder's
+reports, sent to the master as the builder sends them: with `release:
+auto` a clean report releases at once, a build from a modified tree is
+marked in the plan, the status and the history, versions nobody reported
+are released after `registry.wait`, a failed build holds every release
+until `release create`, and a description that cannot make a release takes
+no number and is logged once (`TestE2EReleasesFromRegistry`); with
+`release: approve` only `release create` makes one (`TestE2EReleaseApprove`);
+the publisher token sends reports and nothing else
+(`TestE2EPublisherToken`); and they follow a secret from a fake
 OpenBao (`internal/secrets/baotest`) to its file on the host through two
 rotations, with notifications to the fake onenotify, and search every log,
 answer of the API, state, notification and file of the master and the
 agent for the values; the master has a token of its own that the fake
 accepts for metadata only, and every read of a value carried the agent's
 (`TestE2ESecrets`). It waits on
-conditions, never on fixed sleeps, and stops every master and agent it
+conditions, and on real time only where the master's clock decides: the
+tests of the registry use `registry.wait: 5s`, the least value, and lower
+the 2 s floor between two looks to 200 ms (`intake.SetPingFloor`), about
+30 s in all. It stops every master and agent it
 started. It is part of `make test` and needs nothing but Go.
 
 ## The end-to-end test
@@ -2914,6 +3266,14 @@ the tag schema, as it does with other registries. Its tests replay what
 Docker 29 sends for a push and a pull and read the result with
 `internal/registry`; they use no docker.
 
+The images it stores are read by the registry client with `Labels` (the
+labels of the image config, which is read like a layer, by its digest and
+at most 1 MiB), `Digest` and `File`. The fake registry of the Go tests
+(`internal/registry/registrytest`) is not this program: it serves every
+repository pushed to (`PushLabelled` stores an image with a labelled
+config and one layer of files), can tag and untag a manifest, and can hold
+every request until a test releases it.
+
 ## The OpenBao stand-in
 
 `internal/testmods/openbao` is `onedeploy-test-openbao`, a stand-in for
@@ -2949,7 +3309,9 @@ connections.
 installed): a real master with automation, two real agents and the docker
 module against the local docker, as a person would run them. What it does
 is described in [Getting started](/getting-started#the-local-demo). It is
-not run in CI and not by `make check`; it takes about two minutes. It runs
+not run in CI and not by `make check`; it takes three to four minutes, most of
+them the waits of `registry.wait` (10 s in the demo) and of the looks at
+the registry (every 5 s). It runs
 one replica of the service to keep that short: the rolling release of
 several replicas is proved by `make e2e` (`TestE2ERollout`). It
 needs Go, Docker with the `docker compose` plugin as above, `curl`,
@@ -2958,7 +3320,12 @@ image](#the-base-image): a static `busybox` in `PATH` or `busybox:1.37`
 present; it checks for all of them before it starts. No image has to be
 present and nothing is pulled from outside: the registry is [the test
 registry](#the-test-registry), a process of the demo, from which the docker
-module pulls the demo's own images. The secrets provider is OpenBao's dev
+module pulls the demo's own images. The demo needs no onebuilder: it plays
+the builder with `docker build --label` (the labels
+`org.opencontainers.image.version`, `org.opencontainers.image.revision`,
+`io.onebuilder.build` and `io.onebuilder.modified` that onebuilder sets),
+`docker push` of the version tag and then `latest`, and the report posted
+with `curl` and the product's publisher token. The secrets provider is OpenBao's dev
 server when the image `openbao/openbao` is present (it is never pulled),
 else [the OpenBao stand-in](#the-openbao-stand-in), and the demo says which.
 The OpenBao branch has not been run on the machine the demo was written on
@@ -2978,11 +3345,12 @@ Rules the script keeps, and a change to it must keep:
   `onedeploy-demo_testing_web` and `onedeploy-demo_production_web` with
   their containers and networks, the images
   `127.0.0.1:<port>/onedeploy-demo/app:<n>` and
-  `127.0.0.1:<port>/onedeploy-demo/release:r<n>` and `:latest` (every
-  release image has its own tag, so that moving `latest` leaves no image
-  without a name), the base image `onedeploy-demo-base:local` when it builds
-  one, and the container `onedeploy-demo-openbao` when OpenBao's image is
-  present. (The container and the volume `onedeploy-demo-registry` of
+  `127.0.0.1:<port>/onedeploy-demo/deploy-config:<n>`, each also tagged
+  `:latest` (every version has its own tag, so that moving `latest` leaves
+  no image without a name), the base image `onedeploy-demo-base:local` when
+  it builds one, and the container `onedeploy-demo-openbao` when OpenBao's
+  image is present. (The images `127.0.0.1:<port>/onedeploy-demo/release:r<n>`
+  and `:latest`, the container and the volume `onedeploy-demo-registry` of
   earlier versions of the demo are still removed when a run left them.)
 - It removes only those: containers and networks listed with an anchored
   filter (`name=^onedeploy-demo`) and checked again against the prefix, then
@@ -2992,12 +3360,21 @@ Rules the script keeps, and a change to it must keep:
   are never removed, and nothing is pulled: `docker build --pull=false`,
   `docker run --pull=never`.
 - Ports are free loopback ports (`127.0.0.1:0`).
-- The values of the secret are random per run and never printed, nor put on
-  a command line (they go to `curl` and `grep` through files): the demo
-  compares sha256 sums, and at the end searches the logs of the master, the
-  agents, the registry and the stand-in, the recorded notifications, the
-  master's database, the agents' files (but the secret files) and its own
-  output for them.
+- The values of the secret and the publisher token are random per run and
+  never printed, nor put on a command line (they go to `curl` and `grep`
+  through files of mode 0600: the token as the header file of `curl -H
+  @file`): the demo compares the sha256 sums of the secrets, and at the end
+  searches the logs of the master, the agents, the registry and the
+  stand-in, the recorded notifications, the master's database, the agents'
+  files (but the secret files and their token files) and its own output
+  for them and for the user's and the agents' tokens.
+- The master is restarted once, on the address it listened on, to switch
+  from `release: approve` to `release: auto`; the agents reconnect by
+  themselves, and the demo waits until both registered again.
+- A check that nothing happened (no release while a build failed, one
+  notification only) first waits for the looks of the master that could
+  have made it happen, counted in the registry's log, or for the line of
+  the master's log of the pass that could have.
 - Its files live in a `mktemp -d` directory. A trap on `EXIT`, `INT` and
   `TERM` cleans up, and ignores `INT` and `TERM` while it does, so a second
   Ctrl-C does not stop it half way. It stops the agents, the master, the
@@ -3025,6 +3402,10 @@ Rules the script keeps, and a change to it must keep:
   change of the JSON exchanged with modules needs a new protocol version.
 - A module decides nothing, keeps no history, sends nothing; a failed
   `release` leaves the previous version serving; every command is idempotent.
+- The schema of the master's database changes only by a new migration (the
+  next `internal/store/schemaN.sql`, added to `migrations`); the migrations
+  already there are frozen. A database made by 0.1.0 (schema versions 1 to 3)
+  is not migrated: `store.Open` refuses it with `store.ErrOldDatabase`.
 - Everything the program prints, logs or sends is English.
 
 ## Continuous integration
@@ -3129,9 +3510,10 @@ goes two ways:
   `docker` module yourself, the way the agent drives it, without a master or
   an agent;
 - [with a master and an agent](#a-master-and-an-agent): the way onedeploy is
-  meant to run, here on one machine: push a release, plan, apply, change it
-  and roll it back; then [from zero to an automatic
-  release](#from-zero-to-an-automatic-release): releases from a registry,
+  meant to run, here on one machine: push a release written by hand, plan,
+  apply, change it and roll it back; then [from zero to an automatic
+  release](#from-zero-to-an-automatic-release): the builder pushes images
+  and reports its runs, the master makes the releases itself, with
   automation, notifications and a secret.
 
 [The local demo](#the-local-demo) does all of it in a single command, with
@@ -3139,8 +3521,14 @@ a registry of its own.
 
 ## Install
 
-There is no release yet, so today onedeploy is built from a clone of the
-repository (Go and `make` are needed). `examples/` is in the clone as well:
+The installer installs the latest release:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/alekzonder/onedeploy/main/install.sh | sh
+```
+
+onedeploy can also be built from a clone of the repository (Go and `make`
+are needed). The tour below uses `examples/`, which is in the clone:
 
 ```sh
 git clone https://github.com/alekzonder/onedeploy
@@ -3148,13 +3536,6 @@ cd onedeploy
 make build          # dist/onedeploy and dist/modules/onedeploy-docker
 export ONEDEPLOY_MODULES=$PWD/dist/modules
 export PATH=$PWD/dist:$PATH
-```
-
-Once a release has been published, the installer is the way. Until then it
-stops with `GitHub did not name a latest release`:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/alekzonder/onedeploy/main/install.sh | sh
 ```
 
 The installer downloads the latest release from GitHub, verifies the
@@ -3211,7 +3592,7 @@ A broken file is reported with its error, and the exit code is 1:
 ```console
 $ onedeploy validate .onedeploy.yaml
 FAIL  .onedeploy.yaml
-    .onedeploy.yaml: service "web": build and artifact are mutually exclusive
+    .onedeploy.yaml: service "web": artifact is required: the service is in an environment
 onedeploy: 1 of 1 files failed
 ```
 
@@ -3566,12 +3947,15 @@ onedeploy server validate -c master/server.yaml
 ```text
 OK master/server.yaml
   product onedeploy-tour: testing
+    release: approve
+  secrets: none
 ```
 
 Make a token for you and one for the agent. A token is printed once, on
 stdout; only its hash is kept:
 
 ```sh
+umask 077   # the token files are readable by you only from their first byte
 onedeploy server token create -c master/server.yaml --kind user --name alice > alice.token
 onedeploy server token create -c master/server.yaml --kind agent --name web-1 --serve onedeploy-tour/testing > agent/agent.token
 chmod 600 alice.token agent/agent.token
@@ -3634,7 +4018,9 @@ web-1  online  2026-12-03 10:10:49  dev      onedeploy-tour/testing  role=web  d
 
 ### Push a release
 
-CI would push a [release](/release-document) for every commit; here you
+A product with a registry gets its [releases](/release-document) made by
+the master from the images the builder pushed (the next part does that); a
+product without one takes releases pushed with a user token. Here you
 write one. The service `web` runs the public image `busybox:1.37` as a small
 web server in two containers, as in the part by hand:
 
@@ -3802,17 +4188,29 @@ you are done.
 
 ## From zero to an automatic release
 
-The tour above plans and applies by hand. This part makes the master do it
-by itself: releases come from a docker registry, `testing` deploys on its
-own (`deploy: auto`), `production` waits for you (`deploy: approve`, `after:
-testing`), the service reads a secret from [OpenBao](/secrets), and every
-step is told through [onenotify](/notifications). It starts from nothing:
-a directory, a master and an agent of its own (stop those of the tour
-first; their ports are the same).
+The tour above writes the release itself and plans and applies by hand.
+This part makes the master do it: the builder,
+[onebuilder](https://github.com/alekzonder/onebuilder), pushes the images of
+the product to a docker registry and reports every run; the master reads
+the versions in the registry and makes the release by itself; `testing`
+deploys on its own (`deploy: auto`), `production` waits for you (`deploy:
+approve`, `after: testing`), the service reads a secret from
+[OpenBao](/secrets), and every step is told through
+[onenotify](/notifications). It starts from nothing: a directory, a master
+and an agent of its own (stop those of the tour first; their ports are the
+same).
+
+```text
+git ─► onebuilder ─► registry: the image of web and the image with .onedeploy.yaml
+            │                      ▲
+            │ the report of a run  │ the master reads the labels and the file
+            ▼                      │
+          master: what is new ─► release N ─► testing (auto) ─► production (approve)
+```
 
 ```sh
 export AUTO=$HOME/onedeploy-auto
-mkdir -p $AUTO/master $AUTO/agent $AUTO/release
+mkdir -p $AUTO/master $AUTO/agent $AUTO/builder $AUTO/repo/web $AUTO/repo/deploy
 cd $AUTO
 ```
 
@@ -3823,9 +4221,7 @@ version 2 engine at `secret/` and has one root token: these are the
 image's dev-mode settings, and the command names the token
 (`BAO_DEV_ROOT_TOKEN_ID`) and the listen address inside the container
 (`BAO_DEV_LISTEN_ADDRESS`) instead of relying on their defaults. Use your
-own registry and OpenBao when you have them. The service is the busybox
-web server of the tour, so the first release makes docker pull
-`busybox:1.37` too, unless it is already there.
+own registry and OpenBao when you have them.
 
 ```sh
 docker run -d --name tour-registry -p 127.0.0.1:5000:5000 registry:2
@@ -3846,13 +4242,95 @@ for env in testing production; do
 done
 ```
 
-The master gets the release image, the two environments, notifications and
-the secrets provider. With [onenotify](https://github.com/alekzonder/onenotify)
-installed and configured, notifications reach your channels; without it
-leave the `notify` section out (the events are in the master's log either
-way). The root token of a dev server serves the master and the agent
-alike here; on a real OpenBao each gets a token of its own, the master's
-reading metadata only (see [the master's token](/secrets#the-masters-token)).
+### The product's repository
+
+The repository describes its services in [`.onedeploy.yaml`](/product-file).
+`web` is the busybox web server of the tour, now built into an image of the
+product, `127.0.0.1:5000/onedeploy-tour/web`; its artifact names that image
+without a version, so the release takes the version the registry holds:
+
+```sh
+cd $AUTO/repo
+cat > .onedeploy.yaml <<'EOF'
+product: onedeploy-tour
+services:
+  web:
+    module: docker
+    artifact: { ref: 127.0.0.1:5000/onedeploy-tour/web }
+    where: { role: web }
+    secrets: [db_password]
+    params:
+      port: 8080
+      replicas: 2
+      env: { GREETING: "hello" }
+      healthcheck:
+        test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ >/dev/null"]
+        interval: 2s
+        retries: 1
+        start_period: 5s
+      rollout: { settle: 2s }
+      extra:
+        init: true
+        command: ["sh", "-c", "echo \"$GREETING from $HOSTNAME\" > /tmp/index.html && exec httpd -f -p 8080 -h /tmp"]
+    environments:
+      testing: {}
+      production: {}
+EOF
+echo 'FROM busybox:1.37' > web/Dockerfile
+onedeploy validate .onedeploy.yaml
+```
+
+The master reads the product file from the registry too, from an ordinary
+image that holds it as `/.onedeploy.yaml`: the *description image*. Its
+Dockerfile has two lines:
+
+```sh
+printf 'FROM scratch\nCOPY .onedeploy.yaml /.onedeploy.yaml\n' > deploy/config.Dockerfile
+```
+
+For the builder the description image is one more build, `deploy-config`,
+built when the product file or its Dockerfile changes. `.onebuilder.yaml` in
+the repository lists both builds (see [builds in the
+repository](https://github.com/alekzonder/onebuilder/blob/main/docs/configuration.md#builds-in-the-repository)):
+
+```sh
+cat > .onebuilder.yaml <<'EOF'
+builds:
+  - name: web
+    module: docker
+    dir: web
+    params: { image: 127.0.0.1:5000/onedeploy-tour/web }
+  - name: deploy-config
+    module: docker
+    watch: [.onedeploy.yaml, deploy/config.Dockerfile]
+    params:
+      image: 127.0.0.1:5000/onedeploy-tour/deploy-config
+      dockerfile: deploy/config.Dockerfile
+EOF
+git init -q && git add -A && git commit -qm "say hello"
+cd $AUTO
+```
+
+onebuilder labels every image with its version
+(`org.opencontainers.image.version`) and commit
+(`org.opencontainers.image.revision`), and marks one built from a tree with
+changes that were not committed (`io.onebuilder.modified=true`); it pushes
+the version tag, then `latest`. The master needs no more than that: see
+[what the master reads in the registry](/release-document#what-the-master-reads-in-the-registry).
+
+### The master and the agent
+
+The master gets the product with `release: auto` and its `registry`
+section, the two environments, notifications and the secrets provider.
+`registry.description` is the description image; the master looks at the
+registry every `interval`, and `wait` is how long it waits for the report
+of versions nobody reported. With
+[onenotify](https://github.com/alekzonder/onenotify) installed and
+configured, notifications reach your channels; without it leave the
+`notify` section out (the events are in the master's log either way). The
+root token of a dev server serves the master and the agent alike here; on a
+real OpenBao each gets a token of its own, the master's reading metadata
+only (see [the master's token](/secrets#the-masters-token)).
 
 ```sh
 cat > master/server.yaml <<'EOF'
@@ -3862,9 +4340,11 @@ paths:
   data: data
 products:
   onedeploy-tour:
-    release:
-      ref: 127.0.0.1:5000/onedeploy-tour/release
+    release: auto
+    registry:
+      description: 127.0.0.1:5000/onedeploy-tour/deploy-config
       interval: 30s
+      wait: 10m
     environments:
       testing: { deploy: auto }
       production: { deploy: approve, after: testing }
@@ -3880,19 +4360,28 @@ secrets:
     mount: secret
 EOF
 onedeploy server validate -c master/server.yaml
-onedeploy server token create -c master/server.yaml --kind user --name alice > alice.token
-onedeploy server token create -c master/server.yaml --kind agent --name web-2 \
-  --serve onedeploy-tour/testing --serve onedeploy-tour/production > agent/agent.token
-chmod 600 alice.token agent/agent.token
-onedeploy server -c master/server.yaml 2> master/server.log &
 ```
 
 ```text
 OK master/server.yaml
   product onedeploy-tour: production, testing
-    release: 127.0.0.1:5000/onedeploy-tour/release:latest every 30s
+    release: auto
+    registry: 127.0.0.1:5000/onedeploy-tour/deploy-config:latest every 30s, wait 10m0s
   secrets: openbao
   secrets path: onedeploy/{product}/{environment}/{service}/{name}
+```
+
+Three tokens: yours, the agent's, and the builder's. The builder gets a
+`publisher` token of the product: it may send the reports of that product
+and nothing else.
+
+```sh
+onedeploy server token create -c master/server.yaml --kind user --name alice > alice.token
+onedeploy server token create -c master/server.yaml --kind agent --name web-2 \
+  --serve onedeploy-tour/testing --serve onedeploy-tour/production > agent/agent.token
+onedeploy server token create -c master/server.yaml --kind publisher --name onedeploy-tour > builder/report.token
+chmod 600 alice.token agent/agent.token builder/report.token
+onedeploy server -c master/server.yaml 2> master/server.log &
 ```
 
 The agent serves both environments here (on real hosts each environment
@@ -3931,74 +4420,78 @@ onedeploy-tour/production  approve  no revision yet  EMPTY
     no services
 ```
 
-A release is published as a tiny image with the file `/release.yaml` (see
-[how a release reaches the master](/release-document#how-a-release-reaches-the-master)).
-This one is the release of the tour with `production` beside `testing`,
-and `web` reads the secret `db_password`:
+### The builder
+
+The builder's configuration on the build host names the repository, takes
+the builds from its `.onebuilder.yaml`, and sends the report of every run to
+the master, with the publisher token as `report.token_file` (see [the
+report](https://github.com/alekzonder/onebuilder/blob/main/docs/configuration.md#report)
+in onebuilder's documentation):
 
 ```sh
-cat > release/release.yaml <<'EOF'
-format: 1
-product: onedeploy-tour
-revision: 1111111111111111111111111111111111111111
-subject: "say hello"
-created: 2026-12-03T10:00:00Z
-spec:
-  product: onedeploy-tour
-  services:
-    web:
-      module: docker
-      artifact: { ref: busybox, version: "1.37" }
-      where: { role: web }
-      secrets: [db_password]
-      params:
-        port: 8080
-        replicas: 2
-        env: { GREETING: "hello" }
-        healthcheck:
-          test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ >/dev/null"]
-          interval: 2s
-          retries: 1
-          start_period: 5s
-        rollout: { settle: 2s }
-        extra:
-          init: true
-          command: ["sh", "-c", "echo \"$GREETING from $HOSTNAME\" > /tmp/index.html && exec httpd -f -p 8080 -h /tmp"]
-      environments:
-        testing: {}
-        production: {}
+cat > builder/onedeploy-tour.yaml <<EOF
+name: onedeploy-tour
+source:
+  url: $AUTO/repo
+  ref: main
+  builds_file: .onebuilder.yaml
+report:
+  url: http://127.0.0.1:8443/api/v1/products/onedeploy-tour/builds/report
+  token_file: report.token
 EOF
-onedeploy validate --kind release release/release.yaml
-printf 'FROM scratch\nCOPY release.yaml /release.yaml\n' > release/Dockerfile
-docker build -q -t 127.0.0.1:5000/onedeploy-tour/release:latest release
-docker push -q 127.0.0.1:5000/onedeploy-tour/release:latest
-onedeploy release check onedeploy-tour      # the master looks now, not in 30s
 ```
 
-```text
-OK  release/release.yaml  (release)
-sha256:4fa3693666217394f07af5bbf5cd86dbef046a6deeead479146e86bc9baf4d0c
-127.0.0.1:5000/onedeploy-tour/release:latest
-asked the master to check 127.0.0.1:5000/onedeploy-tour/release now
+(`ref` is the branch `git init` made; it may be `master` on your machine.)
+
+### What happens on a commit
+
+Run the builder (on a schedule it runs by itself, see onebuilder's
+documentation):
+
+```console
+$ onebuilder -c builder/onedeploy-tour.yaml
+BUILT  onedeploy-tour/web            1  7fdcfe4  (docker, 3s)
+BUILT  onedeploy-tour/deploy-config  1  7fdcfe4  (docker, 1s)
+
+2 builds: 2 built, 0 skipped, 0 failed
 ```
 
-The master reads the image, accepts the release and, without a command of
-yours, plans and applies it on `testing`. The plan took the latest version
-of the secret, which the agent wrote to a file the containers get as
-`/run/secrets/db_password`. A moment later:
+The registry now holds `web:1` and `deploy-config:1`, each also as
+`latest`. The builder's report says that every build of `7fdcfe4` is done;
+the master looks at the registry at once, reads the product file and the
+versions, and makes release 1 by itself:
+
+```console
+$ onedeploy releases onedeploy-tour
+NUMBER  MADE    COMMIT   CREATED              SUBJECT
+1       report  7fdcfe4  2026-12-05 10:12:04  say hello
+$ onedeploy release show onedeploy-tour 1
+release 1 of onedeploy-tour  made by automation from the report of 7fdcfe4
+  commit       7fdcfe4d2c0e1b9a8f7e6d5c4b3a291807f6e5d4
+  subject      say hello
+  created      2026-12-05 10:12:04
+  received     2026-12-05 10:12:04
+  digest       9c1f3e0a7b5d2c4e6f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6
+  description  127.0.0.1:5000/onedeploy-tour/deploy-config  1 (7fdcfe4)
+  artifact     127.0.0.1:5000/onedeploy-tour/web  1 (7fdcfe4)
+```
+
+Automation takes release 1 to `testing` without a command of yours. The
+plan took the latest version of the secret, which the agent wrote to a file
+the containers get as `/run/secrets/db_password`. A moment later:
 
 ```console
 $ onedeploy status onedeploy-tour testing
 onedeploy-tour/testing  auto  revision 1 (release 1), verified release 1  SYNCED
   automation: applied: release 1 is applied
   web-2  online
-    web  1.37  1.37  2/2
+    web  1 (7fdcfe4)  1 (7fdcfe4)  2/2
 $ onedeploy state get onedeploy-tour testing | grep -A1 secrets:
     secrets:
       db_password: 1
 $ onedeploy plans onedeploy-tour production
 ID  CREATED              PRODUCT         ENVIRONMENT  SOURCE     STATUS  BY
-2   2026-12-03 17:22:05  onedeploy-tour  production   release 1  ready   automation
+2   2026-12-05 10:12:09  onedeploy-tour  production   release 1  ready   automation
 ```
 
 `production` got a plan of release 1 only because release 1 worked on
@@ -4013,18 +4506,23 @@ environment on hold:
 $ onedeploy apply 2 --yes
 plan 2  onedeploy-tour/production  (release 1)  READY
   web-2
-    + web  1.37
+    + web  1 (7fdcfe4)
   checks: state ok, placement ok, artifact ok, secrets ok
 apply with: onedeploy apply 2
 deployment 2 started
 ...
 deployment 2 applied: onedeploy-tour/production is at revision 1
-$ onedeploy status onedeploy-tour production
-onedeploy-tour/production  approve  revision 1 (release 1), verified release 1  SYNCED
-  automation: applied: release 1 is applied
-  web-2  online
-    web  1.37  1.37  2/2
 ```
+
+From here on every commit goes the same way: the builder builds what
+changed and reports the run, the master makes the next release of what the
+registry holds, testing takes it and production waits for an apply. When a
+build fails, the report says so and the master makes no release by itself
+until a later report says every build is done: a new `web` never goes out
+beside a description whose build failed. Versions nobody reported (an
+image pushed by hand, a lost report) are released after `registry.wait`
+when no build is recorded as not done. The rules are in [when a release is
+made](/release-document#when-a-release-is-made).
 
 A new version of the secret is a new target too: within `secrets.interval`
 (60 seconds here) the master sees it and `testing` is deployed again by
@@ -4036,48 +4534,73 @@ curl -sf -H "X-Vault-Token: tour-root" -d '{"data":{"value":"s3cr3t-2"}}' \
   http://127.0.0.1:8200/v1/secret/data/onedeploy/onedeploy-tour/testing/web/db_password >/dev/null
 ```
 
-```console
-$ onedeploy state get onedeploy-tour testing | grep -A1 secrets:
-    secrets:
-      db_password: 2
-$ onedeploy state get onedeploy-tour production | grep -A1 secrets:
-    secrets:
-      db_password: 1
-$ onedeploy deployments onedeploy-tour testing
-ID  ENVIRONMENT             PLAN  STATUS   STAGE    REVISION  BY          STARTED              FINISHED
-3   onedeploy-tour/testing  3     applied  release  2         automation  2026-12-03 17:22:58  2026-12-03 17:23:04
-1   onedeploy-tour/testing  1     applied  release  1         automation  2026-12-03 17:22:01  2026-12-03 17:22:04
-```
-
 The notification of that deployment, as onenotify gets it (`APPLIED
 onedeploy-tour/testing`):
 
 ```text
-web: 1.37
+web: 1 (7fdcfe4)
   secrets: db_password 1 -> 2
-source: release 1 (1111111 say hello)
+source: release 1 (7fdcfe4 say hello)
 revision: 2
 took: 6s
 by: automation
 ```
 
-From here on, every image pushed as `latest` is a release: testing takes it,
-production waits for an apply. `onedeploy hold` stops automation on an
-environment and `onedeploy resume` gives it back; `onedeploy pin` keeps a
-service at a version: see [automation](/automation).
+### Looking before a release: release next and release create
+
+`onedeploy release next` shows what a release would be made of now: every
+image of the product in the last release and in the registry, and in one
+line whether a release can be made. After a commit that changed the
+greeting and a run of the builder:
+
+```console
+$ onedeploy release next onedeploy-tour
+               RELEASE 1     IN REGISTRY
+web            1  7fdcfe4    2  b2c3d4e   new
+deploy-config  1  7fdcfe4    1  7fdcfe4
+
+ready: every build of b2c3d4e is done
+create it:  onedeploy release create onedeploy-tour
+```
+
+With `release: auto` the master makes that release by itself a moment
+later. With `release: approve` (the default) it makes none: the set waits
+for a person, who runs
+
+```console
+$ onedeploy release create onedeploy-tour --yes
+...
+ready: every build of b2c3d4e is done
+release 2 of onedeploy-tour made
+```
+
+`release create` works in either mode, also when automation would not make
+the release (a build is recorded as failed, or the report may still come):
+it says what it goes around, `automation would not make this release:
+waiting: docs failed at b2c3d4e (reported 10:20 UTC)`, and makes it.
+`onedeploy status` and `onedeploy plan` hint on stderr when the registry
+holds versions newer than the last release. See [`release
+next`](/cli#onedeploy-release-next) and [`release
+create`](/cli#onedeploy-release-create).
+
+`onedeploy hold` stops automation on an environment and `onedeploy resume`
+gives it back; `onedeploy pin` keeps a service at a version: see
+[automation](/automation).
 
 To clean up, apply an empty state to both environments as at the end of
 the tour (`deploy: auto` does not undo it: automation acts on a new release
 or secret version only, and an apply with `-f` puts the environment on
 hold), stop the agent and the master (`kill %1 %2`), then `docker rm -f
-tour-registry tour-openbao`, `docker image rm
-127.0.0.1:5000/onedeploy-tour/release:latest` and remove `$AUTO`.
+tour-registry tour-openbao`, remove the images the builder built
+(`docker image rm 127.0.0.1:5000/onedeploy-tour/web:1
+127.0.0.1:5000/onedeploy-tour/web:latest` and the same for
+`deploy-config`) and remove `$AUTO`.
 
 ## The local demo
 
 `make demo` in a clone of the repository runs all of the above in one go,
-with a check after every step, against the docker of your machine, in a
-few minutes:
+with a check after every step, against the docker of your machine, in three
+to four minutes:
 
 ```sh
 make demo
@@ -4086,33 +4609,65 @@ make demo
 It builds onedeploy, the docker module, the test registry and the OpenBao
 stand-in; starts the registry and the secrets provider (OpenBao's dev
 server when the image `openbao/openbao` is present, else the stand-in; it
-says which); builds three versions of a small busybox web service and
-pushes them; writes a random secret for each environment (never shown);
-starts a master with automation, notifications to a recording fake
-onenotify and the secrets provider, and two agents, `demo-testing` and
-`demo-production`, each with its own state directory. Then:
+says which); writes a random secret for each environment (never shown);
+makes the tokens, among them the publisher token of the builder, kept in a
+file of mode 0600; starts a master with `release: approve`, the registry
+section (`interval: 5s`, `wait: 10s`), automation, notifications to a
+recording fake onenotify and the secrets provider, and two agents,
+`demo-testing` and `demo-production`, each with its own state directory.
+It needs no onebuilder: it plays the builder with `docker build --label`,
+`docker push` (the version tag, then `latest`) and the report posted with
+`curl`, the token sent from its file. Then:
 
 1. the status before any release: `automation: waiting; ...` says why
    nothing happens;
-2. release 1 and release 2, each published as a release image and taken by
-   the master's watcher: testing is planned and applied by automation alone,
-   production gets a ready plan that the demo applies; both serve the
-   version, with the secret's file in the container (compared by sha256);
-3. a new version of the secret of testing: the secrets tick deploys it by
+2. the description image and version 1 of the service, and a clean report:
+   with `release: approve` the master makes no release; `release next`
+   shows the new versions and `ready: every build of ...`, and `release
+   create --yes` makes release 1; testing is planned and applied by
+   automation alone, production gets a ready plan that the demo applies;
+   both serve the version, with the secret's file in the container
+   (compared by sha256);
+3. the master is stopped and started again on the same address with
+   `release: auto`; the agents reconnect by themselves;
+4. version 2, and a clean report: the master makes release 2 by itself
+   (`made by automation from the report of ...`), and it goes the same
+   way;
+5. a new version of the secret of testing: the secrets tick deploys it by
    itself; the agent keeps the files of this and the previous release;
-4. a pin of production to version 1 (the plan says so), then unpin: the
+6. a pin of production to version 1 (the plan says so), then unpin: the
    plan of the pin is superseded;
-5. hold on production: release 3 reaches testing only, and the file of the
-   oldest version of the secret is gone; `resume --yes`, and the plan of
-   release 3 appears and is applied;
-6. a release whose document is invalid: rejected and notified once,
-   nothing planned; a release whose image does not exist: the plan fails
-   its checks, notified once, both environments keep serving;
-7. a rollback of testing: the previous version serves, testing is on hold
-   and `status` says why;
-8. `history`, `deployments` and `status` of both environments, the titles of
-   every notification, and a search of every log, the notifications, the
-   database and its own output for the values of the secret.
+7. hold on production: release 3 (an image and a report) reaches testing
+   only, and the file of the oldest version of the secret is gone; `resume
+   --yes`, and the plan of release 3 appears and is applied;
+8. version 4, built from a modified tree, pushed with no report: `release
+   next` says `waiting for the report of the build until ...`; after
+   `registry.wait` the master makes release 4 itself (`made by automation
+   from the versions in the registry`), and the plan, `status`, `history`
+   and the `APPLIED` notification of testing say `modified tree`;
+9. a report in which the build `docs` failed, then version 5: `release
+   next` says `waiting: docs failed at ...`, `status` hints at the new
+   versions, and at two looks that start more than `registry.wait` after
+   a look read version 5 there is still no release; `release create --yes` makes release 5 and says
+   what it went around;
+10. a pushed document that cannot be a release: refused, no number, nothing
+    planned or notified; a document pushed by hand that names version 9,
+    which is never built: the plan of testing fails its checks, notified
+    once, and while `docs` is recorded as failed the master makes no
+    release of the registry's set;
+11. a clean report: the master makes release 7 of what the registry holds,
+    and testing is in sync again;
+12. a description whose product file lacks the artifact of `web`: one
+    `RELEASE FAILED onedeploy-demo` notification over three looks, no
+    release, `release next` says `cannot be made: description: ...`; a good
+    description under a new version and a clean report make release 8;
+13. a rollback of testing: the previous version serves, testing is on hold
+    and `status` says why;
+14. `history`, `deployments` and `status` of both environments, the
+    releases, the audit log, the titles of every notification, and a search
+    of every log, the notifications, the database and its own output for
+    the values of the secret and the tokens (the publisher's, the user's
+    and the agents').
 
 After each stage it prints the titles of the notifications sent and checks
 that the expected ones arrived. It fails with `local-demo: FAILED: <what>`
@@ -4125,24 +4680,25 @@ Ubuntu: `busybox-static`) or the image `busybox:1.37` already present. No
 image has to be present and nothing is pulled from outside: the service is
 built on `busybox:1.37` when that image is there, else on a base image
 `onedeploy-demo-base:local` that the demo builds `FROM scratch` from the
-host's busybox. It says which base it uses, and stops before it creates
-anything when it has neither.
+host's busybox; the description image is `FROM scratch`. It says which base
+it uses, and stops before it creates anything when it has neither.
 
 What it touches: every docker object it makes is named `onedeploy-demo*`
 (the containers `onedeploy-demo_testing_web-app-N` and
 `onedeploy-demo_production_web-app-N` with their networks, the images
 `127.0.0.1:<port>/onedeploy-demo/app:<n>` and
-`127.0.0.1:<port>/onedeploy-demo/release:r<n>` and `:latest`, the base image
-`onedeploy-demo-base:local` when it built one, and the container
-`onedeploy-demo-openbao` when it runs OpenBao), and it removes only objects
-named that way, by their exact names, never with `docker ... prune`;
-`busybox:1.37` and `openbao/openbao` are never removed. It removes what an
-earlier interrupted run left behind the same way, including the container
-and the volume `onedeploy-demo-registry` of earlier versions of the demo.
-Everything else, the registry's content included, lives in a temporary
-directory that is deleted at the end, and the master, the agents, the
-registry and the stand-in it started are stopped. See [the local
-demo](/development#the-local-demo) for the rules the script keeps.
+`127.0.0.1:<port>/onedeploy-demo/deploy-config:<n>`, each also as
+`:latest`, the base image `onedeploy-demo-base:local` when it built one, and
+the container `onedeploy-demo-openbao` when it runs OpenBao), and it removes
+only objects named that way, by their exact names, never with `docker ...
+prune`; `busybox:1.37` and `openbao/openbao` are never removed. It removes
+what an earlier interrupted run left behind the same way, including the
+release images, the container and the volume `onedeploy-demo-registry` of
+earlier versions of the demo. Everything else, the registry's content
+included, lives in a temporary directory that is deleted at the end, and
+the master, the agents, the registry and the stand-in it started are
+stopped. See [the local demo](/development#the-local-demo) for the rules the
+script keeps.
 
 ---
 
@@ -4158,7 +4714,7 @@ each agent keeps of its own host.
 
 | What | Kept by | Read with |
 |---|---|---|
-| Releases, accepted and rejected, with their documents | the master | `onedeploy releases`, `onedeploy release show` |
+| Releases, with their documents and how each was made | the master | `onedeploy releases`, `onedeploy release show` |
 | Revisions: every desired state an environment had, with source, author and deployment | the master | `onedeploy history`, `onedeploy state get` |
 | Plans with their targets, actions, checks and warnings | the master | `onedeploy plans`, `onedeploy plans show` |
 | Deployments with their steps and logs, the output of the modules included | the master | `onedeploy deployments`, `onedeploy logs` |
@@ -4205,7 +4761,8 @@ revision 1  2026-12-03 09:52:30  release 1  by alice  deployment 1 applied
 
 Each revision lists what changed from the one before it: `+` a service
 added, `~` changed (the version, with the first 7 characters of the commit,
-and the params that changed), `-` removed. `--service worker` shows only the
+and the params that changed; an artifact built from a tree with uncommitted
+changes reads `16 (a1b2c3d, modified tree)`), `-` removed. `--service worker` shows only the
 revisions that changed one service, which tells which versions of it ran
 here and when:
 
@@ -4259,7 +4816,8 @@ shop     testing      approve  5         rollback to 3  synced  2/2
 | `out of sync` | anything else |
 
 With a product and an environment it shows every agent and service, the
-desired and the released version, how many instances serve of how many are
+desired and the released version (with the commit, and `modified tree` where
+it applies), how many instances serve of how many are
 wanted, and why a service is not in sync:
 
 ```console
@@ -4296,25 +4854,45 @@ demo](/getting-started#the-local-demo) waits for `SYNCED`).
 
 ## Releases
 
-The master keeps every release it was given, numbered per product, also the
-ones it rejected (with the reason). Pushing the same content again does not
-add a release (`already known as release <n>`). A rejected document is kept
-once too: pushing the same bytes again answers with the number it got the
-first time; its digest is the SHA-256 of the document as received.
+The master keeps every release it has, numbered per product, and records
+how each was made (`made_by`): `report` and `registry` by the master
+itself, `create` and `push` by a person or a pipeline with the name of its
+token (`by`). Pushing the same content again does not add a release
+(`already known as release <n>`). A document that cannot be a release (it
+does not parse, or it is of another product) is refused with the reason
+and not kept: it takes no number, and the refusal is in the audit log.
 
 ```console
 $ onedeploy releases shop
-NUMBER  STATUS    COMMIT   CREATED              SUBJECT
-3       accepted  0000000  2026-12-03 10:00:00  release 3
-2       accepted  0000000  2026-12-03 10:00:00  release 2
-1       accepted  0000000  2026-12-03 10:00:00  release 1
+NUMBER  MADE  COMMIT   CREATED              SUBJECT
+3       push  0000000  2026-12-03 10:00:00  release 3
+2       push  0000000  2026-12-03 10:00:00  release 2
+1       push  0000000  2026-12-03 10:00:00  release 1
 $ onedeploy release show shop latest
-release 3 of shop  accepted
+release 3 of shop  made by alice with "onedeploy release push"
   commit    0000000000000000000000000000000000000003
   subject   release 3
   created   2026-12-03 10:00:00
   received  2026-12-03 10:07:43
   digest    156e188c988177dbc030b22e9dc4758f5540f16d90c179048cf08af30ed8ffb8
+```
+
+The head of `release show` says how the release was made:
+
+| `made_by` | Head |
+|---|---|
+| `report` | `made by automation from the report of a1b2c3d` (`from a report` when the release names no commit) |
+| `registry` | `made by automation from the versions in the registry` |
+| `create` | `made by <token> with "onedeploy release create"` |
+| `push` | `made by <token> with "onedeploy release push"` |
+
+A release whose document names a description image and artifacts also
+shows them, the artifacts sorted by image:
+
+```text
+  description  registry.example.internal/crafter/deploy-config  4 (77aa001)
+  artifact     registry.example.internal/crafter/api            15 (a1b2c3d, modified tree)
+  artifact     registry.example.internal/crafter/web            32 (a1b2c3d)
 ```
 
 `latest` is the newest accepted release; `--document` prints the stored
@@ -4384,20 +4962,22 @@ master](/server#the-audit-log).
 
 ```console
 $ onedeploy audit shop
-TIME                 WHO               ACTION        ENVIRONMENT   RESULT  DETAIL
-2026-12-03 09:51:29  alice (user)      plan.create   shop/testing  ok      plan 7 ready
-2026-12-03 09:51:29  alice (user)      plan.create   shop/testing  ok      plan 6 failed
-2026-12-03 09:51:26  alice (user)      plan.apply    shop/testing  ok      deployment 5 of plan 5 started
-2026-12-03 09:51:26  alice (user)      plan.create   shop/testing  ok      plan 5 ready (rollback to 3)
-2026-12-03 09:51:25  alice (user)      plan.apply    shop/testing  ok      deployment 4 of plan 4 started
-2026-12-03 09:51:25  shop (publisher)  release.push  shop          ok      release 3 added, revision 0000000000000000000000000000000000000003
+TIME                 WHO           ACTION        ENVIRONMENT   RESULT  DETAIL
+2026-12-03 09:51:29  alice (user)  plan.create   shop/testing  ok      plan 7 ready
+2026-12-03 09:51:29  alice (user)  plan.create   shop/testing  ok      plan 6 failed
+2026-12-03 09:51:26  alice (user)  plan.apply    shop/testing  ok      deployment 5 of plan 5 started
+2026-12-03 09:51:26  alice (user)  plan.create   shop/testing  ok      plan 5 ready (rollback to 3)
+2026-12-03 09:51:25  alice (user)  plan.apply    shop/testing  ok      deployment 4 of plan 4 started
+2026-12-03 09:51:25  alice (user)  release.push  shop          ok      release 3 added, revision 0000000000000000000000000000000000000003
 ```
 
 ## The agent's journal
 
 Each agent appends every `release` and `remove` it carries out to its
-journal, with the version and commit before and after, the result and the
-deployment. It is the host's own record, read on the host:
+journal, with the version and commit before and after (the first 12
+characters, then `modified tree` for an artifact built from a tree with
+uncommitted changes, as in `16 (a1b2c3d4e5f6, modified tree)`), the result and
+the deployment. It is the host's own record, read on the host:
 
 ```console
 $ onedeploy agent history -c /etc/onedeploy/agent.yaml
@@ -5572,9 +6152,9 @@ it needs.
 # Notifications
 Source: https://alekzonder.github.io/onedeploy/notifications
 
-The master tells people what happens: a plan is ready or failed, a
-deployment ended, a release was rejected, an agent went offline or came
-back. It hands every notification to
+The master tells people what happens: a set of images in the registry
+cannot make a release, a plan is ready or failed, a deployment ended, an
+agent went offline or came back. It hands every notification to
 [onenotify](https://github.com/alekzonder/onenotify), the tool of the same
 family that delivers to Telegram, mail or ntfy with its own queue and
 retries, as [onebuilder](https://github.com/alekzonder/onebuilder) does.
@@ -5601,7 +6181,7 @@ notify:
   config: ""                # onenotify's --config; empty: its default
   channels: []              # empty: every enabled channel of onenotify
   tags: [deploy]
-  on: [release-rejected, plan-ready, plan-failed, apply-succeeded, apply-failed, agent-offline, agent-online]
+  on: [release-failed, plan-ready, plan-failed, apply-succeeded, apply-failed, agent-offline, agent-online]
 ```
 
 | Key | Meaning | Default |
@@ -5611,7 +6191,7 @@ notify:
 | `notify.config` | onenotify's configuration file, relative to the directory of server.yaml | onenotify's default |
 | `notify.channels` | the channels to send to (`--channel`, repeated) | every enabled channel |
 | `notify.tags` | tags of every message (`--tag`, repeated) | none |
-| `notify.on` | the kinds to send, from the table below; an unknown kind is an error that names it | all seven |
+| `notify.on` | the kinds to send, from the table below; an unknown kind is an error that names it (`release-rejected`, which an earlier version sent, is one) | all seven |
 
 When notify is enabled and the command cannot be found, `onedeploy server
 validate` and the start of the master say so as a warning (`notify.command
@@ -5622,11 +6202,11 @@ installed`); the master starts anyway.
 
 | Kind | Level | Title | When |
 |---|---|---|---|
+| `release-failed` | `error` | `RELEASE FAILED crafter` | the set a product with `release: auto` reads in the registry cannot make a release; when the set and reason are first read (see [release-failed](#release-failed)) |
 | `plan-ready` | `info` | `PLAN crafter/production` | automation built a plan: it applies it now (`deploy: auto`) or it waits for `onedeploy apply` (`deploy: approve`) |
 | `plan-failed` | `error` | `PLAN FAILED crafter/testing` | a plan of automation failed its checks; once per target (see [automation](/automation#when-something-fails)) |
 | `apply-succeeded` | `ok` | `APPLIED crafter/testing` | a deployment applied, of automation or of a person |
 | `apply-failed` | `error` | `APPLY FAILED crafter/testing` | a deployment failed, of automation or of a person |
-| `release-rejected` | `error` | `RELEASE REJECTED crafter` | a release document that cannot be used was stored as rejected (pushed or taken from the registry); once per document |
 | `agent-offline` | `warning` | `AGENT OFFLINE host-b` | an agent was silent for `agent_timeout` |
 | `agent-online` | `ok` | `AGENT ONLINE host-b` | an agent that was offline calls again |
 
@@ -5638,6 +6218,41 @@ updated; the versions of its secrets that change follow on a line `secrets:
 db_password 3 -> 4`. A service on several hosts with the same change is one
 line. `source` is the release with its short commit and the first line of
 the commit message.
+
+An artifact built from a working tree with uncommitted changes carries the
+mark `modified tree` after its commit, `api: 14 (9f8e7d6) -> 16 (a1b2c3d,
+modified tree)`, or alone when the commit is unknown, `16 (modified tree)`.
+The mark is information for people: it changes nothing in what is deployed.
+
+### release-failed
+
+A product with `release: auto` whose set in the registry cannot make a
+release (see [When a release is made](/release-document#when-a-release-is-made)):
+the reason, the description image and every image its services follow,
+with the version and the short commit read from their labels, `not read`
+for an image whose version was not read. No release number is spent on
+such a set.
+
+```text
+[deploy-01] RELEASE FAILED crafter
+
+reason: description: service "web": artifact is required: the service is in an environment
+description: registry.example.internal/crafter/deploy-config 5 (77aa001)
+registry.example.internal/crafter/api: 15 (a1b2c3d, modified tree)
+registry.example.internal/crafter/web: not read
+look: onedeploy release next crafter
+```
+
+It is sent when a set (the versions read) and reason is read for the
+first time: the next looks at the same set are quiet, another set that
+cannot make a release is told about again. The master remembers only the
+last set and reason it told about, in memory only: a set that comes back
+after another one was told about is told again, and after a restart the
+same set may be told about once more. A set that waits for a
+tag that may still come (`waiting`) is not a failure and is not sent. A
+product with `release: approve` gets no `release-failed`: a person sees
+the reason in `onedeploy release next`. At most 30 images are listed, then
+`… and <k> more`.
 
 ### plan-ready
 
@@ -5662,6 +6277,21 @@ With `deploy: auto` the last line is `applying now`:
 [deploy-01] PLAN crafter/testing
 
 api: - -> 14 (9f8e7d6)
+dev: 12 (4c1a0b2) -> 14 (9f8e7d6)
+  secrets: api_key - -> 1, db_password 3 -> 4
+old: 12 (4c1a0b2) -> -
+worker: record of 14 is refreshed
+source: release 118 (a1b2c3d fix login redirect)
+warning: service dev: version 14 is not what testing runs now (testing runs 12)
+applying now
+```
+
+A plan with an artifact built from a modified tree:
+
+```text
+[deploy-01] PLAN crafter/testing
+
+api: 14 (9f8e7d6) -> 16 (a1b2c3d, modified tree)
 dev: 12 (4c1a0b2) -> 14 (9f8e7d6)
   secrets: api_key - -> 1, db_password 3 -> 4
 old: 12 (4c1a0b2) -> -
@@ -5741,19 +6371,6 @@ rollback: onedeploy rollback crafter testing
 by its error and the last 20 lines of its log, then what was applied and
 what was not.
 
-### release-rejected
-
-```text
-[deploy-01] RELEASE REJECTED crafter
-
-release: 119
-reason: artifacts: service dev: no artifact with module docker
-commit: a1b2c3d add the dev service
-```
-
-`commit` is what the document says, as far as it could be read; `unknown`
-when it names none.
-
 ### agent-offline and agent-online
 
 ```text
@@ -5789,7 +6406,7 @@ offline or comes back.
   them).
 
 Texts are built partly from what comes from outside (names, versions,
-commit messages, the reason of a rejected release, module errors, log
+commit messages, module errors, log
 lines), and none of it can pass for a line of the master's own, such as
 `apply:` or `retry:`:
 
@@ -5806,7 +6423,8 @@ lines), and none of it can pass for a line of the master's own, such as
   characters.
 
 A text is at most 4000 bytes. The master's own lines at the end (`apply:`,
-`applying now`, `retry:`, `rollback:`, `revision:`, `took:`, `by:`) are
+`applying now`, `retry:`, `rollback:`, `revision:`, `took:`, `by:`,
+`look:`) are
 always kept: when the rest is too long, the oldest log lines of a failed
 step are left out first (a line `  …` says so), then the rest is cut and
 ends with `… (cut)`, just before those lines.
@@ -5894,12 +6512,17 @@ from the release's product file and artifacts, with the
 [pins](#pins-and-hold) of the environment. A release whose product file
 names an environment the master does not configure gives the warning
 `environment "staging" of the product file is not configured on this
-master`; a rejected release cannot be planned (`release 3 of crafter was
-rejected: ...`).
+master`.
 
 When the target is exactly what the environment already has and every host
 already runs it, no plan is made: `nothing to change: crafter/testing is at
 revision 3` (exit `0`).
+
+Under its text output `onedeploy plan` (and `status`) says on stderr when
+the registry holds versions newer than the last release of the product
+(`crafter: the registry holds versions newer than release 8: onedeploy
+release next crafter`): the plan is of releases, and
+[`release create`](/release-document#making-a-release-by-hand) makes a new one.
 
 The versions of the secrets: a release names none, so a plan of a release
 takes the latest version of every secret. A state file, a revision (and so
@@ -6022,7 +6645,9 @@ apply with: onedeploy apply 4
 
 The header has the id, the environment, the source, the revision the plan
 was made against (`from revision 3`) and the status. Then per agent every
-service with its action, version and first 7 characters of the commit;
+service with its action, version and first 7 characters of the commit
+(`16 (a1b2c3d, modified tree)` for an artifact built from a tree with
+uncommitted changes);
 `(stops the service)` when the module says the release stops it (for docker
 `rollout.strategy: recreate`). A failed check lists its reasons:
 
@@ -6361,11 +6986,13 @@ These parts of the design do not exist in this version:
 Source: https://alekzonder.github.io/onedeploy/product-file
 
 A product describes itself in `.onedeploy.yaml` in the root of its
-repository: which services it has, which module deploys each, with which
-params, and in which environments each service exists. onebuilder reads the
-file when it builds a commit and puts its parsed content into the
-[release document](/release-document); from there it reaches the
-[state](/state) of an environment.
+repository: which services it has, which image each runs, which module
+deploys each, with which params, and in which environments each service
+exists. The builder publishes the file as an ordinary image that holds it
+as `/.onedeploy.yaml` (the description image); the master reads it there
+and puts its parsed content into the [release
+document](/release-document#what-the-master-reads-in-the-registry); from
+there it reaches the [state](/state) of an environment.
 
 Check a file with `onedeploy validate .onedeploy.yaml`; add
 `--modules <dir>` to check the params of every service against the schema of
@@ -6387,7 +7014,7 @@ defaults:                 # for every service, unless it sets its own
 services:
   dev:
     module: docker        # defaults to the one from defaults
-    build: dev            # the onebuilder build whose artifact is run; defaults to the service name
+    artifact: { ref: registry.example.internal/crafter/dev }   # no version: follows the newest one in the registry
     params:               # common to all environments
       port: 3000
     secrets: [db_password]
@@ -6407,11 +7034,12 @@ services:
           env: { BASE_URL: "https://crafter.example" }
 
   probe:
+    artifact: { ref: registry.example.internal/crafter/probe }
     environments:
       testing: {}                     # present in testing, absent in production
 
   redis:
-    artifact: { ref: redis, version: "7.4" }   # a third-party image: the version is set here, there is no build
+    artifact: { ref: redis, version: "7.4" }   # a third-party image: the version is set here and never follows the registry
     params:
       rollout: { strategy: recreate }          # a single copy: roll out with a stop
     environments:
@@ -6442,8 +7070,7 @@ The key is the name of the service (see [names](#names)).
 | Key | Type | Meaning |
 |---|---|---|
 | `module` | string | The module that deploys the service, for example `docker`. Required unless `defaults.module` is set. |
-| `build` | string | The name of the onebuilder build whose artifact the service runs. Defaults to the name of the service. Cannot be used together with `artifact`. |
-| `artifact` | mapping `ref`, `version` | A third-party artifact whose version is written here and which no build produces. Both keys are required, and `version` must be a quoted string. Cannot be used together with `build`. |
+| `artifact` | mapping `ref`, `version` | The image the service runs. `ref` is required: where the image is, for the docker module the image name without a tag. Without `version` the service [follows the image](#followed-images): its version comes from the release. With `version` (a quoted string) the version is fixed here, for example for a third-party image. Required for a service that is in an environment. |
 | `params` | mapping | Params of the module, common to all environments. Their content is the business of the module, see [docker](/modules/docker). |
 | `secrets` | list of strings | The names of the secrets the service needs. See [names](#names). |
 | `where` | mapping string to string | Labels a host must have to run the service: the master places the service on the agents whose `labels` contain every entry (see [what an agent serves](/agent#what-an-agent-serves)). The values are strings. |
@@ -6474,7 +7101,7 @@ For the example above, in `testing` the service `dev` gets:
 
 ```yaml
 module: docker
-build: dev
+artifact: { ref: registry.example.internal/crafter/dev }
 params:
   port: 3000
   networks: [crafter]          # from defaults
@@ -6492,7 +7119,7 @@ and in `production`:
 
 ```yaml
 module: docker
-build: dev
+artifact: { ref: registry.example.internal/crafter/dev }
 params:
   port: 3000
   networks: [crafter]
@@ -6501,9 +7128,8 @@ params:
 secrets: [db_password]         # `where` is not set at all
 ```
 
-`probe` and `redis` exist only in `testing`. `probe` has no `build` and no
-`artifact`, so its build is `probe`, the name of the service. `redis` has an
-`artifact`, so it has no build.
+`probe` and `redis` exist only in `testing`. `dev` and `probe` follow their
+images; `redis` runs `7.4` of `redis` wherever it is.
 
 A list does not merge. If `defaults.params.networks` is `[crafter]` and an
 environment sets `networks: [edge]`, the result is `[edge]`, not both.
@@ -6511,6 +7137,21 @@ environment sets `networks: [edge]`, the result is `[edge]`, not both.
 The same rule applies to the secrets and `where` of an environment: what
 the environment sets replaces what the service sets, it is not added to it.
 The secrets of a resolved service are sorted.
+
+## Followed images
+
+A service whose `artifact` has no `version` follows its image: which
+version it runs is not written in the product file but taken from the
+[release](/release-document#artifacts), which holds one artifact per
+followed image, keyed by its `ref`. The product follows the `ref` of every
+such service that is in an environment (enabled in at least one); several
+services may follow the same image, and they then run the same version. In
+the example the product follows `registry.example.internal/crafter/dev` and
+`registry.example.internal/crafter/probe`; `redis` is not followed, its
+version is fixed.
+
+A service that is in no environment (or only with `enabled: false`) needs
+no `artifact` and is not followed.
 
 ## How values in params are read
 
@@ -6554,11 +7195,13 @@ Reading the file fails, and the error says why, when:
 | A key appears twice in a mapping | `mapping key "params" already defined at line 5` |
 | `artifact` has a key other than `ref` and `version` | `line 5: artifact: unknown key "digest"` |
 | `artifact.version` is not a quoted string | `line 5: artifact version must be a quoted string, got "7.4"` |
-| `artifact` lacks `ref` or `version` | `service "web": artifact needs both ref and version` |
-| `build` and `artifact` are both set | `service "web": build and artifact are mutually exclusive` |
+| `artifact.version` is given but empty | `line 5: artifact.version must not be empty` |
+| A service enabled in an environment has no `artifact` | `service "web": artifact is required: the service is in an environment` |
+| `artifact` lacks `ref` | `service "web": artifact needs ref` |
+| `build` is set (there is no such key: a service names its image in `artifact`) | `.onedeploy.yaml: line 9: unknown key "build"` |
 | A service has no module | `service "web": module is not set and there is no defaults.module` |
 | A module name breaks the [name rules](#names) | `service "web": module name "x/../tool": must match ^[a-z0-9][a-z0-9-]*$ and be at most 40 characters` (in `defaults`: `defaults: module name ...`) |
-| `artifact.ref` or `artifact.version` is empty, has whitespace or a control character, or begins with `-` | `service "web": artifact.ref "--help" must not begin with "-"` |
+| `artifact.ref` or `artifact.version` has whitespace or a control character, or begins with `-` | `service "web": artifact.ref "--help" must not begin with "-"` |
 | There are no services | `no services` |
 | A name breaks the [name rules](#names) | `product name "Shop": must match ^[a-z0-9][a-z0-9-]*$ and be at most 40 characters` |
 | A secret name breaks the rules | `service "web": secret name "Db_Pass": must match ^[a-z][a-z0-9_]*$` |
@@ -6600,11 +7243,25 @@ content is not checked by the product file.
 # The release document
 Source: https://alekzonder.github.io/onedeploy/release-document
 
-A release is the document onebuilder publishes after it built a commit: the
-commit itself, the parsed `.onedeploy.yaml` of that commit and the complete
-set of artifacts, one per build, each with its own version and its own
-commit. onedeploy takes releases as they are and never changes them. From a
-release and an environment it derives a [state](/state).
+A release is a complete set: the parsed [product file](/product-file) and
+one artifact per image the product [follows](/product-file#followed-images),
+keyed by the image's `ref`, each with its own version and the commit it was
+built from. onedeploy takes releases as they are and never changes them.
+From a release and an environment it derives a [state](/state).
+
+A release reaches the master by `onedeploy release push` (a document, as
+on this page), or is made by the master of what it reads in a docker
+registry, for a product with a `registry` section in the [master's
+configuration](/server#products): see [what the master reads in the
+registry](#what-the-master-reads-in-the-registry).
+
+`onedeploy release push` sends a document written by hand. The master
+parses it and stores it as the next release of the product, recording the
+token that pushed it (`release show` says `made by <token> with
+"onedeploy release push"`). A document that cannot be a release (it does
+not parse, or it is of another product) is refused with the reason (422),
+stored nowhere and given no number; the audit log keeps the refusal. The
+same content again is not a new release.
 
 Check a release with `onedeploy validate release.yaml`. The kind is guessed
 when the file has the top-level keys `format` and `artifacts`; a release
@@ -6616,13 +7273,13 @@ as a product file and the error is about unknown keys.
 This is `examples/release.yaml`:
 
 ```yaml
-# A release: what onebuilder publishes after a run with a new commit.
+# A release: the product file and the image versions; the master makes it from the registry, "release push" takes one by hand.
 format: 1
 product: crafter
-revision: a1b2c3d4e5f60718293a4b5c6d7e8f9012345678   # the full commit the spec was read from
-subject: "fix login redirect"                        # the subject of the commit
+revision: a1b2c3d4e5f60718293a4b5c6d7e8f9012345678   # the commit of the report the release was made by
+subject: "fix login redirect"                        # the subject of that commit
 created: 2026-12-03T10:00:00Z
-spec:                                                # the parsed .onedeploy.yaml of that commit
+spec:                                                # the parsed .onedeploy.yaml of the description image
   product: crafter
   defaults:
     module: docker
@@ -6632,7 +7289,7 @@ spec:                                                # the parsed .onedeploy.yam
   services:
     dev:
       module: docker
-      build: dev
+      artifact: { ref: registry.example.internal/crafter/dev }
       params:
         port: 3000
       secrets: [db_password]
@@ -6651,6 +7308,7 @@ spec:                                                # the parsed .onedeploy.yam
             replicas: 2
             env: { BASE_URL: "https://crafter.example" }
     probe:
+      artifact: { ref: registry.example.internal/crafter/probe }
       environments:
         testing: {}
     redis:
@@ -6659,16 +7317,19 @@ spec:                                                # the parsed .onedeploy.yam
         rollout: { strategy: recreate }
       environments:
         testing: {}
-artifacts:                                           # the current version of every build
-  dev:   { module: docker, ref: registry.example.internal/crafter/dev,   version: "14", revision: 9f8e7d6c5b4a39281706f5e4d3c2b1a098765432 }
-  probe: { module: docker, ref: registry.example.internal/crafter/probe, version: "5",  revision: a1b2c3d4e5f60718293a4b5c6d7e8f9012345678 }
+description: { ref: registry.example.internal/crafter/deploy-config, version: "4", revision: 77aa0015c0ffee0077aa0015c0ffee0077aa0015 }
+artifacts:                                           # by image, one per image the services follow
+  registry.example.internal/crafter/dev:   { version: "14", revision: 9f8e7d6c5b4a39281706f5e4d3c2b1a098765432 }
+  registry.example.internal/crafter/probe: { version: "5",  revision: a1b2c3d4e5f60718293a4b5c6d7e8f9012345678, modified: true }
 ```
 
-Note the two kinds of commit: `revision` is the commit the whole release was
-made at; the `revision` of an artifact is the commit that artifact was
-built from, and it can be older: `dev` was last built at `9f8e7d6`, `probe`
-at the commit of the release. A service that did not change keeps its
-artifact.
+Note the kinds of commit: `revision`, when present, is the commit of the
+builder's run whose report the release was made by; the `revision` of an artifact is the commit that image
+was built from, and it can be older: `dev` was last built at `9f8e7d6`,
+`probe` at the commit of the release, from a working tree with uncommitted
+changes (`modified: true`). An image that did not change keeps its
+artifact. `description` names the image the product file was read from,
+with its own commit.
 
 ## Keys
 
@@ -6676,44 +7337,47 @@ artifact.
 |---|---|---|---|
 | `format` | integer | yes | The version of the document. Only `1` is accepted: `unsupported release format 2`. |
 | `product` | string | yes | The product, following the [name rules](/product-file#names). Must be the same as `spec.product`. |
-| `revision` | string | yes | The full commit the release was made at. |
+| `revision` | string | no | The full commit of the builder's run whose clean report was in force when the master made the release (by automation or for `release create`); absent when none was, as in a release made from the versions in the registry. A document pushed by hand gives what its author wants. |
 | `subject` | string | no | The subject line of that commit, for people. |
 | `created` | timestamp | yes | When the release was made, an RFC 3339 time such as `2026-12-03T10:00:00Z`. A missing key is an error (`release: created is required`) and so is a value that is not a time. The digest uses the time in UTC. |
-| `spec` | mapping | yes | The content of `.onedeploy.yaml` of that commit, read as strictly as the file itself: see [the product file](/product-file). All of its rules and errors apply, and its errors are prefixed `spec:`. |
-| `artifacts` | mapping build name to artifact | no | One artifact per onebuilder build. May be missing or empty when every service has its own `artifact`; but a file without it is not guessed to be a release. |
+| `spec` | mapping | yes | The product file `.onedeploy.yaml`: in a release the master makes, the file of the description image (whose commit is `description.revision`, not `revision`). Read as strictly as the file itself: see [the product file](/product-file). All of its rules and errors apply, and its errors are prefixed `spec:`. |
+| `description` | mapping | no | The image the product file was read from: `ref`, `version` (both required, the version quoted), `revision` and `modified` as in an [artifact](#artifacts). Absent in a document written by hand. |
+| `artifacts` | mapping image ref to artifact | no | One artifact per followed image. May be missing or empty when no service follows an image; but a file without it is not guessed to be a release. |
 
 ### Artifacts
 
-The key is the name of the build, which is what `build` of a service refers
-to (the name of the service when `build` is not set).
+The key is the `ref` of the image, as `artifact.ref` of the services that
+follow it says (for the docker module the image name without a tag). It
+follows the rules of `artifact.ref`. The module of a service comes from
+the product file only.
 
 | Key | Type | Required | Meaning |
 |---|---|---|---|
-| `module` | string | yes | The module that runs this artifact, a [name](/product-file#names). Must be the module of every service that uses the build. |
-| `ref` | string | yes | Where the artifact is, for the docker module the image name without a tag. |
-| `version` | string, quoted | yes | The version onebuilder gave it. |
-| `revision` | string | no | The commit the artifact was built from. |
+| `version` | string, quoted | yes | The version of the image. |
+| `revision` | string | no | The commit the image was built from. |
+| `modified` | boolean | no | `true` when the image was built from a working tree with uncommitted changes; left out means not. |
 
 ## Rules and errors
 
 | Rule | Error |
 |---|---|
 | The file is empty | `release is empty` |
-| A key is unknown, at the top level or in an artifact | `release: line 3: unknown key "colour"`, `release: line 46: artifact: unknown key "digest"` |
+| A key is unknown, at the top level or in an artifact | `release: line 3: unknown key "colour"`, `release: line 47: artifact: unknown key "module"` |
 | A value of the wrong kind (a list where a mapping goes, a word where a number goes) | `release: line 1: wrong kind of value: a mapping is expected` |
 | `format` is not 1 | `unsupported release format 2` |
 | `product` breaks the name rules | `release: product name "Shop": must match ...` |
-| `revision` is missing | `release: revision is required` |
 | `created` is missing | `release: created is required` |
 | The file holds more than one YAML document | `release holds more than one YAML document` |
 | `spec` is missing | `release: spec is required` |
-| `spec` is wrong | `spec: service "web": build and artifact are mutually exclusive` |
+| `spec` is wrong | `spec: service "web": artifact needs ref` |
 | `spec.product` differs from `product` | `release: spec.product "other" differs from product "crafter"` |
-| An artifact lacks `module`, `ref` or `version` | `release: artifact "dev" needs module, ref and version` |
-| An artifact `version` is not a quoted string | `release: line 45: artifact version must be a quoted string, got "14"` |
-| An artifact's `module` breaks the name rules, or its `ref` or `version` is empty, has whitespace or begins with `-` | `release: artifact dev: module name "../tool": must match ...`, `release: artifact dev: artifact.ref "--help" must not begin with "-"` |
-| A service that is in an environment and has no `artifact` of its own has no artifact of its build | `release: service probe: the release has no artifact of build "probe"` |
-| ... or the artifact of its build is of another module | `release: service dev: module command, but the artifact of build "dev" is of module docker` |
+| An artifact lacks `version` | `release: artifact "registry.example.internal/crafter/dev" needs version` |
+| An artifact `version` is not a quoted string | `release: line 47: artifact version must be a quoted string, got "14"` |
+| An artifact `modified` is not `true` or `false` | `release: line 48: artifact modified must be true or false, got "yes"` |
+| The key of an artifact, or its `version`, is empty, has whitespace or begins with `-` | `release: artifact --help: artifact.ref "--help" must not begin with "-"` |
+| `description` lacks `ref` or `version` | `release: description needs ref and version` |
+| `description.ref` or `description.version` is empty, has whitespace or begins with `-` | `release: description: artifact.ref "--help" must not begin with "-"` |
+| A service that follows its image (in an environment, `artifact` without `version`) has no artifact of that image | `release: service probe: the release has no artifact of registry.example.internal/crafter/probe` |
 | `created` is not a time | `release: parsing time "yesterday" as "2006-01-02T15:04:05Z07:00": ...` |
 
 Versions are quoted for the same reason as in the product file: `14` is
@@ -6724,124 +7388,330 @@ fine, but `7.4` would be a number, and `7.10` would become `7.1`.
 A release has a digest: the sha256, in hex, of its content written as JSON
 with the keys sorted. It does not depend on the order of keys, on
 whitespace, or on the time zone of `created`, so two files with the same
-content have the same digest. A number in params counts by its text: `3` and
+content have the same digest. Every key counts, `description` and
+`modified` too. A number in params counts by its text: `3` and
 `3.0` give different digests. The digest is a function of the
 code (`Release.Digest`); the master stores it with every release
 (`onedeploy release show` prints it) and uses it to recognize a release it
 has seen already: pushing the same content again answers `already known as
 release <n>`.
 
-## How a release reaches the master
+## What the master reads in the registry
 
-The main path is the registry. The build system publishes a release as a
-tiny image built `FROM scratch` with the single file `/release.yaml`,
-tagged with the commit and `latest`, in the repository named by
-`release.ref` of the product in the [master's configuration](/server#products).
-The master reads `<ref>:latest`:
+For a product with a `registry` section the master reads the product's
+*set* in the registry every `registry.interval` (30 s by default) and when
+it is pinged (`onedeploy release check <product>`, see
+[`release check`](/cli#onedeploy-release-check)). A ping that comes while
+the master looks makes one more look; a ping within 2 s of the end of the
+last look is served by one look 2 s after it. A lost ping is picked up by
+the next interval. Without the section the product takes releases only by
+`onedeploy release push`.
 
-- every `release.interval` (30 s by default) it asks the registry for the
-  digest of `latest` (a `HEAD` of the manifest). When the digest is the one
-  it took last, nothing more happens; when it changed, the master reads
-  `/release.yaml` from the layers of the image of that digest (read by the
-  digest, so that a registry whose tag lags behind cannot make it skip a
-  release) and takes it as a push would be taken: accepted once per content, or rejected with the reason once per
-  document (see [releases](/history#releases));
-- when it is [pinged](#the-ping), at once.
+### Two kinds of image
 
-The master remembers the last digest in memory only: after a restart it
-reads the file once more, and stores nothing it already has. A release it
-took is in the audit log under the name `registry`, with the detail
-`release 7 added, revision ..., from <ref>@<digest>`. Errors of the
-registry are logged at warn once per distinct error and the master goes on
-looking; `the registry answers again` is logged when it does. `latest` not
-published yet is logged once, at info. An image that cannot give the file
-(no `release.yaml`, a layer or the file too large, more than 16 layers, a
-layer that is not a gzip or plain tar) is read once per digest: it is not
-downloaded again until `latest` moves. Any other error (the network, a
-5xx, a blob that does not match its digest, the store) is tried again at
-the next look.
+- The **description image**, `<registry.description>:latest`: an image
+  that holds the [product file](/product-file) of the product as
+  `/.onedeploy.yaml`.
+- The **images the product follows**: `<ref>:latest` of every
+  [followed image](/product-file#followed-images) of that product file
+  (`artifact.ref` of every service that is in an environment and has no
+  `version`). An image followed by several services is read once; a
+  service with a `version` of its own or in no environment is not asked
+  for.
 
-onebuilder's support for publishing such an image is not part of this
-repository: the master only needs the image to exist. By hand it is two
-lines of a Dockerfile:
+Every image, the description image included, carries its version in its
+labels:
 
-```dockerfile
-FROM scratch
-COPY release.yaml /release.yaml
-```
+| Label | | Meaning |
+|---|---|---|
+| `org.opencontainers.image.version` | required | the version of the image; it must be a valid tag |
+| `org.opencontainers.image.revision` | optional | the commit the image was built from; left out (the image stays usable, without a commit) when it is empty, longer than 200 bytes or holds a space or a control or format character |
+| `io.onebuilder.modified` | optional | `true`: built from a tree with changes that were not committed; any other value is false |
 
-```sh
-docker build -t registry.example.org/crafter/onedeploy-release:a1b2c3d \
-  -t registry.example.org/crafter/onedeploy-release:latest .
-docker push --all-tags registry.example.org/crafter/onedeploy-release
-onedeploy release check crafter    # optional: the master looks now
-```
+The version rule: the tag `<ref>:<version>` must exist and name the same
+image (the same manifest) as `<ref>:latest`. So `latest` is never read
+alone: what the master reads is always also reachable by the tag of its
+version, and a release made of it can name that tag.
 
-What the master reads: OCI and Docker v2 image manifests and indexes (for a
+### The set
+
+The set of a look is the description image and every followed image, each
+with its version, revision and mark. Two sets are equal when they have the
+same versions: the version of the description and the version of every
+followed image, by `ref`. Revisions and marks do not count, and neither do
+digests: the same versions pushed again are the same set.
+
+A set is in one of these states:
+
+- **ready**: every image was read and follows the version rule; a release
+  can be made of it;
+- **nothing new**: a ready set equal to the set the last release of the
+  product was made of; there is nothing to make;
+- **waiting**: a tag is missing, which may still come (images are pushed
+  one after the other);
+- **unusable**: what is published cannot make a release until something is
+  pushed again.
+
+The master reads everything it can, so that the versions can be shown, and
+collects the problems:
+
+| Problem | State | Text |
+|---|---|---|
+| no tag `latest` | waiting | `<ref>:latest does not exist` |
+| no tag of the version | waiting | `<ref>:<version> does not exist (latest is version <version>)` |
+| no version label | unusable | `<ref>:latest has no label org.opencontainers.image.version` |
+| the version is not a valid tag | unusable | `<ref>:latest: version "<v>" is not a valid tag` |
+| the tag of the version names another image | unusable | `<ref>:<version> is not the image of <ref>:latest` |
+| the labels cannot be read (the image config is too large or broken) | unusable | `<ref>:latest: <the error>` |
+| the description has no `/.onedeploy.yaml`, it is too large, or the product file is invalid | unusable | `description: <the error>` |
+| the product file is of another product | unusable | `description: the file is of product shop, not of crafter` |
+| a followed `ref` is not `host[:port]/path` | unusable | `description: artifact.ref "api": <the error>` |
+
+A set with an unusable problem is unusable, else one with a waiting
+problem is waiting. Its reason is the problems of that kind, the
+description's first, then by `ref`, joined by `; `: the first three, then
+` (and N more)`.
+
+The master remembers the last look in memory (the set, when it was read,
+and since when the sets read are equal); after a restart it reads again.
+It logs `the registry was read` (with the state and the reason) at info
+when the set, its state or its reason changed. When the registry does not
+answer (the network, a 5xx, a 401, the password file) the master keeps the
+set it read last, logs `reading the registry failed` at warn once per
+distinct error, and goes on looking; `the registry answers again` is
+logged when it does.
+
+What the master makes of a set (`release: auto` or `approve`) is the
+product's `release` key in the [master's configuration](/server#products):
+see [when a release is made](#when-a-release-is-made).
+
+### Bounds of reading
+
+The master asks for the digest of every `latest` and of every version tag
+at every look (a `HEAD` of the manifest); it reads the labels, and the
+file of the description, only when the digest of `latest` changed, by
+that digest, so that a registry whose tag lags behind cannot make it read
+something else. What it read of an image that cannot give its labels or
+its file is kept until `latest` moves.
+
+It reads OCI and Docker v2 image manifests and indexes (for a
 multi-platform index, the first manifest that is not an attestation),
-layers that are gzip or plain tar, at most 16 of them (a release image has
-one); the last layer that has `release.yaml` as a regular file wins (an
-entry of that name that is a link, a directory or a device is passed over,
-a name with a `..` element never matches, a whiteout removes the file of
-the layers below). A layer is at most 10 MiB, compressed and decompressed,
-`release.yaml` at most 1 MiB; every blob is checked
-against its digest, and nothing of the image is written to disk.
+layers that are gzip or plain tar, at most 16 of them (a description image
+has one); the last layer that has `.onedeploy.yaml` as a regular file wins
+(an entry of that name that is a link, a directory or a device is passed
+over, a name with a `..` element never matches, a whiteout removes the file
+of the layers below). A layer is at most 10 MiB, compressed and
+decompressed, the file at most 1 MiB, an image config at most 1 MiB; every
+blob is checked against its digest, and nothing of an image is written to
+disk.
 
 A registry on a loopback host (`localhost`, `127.0.0.1`, `[::1]`) is reached
 by `http`, any other by `https`. The credentials (`username` and
-`password_file`) are sent as Basic auth to the registry, or, when the
-registry asks for a token (`WWW-Authenticate: Bearer realm=...`), to its
-token service, which must be `https` (or on a loopback host): the master
-refuses to send the password in clear anywhere else. They are never sent
-along a redirect to another host: a blob redirected to object storage is
-downloaded without them.
+`password_file`) and `ca_file` go only to the host of
+`registry.description`; images on other hosts are read without
+credentials and with the system's CAs. The credentials are sent as Basic
+auth to the registry, or, when the registry asks for a token
+(`WWW-Authenticate: Bearer realm=...`), to its token service, which must
+be `https` (or on a loopback host): the master refuses to send the
+password in clear anywhere else. They are never sent along a redirect to
+another host: a blob redirected to object storage is downloaded without
+them.
 
-### The ping
+## The builder's report
 
-`onedeploy release check <product>` (`POST
-/api/v1/products/<product>/releases/check`, a user token or the publisher
-token of the product) makes the master look at once. The build system calls
-it after it pushed the image. The ping carries no data: the master reads
-the image itself, and a lost ping is picked up by the next interval.
-Pings that come while the master looks make one more look; a ping within
-2 s of the end of the last look is served by one look 2 s after it.
+The builder sends the master one report per run: how every build of a
+commit ended. It is a JSON body sent with the product's `publisher` token
+(a `user` token may send it too):
 
-### onedeploy release push
+```sh
+curl -s -X POST -H "Authorization: Bearer $PUBLISHER_TOKEN" \
+  -H 'Content-Type: application/json' --data-binary @report.json \
+  https://master.example.internal:8443/api/v1/products/crafter/builds/report
+```
 
-`onedeploy release push -f release.yaml` gives the master a document
-directly, without a registry: for a product without `release.ref`, for
-tests, or to take a document the registry does not have. Both ways end the
-same: the same checks, the same deduplication, the same rejected releases.
+```json
+{
+  "format": 1,
+  "revision": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+  "subject": "fix login redirect",
+  "complete": true,
+  "builds": [
+    { "build": "api", "status": "built", "version": "15", "modified": false },
+    { "build": "web", "status": "failed", "stage": "test", "error": "exit code 1" },
+    { "build": "deploy-config", "status": "skipped" }
+  ]
+}
+```
 
-## Who can deploy
+The master reads these keys and ignores every other, at every level (the
+builder sends more):
 
-A release the master accepts is what automation brings to the environments
-with `deploy: auto` (after the environments their `after` names verified
-it), with the params, the hosts (`where`) and the secret names its
-[product file](/product-file) gives. So whoever can publish a release of a
-product decides what its `auto` environments run and how:
+| Key | Meaning |
+|---|---|
+| `format` | `1`; any other value, or none, is refused: `unsupported report format 2` |
+| `revision` | the commit of the run; at most 200 bytes, no control or format characters (U+2028 and U+2029 count as control characters here and below) |
+| `subject` | the subject of the commit; cut to 300 characters, control and format characters become spaces |
+| `complete` | `true` when the run looked at every build of the product |
+| `builds_error` | any value but `null`, `false` or `""`: the builder could not read its list of builds (a string says why; its control and format characters become spaces, and it is cut to 300 characters) |
+| `builds[].build` | the name of the build: 1 to 200 bytes, no control or format characters (`build 3: the name is missing`) |
+| `builds[].status` | how the build ended: at most 40 bytes of printable characters, no spaces (`build 3: the status is longer than 40 bytes`) |
 
-- whoever can push to the repository `release.ref` names in the registry
-  (the master takes `latest` from there);
-- whoever holds a publisher token of the product (`onedeploy release
-  push`).
+A build is **done** when its status is `built` or `skipped`. `failed`,
+`gave_up`, `blocked`, no status and every status the master does not know
+are **not done**. A report is **clean** when its builds could be read and
+every build it names is done; a report naming no build is clean. A build
+named twice counts by its last entry; a report has at most 500 builds.
 
-That is the trust boundary of intake. Where it is too wide, use `deploy:
-approve` for the environments that matter (a person applies every plan),
-and give the registry repository of releases its own credentials, separate
-from those of the images. Who can then run what on a host is described for
-the docker module in [who is trusted](/modules/docker#who-is-trusted).
+The master keeps the last outcome of every build of the product (its
+status, the commit and when it was reported) and the last report. A report
+updates the outcomes of the builds it names; a `complete` report without
+`builds_error` replaces them all, so a build removed from the repository
+is forgotten with the next complete report. Outcomes change only by
+reports, and stay until a report changes them: neither a release nor a new
+description resets them. The same bytes sent again change nothing.
+
+Versions never come from a report: the master takes them from the
+registry, and the report only says how a run on a commit ended. A report
+that changed something makes the master look at the registry at once (as a
+[ping](/cli#onedeploy-release-check)); what it then does with the set is
+in [when a release is made](#when-a-release-is-made) and [the next
+release](/api#the-next-release): a clean report lets automation release
+the set, a build not done holds it. A product without a
+`registry` section takes reports too.
+
+The answer is 202 with whether the report is clean and what is not done:
+
+```json
+{"clean":false,"not_done":["web failed"]}
+```
+
+A report that cannot be read is 400 with the reason, and stores nothing.
+A product keeps at most 2000 build outcomes: a report that would make it
+keep more is 422 (`the report would make crafter keep 2002 build outcomes,
+at most 2000: a complete report replaces them`), and stores nothing.
+The call is audited as `build.report`: `report of a1b2c3d: 3 builds, not
+done: web failed`, `report of a1b2c3d: 3 builds, clean`, or `the same
+report again`. A `publisher` token may send only this, and only for its own
+product.
+
+## When a release is made
+
+With `release: auto` the master makes a release by itself after a look
+that read the set, when the set is ready (not equal to the last release,
+whoever made that one) and:
+
+1. a **clean report** is in force: a report whose every named build is
+   done. What is recorded of builds it does not name does not matter: a
+   run that built only `api` (`onebuilder --build api`) releases even when
+   `web` failed in an earlier run. This is the way out of a failed build.
+   The release carries the report's commit and subject (`release show`
+   says `made by automation from the report of a1b2c3d`). A clean report is in force for
+   `registry.wait` from when it arrived, and makes one release: it stops
+   being in force when a release was made by it, when the next report
+   arrives (then that one decides), and when `wait` runs out. A report
+   that is not clean cancels a clean one in force;
+2. or no build is recorded as not done, and the set has not changed for
+   `registry.wait`: versions nobody reported (the report was lost, an image
+   was pushed by hand) are released by the master itself, without a
+   commit (`made by automation from the versions in the registry`).
+
+While a build is recorded as not done and no clean report is in force,
+the master never makes a release by itself, however long it waits; also
+after a release made around the failed build (by a clean report that did
+not name it, or by `release create`). The way on is a new report or
+[`onedeploy release create`](#making-a-release-by-hand).
+
+Whatever becomes ready while a clean report is in force is released by
+it: a look that fails, or a registry that shows a new tag late, is
+covered, and so is a version pushed within `wait` after a report that
+found nothing new.
+
+### Choosing the wait
+
+The report comes at the end of a run of the builder, and the master ties
+a report to a set only by time. So `registry.wait` (at least `5s`, `10m`
+when not given) has two bounds:
+
+- **longer than the longest run of the builder**, from its first push to
+  its report. An image pushed more than `wait` before the run ends is,
+  when no build is recorded as not done, released by the second rule
+  alone, without the report: a new `api` with the old `web` while the
+  build of `web` is still running, and without a commit;
+- **shorter than the pause between the end of one run and the first push
+  of the next**. A clean report stays in force for `wait`, so an image of
+  the next run pushed within `wait` of it is released by it, under the
+  commit of the run before, and possibly before the rest of that run is
+  built.
+
+A product whose runs do not fit between both bounds (long runs, or runs
+that follow each other closely) should use `release: approve`: the master
+then shows the same decision in `release next` and a person makes the
+release.
+
+A release made by the master is audited under the name `registry` as
+`release.create` (`release 9 made from the report of a1b2c3d`, `release 9
+made from the versions in the registry`), logged as `release made`, and
+automation of the environments takes it like a pushed one. A store that
+fails is logged and the next look tries again.
+
+With `release: approve` the master makes no release by itself: `release
+next` shows the same decision and a person makes the release.
+
+In both modes a set equal to the last release makes no release, and a set
+that cannot make a release (unusable) gets no number. With `release:
+auto` such a set is logged at warn (`a release cannot be made`) and told
+as the [notification](/notifications#release-failed) `RELEASE FAILED
+crafter` when it is read for the first time; the master remembers only
+the last such set and reason it told of, in memory, so the same set read
+again is not told again, while a set that comes back after another one
+was told of is told again, and after a restart it may be told once more. With `release: approve`
+`release next` and `release create` show the reason. A set that is waiting
+for a tag is neither: it waits.
+
+In a product with `release: auto` a document pushed by hand
+(`onedeploy release push`) is followed, at the next look, by a release of
+what the registry holds: the set is compared with the last release,
+whoever made it, and differs from a pushed document unless it has the
+same versions. The rules above apply to it as to any set: it is released
+after `wait` without a change, or by a clean report, and not while a build
+is recorded as not done.
+
+## Making a release by hand
+
+In either `release` mode a person (or a pipeline with a user token) can make
+a release of the set the master remembers, without waiting for automation:
+
+```console
+$ onedeploy release next crafter
+$ onedeploy release create crafter
+```
+
+`release next` shows the set against the last release and says its [state](#the-set);
+`release create` asks the master to look at the registry, shows the same
+and, after a confirmation (`--yes` skips it), makes the release of the set
+shown. When the registry changed in between, the master refuses and says
+to look again. A set that is waiting, unusable or equal to the last release
+makes no release and takes no number. A ready set that automation would
+not make (a build is recorded as not done, or its report may still come) is
+made, and the command says what it goes around. `release show` and
+`releases` say that the release was made by `create`, with the name of the
+token. `onedeploy status` and `onedeploy plan` hint on stderr when the
+registry holds versions newer than the last release. See [`release
+next`](/cli#onedeploy-release-next) and [`release
+create`](/cli#onedeploy-release-create); the calls are in the
+[API](/api).
 
 ## From a release to a state
 
-Which service runs which artifact is decided by [deriving a
+Which service runs which version is decided by [deriving a
 state](/state#deriving-a-state-from-a-release): the services of the product
-file that are in an environment, merged with the defaults, and for each the
-artifact of its build taken from `artifacts` (or the service's own
-`artifact`). A release is only accepted when this works for every
-environment: every service that is in an environment and has no `artifact`
-of its own has the artifact of its build, of its module. A release from which
-a state cannot be derived is refused when it is read, by `validate` too.
+file that are in an environment, merged with the defaults, and for each
+that follows its image the version, `revision` and `modified` of the
+artifact of that image taken from `artifacts` (a service with a `version`
+of its own runs that version). A release is only accepted when this works
+for every environment: every followed image has its artifact. A release
+from which a state cannot be derived is refused when it is read, by
+`validate` too.
 
 ---
 
@@ -7186,7 +8056,7 @@ All keys of both configuration files are also on one page,
 | `notify.config` | onenotify's configuration file (`--config`), relative to this file | onenotify's default |
 | `notify.channels` | onenotify's channels to send to | every enabled channel |
 | `notify.tags` | tags of every message | none |
-| `notify.on` | the kinds to send: `release-rejected`, `plan-ready`, `plan-failed`, `apply-succeeded`, `apply-failed`, `agent-offline`, `agent-online`; an unknown kind is an error | all seven |
+| `notify.on` | the kinds to send: `release-failed`, `plan-ready`, `plan-failed`, `apply-succeeded`, `apply-failed`, `agent-offline`, `agent-online`; an unknown kind is an error (`release-rejected` is no kind any more) | all seven |
 | `secrets.provider` | the secrets provider: `openbao`, the only one. Without a `secrets` section there is no provider, and a service with secrets cannot be planned | none |
 | `secrets.interval` | how often the master looks at the latest versions of the secrets of every environment without hold (those of its desired revision and of the plan automation works on); it reconciles an environment when what it sees changed since its last look, or when the secrets provider answers again after it did not and the environment's last plan failed its checks (see [secrets](/secrets#versions) and [what starts a pass](/automation#what-starts-a-pass)) | `60s` |
 | `secrets.params.addr` | the URL of OpenBao, `https://` (an `http://` address of another host is a warning: the token travels in clear) | required |
@@ -7195,14 +8065,17 @@ All keys of both configuration files are also on one page,
 | `secrets.params.ca_file` | a PEM CA to trust for OpenBao's certificate (https only), relative to this file | the system's CAs |
 | `secrets.params.path` | the template of a secret's path, of `{product}`, `{environment}`, `{service}` and `{name}`; must contain `{name}` | `onedeploy/{product}/{environment}/{service}/{name}` |
 | `products` | the products, see below | none (may be empty) |
-| `products.<p>.release.ref` | the release image of the product in a docker registry, `host[:port]/path`, without a scheme, a tag or a digest; see [how a release reaches the master](/release-document#how-a-release-reaches-the-master) | none: releases come only by `onedeploy release push` |
-| `products.<p>.release.interval` | how often the master looks at `<ref>:latest`; at least `5s` | `30s` |
-| `products.<p>.release.username` | the user of the registry; given together with `password_file` | none: no credentials |
-| `products.<p>.release.password_file` | a file holding the registry's password, relative to this file; one trailing line break is not part of it; keep it `0600` | none |
-| `products.<p>.release.ca_file` | a PEM CA to trust for the registry's certificate, relative to this file (https only) | the system's CAs |
+| `products.<p>.release` | `auto` or `approve`: whether the master makes the releases of the sets it reads in the registry by itself or a person makes them (see [when a release is made](/release-document#when-a-release-is-made)); `auto` needs the `registry` section | `approve` |
+| `products.<p>.registry.description` | the description image of the product in a docker registry, `host[:port]/path`, without a scheme, a tag or a digest; see [what the master reads in the registry](/release-document#what-the-master-reads-in-the-registry) | none: releases come only by `onedeploy release push` |
+| `products.<p>.registry.interval` | how often the master reads the set of the product; at least `5s` | `30s` |
+| `products.<p>.registry.wait` | how long the master waits for the report of a build of versions no report named, and how long a clean report is in force from its arrival; at least `5s`. Keep it longer than the longest run of the builder from its first push to its report (else automation releases a part of a run without the report) and shorter than the pause between the end of one run and the first push of the next (else the report of a run releases images of the next one); a product whose runs do not fit uses `release: approve`, see [choosing the wait](/release-document#choosing-the-wait) | `10m` |
+| `products.<p>.registry.username` | the user of the registry of the description; given together with `password_file` | none: no credentials |
+| `products.<p>.registry.password_file` | a file holding that registry's password, relative to this file; one trailing line break is not part of it; keep it `0600` | none |
+| `products.<p>.registry.ca_file` | a PEM CA to trust for that registry's certificate, relative to this file (https only) | the system's CAs |
 
 Durations are Go duration strings (`90s`, `15m`) and must be positive
-(`log.max_age` also takes days, `90d`, and `0`).
+(`log.max_age` also takes days, `90d`, and `0`; `registry.interval` and
+`registry.wait` have the least values given above).
 
 ```yaml
 notify:
@@ -7211,7 +8084,7 @@ notify:
   config: /etc/onenotify/config.yaml
   channels: []
   tags: [deploy]
-  on: [release-rejected, plan-ready, plan-failed, apply-succeeded, apply-failed, agent-offline, agent-online]
+  on: [plan-ready, plan-failed, apply-succeeded, apply-failed, agent-offline, agent-online]
 ```
 
 The master hands every notification to `onenotify send` and never waits
@@ -7246,8 +8119,8 @@ opened when the file is validated.
 
 A product name follows the same rule as in the [product file](/product-file):
 `^[a-z0-9][a-z0-9-]*$`, at most 40 characters. A product has `environments`
-(at least one) and optionally `release`, where the master takes its
-releases from (below). Each environment has:
+(at least one) and optionally `release` and `registry`, how its releases
+are made and where the master reads its set (below). Each environment has:
 
 - `deploy`: `auto` or `approve` (default `approve`): whether
   [automation](/automation#auto-and-approve) applies the plans it builds
@@ -7263,9 +8136,11 @@ and take releases.
 ```yaml
 products:
   crafter:
-    release:
-      ref: registry.example.org/crafter/onedeploy-release
-      interval: 30s
+    release: auto             # auto | approve; default approve
+    registry:
+      description: registry.example.internal/crafter/deploy-config
+      interval: 30s           # at least 5s
+      wait: 10m               # at least 5s
       username: crafter-pull
       password_file: /etc/onedeploy/crafter-registry.password
       ca_file: ""
@@ -7274,21 +8149,53 @@ products:
       production: { deploy: approve, after: testing }
 ```
 
-With `release.ref` the master reads `/release.yaml` of the image
-`<ref>:latest` every `interval` and when [pinged](/release-document#the-ping)
-(see [how a release reaches the master](/release-document#how-a-release-reaches-the-master)).
+With a `registry` section the master reads the set of the product, the
+description image `<description>:latest` and the images its services
+follow, every `interval` and when [pinged](/cli#onedeploy-release-check)
+(see [what the master reads in the registry](/release-document#what-the-master-reads-in-the-registry)).
+Without the section the product takes releases only by `onedeploy release
+push`.
+
+`release` says who makes a release of a set the master read: `approve` (the
+default) a person, `auto` the master by itself, after a look, by a clean
+report of the builder or when versions nobody reported have not changed
+for `wait`, never while a build is recorded as not done and no clean
+report is in force (see [when a release is made](/release-document#when-a-release-is-made)).
+With `auto` a set that cannot make a release gets no number and is
+notified when it is first read (`release-failed`, see [notifications](/notifications#release-failed)).
+`release: auto` needs the `registry` section.
+
 A registry on a loopback host (`localhost`, `127.0.0.1`, `[::1]`) is reached
 by `http`, any other by `https`: credentials never travel in clear to
 another host, so there is no plain-http warning to give. `ca_file` is
-therefore only for a registry that is not on a loopback host. An unknown key
-under `release`, a `ref` with a scheme, a tag or a digest, an `interval`
-under `5s`, or `username` without `password_file` (or the reverse) is an
-error that names it.
+therefore only for a registry that is not on a loopback host. The
+credentials and the CA go only to the host of `description`; images on
+other hosts are read without them. The product file in the description
+image names the images the master then reads, on any host: whoever can
+push the description image decides which registries the master asks (a
+loopback host included), though credentials go only to the description's
+host.
+
+Errors, each after `product "<p>": `:
+
+| Error | Why |
+|---|---|
+| `release "sometimes": must be auto or approve` | another value of `release` |
+| `release must be auto or approve; the registry is described by the registry section` | a mapping under `release` (the release image of earlier versions is gone) |
+| `release: auto needs the registry section: without it releases come only by "onedeploy release push"` | `release: auto` without `registry` |
+| `registry.description is required` | a `registry` section without `description` |
+| `registry.description ref "<ref>": must be host[:port]/path, ...` | a `description` with a scheme, a tag, a digest or no path |
+| `registry.interval "1s": must be at least 5s` | an `interval` under `5s` |
+| `registry.wait "0s": must be at least 5s` | a `wait` under `5s` |
+| `registry.username and registry.password_file go together: give both or neither` | one of the two alone |
+| `registry.ca_file is only for https; <ref> is on a loopback host, reached by http` | `ca_file` for a registry on a loopback host |
+
+An unknown key under `registry` is an error that names it and its line.
 
 The master reads the password file when it starts; a password file that is
 missing or cannot be read, or a CA file that holds no certificate, keeps it
 from starting (exit `2`), and a password file that its group or anybody can
-read is a warning (`product <p>: release.password_file <file> holds the
+read is a warning (`product <p>: registry.password_file <file> holds the
 password of the registry and can be read by others than its owner: chmod
 600 <file>`). After the registry refuses the credentials (401) the master
 reads the file again at the next look, so a rotated password is picked up
@@ -7301,14 +8208,16 @@ onedeploy server validate [-c <file>]
 ```
 
 Reads the file and prints `OK <file>` followed by the products and their
-environments (with the release image and its interval for a product with
-`release.ref`), the secrets provider (`none` without one) and, with one, the
-template of the secrets' paths:
+environments (with the value of `release`, and for a product with a
+`registry` section the description image, its interval and its wait), the
+secrets provider (`none` without one) and, with one, the template of the
+secrets' paths:
 
 ```
 OK ./server.yaml
   product crafter: production, testing
-    release: registry.example.org/crafter/onedeploy-release:latest every 30s
+    release: auto
+    registry: registry.example.internal/crafter/deploy-config:latest every 30s, wait 10m0s
   secrets: openbao
   secrets path: onedeploy/{product}/{environment}/{service}/{name}
 ```
@@ -7331,7 +8240,7 @@ Every caller of the master presents a token. There are three kinds:
 |---|---|---|
 | `user` | the name of a person | the client commands of that person |
 | `agent` | the name of an agent | one agent; it may serve only the pairs `<product>/<environment>` given when the token is created |
-| `publisher` | a product of the configuration | the CI of that product, to publish releases |
+| `publisher` | a product of the configuration | the builder of that product, to send its [reports](/release-document#the-builders-report); it may call nothing else (`POST /api/v1/products/<product>/builds/report` of its own product only); pushing a release and the ping take a `user` token |
 
 A token is `od_` followed by 40 hexadecimal characters. It is shown once,
 when it is created; the master stores only its SHA-256 hash, so a lost token
@@ -7440,8 +8349,9 @@ The master logs to stderr, and when `log.dir` is set also to
 `<log.dir>/onedeploy-server.log` (created `0640`, appended to; the directory
 is created `0750` when it is missing). `log.format` is `text` (the lines
 above) or `json`; `log.level` is `debug`, `info`, `warn` or `error`. At `info`
-it logs its start and stop, every deployment started and finished, and
-failures; at `debug` also one line per request with the method, path,
+it logs its start and stop, every deployment started and finished, every
+release it made by itself (`release made`), and failures; at `warn` a set
+of the registry that cannot make a release (`a release cannot be made`); at `debug` also one line per request with the method, path,
 status, duration and the name of the token. A token and the
 `Authorization` header are never logged.
 
@@ -7485,6 +8395,20 @@ onedeploy: another onedeploy server is using /var/lib/onedeploy/onedeploy.db
 while the master runs. Keep the database on a local disk; the lock is not
 meant for network file systems.
 
+### A database of 0.1.0
+
+The database of onedeploy 0.1.0 cannot be used by this version, and nothing
+is migrated. The master (and `server token ...`) refuses to start on it and
+exits 1, without changing the file:
+
+```
+onedeploy: database /var/lib/onedeploy/onedeploy.db: the database was made by onedeploy 0.1.0 (schema version 3): this version cannot use it and migrates nothing. Stop the master, move the file away and start again: the new database starts empty (tokens, releases, history)
+```
+
+Stop the master, move `onedeploy.db` (and its `-wal` and `-shm` files) away
+and start again. The new database starts empty: create the tokens again, and
+the releases and the history begin anew.
+
 ### Stopping and restarting
 
 On SIGINT or SIGTERM the master stops gracefully: it stops taking new
@@ -7522,14 +8446,17 @@ deployment's log whose write failed is not written again.
 ### The audit log
 
 Every call that changes something is written to the audit log, together
-with the calls the master refused: a release push, a ping
-(`release.check`), a plan made or cancelled, a plan applied, an agent's
-hello, an agent disabled or enabled. A release the master took from the
-registry is written as well, under the name `registry` without a kind, with
-the action `release.push` and a detail that ends with `from
-<ref>@<digest>`; a look at the registry that finds nothing new writes
-nothing. Each entry has the time (UTC), the token's name and kind, the
-action (`release.push`, `release.check`, `plan.create`, `plan.cancel`, `plan.apply`, `agent.hello`, `agent.disable`,
+with the calls the master refused: a release push, a release made with
+`release create`, a ping (`release.check`), a builder's report
+(`build.report`), a pin set or removed, a hold set or cleared, a plan made
+or cancelled, a plan applied, an agent's
+hello, an agent disabled or enabled. A release the master made by itself
+(`release: auto`) is written as well, under the name `registry` without a
+kind, with the action `release.create` and the detail `release 9 made from
+the report of a1b2c3d` or `release 9 made from the versions in the
+registry`; a look at the registry that makes no release writes nothing.
+Each entry has the time (UTC), the token's name and kind, the
+action (`release.push`, `release.check`, `release.create`, `build.report`, `pin.set`, `pin.remove`, `hold.set`, `hold.resume`, `plan.create`, `plan.cancel`, `plan.apply`, `agent.hello`, `agent.disable`,
 `agent.enable`), the product and environment, `ok` or `refused`, and a
 detail such as `deployment 3 of plan 3 started` or `plan 5 ready (rollback to
 3)`. Reading is not audited, and neither are an agent's polls, log lines,
@@ -7539,27 +8466,39 @@ newest entry, so the log holds one entry per change of the reason, not one
 per try.
 
 ```console
-$ onedeploy audit
-TIME                 WHO                         ACTION        ENVIRONMENT             RESULT  DETAIL
-2026-12-03 10:20:00  demo (user)                 plan.apply    onedeploy-demo/testing  ok      deployment 3 of plan 3 started
-2026-12-03 10:20:00  demo (user)                 plan.create   onedeploy-demo/testing  ok      plan 3 ready (rollback to 1)
-2026-12-03 10:19:48  demo (user)                 plan.apply    onedeploy-demo/testing  ok      deployment 2 of plan 2 started
-2026-12-03 10:19:48  demo (user)                 plan.create   onedeploy-demo/testing  ok      plan 2 ready
-2026-12-03 10:19:47  onedeploy-demo (publisher)  release.push  onedeploy-demo          ok      release 2 added, revision 2b70ec53b3901aa1ecec0ff70836098ad9e613f8
-2026-12-03 10:19:39  demo (user)                 plan.apply    onedeploy-demo/testing  ok      deployment 1 of plan 1 started
-2026-12-03 10:19:39  demo (user)                 plan.create   onedeploy-demo/testing  ok      plan 1 ready
-2026-12-03 10:19:39  onedeploy-demo (publisher)  release.push  onedeploy-demo          ok      release 1 added, revision d844a7be883cf1a325700448f92f6e7252c61864
-2026-12-03 10:19:39  demo-host (agent)           agent.hello   -                       ok      version dev, serves onedeploy-demo/testing
+$ onedeploy audit onedeploy-demo
+TIME                 WHO                         ACTION          ENVIRONMENT                RESULT   DETAIL
+2026-12-05 21:19:08  demo (user)                 plan.apply      onedeploy-demo/testing     ok       deployment 10 of plan 14 started; hold set: manual apply of plan 14
+2026-12-05 21:19:08  demo (user)                 plan.create     onedeploy-demo/testing     ok       plan 14 ready (rollback to 5)
+2026-12-05 21:19:07  registry                    release.create  onedeploy-demo             ok       release 8 made from the report of 977de53
+2026-12-05 21:19:06  onedeploy-demo (publisher)  build.report    onedeploy-demo             ok       report of 977de53: 2 builds, clean
+2026-12-05 21:18:45  registry                    release.create  onedeploy-demo             ok       release 7 made from the report of 70f3926
+2026-12-05 21:18:44  onedeploy-demo (publisher)  build.report    onedeploy-demo             ok       report of 70f3926: 2 builds, clean
+2026-12-05 21:18:34  demo (user)                 pin.remove      onedeploy-demo/testing     ok       unpin absent
+2026-12-05 21:18:33  demo (user)                 pin.set         onedeploy-demo/testing     ok       pin absent to version 1
+2026-12-05 21:18:32  demo (user)                 release.push    onedeploy-demo             ok       release 6 added, revision 8704e8eb9e385c042077d220a81c8d0df2d7ed83
+2026-12-05 21:18:32  demo (user)                 release.push    onedeploy-demo             refused  unsupported release format 2
+2026-12-05 21:18:20  demo (user)                 release.create  onedeploy-demo             ok       release 5 made from the registry, around: docs failed at f7b1d2b (reported 21:18 UTC)
+2026-12-05 21:18:08  onedeploy-demo (publisher)  build.report    onedeploy-demo             ok       report of f7b1d2b: 2 builds, not done: docs failed
+2026-12-05 21:17:55  registry                    release.create  onedeploy-demo             ok       release 4 made from the versions in the registry
+2026-12-05 21:17:45  demo (user)                 release.check   onedeploy-demo             ok       check 127.0.0.1:34185/onedeploy-demo/deploy-config now
+...
+2026-12-05 21:16:17  demo (user)                 release.create  onedeploy-demo             ok       release 1 made from the registry
+2026-12-05 21:16:17  onedeploy-demo (publisher)  build.report    onedeploy-demo             ok       report of f2c85f5: 2 builds, clean
 ```
 
-(The whole log of one run of the [local demo](/getting-started#the-local-demo).)
+(The newest entries and the first two of one run of the [local
+demo](/getting-started#the-local-demo); `...` stands for the entries left
+out. The publisher token of the builder sends reports; the releases are
+made by the master itself (`registry`) or by a person with `release
+create`, and `release.push` is a document a person pushed.)
 
 The audit log holds the calls of people and tokens (and the releases the
-master took from the registry) only. A deployment that automation started
+master made by itself) only. A deployment that automation started
 is not in it: it is recorded with the name `automation` in the deployment
 and in its plan (`by automation` in `onedeploy deployments`, `plans` and
-`history`). Who can make automation deploy, through a release, is in
-[who can deploy](/release-document#who-can-deploy).
+`history`). Who can make automation deploy is whoever can give the master a
+release: see [where releases come from](/automation).
 
 See [`onedeploy audit`](/cli#onedeploy-audit) and [history](/history#the-audit-log).
 
@@ -7669,6 +8608,7 @@ services:
 | `artifact.ref` | string | yes | Where the artifact is (for docker the image name without a tag). Not empty, no whitespace or control characters, not starting with `-`. |
 | `artifact.version` | string, quoted | yes | Its version. An unquoted `14` or `7.4` is an error; the rules of `ref` apply. |
 | `artifact.revision` | string | no | The commit the artifact was built from. Informational: it does not count when states are compared. |
+| `artifact.modified` | boolean | no | `true` when the artifact was built from a working tree with uncommitted changes; left out means not. Informational: it does not count when states are compared, and a module never sees it. Anything but `true` or `false` is an error. |
 | `where` | mapping string to string | no | Labels a host must have. |
 | `secrets` | list or mapping | no | The secrets the service needs, see below. |
 | `params` | mapping | no | Params of the module, already merged for this environment. |
@@ -7730,7 +8670,8 @@ again is the same state with the same content hash.
 | `revision` is not an integer | `state: line 5: wrong kind of value: an integer is expected` |
 | A name breaks the [name rules](/product-file#names) | `state: environment name "Testing": must match ...` |
 | A service lacks module, artifact ref or version | `state: service "probe" needs module, artifact.ref and artifact.version` |
-| `artifact` has a key other than `ref`, `version`, `revision` | `state: line 9: artifact: unknown key "digest"` |
+| `artifact.modified` is not `true` or `false` | `state: line 9: artifact modified must be true or false, got "yes-please"` |
+| `artifact` has a key other than `ref`, `version`, `revision`, `modified` | `state: line 9: artifact: unknown key "digest"` |
 | `artifact.version` is not a quoted string | `state: line 12: artifact version must be a quoted string, got "14"` |
 | A secret name breaks the rules | `state: service "dev": secret name "Db": must match ^[a-z][a-z0-9_]*$` |
 | A secret version is not a non-negative integer | `state: line 15: version of secret "db_password" must be a non-negative integer` |
@@ -7746,13 +8687,15 @@ The state of an environment E is derived from a release (`state.Derive`):
 1. Take the services of the release's `spec` that are in E and not disabled
    there, and merge their `defaults`, `params`, `secrets` and `where` as
    described in [the product file](/product-file#how-environments-are-merged).
-2. The artifact of a service is the artifact of its build (`build`, by
-   default the name of the service) from the release's `artifacts`: `ref`,
-   `version` and `revision` as they are. A service with its own `artifact`
-   uses that one, without a revision.
+2. A service that follows its image (its `artifact` has no `version`)
+   gets its `ref` and the `version`, `revision` and `modified` of the
+   artifact of that image in the release's `artifacts`. A service whose
+   `artifact` has a `version` gets `ref` and `version`, without a revision.
+   The module of a service comes from the product file only.
 3. Apply the pins: a pin is a version for one service, and it replaces the
    `version` of the artifact (the `ref` stays) and clears its `revision`,
-   because the pinned version was not built from that commit. A pin for a
+   because the pinned version was not built from that commit (the `modified`
+   mark goes with it). A pin for a
    service that is not in E does nothing.
 4. Every secret of the service becomes `name: 0`: the versions are filled in
    when a plan is made.
@@ -7760,9 +8703,8 @@ The state of an environment E is derived from a release (`state.Derive`):
    store; `revision` is left unset.
 
 Deriving fails, naming the service, when the release has no artifact of the
-service's build (`service dev: the release has no artifact of build "dev"`),
-and when the module of the service differs from the module of that artifact
-(`service dev: module docker, but the artifact of build "dev" is of module command`).
+image the service follows (`service probe: the release has no artifact of
+registry.example.internal/crafter/probe`).
 
 The master derives a state this way for every plan from a release
 (`onedeploy plan`, see [plan and apply](/plan-and-apply#where-the-target-comes-from)),
@@ -7815,11 +8757,17 @@ An `update` lists what changed, sorted: `module`, `version` (the `ref` or the
 `version` of the artifact), `secrets` (a name added, removed or with another
 version), `where`, and `params.<key>` for every top-level key of `params` that
 differs. In the summary, a version is shown with the first seven characters
-of its commit when the artifact has one, and a changed secret is spelled
-out (`secrets: db_password 3 -> 4`, `secrets: +api_key`).
+of its commit when the artifact has one, followed by `modified tree` when the
+artifact was built from a tree with uncommitted changes (`16 (a1b2c3d,
+modified tree)`), and a changed secret is spelled
+out (`secrets: db_password 3 -> 4`, `secrets: +api_key`). The mark comes
+only from the release: a pinned or fixed version, whose commit the plan
+takes from what its module reports in the check, shows that commit without
+the mark, also when the image was built from a modified tree.
 
 What counts as "the same": module, artifact `ref` and `version`, `where`,
-secrets with their versions and params. It does not count: the `revision` of
+secrets with their versions and params. It does not count: the `revision` and
+the `modified` mark of
 the artifact, the `revision` and `source` of the state, the order of keys or
 of the services, and nothing else: numbers in params are compared by their text, so `3` and
 `3.0` are different.

@@ -11,8 +11,9 @@ description: Every onedeploy command with its flags, exit codes and output, and 
   [the agent](/agent).
 - **The client commands** talk to the master over its [HTTP API](/api): they
   push releases, plan, apply, roll back and look at what happened. They need
-  the address of the master and a `user` token (a `publisher` token is
-  enough for `release push`).
+  the address of the master and a `user` token (a `publisher` token may
+  only send the builder's [report](/release-document#the-builders-report),
+  which no command does).
 - **Local commands** need nothing but the files they read:
   [`validate`](#onedeploy-validate), [`module list`](#onedeploy-module-list),
   [`version`](#onedeploy-version).
@@ -180,12 +181,25 @@ current user) as a strict document and prints OK, the file, the products
 with their environments and the secrets provider. Unknown keys, a missing
 tls, a bad duration, a bad name, a wrong "after", an unknown secrets
 provider, a token file of the provider or a password or CA file of a
-product's release section that is missing or cannot be read, and a bad
-release.ref are errors; a token file of the provider or a password file
-that its group or anybody can read is a warning. A product with release.ref
-gets a line "release: <ref>:latest every <interval>". The files named by
-tls are not opened, and neither the provider, the registry nor any agent is
-contacted.
+product's registry section that is missing or cannot be read, a bad
+`registry.description`, a `release` other than `auto` or `approve`,
+`release: auto` without a registry section, and an unknown kind in
+`notify.on` are errors; a token file of the provider or a password file
+that its group or anybody can read, and an enabled notify whose command is
+not found, are warnings. Every product gets a line `release: auto|approve`;
+a product with a registry section gets a line `registry:
+<description>:latest every <interval>, wait <wait>`:
+
+```text
+OK ./server.yaml
+  product crafter: production, testing
+    release: auto
+    registry: registry.example.internal/crafter/deploy-config:latest every 30s, wait 10m0s
+  secrets: none
+```
+
+The files named by tls are not opened, and neither the provider, the
+registry nor any agent is contacted.
 
 Exit codes: 0 the configuration is valid, 2 it is not or cannot be read.
 
@@ -200,8 +214,8 @@ onedeploy server validate -c ./server.yaml
 onedeploy server token
 ```
 
-Tokens authenticate people (user), agents (agent) and CI pipelines that
-publish releases (publisher). The commands open the database of the master,
+Tokens authenticate people (user), agents (agent) and the builder of a
+product, which may only send its reports of builds (publisher). The commands open the database of the master,
 `<paths.data>/onedeploy.db` of its configuration, directly: the master does not
 have to be running. A token is shown once, when it is created; only its
 SHA-256 hash is stored.
@@ -221,6 +235,11 @@ onedeploy server token create
 Creates a token and prints its plain text alone on stdout, so that a script
 can capture it; a note on stderr says it is shown only once. Only the hash is
 stored.
+
+A `publisher` token may only send the builder's reports of its product
+(`POST /api/v1/products/<product>/builds/report`, see [the builder's
+report](/release-document#the-builders-report)); pushing a release and
+`release check` take a `user` token.
 
 | Flag | Meaning |
 |---|---|
@@ -361,22 +380,27 @@ onedeploy agent history --output json
 onedeploy release
 ```
 
-A release is the document onebuilder publishes for a commit of a product:
-the product file of that commit and the artifacts built from it. The master
-keeps every release it is given, numbered per product; one that cannot be
-used is kept as rejected, with the reason.
+A release is a document: the product file and the versions of the images
+the services follow. The master keeps every release, numbered per
+product, and says how each was made.
 
-A product with release.ref in the master's configuration has its releases
-taken from the registry: the image <ref>:latest holds /release.yaml, and the
-master looks at it every release.interval and when asked by "release
-check". "release push" gives the master a document directly. See [how a
-release reaches the master](/release-document#how-a-release-reaches-the-master).
+A product with a registry section in the master's configuration has its
+set read from the registry: the description image
+`<registry.description>:latest` and the images its services follow. The
+master looks at it every `registry.interval` and when asked by `release
+check`. `release next` shows what the registry holds against the last
+release and `release create` makes a release of it. `release push` gives the
+master a document written by hand; one that cannot be a release is refused
+and not stored. See [what the
+master reads in the registry](/release-document#what-the-master-reads-in-the-registry).
 
 A client command: the master and the token come from [the usual places](#connecting-to-the-master).
 
 ```sh
 onedeploy release push -f release.yaml
 onedeploy release check crafter
+onedeploy release next crafter
+onedeploy release create crafter
 onedeploy release show crafter latest
 ```
 
@@ -392,8 +416,18 @@ product key of the document. A document the master already has (the same
 content) is not stored again.
 
 Prints `release <n> of <product> accepted`, or `already known as release
-<n>`. A release the master rejects is stored as rejected; the command prints
-the reason and exits 1.
+<n>`. A document that cannot be a release (it does not parse, or it is of
+another product) is refused and not stored, and takes no number: the
+command prints `release of <product> refused: <reason>` and exits 1.
+
+In a product with `release: auto` a document pushed by hand is followed,
+at the next look, by a release of what the registry holds: the set is
+compared with the last release, whoever made it, unless a build is
+recorded as not done (see [when a release is
+made](/release-document#when-a-release-is-made)).
+
+It takes a user token: a publisher token may only send the builder's
+report (the master answers 403).
 
 A client command: the master and the token come from [the usual places](#connecting-to-the-master).
 
@@ -401,7 +435,7 @@ A client command: the master and the token come from [the usual places](#connect
 |---|---|
 | `-f, --file string` | the release document; - reads stdin |
 
-Exit codes: 0 accepted or already known, 1 rejected or the call failed, 2 a usage or configuration error.
+Exit codes: 0 accepted or already known, 1 refused or the call failed, 2 a usage or configuration error.
 
 ```sh
 onedeploy release push -f release.yaml
@@ -414,18 +448,19 @@ cat release.yaml | onedeploy release push -f - crafter
 onedeploy release check <product>
 ```
 
-Asks the master to look at the image `<release.ref>:latest` of the product
-now, instead of at its next `release.interval` (the "ping" a build system
-sends after it published a release image). The master answers at once and
-looks in the background: a new `/release.yaml` is taken as `release push`
-would take it; `onedeploy releases <product>` shows it a moment later.
-Nothing is lost if the ping is: the master looks every `release.interval`
-anyway.
+Asks the master to read the [set of the
+product](/release-document#what-the-master-reads-in-the-registry) in the
+registry now (the description image `<registry.description>:latest` and
+the images its services follow), instead of at its next
+`registry.interval` (the "ping"). The master answers at once and looks in the background. Nothing
+is lost if the ping is: the master looks every `registry.interval` anyway.
 
-A product without `release.ref` takes releases only by `release push`: the
-master answers 409 (`product flat683 has no release.ref: releases are taken
-only by "onedeploy release push"`). A user token or the publisher token of
-the product may ask.
+A product without a registry section takes releases only by `release
+push`: the master answers 409 (`product flat683 has no registry section:
+releases come only by "onedeploy release push"`). It takes a user token: a
+publisher token may only send the builder's
+[report](/release-document#the-builders-report), which makes the master
+look anyway.
 
 Prints `asked the master to check <ref> now`.
 
@@ -435,11 +470,108 @@ A client command: the master and the token come from [the usual places](#connect
 |---|---|
 | `-o, --output string` | output format: text or json (the API's JSON, indented) (default "text") |
 
-Exit codes: 0 asked, 1 the call failed (also: an unknown product, one without release.ref), 2 a usage or configuration error.
+Exit codes: 0 asked, 1 the call failed (also: an unknown product, one without a registry section), 2 a usage or configuration error.
 
 ```sh
 onedeploy release check crafter
 onedeploy release check crafter --output json
+```
+
+### onedeploy release next
+
+```
+onedeploy release next <product>
+```
+
+Looks at the registry through the master and shows the set of the product
+(the images its services follow and the description image) beside the last
+release: for every image its version and commit in the release and in the
+registry, `new` where they differ or the release lacks the image (not for
+an image the registry holds no version of yet). A row is
+named by the last element of the image's path; rows that would share a name
+show the whole ref. `NO RELEASE` stands for a product without a release.
+The description is the last row.
+
+```text
+               RELEASE 8      IN REGISTRY
+api            14  9f8e7d6    15  a1b2c3d, modified tree   new
+web            31  9f8e7d6    32  a1b2c3d                  new
+deploy-config  4   77aa001    4   77aa001
+
+ready: every build of a1b2c3d is done
+create it:  onedeploy release create crafter
+```
+
+After an empty line comes why the set cannot be read now, when the look
+failed (`registry: <error>; this is the look of <time> UTC`: the set shown
+is the one read before), and the [state of the
+set](/release-document#the-set) in one line: `ready: ...` (a release can be
+made), `nothing new`, `waiting: ...` (an image or a build is not there yet)
+or `cannot be made: ...` (the set is unusable). A ready set ends with the
+command that makes the release, `onedeploy release create`; `create it
+anyway` when automation would not make it now (a build is recorded as not
+done, or its report may still come).
+
+A client command: the master and the token come from [the usual places](#connecting-to-the-master).
+
+| Flag | Meaning |
+|---|---|
+| `-o, --output string` | output format: text or json (the API's JSON, indented) (default "text") |
+
+Exit codes: 0 the master answered (whatever the state of the set), 1 the call failed (also: an unknown product, one without a registry section), 2 a usage or configuration error.
+
+```sh
+onedeploy release next crafter
+onedeploy release next crafter --output json
+```
+
+### onedeploy release create
+
+```
+onedeploy release create <product> [--yes]
+```
+
+Asks the master to look at the registry, shows what `release next` shows
+(without the line that says how to create it) and, after a confirmation,
+makes the release of exactly the set shown: when the registry changed in the
+meantime the master refuses and says so. It works in either release mode.
+
+A set that is not ready (`nothing new`, `waiting: ...`, `cannot be made:
+...`) makes no release and takes no number: the command prints `no release
+made: <reason>` and exits 1. A ready set that automation would not make now
+(a build is recorded as not done, or its report may still come) is made
+after `automation would not make this release: <reason>` and the question:
+the person decides.
+
+Without `--yes` the input must be a terminal and the command asks on stderr
+`Make a release of <product> from these versions? [y/N]`; anything but `y` or
+`yes` is exit 1 and nothing is made. With `--yes`, when the newest look at
+the registry failed (the `registry: ...` line under the table), nothing is
+made and the command exits 1 with `no release made: the newest look at the
+registry failed: <error>; run without --yes to decide from the set of the
+last look that worked`: a script cannot weigh that line, a person asked
+without `--yes` can. It prints `release <n> of <product>
+made`. The release is recorded as made by `create` with the name of the
+token (see [making a release by
+hand](/release-document#making-a-release-by-hand)).
+
+The release is made of the set the master remembers, under the product's
+lock, which a look at the registry also holds: when the registry accepts
+the connection and does not answer, the command can wait up to 2 minutes
+(the bound of one look) behind that look before the release is made or
+refused.
+
+A client command: the master and the token come from [the usual places](#connecting-to-the-master).
+
+| Flag | Meaning |
+|---|---|
+| `--yes` | do not ask for a confirmation |
+
+Exit codes: 0 the release was made, 1 no release was made (the set is not ready, the answer was not yes, the registry changed, the newest look failed with `--yes`, the call failed), 2 a usage or configuration error (also: no `--yes` and the input is not a terminal).
+
+```sh
+onedeploy release create crafter
+onedeploy release create crafter --yes
 ```
 
 ### onedeploy release show
@@ -448,9 +580,23 @@ onedeploy release check crafter --output json
 onedeploy release show <product> <number|latest>
 ```
 
-Shows one release of a product: its status (accepted or rejected, with the
-reason), the commit, its subject, when it was made and received, and the
-digest of its content. latest is the newest accepted release.
+Shows one release of a product: how it was made (by automation from a
+report or from the versions in the registry, or by a person with `release
+create` or `release push`), the commit, its subject, when it was made and
+received, the digest of its content, the description image and the
+artifacts with their versions. latest is the newest release.
+
+```text
+release 9 of crafter  made by automation from the report of a1b2c3d
+  commit       a1b2c3d4e5f60718293a4b5c6d7e8f9012345678
+  subject      fix login redirect
+  created      2026-12-05 10:22:07
+  received     2026-12-05 10:22:07
+  digest       5b0c…
+  description  registry.example.internal/crafter/deploy-config  4 (77aa001)
+  artifact     registry.example.internal/crafter/api            15 (a1b2c3d, modified tree)
+  artifact     registry.example.internal/crafter/web            32 (a1b2c3d)
+```
 
 A client command: the master and the token come from [the usual places](#connecting-to-the-master).
 
@@ -474,8 +620,9 @@ onedeploy releases <product>
 ```
 
 Lists the releases of a product the master keeps, newest first: the number,
-accepted or rejected, the commit (first 7 characters), when the release was
-made and the subject of the commit.
+how it was made (`report`, `registry`, `create` or `push`), the commit
+(first 7 characters), when the release was made and the subject of the
+commit. The columns are `NUMBER  MADE  COMMIT  CREATED  SUBJECT`.
 
 A client command: the master and the token come from [the usual places](#connecting-to-the-master).
 
@@ -535,6 +682,13 @@ about:
 ```
   warning: service web: version 14 is not what testing runs now (testing runs 12)
 ```
+
+After the text output, also after "nothing to change", `plan` says on stderr
+when the registry holds versions newer than the last release of the product,
+as `status` does: `crafter: the registry holds versions newer than release
+8: onedeploy release next crafter`. The plan is not made of them; the line
+only says that a new release can be made. Nothing is printed with `--output
+json`, for a product without a registry section or when the call fails.
 
 A client command: the master and the token come from [the usual places](#connecting-to-the-master).
 
@@ -992,6 +1146,15 @@ not in sync, why (not released; released 14, desired 12; not converged: 1
 of 2 serving; status unknown: ...; agent offline, last report ...). Then
 the services no agent matches and the services still reported by agents
 that no longer serve the environment or are disabled (left).
+
+After the text output, for every product shown, `status` says on stderr when
+the registry holds versions newer than the last release: `crafter: the
+registry holds versions newer than release 8: onedeploy release next
+crafter` (`crafter: the registry holds versions and no release is made yet:
+onedeploy release next crafter` before the first release). The line is built
+of the last look the master remembers: the registry is not asked, and a
+product without a registry section, a registry not read yet or a failed call
+gives no line. `--output json` prints none.
 
 ```
 crafter/testing  auto  revision 7 (release 12)  SYNCED  HOLD (by alice: db migration)

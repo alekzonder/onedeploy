@@ -12,7 +12,7 @@ each agent keeps of its own host.
 
 | What | Kept by | Read with |
 |---|---|---|
-| Releases, accepted and rejected, with their documents | the master | `onedeploy releases`, `onedeploy release show` |
+| Releases, with their documents and how each was made | the master | `onedeploy releases`, `onedeploy release show` |
 | Revisions: every desired state an environment had, with source, author and deployment | the master | `onedeploy history`, `onedeploy state get` |
 | Plans with their targets, actions, checks and warnings | the master | `onedeploy plans`, `onedeploy plans show` |
 | Deployments with their steps and logs, the output of the modules included | the master | `onedeploy deployments`, `onedeploy logs` |
@@ -59,7 +59,8 @@ revision 1  2026-12-03 09:52:30  release 1  by alice  deployment 1 applied
 
 Each revision lists what changed from the one before it: `+` a service
 added, `~` changed (the version, with the first 7 characters of the commit,
-and the params that changed), `-` removed. `--service worker` shows only the
+and the params that changed; an artifact built from a tree with uncommitted
+changes reads `16 (a1b2c3d, modified tree)`), `-` removed. `--service worker` shows only the
 revisions that changed one service, which tells which versions of it ran
 here and when:
 
@@ -113,7 +114,8 @@ shop     testing      approve  5         rollback to 3  synced  2/2
 | `out of sync` | anything else |
 
 With a product and an environment it shows every agent and service, the
-desired and the released version, how many instances serve of how many are
+desired and the released version (with the commit, and `modified tree` where
+it applies), how many instances serve of how many are
 wanted, and why a service is not in sync:
 
 ```console
@@ -150,25 +152,45 @@ demo](/getting-started#the-local-demo) waits for `SYNCED`).
 
 ## Releases
 
-The master keeps every release it was given, numbered per product, also the
-ones it rejected (with the reason). Pushing the same content again does not
-add a release (`already known as release <n>`). A rejected document is kept
-once too: pushing the same bytes again answers with the number it got the
-first time; its digest is the SHA-256 of the document as received.
+The master keeps every release it has, numbered per product, and records
+how each was made (`made_by`): `report` and `registry` by the master
+itself, `create` and `push` by a person or a pipeline with the name of its
+token (`by`). Pushing the same content again does not add a release
+(`already known as release <n>`). A document that cannot be a release (it
+does not parse, or it is of another product) is refused with the reason
+and not kept: it takes no number, and the refusal is in the audit log.
 
 ```console
 $ onedeploy releases shop
-NUMBER  STATUS    COMMIT   CREATED              SUBJECT
-3       accepted  0000000  2026-12-03 10:00:00  release 3
-2       accepted  0000000  2026-12-03 10:00:00  release 2
-1       accepted  0000000  2026-12-03 10:00:00  release 1
+NUMBER  MADE  COMMIT   CREATED              SUBJECT
+3       push  0000000  2026-12-03 10:00:00  release 3
+2       push  0000000  2026-12-03 10:00:00  release 2
+1       push  0000000  2026-12-03 10:00:00  release 1
 $ onedeploy release show shop latest
-release 3 of shop  accepted
+release 3 of shop  made by alice with "onedeploy release push"
   commit    0000000000000000000000000000000000000003
   subject   release 3
   created   2026-12-03 10:00:00
   received  2026-12-03 10:07:43
   digest    156e188c988177dbc030b22e9dc4758f5540f16d90c179048cf08af30ed8ffb8
+```
+
+The head of `release show` says how the release was made:
+
+| `made_by` | Head |
+|---|---|
+| `report` | `made by automation from the report of a1b2c3d` (`from a report` when the release names no commit) |
+| `registry` | `made by automation from the versions in the registry` |
+| `create` | `made by <token> with "onedeploy release create"` |
+| `push` | `made by <token> with "onedeploy release push"` |
+
+A release whose document names a description image and artifacts also
+shows them, the artifacts sorted by image:
+
+```text
+  description  registry.example.internal/crafter/deploy-config  4 (77aa001)
+  artifact     registry.example.internal/crafter/api            15 (a1b2c3d, modified tree)
+  artifact     registry.example.internal/crafter/web            32 (a1b2c3d)
 ```
 
 `latest` is the newest accepted release; `--document` prints the stored
@@ -238,20 +260,22 @@ master](/server#the-audit-log).
 
 ```console
 $ onedeploy audit shop
-TIME                 WHO               ACTION        ENVIRONMENT   RESULT  DETAIL
-2026-12-03 09:51:29  alice (user)      plan.create   shop/testing  ok      plan 7 ready
-2026-12-03 09:51:29  alice (user)      plan.create   shop/testing  ok      plan 6 failed
-2026-12-03 09:51:26  alice (user)      plan.apply    shop/testing  ok      deployment 5 of plan 5 started
-2026-12-03 09:51:26  alice (user)      plan.create   shop/testing  ok      plan 5 ready (rollback to 3)
-2026-12-03 09:51:25  alice (user)      plan.apply    shop/testing  ok      deployment 4 of plan 4 started
-2026-12-03 09:51:25  shop (publisher)  release.push  shop          ok      release 3 added, revision 0000000000000000000000000000000000000003
+TIME                 WHO           ACTION        ENVIRONMENT   RESULT  DETAIL
+2026-12-03 09:51:29  alice (user)  plan.create   shop/testing  ok      plan 7 ready
+2026-12-03 09:51:29  alice (user)  plan.create   shop/testing  ok      plan 6 failed
+2026-12-03 09:51:26  alice (user)  plan.apply    shop/testing  ok      deployment 5 of plan 5 started
+2026-12-03 09:51:26  alice (user)  plan.create   shop/testing  ok      plan 5 ready (rollback to 3)
+2026-12-03 09:51:25  alice (user)  plan.apply    shop/testing  ok      deployment 4 of plan 4 started
+2026-12-03 09:51:25  alice (user)  release.push  shop          ok      release 3 added, revision 0000000000000000000000000000000000000003
 ```
 
 ## The agent's journal
 
 Each agent appends every `release` and `remove` it carries out to its
-journal, with the version and commit before and after, the result and the
-deployment. It is the host's own record, read on the host:
+journal, with the version and commit before and after (the first 12
+characters, then `modified tree` for an artifact built from a tree with
+uncommitted changes, as in `16 (a1b2c3d4e5f6, modified tree)`), the result and
+the deployment. It is the host's own record, read on the host:
 
 ```console
 $ onedeploy agent history -c /etc/onedeploy/agent.yaml

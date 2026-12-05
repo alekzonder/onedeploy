@@ -50,32 +50,32 @@ Every directory `cmd/onedeploy-<name>` is built as a module.
 | `internal/names` | the name rules |
 | `internal/params` | free-form params: read as written, merge, compare |
 | `internal/spec` | the product file `.onedeploy.yaml` |
-| `internal/release` | the release document |
+| `internal/release` | the release document, its digest and how it was made |
 | `internal/state` | the state document, deriving and diffing |
 | `internal/schema` | JSON Schema validation of params |
 | `internal/modules` | finding modules and running them |
 | `internal/configfile` | what the configuration files of the master and the agent share (strict reading, paths, durations) |
 | `internal/api` | the types the master, the agent and the client exchange over HTTP |
-| `internal/store` | the master's SQLite database: the schema and its queries |
+| `internal/store` | the master's SQLite database: the schema, its migrations and its queries (releases with who made them, the builder's reports and the outcomes of builds) |
 | `internal/server` | the master's HTTP API: routes, tokens, the audit log, the OpenAPI document |
 | `internal/server/config` | the master's `server.yaml` |
 | `internal/server/tasks` | the queue of tasks the master hands to agents |
 | `internal/secrets` | the secrets provider, OpenBao KV v2: versions for the master, values for the agent; `baotest`: a KV v2 mount in memory for the tests and [the OpenBao stand-in](#the-openbao-stand-in) |
-| `internal/registry` | the minimal client of a docker registry: the digest of a tag, one file of an image; `registrytest`: a fake registry for tests |
-| `internal/intake` | taking releases in: pushed ones and the watcher of `release.ref` |
+| `internal/registry` | the minimal client of a docker registry: the digest of a tag, the labels of an image, one file of an image; `registrytest`: a fake registry for tests that serves every repository pushed to |
+| `internal/intake` | taking releases in: pushed ones; the reader of the set of a product in the registry; the builder's report; the decision on a set; the watcher that looks at the registry and makes the releases of `release: auto` |
 | `internal/notify` | the texts of the notifications and their sender, `onenotify send` |
 | `internal/planner` | making plans: placement, checks, actions |
 | `internal/deployer` | applying plans: deployments, their steps, resuming after a restart |
 | `internal/reconciler` | automation: the eligible release, the plans and deployments of automation, the failure policy, the events |
 | `internal/client` | the client of the HTTP API, used by the commands |
 | `internal/agent` | the agent: hello, long polls, tasks, its state and journal |
-| `internal/e2e` | the end-to-end test of the master, agents and the commands |
+| `internal/e2e` | the end-to-end test of the master, agents and the commands: automation, releases from a fake registry with the builder's reports, secrets with fakes |
 | `internal/testmods` | module executables for tests, including a fake one; `registry`: [the test registry](#the-test-registry); `openbao`: [the OpenBao stand-in](#the-openbao-stand-in); `fakeonenotify`: an onenotify that records its calls |
 | `internal/cli` | the commands |
 | `internal/installsh` | tests of `install.sh` |
 | `docs/` | user documentation, built into the site by Blume; `docs/superpowers/` holds the design and the plans and is not published |
-| `install.sh`, `scripts/`, `.github/workflows/` | the installer, documentation scripts, the local demo (`scripts/local-demo.sh`), CI |
-| `examples/` | one document of each kind, checked by the tests; `examples/systemd/` the units of the master and the agent |
+| `install.sh`, `scripts/`, `.github/workflows/` | the installer, documentation scripts, the local demo (`scripts/local-demo.sh`: releases from the test registry and the builder's reports played with `docker build`, `docker push` and `curl`), CI |
+| `examples/` | one document of each kind (the product file, a release, a state) and the configuration files of the master and the agent, checked by the tests; `examples/systemd/` the units of the master and the agent |
 
 ## How things are tested
 
@@ -123,15 +123,27 @@ fake module instead of docker. It pushes releases, plans, applies, makes a
 manual change, fails a release on purpose, rolls back, takes an agent
 offline and disables it, and checks the plans, the files on the hosts, the
 status, the history, the audit log and the agent's journal. Further tests
-there run automation (`TestE2EAutomation`), take a release from a fake
-registry (`TestE2EReleaseFromRegistry`) and follow a secret from a fake
+there run automation (`TestE2EAutomation`); make releases from the images
+in a fake registry (`internal/registry/registrytest`) and the builder's
+reports, sent to the master as the builder sends them: with `release:
+auto` a clean report releases at once, a build from a modified tree is
+marked in the plan, the status and the history, versions nobody reported
+are released after `registry.wait`, a failed build holds every release
+until `release create`, and a description that cannot make a release takes
+no number and is logged once (`TestE2EReleasesFromRegistry`); with
+`release: approve` only `release create` makes one (`TestE2EReleaseApprove`);
+the publisher token sends reports and nothing else
+(`TestE2EPublisherToken`); and they follow a secret from a fake
 OpenBao (`internal/secrets/baotest`) to its file on the host through two
 rotations, with notifications to the fake onenotify, and search every log,
 answer of the API, state, notification and file of the master and the
 agent for the values; the master has a token of its own that the fake
 accepts for metadata only, and every read of a value carried the agent's
 (`TestE2ESecrets`). It waits on
-conditions, never on fixed sleeps, and stops every master and agent it
+conditions, and on real time only where the master's clock decides: the
+tests of the registry use `registry.wait: 5s`, the least value, and lower
+the 2 s floor between two looks to 200 ms (`intake.SetPingFloor`), about
+30 s in all. It stops every master and agent it
 started. It is part of `make test` and needs nothing but Go.
 
 ## The end-to-end test
@@ -243,6 +255,14 @@ the tag schema, as it does with other registries. Its tests replay what
 Docker 29 sends for a push and a pull and read the result with
 `internal/registry`; they use no docker.
 
+The images it stores are read by the registry client with `Labels` (the
+labels of the image config, which is read like a layer, by its digest and
+at most 1 MiB), `Digest` and `File`. The fake registry of the Go tests
+(`internal/registry/registrytest`) is not this program: it serves every
+repository pushed to (`PushLabelled` stores an image with a labelled
+config and one layer of files), can tag and untag a manifest, and can hold
+every request until a test releases it.
+
 ## The OpenBao stand-in
 
 `internal/testmods/openbao` is `onedeploy-test-openbao`, a stand-in for
@@ -278,7 +298,9 @@ connections.
 installed): a real master with automation, two real agents and the docker
 module against the local docker, as a person would run them. What it does
 is described in [Getting started](/getting-started#the-local-demo). It is
-not run in CI and not by `make check`; it takes about two minutes. It runs
+not run in CI and not by `make check`; it takes three to four minutes, most of
+them the waits of `registry.wait` (10 s in the demo) and of the looks at
+the registry (every 5 s). It runs
 one replica of the service to keep that short: the rolling release of
 several replicas is proved by `make e2e` (`TestE2ERollout`). It
 needs Go, Docker with the `docker compose` plugin as above, `curl`,
@@ -287,7 +309,12 @@ image](#the-base-image): a static `busybox` in `PATH` or `busybox:1.37`
 present; it checks for all of them before it starts. No image has to be
 present and nothing is pulled from outside: the registry is [the test
 registry](#the-test-registry), a process of the demo, from which the docker
-module pulls the demo's own images. The secrets provider is OpenBao's dev
+module pulls the demo's own images. The demo needs no onebuilder: it plays
+the builder with `docker build --label` (the labels
+`org.opencontainers.image.version`, `org.opencontainers.image.revision`,
+`io.onebuilder.build` and `io.onebuilder.modified` that onebuilder sets),
+`docker push` of the version tag and then `latest`, and the report posted
+with `curl` and the product's publisher token. The secrets provider is OpenBao's dev
 server when the image `openbao/openbao` is present (it is never pulled),
 else [the OpenBao stand-in](#the-openbao-stand-in), and the demo says which.
 The OpenBao branch has not been run on the machine the demo was written on
@@ -307,11 +334,12 @@ Rules the script keeps, and a change to it must keep:
   `onedeploy-demo_testing_web` and `onedeploy-demo_production_web` with
   their containers and networks, the images
   `127.0.0.1:<port>/onedeploy-demo/app:<n>` and
-  `127.0.0.1:<port>/onedeploy-demo/release:r<n>` and `:latest` (every
-  release image has its own tag, so that moving `latest` leaves no image
-  without a name), the base image `onedeploy-demo-base:local` when it builds
-  one, and the container `onedeploy-demo-openbao` when OpenBao's image is
-  present. (The container and the volume `onedeploy-demo-registry` of
+  `127.0.0.1:<port>/onedeploy-demo/deploy-config:<n>`, each also tagged
+  `:latest` (every version has its own tag, so that moving `latest` leaves
+  no image without a name), the base image `onedeploy-demo-base:local` when
+  it builds one, and the container `onedeploy-demo-openbao` when OpenBao's
+  image is present. (The images `127.0.0.1:<port>/onedeploy-demo/release:r<n>`
+  and `:latest`, the container and the volume `onedeploy-demo-registry` of
   earlier versions of the demo are still removed when a run left them.)
 - It removes only those: containers and networks listed with an anchored
   filter (`name=^onedeploy-demo`) and checked again against the prefix, then
@@ -321,12 +349,21 @@ Rules the script keeps, and a change to it must keep:
   are never removed, and nothing is pulled: `docker build --pull=false`,
   `docker run --pull=never`.
 - Ports are free loopback ports (`127.0.0.1:0`).
-- The values of the secret are random per run and never printed, nor put on
-  a command line (they go to `curl` and `grep` through files): the demo
-  compares sha256 sums, and at the end searches the logs of the master, the
-  agents, the registry and the stand-in, the recorded notifications, the
-  master's database, the agents' files (but the secret files) and its own
-  output for them.
+- The values of the secret and the publisher token are random per run and
+  never printed, nor put on a command line (they go to `curl` and `grep`
+  through files of mode 0600: the token as the header file of `curl -H
+  @file`): the demo compares the sha256 sums of the secrets, and at the end
+  searches the logs of the master, the agents, the registry and the
+  stand-in, the recorded notifications, the master's database, the agents'
+  files (but the secret files and their token files) and its own output
+  for them and for the user's and the agents' tokens.
+- The master is restarted once, on the address it listened on, to switch
+  from `release: approve` to `release: auto`; the agents reconnect by
+  themselves, and the demo waits until both registered again.
+- A check that nothing happened (no release while a build failed, one
+  notification only) first waits for the looks of the master that could
+  have made it happen, counted in the registry's log, or for the line of
+  the master's log of the pass that could have.
 - Its files live in a `mktemp -d` directory. A trap on `EXIT`, `INT` and
   `TERM` cleans up, and ignores `INT` and `TERM` while it does, so a second
   Ctrl-C does not stop it half way. It stops the agents, the master, the
@@ -354,6 +391,10 @@ Rules the script keeps, and a change to it must keep:
   change of the JSON exchanged with modules needs a new protocol version.
 - A module decides nothing, keeps no history, sends nothing; a failed
   `release` leaves the previous version serving; every command is idempotent.
+- The schema of the master's database changes only by a new migration (the
+  next `internal/store/schemaN.sql`, added to `migrations`); the migrations
+  already there are frozen. A database made by 0.1.0 (schema versions 1 to 3)
+  is not migrated: `store.Open` refuses it with `store.ErrOldDatabase`.
 - Everything the program prints, logs or sends is English.
 
 ## Continuous integration
