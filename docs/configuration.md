@@ -58,11 +58,13 @@ names another. `onedeploy server validate` checks it.
 | `secrets.params.ca_file` | path | the system's CAs | A PEM CA of OpenBao's certificate. |
 | `secrets.params.path` | template | `onedeploy/{product}/{environment}/{service}/{name}` | The path of a secret in OpenBao; must contain `{name}`. |
 | `products` | mapping | none | The products the master serves; only these can be planned, have agents and take releases. |
-| `products.<product>.release.ref` | `host[:port]/path` | none: only `release push` | The release image in a docker registry, without a scheme, a tag or a digest; the master reads `<ref>:latest`, see [how a release reaches the master](/release-document#how-a-release-reaches-the-master). |
-| `products.<product>.release.interval` | duration, at least `5s` | `30s` | How often the master looks at `<ref>:latest`. |
-| `products.<product>.release.username` | string | none | The user of the registry; together with `password_file`. |
-| `products.<product>.release.password_file` | path | none | The registry's password, on one line. |
-| `products.<product>.release.ca_file` | path | the system's CAs | A PEM CA of the registry's certificate (https only). |
+| `products.<product>.release` | `auto`, `approve` | `approve` | Whether the master makes the releases of the sets it reads in the registry by itself (`auto`) or a person makes them (`approve`). Another value: `release "sometimes": must be auto or approve`; a mapping: `release must be auto or approve; the registry is described by the registry section`; `auto` without `registry`: `release: auto needs the registry section: without it releases come only by "onedeploy release push"`. |
+| `products.<product>.registry.description` | `host[:port]/path` | none: only `release push` | The description image in a docker registry, without a scheme, a tag or a digest; the master reads the set of `<description>:latest`, see [what the master reads in the registry](/release-document#what-the-master-reads-in-the-registry). Required in the section (`registry.description is required`); a bad one: `registry.description ref "<ref>": ...`. |
+| `products.<product>.registry.interval` | duration, at least `5s` | `30s` | How often the master reads the set (`registry.interval "1s": must be at least 5s`). |
+| `products.<product>.registry.wait` | duration, at least `1s` | `10m` | How long the master waits for the report of a build of versions no report named (`registry.wait "0s": must be at least 1s`). |
+| `products.<product>.registry.username` | string | none | The user of the registry of the description; together with `password_file` (`registry.username and registry.password_file go together: give both or neither`). |
+| `products.<product>.registry.password_file` | path | none | That registry's password, on one line; read at start and at `server validate`. |
+| `products.<product>.registry.ca_file` | path | the system's CAs | A PEM CA of that registry's certificate, https only (`registry.ca_file is only for https; <ref> is on a loopback host, reached by http`). |
 | `products.<product>.environments.<environment>.deploy` | `auto`, `approve` | `approve` | Whether [automation](/automation#auto-and-approve) applies its plans or leaves them for `onedeploy apply`. |
 | `products.<product>.environments.<environment>.after` | environment | none | The environment gets only releases [verified](/automation#after-and-the-verified-release) on this one; no cycles. |
 

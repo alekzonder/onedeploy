@@ -157,8 +157,8 @@
     },
     "/api/v1/products/{product}/releases/check": {
       "post": {
-        "summary": "Ask the master to look at the release image now (the ping)",
-        "description": "The master looks at <release.ref>:latest of the product in the background, at once instead of at the next release.interval; a new /release.yaml is taken as a push would be. Several pings while a look runs make one more look. The body is absent, empty or {}. A publisher token may ping the product of its name only.",
+        "summary": "Ask the master to look at the registry now (the ping)",
+        "description": "The master reads the set of the product in the registry (the description image <registry.description>:latest and the images its services follow) in the background, at once instead of at the next registry.interval. Several pings while a look runs make one more look. The body is absent, empty or {}. A publisher token may ping the product of its name only.",
         "parameters": [
           {
             "name": "product",
@@ -208,7 +208,7 @@
             "$ref": "#/components/responses/E404"
           },
           "409": {
-            "description": "The product has no release.ref: releases are taken only by push.",
+            "description": "The product has no registry section: releases come only by push.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3201,7 +3201,7 @@
       },
       "CheckResult": {
         "type": "object",
-        "description": "The answer to a ping: the master looks at the release image of the product now, in the background.",
+        "description": "The answer to a ping: the master looks at the set of the product in the registry now, in the background.",
         "properties": {
           "checking": {
             "type": "boolean",
@@ -3209,7 +3209,7 @@
           },
           "ref": {
             "type": "string",
-            "description": "The release.ref of the product, without the tag."
+            "description": "The registry.description of the product, without the tag."
           }
         },
         "additionalProperties": false,

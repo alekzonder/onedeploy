@@ -52,12 +52,12 @@ func (s *Server) pushRelease(c *call) (any, error) {
 	return api.PushResult{Number: row.Number, Added: added}, nil
 }
 
-// releaseAccepted acts on a release newly accepted, pushed or taken from
-// the registry: automation reconciles the environments of the product.
+// releaseAccepted acts on a release newly accepted: automation reconciles
+// the environments of the product.
 func (s *Server) releaseAccepted(product string, _ int) { s.triggerProduct(product) }
 
-// checkReleases is the ping: the master looks at the release image of the
-// product now (in the background) instead of at the next interval. The
+// checkReleases is the ping: the master looks at the set of the product
+// in the registry now (in the background) instead of at the next interval. The
 // body is empty or {}.
 func (s *Server) checkReleases(c *call) (any, error) {
 	product, err := s.product(c)
@@ -79,9 +79,9 @@ func (s *Server) checkReleases(c *call) (any, error) {
 			return nil, errorf(http.StatusBadRequest, "request body: more than one JSON document")
 		}
 	}
-	ref := s.cfg.Products[product].Release.Ref
+	ref := s.cfg.Products[product].Registry.Description
 	if ref == "" {
-		return nil, errorf(http.StatusConflict, `product %s has no release.ref: releases are taken only by "onedeploy release push"`, product)
+		return nil, errorf(http.StatusConflict, `product %s has no registry section: releases come only by "onedeploy release push"`, product)
 	}
 	s.watcher.Check(product)
 	c.status = http.StatusAccepted

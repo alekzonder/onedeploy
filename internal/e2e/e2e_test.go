@@ -18,7 +18,6 @@ import (
 	"github.com/alekzonder/onedeploy/internal/api"
 	"github.com/alekzonder/onedeploy/internal/cli"
 	"github.com/alekzonder/onedeploy/internal/fsutil"
-	"github.com/alekzonder/onedeploy/internal/registry/registrytest"
 	"github.com/alekzonder/onedeploy/internal/testmods"
 )
 
@@ -134,15 +133,15 @@ func newMaster(t *testing.T, logLevel, testing string) *world {
 	return newMasterWith(t, logLevel, testing, "")
 }
 
-// newMasterWith is newMaster with a release section of shop (one line such
-// as "release: { ref: ... }"; empty: none).
-func newMasterWith(t *testing.T, logLevel, testing, release string) *world {
+// newMasterWith is newMaster with more keys of shop: lines indented by
+// four spaces, such as "    release: approve\n    registry: { ... }\n";
+// empty: none.
+func newMasterWith(t *testing.T, logLevel, testing, lines string) *world {
 	t.Helper()
-	return newMasterYAML(t, logLevel, fmt.Sprintf(`    %s
-    environments:
+	return newMasterYAML(t, logLevel, fmt.Sprintf(`%s    environments:
       %s
       production: { deploy: approve, after: testing }
-`, release, testing), "")
+`, lines, testing), "")
 }
 
 // newMasterYAML starts a master whose product shop has the body given
@@ -748,22 +747,6 @@ func TestE2ERecordAndWhere(t *testing.T) {
 		t.Errorf("the host changed:\nbefore %v\nafter  %v", before, after)
 	}
 	mustContain(t, "plan after the records", w.ok("plan", "shop", "testing", "-f", file), "nothing to change")
-}
-
-// TestE2EReleaseFromRegistry: the master takes the release image of shop
-// from a registry on a loopback host, by http, without credentials (the
-// case of the local demo), when pinged by the publisher.
-func TestE2EReleaseFromRegistry(t *testing.T) {
-	reg := registrytest.New(t, "shop/onedeploy-release")
-	w := newMasterWith(t, "info", "testing: { deploy: approve }", "release: { ref: "+reg.Ref()+", interval: 1h }")
-	reg.PushRelease("latest", []byte(releaseDoc(commit(1), "1", "1", "")))
-	out := w.ok("--token", w.pub, "release", "check", "shop")
-	mustContain(t, "check", out, "asked the master to check "+reg.Ref()+" now")
-	w.waitFor("release 1 from the registry", func() bool {
-		_, out, _ := w.run("", "release", "show", "shop", "latest")
-		return strings.HasPrefix(out, "release 1 of shop  accepted")
-	})
-	mustContain(t, "audit", w.ok("audit", "shop"), "registry", "release.push", "from "+reg.Ref()+"@sha256:")
 }
 
 // TestE2EAutomation: the master plans and applies by itself. testing

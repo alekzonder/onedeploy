@@ -81,7 +81,7 @@ type Server struct {
 	rec            *reconciler.Reconciler // the automation Run starts; nil without WithAutomation
 	bg             sync.WaitGroup         // the goroutines startBackground started
 
-	watcher *intake.Watcher // takes the releases from the registry; Run starts it
+	watcher *intake.Watcher // looks at the sets of the products in the registry; Run starts it
 
 	presMu       sync.Mutex
 	presKnown    map[string]bool // under presMu: by agent, online at the last look; nil before the first
@@ -183,7 +183,7 @@ func New(cfg *config.Config, st *store.Store, log *slog.Logger, opts ...Option) 
 	s.deployer = deployer.New(s.lifetime, st, deployRunner{s}, stepTimeout, func() time.Time { return s.queue.Now() }, log).
 		WithSecretsPath(secretsPath(cfg))
 	s.setUpAutomation()
-	s.watcher = intake.NewWatcher(st, cfg, s.releaseAccepted, s.releaseRejected, log)
+	s.watcher = intake.NewWatcher(st, cfg, log)
 	s.routes = s.routeTable()
 	return s
 }

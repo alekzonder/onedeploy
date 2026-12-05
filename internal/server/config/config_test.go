@@ -17,7 +17,7 @@ func write(t *testing.T, body string) string {
 	return p
 }
 
-func TestLoadExample(t *testing.T) {
+func TestExampleServerConfig(t *testing.T) {
 	c, err := Load("../../../examples/server.yaml")
 	if err != nil {
 		t.Fatal(err)
@@ -32,7 +32,7 @@ func TestLoadExample(t *testing.T) {
 	if e := c.Products["crafter"].Environments["production"]; e.Deploy != "approve" || e.After != "testing" {
 		t.Errorf("production: %+v", e)
 	}
-	// The sections of automation: notifications, secrets, the release image.
+	// The sections of automation: notifications, secrets, the registry.
 	if n := c.Notify; !n.Enabled || n.Command != "onenotify" || len(n.Tags) != 1 || len(n.On) != 7 {
 		t.Errorf("notify: %+v", n)
 	}
@@ -40,8 +40,13 @@ func TestLoadExample(t *testing.T) {
 		s.Params["token_file"] != "/etc/onedeploy/openbao.token" {
 		t.Errorf("secrets: %+v", s)
 	}
-	if r := c.Products["crafter"].Release; r.Ref != "registry.example.org/crafter/onedeploy-release" || r.Interval != 30*time.Second {
-		t.Errorf("release: %+v", r)
+	if p := c.Products["crafter"]; p.Release != ReleaseAuto {
+		t.Errorf("release: %q", p.Release)
+	}
+	want := Registry{Description: "registry.example.internal/crafter/deploy-config", Interval: 30 * time.Second,
+		Wait: 10 * time.Minute, Username: "crafter-pull", PasswordFile: "/etc/onedeploy/crafter-registry.password"}
+	if r := c.Products["crafter"].Registry; r != want {
+		t.Errorf("registry: %+v, want %+v", r, want)
 	}
 }
 
@@ -78,7 +83,7 @@ log: {dir: logs}
 notify: {enabled: true, config: notify/onenotify.yaml}
 products:
   p:
-    release: {ref: registry.example.org/p/onedeploy-release, username: pull, password_file: registry.password, ca_file: ca.pem}
+    registry: {description: registry.example.org/p/deploy-config, username: pull, password_file: registry.password, ca_file: ca.pem}
     environments: {e: {}}
 `)
 	c, err := Load(p)
@@ -93,8 +98,8 @@ products:
 	if c.Notify.Config != filepath.Join(dir, "notify/onenotify.yaml") {
 		t.Errorf("notify.config: %+v", c.Notify)
 	}
-	if r := c.Products["p"].Release; r.PasswordFile != filepath.Join(dir, "registry.password") || r.CAFile != filepath.Join(dir, "ca.pem") {
-		t.Errorf("release paths: %+v", r)
+	if r := c.Products["p"].Registry; r.PasswordFile != filepath.Join(dir, "registry.password") || r.CAFile != filepath.Join(dir, "ca.pem") {
+		t.Errorf("registry paths: %+v", r)
 	}
 }
 
@@ -169,7 +174,7 @@ func TestErrorsCarryTheLineOfTheFile(t *testing.T) {
 		{"environment", "# c\n\ntls: off\nproducts:\n  p:\n    environments:\n      e:\n        deploy: auto\n        when: x\n", `line 9: unknown key "when"`},
 		{"notify not a mapping", "# c\n\ntls: off\nnotify: 5\n", "line 4:"},
 		{"secrets not a mapping", "# c\n\ntls: off\nsecrets: [a]\n", "line 4:"},
-		{"release not a mapping", "# c\n\ntls: off\nproducts:\n  p:\n    release: 5\n    environments: {e: {}}\n", "line 6:"},
+		{"registry not a mapping", "# c\n\ntls: off\nproducts:\n  p:\n    registry: 5\n    environments: {e: {}}\n", "line 6:"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -282,62 +287,97 @@ func TestSecretsPlainHTTPWarning(t *testing.T) {
 	}
 }
 
-func TestReleaseSection(t *testing.T) {
+func TestReleaseModeDefaultsToApprove(t *testing.T) {
 	c, err := Load(write(t, "tls: off\nproducts:\n  p:\n    environments: {e: {}}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := c.Products["p"].Release; r != (Release{}) {
-		t.Errorf("no section: %+v", r)
+	if p := c.Products["p"]; p.Release != ReleaseApprove || p.Registry != (Registry{}) {
+		t.Errorf("no keys: %+v", p)
 	}
-	c, err = Load(write(t, "tls: off\nproducts:\n  p:\n    release: {ref: 127.0.0.1:5000/p/release}\n    environments: {e: {}}\n"))
+	c, err = Load(write(t, "tls: off\nproducts:\n  p:\n    release: approve\n    registry: {description: r.example.org/p/d}\n    environments: {e: {}}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := c.Products["p"].Release; r.Ref != "127.0.0.1:5000/p/release" || r.Interval != DefaultReleaseInterval || r.Username != "" {
-		t.Errorf("section: %+v", r)
+	if p := c.Products["p"]; p.Release != ReleaseApprove {
+		t.Errorf("approve: %+v", p)
 	}
-	c, err = Load(write(t, "tls: off\nproducts:\n  p:\n    release: {ref: r.example.org/p/release, interval: 5s, username: u, password_file: /pw}\n    environments: {e: {}}\n"))
+	c, err = Load(write(t, "tls: off\nproducts:\n  p:\n    release: auto\n    registry: {description: r.example.org/p/d}\n    environments: {e: {}}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := c.Products["p"].Release; r.Interval != 5*time.Second || r.Username != "u" || r.PasswordFile != "/pw" {
-		t.Errorf("section: %+v", r)
+	if p := c.Products["p"]; p.Release != ReleaseAuto {
+		t.Errorf("auto: %+v", p)
 	}
 }
 
-func TestReleaseSectionRejects(t *testing.T) {
-	const head = "tls: off\nproducts:\n  p:\n    environments: {e: {}}\n    release:\n"
+func TestRegistryDefaults(t *testing.T) {
+	c, err := Load(write(t, "tls: off\nproducts:\n  p:\n    registry: {description: 127.0.0.1:5000/p/deploy-config}\n    environments: {e: {}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Registry{Description: "127.0.0.1:5000/p/deploy-config", Interval: DefaultRegistryInterval, Wait: DefaultRegistryWait}
+	if r := c.Products["p"].Registry; r != want {
+		t.Errorf("defaults: %+v, want %+v", r, want)
+	}
+	c, err = Load(write(t, "tls: off\nproducts:\n  p:\n    registry: {description: r.example.org/p/d, interval: 5s, wait: 1s, username: u, password_file: /pw}\n    environments: {e: {}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = Registry{Description: "r.example.org/p/d", Interval: 5 * time.Second, Wait: time.Second, Username: "u", PasswordFile: "/pw"}
+	if r := c.Products["p"].Registry; r != want {
+		t.Errorf("the least values: %+v, want %+v", r, want)
+	}
+}
+
+func TestRegistrySectionErrors(t *testing.T) {
+	const head = "tls: off\nproducts:\n  crafter:\n    environments: {e: {}}\n"
+	const reg = head + "    registry:\n"
+	const pre = `product "crafter": `
 	for _, tc := range []struct{ name, body, want string }{
-		{"unknown key", head + "      ref: r.example.org/p/r\n      colour: red\n", `line 7: unknown key "colour"`},
-		{"no ref", head + "      interval: 30s\n", "product \"p\": release.ref is required"},
-		{"scheme", head + "      ref: https://r.example.org/p/r\n", "without a scheme"},
-		{"tag", head + "      ref: r.example.org/p/r:latest\n", "without a tag"},
-		{"digest", head + "      ref: r.example.org/p/r@sha256:00\n", "without a digest"},
-		{"no path", head + "      ref: r.example.org\n", "must be host[:port]/path"},
-		{"bad interval", head + "      ref: r.example.org/p/r\n      interval: soon\n", `release.interval "soon"`},
-		{"short interval", head + "      ref: r.example.org/p/r\n      interval: 1s\n", `release.interval "1s": must be at least 5s`},
-		{"username alone", head + "      ref: r.example.org/p/r\n      username: u\n", "release.username and release.password_file go together"},
-		{"password alone", head + "      ref: r.example.org/p/r\n      password_file: pw\n", "release.username and release.password_file go together"},
-		{"ca_file with http", head + "      ref: 127.0.0.1:5000/p/r\n      ca_file: ca.pem\n", "release.ca_file is only for https"},
+		{"release value", head + "    release: sometimes\n", pre + `release "sometimes": must be auto or approve`},
+		{"release mapping", head + "    release: {ref: r.example.org/p/r}\n",
+			pre + "release must be auto or approve; the registry is described by the registry section"},
+		{"auto without registry", head + "    release: auto\n",
+			pre + `release: auto needs the registry section: without it releases come only by "onedeploy release push"`},
+		{"no description", reg + "      interval: 30s\n", pre + "registry.description is required"},
+		{"scheme", reg + "      description: https://r.example.org/p/d\n",
+			pre + `registry.description ref "https://r.example.org/p/d": must be host[:port]/path, such as registry.example.org/crafter/api, without a scheme`},
+		{"tag", reg + "      description: r.example.org/p/d:latest\n",
+			pre + `registry.description ref "r.example.org/p/d:latest": must be host[:port]/path, such as registry.example.org/crafter/api, without a tag: the master reads the tag latest`},
+		{"bad interval", reg + "      description: r.example.org/p/d\n      interval: soon\n",
+			pre + `registry.interval "soon": must be a duration such as 30s or 15m`},
+		{"short interval", reg + "      description: r.example.org/p/d\n      interval: 1s\n", pre + `registry.interval "1s": must be at least 5s`},
+		{"zero wait", reg + "      description: r.example.org/p/d\n      wait: 0s\n", pre + `registry.wait "0s": must be at least 1s`},
+		{"username alone", reg + "      description: r.example.org/p/d\n      username: u\n",
+			pre + "registry.username and registry.password_file go together: give both or neither"},
+		{"password alone", reg + "      description: r.example.org/p/d\n      password_file: pw\n",
+			pre + "registry.username and registry.password_file go together: give both or neither"},
+		{"ca_file with http", reg + "      description: 127.0.0.1:5000/p/d\n      ca_file: ca.pem\n",
+			pre + "registry.ca_file is only for https; 127.0.0.1:5000/p/d is on a loopback host, reached by http"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := Load(write(t, tc.body))
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("err = %v, want %q", err, tc.want)
+			path := write(t, tc.body)
+			_, err := Load(path)
+			if err == nil || err.Error() != path+": "+tc.want {
+				t.Fatalf("err = %v,\nwant %s: %s", err, path, tc.want)
 			}
 		})
 	}
+	if _, err := Load(write(t, reg+"      description: r.example.org/p/d\n      colour: red\n")); err == nil ||
+		!strings.Contains(err.Error(), `line 7: unknown key "colour"`) {
+		t.Errorf("unknown key: %v", err)
+	}
 }
 
-func TestReleasePasswordWarning(t *testing.T) {
+func TestRegistryPasswordWarning(t *testing.T) {
 	dir := t.TempDir()
 	pw := filepath.Join(dir, "registry.password")
 	if err := os.WriteFile(pw, []byte("s3cret\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	p := filepath.Join(dir, "server.yaml")
-	body := "tls: off\nproducts:\n  p:\n    environments: {e: {}}\n    release: {ref: r.example.org/p/r, username: u, password_file: registry.password}\n"
+	body := "tls: off\nproducts:\n  p:\n    environments: {e: {}}\n    registry: {description: r.example.org/p/d, username: u, password_file: registry.password}\n"
 	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -345,7 +385,7 @@ func TestReleasePasswordWarning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w := c.Warnings(); len(w) != 1 || !strings.Contains(w[0], pw) || !strings.Contains(w[0], "password") || !strings.Contains(w[0], "chmod 600") {
+	if w := c.Warnings(); len(w) != 1 || !strings.HasPrefix(w[0], "product p: registry.password_file "+pw) || !strings.Contains(w[0], "chmod 600") {
 		t.Errorf("warnings %q", w)
 	}
 	if err := os.Chmod(pw, 0o600); err != nil {

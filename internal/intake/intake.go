@@ -1,8 +1,8 @@
-// Package intake takes release documents into the master's store: the
-// ones pushed through the API (Accept) and the ones the master reads from
-// the image of a product's release.ref in a docker registry (Watcher).
-// Both go the same way: parsed, checked, stored as accepted (once per
-// content) or as rejected with the reason (once per document).
+// Package intake takes releases into the master: the release documents
+// pushed through the API (Accept: parsed, checked, stored as accepted once
+// per content or as rejected with the reason once per document), and the
+// set of a product the master reads in a docker registry (Reader, Set)
+// and keeps looking at (Watcher).
 package intake
 
 import (
@@ -11,7 +11,6 @@ import (
 	"os"
 	"strings"
 
-	"github.com/alekzonder/onedeploy/internal/registry"
 	"github.com/alekzonder/onedeploy/internal/release"
 	"github.com/alekzonder/onedeploy/internal/server/config"
 	"github.com/alekzonder/onedeploy/internal/store"
@@ -25,10 +24,7 @@ const By = "registry"
 // the registry alike.
 const AuditAction = "release.push"
 
-// File is the file of the release image that holds the document.
-const File = "release.yaml"
-
-// Tag is the tag of the release image the master reads.
+// Tag is the tag of every image of a set the master reads.
 const Tag = "latest"
 
 // Accept takes a release document of a product. A usable one is stored as
@@ -65,40 +61,27 @@ func Detail(row store.ReleaseRow, added bool) string {
 	return fmt.Sprintf("release %d already stored with the same content", row.Number)
 }
 
-// NewClient makes the registry client of a product's release section,
-// reading the password from its file.
-func NewClient(r config.Release) (*registry.Client, error) {
-	password := ""
-	if r.PasswordFile != "" {
-		var err error
-		if password, err = ReadPassword(r.PasswordFile); err != nil {
-			return nil, err
-		}
-	}
-	return registry.New(r.Ref, r.Username, password, r.CAFile)
-}
-
 // ReadPassword reads a password file: a regular file; one trailing line
 // break is not part of the password. Errors name the file, never the
 // content.
 func ReadPassword(path string) (string, error) {
 	fi, err := os.Stat(path)
 	if err != nil {
-		return "", fmt.Errorf("release.password_file: %w", err)
+		return "", fmt.Errorf("registry.password_file: %w", err)
 	}
 	if !fi.Mode().IsRegular() {
-		return "", fmt.Errorf("release.password_file %s: not a regular file", path)
+		return "", fmt.Errorf("registry.password_file %s: not a regular file", path)
 	}
 	if fi.Size() > 64<<10 {
-		return "", fmt.Errorf("release.password_file %s: larger than 64 KiB", path)
+		return "", fmt.Errorf("registry.password_file %s: larger than 64 KiB", path)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return "", fmt.Errorf("release.password_file: %w", err)
+		return "", fmt.Errorf("registry.password_file: %w", err)
 	}
 	pw := strings.TrimSuffix(strings.TrimSuffix(string(data), "\n"), "\r")
 	if pw == "" {
-		return "", errors.New("release.password_file " + path + " is empty")
+		return "", errors.New("registry.password_file " + path + " is empty")
 	}
 	return pw, nil
 }

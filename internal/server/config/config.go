@@ -31,11 +31,15 @@ const (
 	// DefaultSecretsInterval is how often the versions of the secrets are
 	// looked at, when secrets.interval is not given.
 	DefaultSecretsInterval = 60 * time.Second
-	// DefaultReleaseInterval is how often the master looks at the tag
-	// latest of release.ref, when release.interval is not given.
-	DefaultReleaseInterval = 30 * time.Second
-	// MinReleaseInterval is the shortest release.interval.
-	MinReleaseInterval = 5 * time.Second
+	// DefaultRegistryInterval is how often the master reads the set of a
+	// product from the registry, when registry.interval is not given.
+	DefaultRegistryInterval = 30 * time.Second
+	// MinRegistryInterval is the shortest registry.interval.
+	MinRegistryInterval = 5 * time.Second
+	// DefaultRegistryWait is registry.wait when it is not given.
+	DefaultRegistryWait = 10 * time.Minute
+	// MinRegistryWait is the shortest registry.wait.
+	MinRegistryWait = time.Second
 	// DefaultLogMaxAge is how long the logs of deployments are kept, when
 	// log.max_age is not given.
 	DefaultLogMaxAge = 90 * 24 * time.Hour
@@ -54,6 +58,14 @@ var NotifyKinds = []string{"release-rejected", "plan-ready", "plan-failed", "app
 const (
 	DeployAuto    = "auto"
 	DeployApprove = "approve"
+)
+
+// Release modes of a product: whether the master makes the releases of
+// the sets it reads in the registry by itself (auto) or a person makes
+// them (approve).
+const (
+	ReleaseAuto    = "auto"
+	ReleaseApprove = "approve"
 )
 
 // Config is the content of server.yaml.
@@ -160,22 +172,29 @@ func (t *TLS) UnmarshalYAML(n *yaml.Node) error {
 
 // Product is one product the master deploys.
 type Product struct {
-	// Release is where the master takes the releases of the product from;
-	// zero when the section is absent: releases come only by push.
-	Release      Release
+	// Release is ReleaseAuto or ReleaseApprove (the default).
+	Release string
+	// Registry is where the master reads the set of the product; zero
+	// without the section: releases come only by "onedeploy release push".
+	Registry     Registry
 	Environments map[string]Environment
 }
 
-// Release is the image in a docker registry the releases of a product are
-// published as: the master reads /release.yaml of its tag latest.
-type Release struct {
-	// Ref is host[:port]/path, without a scheme or a tag; empty: no
-	// section.
-	Ref string
-	// Interval is how often the tag latest is looked at.
+// Registry is where the master reads the set of a product: the
+// description image and, through its product file, the images the
+// services follow.
+type Registry struct {
+	// Description is host[:port]/path of the description image, without
+	// a scheme or a tag; "" without the section.
+	Description string
+	// Interval is how often the master reads the set.
 	Interval time.Duration
-	// Username and PasswordFile are the credentials of the registry, both
-	// or neither; the password is read from the file, never kept here.
+	// Wait is how long the master waits for the report of a build of
+	// versions no report named.
+	Wait time.Duration
+	// Username and PasswordFile are the credentials of the registry of
+	// the description, both or neither; the password is read from the
+	// file, never kept here.
 	Username     string
 	PasswordFile string
 	// CAFile is a CA the registry's certificate is signed by.
@@ -199,7 +218,10 @@ type rawConfig struct {
 	Notify       *rawNotify  `yaml:"notify"`
 	Secrets      *rawSecrets `yaml:"secrets"`
 	Products     map[string]struct {
-		Release      *rawRelease `yaml:"release"`
+		// Release is a scalar; a node, so that a mapping (the old
+		// release section) gets an error of its own. Kind 0: absent.
+		Release      yaml.Node    `yaml:"release"`
+		Registry     *rawRegistry `yaml:"registry"`
 		Environments map[string]struct {
 			Deploy string `yaml:"deploy"`
 			After  string `yaml:"after"`
@@ -229,9 +251,10 @@ type rawSecrets struct {
 	Params   map[string]any `yaml:"params"`
 }
 
-type rawRelease struct {
-	Ref          string `yaml:"ref"`
+type rawRegistry struct {
+	Description  string `yaml:"description"`
 	Interval     string `yaml:"interval"`
+	Wait         string `yaml:"wait"`
 	Username     string `yaml:"username"`
 	PasswordFile string `yaml:"password_file"`
 	CAFile       string `yaml:"ca_file"`
@@ -472,8 +495,8 @@ func (c *Config) Warnings() []string {
 		}
 	}
 	for _, pn := range slices.Sorted(maps.Keys(c.Products)) {
-		if w := configfile.SecretFileWarning(c.Products[pn].Release.PasswordFile, "the password of the registry"); w != "" {
-			out = append(out, fmt.Sprintf("product %s: release.password_file %s", pn, w))
+		if w := configfile.SecretFileWarning(c.Products[pn].Registry.PasswordFile, "the password of the registry"); w != "" {
+			out = append(out, fmt.Sprintf("product %s: registry.password_file %s", pn, w))
 		}
 	}
 	if c.Secrets.Provider == "" {
@@ -500,11 +523,15 @@ func (c *Config) setProducts(raw *rawConfig, dir string) error {
 		if len(rp.Environments) == 0 {
 			return fmt.Errorf("product %q: at least one environment is required", pn)
 		}
-		rel, err := readRelease(rp.Release, dir)
+		reg, err := readRegistry(rp.Registry, dir)
 		if err != nil {
 			return fmt.Errorf("product %q: %w", pn, err)
 		}
-		p := Product{Release: rel, Environments: map[string]Environment{}}
+		mode, err := readReleaseMode(rp.Release, reg.Description != "")
+		if err != nil {
+			return fmt.Errorf("product %q: %w", pn, err)
+		}
+		p := Product{Release: mode, Registry: reg, Environments: map[string]Environment{}}
 		for _, en := range slices.Sorted(maps.Keys(rp.Environments)) {
 			re := rp.Environments[en]
 			if err := names.Check("environment", en); err != nil {
@@ -528,33 +555,70 @@ func (c *Config) setProducts(raw *rawConfig, dir string) error {
 	return nil
 }
 
-// readRelease reads the release section of a product; no section is the
-// zero Release.
-func readRelease(raw *rawRelease, dir string) (Release, error) {
+// readReleaseMode reads the release key of a product: auto or approve,
+// approve when absent; auto needs the registry section.
+func readReleaseMode(n yaml.Node, hasRegistry bool) (string, error) {
+	if n.Kind == 0 {
+		return ReleaseApprove, nil
+	}
+	if n.Kind != yaml.ScalarNode {
+		return "", errors.New("release must be auto or approve; the registry is described by the registry section")
+	}
+	switch n.Value {
+	case "", ReleaseApprove:
+		return ReleaseApprove, nil
+	case ReleaseAuto:
+		if !hasRegistry {
+			return "", errors.New(`release: auto needs the registry section: without it releases come only by "onedeploy release push"`)
+		}
+		return ReleaseAuto, nil
+	}
+	return "", fmt.Errorf("release %q: must be auto or approve", n.Value)
+}
+
+// readRegistry reads the registry section of a product; no section is the
+// zero Registry.
+func readRegistry(raw *rawRegistry, dir string) (Registry, error) {
 	if raw == nil {
-		return Release{}, nil
+		return Registry{}, nil
 	}
-	if raw.Ref == "" {
-		return Release{}, errors.New("release.ref is required")
+	if raw.Description == "" {
+		return Registry{}, errors.New("registry.description is required")
 	}
-	if err := registry.CheckRef(raw.Ref); err != nil {
-		return Release{}, fmt.Errorf("release.%w", err)
+	if err := registry.CheckRef(raw.Description); err != nil {
+		return Registry{}, fmt.Errorf("registry.description %w", err)
 	}
-	interval, err := configfile.Duration("release.interval", raw.Interval, DefaultReleaseInterval)
+	interval, err := durationAtLeast("registry.interval", raw.Interval, DefaultRegistryInterval, MinRegistryInterval)
 	if err != nil {
-		return Release{}, err
+		return Registry{}, err
 	}
-	if interval < MinReleaseInterval {
-		return Release{}, fmt.Errorf("release.interval %q: must be at least %s", raw.Interval, MinReleaseInterval)
+	wait, err := durationAtLeast("registry.wait", raw.Wait, DefaultRegistryWait, MinRegistryWait)
+	if err != nil {
+		return Registry{}, err
 	}
 	if (raw.Username == "") != (raw.PasswordFile == "") {
-		return Release{}, errors.New("release.username and release.password_file go together: give both or neither")
+		return Registry{}, errors.New("registry.username and registry.password_file go together: give both or neither")
 	}
-	if raw.CAFile != "" && registry.IsPlainHTTP(raw.Ref) {
-		return Release{}, fmt.Errorf("release.ca_file is only for https; %s is on a loopback host, reached by http", raw.Ref)
+	if raw.CAFile != "" && registry.IsPlainHTTP(raw.Description) {
+		return Registry{}, fmt.Errorf("registry.ca_file is only for https; %s is on a loopback host, reached by http", raw.Description)
 	}
-	return Release{Ref: raw.Ref, Interval: interval, Username: raw.Username,
+	return Registry{Description: raw.Description, Interval: interval, Wait: wait, Username: raw.Username,
 		PasswordFile: configfile.Abs(dir, raw.PasswordFile), CAFile: configfile.Abs(dir, raw.CAFile)}, nil
+}
+
+// durationAtLeast reads a duration that is at least least; empty is def.
+func durationAtLeast(key, text string, def, least time.Duration) (time.Duration, error) {
+	if text == "" {
+		return def, nil
+	}
+	v, err := time.ParseDuration(text)
+	if err != nil {
+		return 0, fmt.Errorf("%s %q: must be a duration such as 30s or 15m", key, text)
+	}
+	if v < least {
+		return 0, fmt.Errorf("%s %q: must be at least %s", key, text, least)
+	}
+	return v, nil
 }
 
 func checkAfter(p Product) error {

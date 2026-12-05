@@ -21,15 +21,16 @@ import (
 func (a *app) releaseCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "release",
-		Short: "Push a release to the master, ask it to check the registry, or show one",
+		Short: "Push a release to the master, ask it to look at the registry, or show one",
 		Long: `A release is the document onebuilder publishes for a commit of a product:
 the product file of that commit and the artifacts built from it. The master
 keeps every release it is given, numbered per product; one that cannot be
 used is kept as rejected, with the reason.
 
-A product with release.ref in the master's configuration has its releases
-taken from the registry: the image <ref>:latest holds /release.yaml, and the
-master looks at it every release.interval and when asked by "release
+A product with a registry section in the master's configuration has its
+set read from the registry: the description image
+<registry.description>:latest and the images its services follow. The
+master looks at it every registry.interval and when asked by "release
 check". "release push" gives the master a document directly.
 
 ` + clientFileHelp,
@@ -150,17 +151,17 @@ func (a *app) releaseCheckCmd() *cobra.Command {
 	var output string
 	cmd := &cobra.Command{
 		Use:   "check <product>",
-		Short: "Ask the master to look at the release image in the registry now",
-		Long: `Asks the master to look at the image <release.ref>:latest of the product now,
-instead of at its next release.interval (the "ping" a build system sends
-after it published a release image). The master answers at once and looks
-in the background: a new /release.yaml is taken as "release push" would
-take it; "onedeploy releases <product>" shows it a moment later. Nothing
-is lost if the ping is: the master looks every release.interval anyway.
+		Short: "Ask the master to look at the registry now",
+		Long: `Asks the master to read the set of the product in the registry now (the
+description image <registry.description>:latest and the images its
+services follow), instead of at its next registry.interval (the "ping" a
+build system sends after it published images). The master answers at
+once and looks in the background. Nothing is lost if the ping is: the
+master looks every registry.interval anyway.
 
-A product without release.ref takes releases only by "release push": the
-master answers 409. A user token or the publisher token of the product may
-ask.
+A product without a registry section takes releases only by "release
+push": the master answers 409. A user token or the publisher token of the
+product may ask.
 
 Prints "asked the master to check <ref> now".
 
@@ -170,7 +171,7 @@ Flags:
 ` + clientFileHelp + `
 
 Exit codes: 0 asked, 1 the call failed (also: an unknown product, one
-without release.ref), 2 a usage or configuration error.`,
+without a registry section), 2 a usage or configuration error.`,
 		Example: "  onedeploy release check crafter\n  onedeploy release check crafter --output json",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {

@@ -180,12 +180,25 @@ current user) as a strict document and prints OK, the file, the products
 with their environments and the secrets provider. Unknown keys, a missing
 tls, a bad duration, a bad name, a wrong "after", an unknown secrets
 provider, a token file of the provider or a password or CA file of a
-product's release section that is missing or cannot be read, and a bad
-release.ref are errors; a token file of the provider or a password file
-that its group or anybody can read is a warning. A product with release.ref
-gets a line "release: <ref>:latest every <interval>". The files named by
-tls are not opened, and neither the provider, the registry nor any agent is
-contacted.
+product's registry section that is missing or cannot be read, a bad
+`registry.description`, a `release` other than `auto` or `approve`,
+`release: auto` without a registry section, and an unknown kind in
+`notify.on` are errors; a token file of the provider or a password file
+that its group or anybody can read, and an enabled notify whose command is
+not found, are warnings. Every product gets a line `release: auto|approve`;
+a product with a registry section gets a line `registry:
+<description>:latest every <interval>, wait <wait>`:
+
+```text
+OK ./server.yaml
+  product crafter: production, testing
+    release: auto
+    registry: registry.example.internal/crafter/deploy-config:latest every 30s, wait 10m0s
+  secrets: none
+```
+
+The files named by tls are not opened, and neither the provider, the
+registry nor any agent is contacted.
 
 Exit codes: 0 the configuration is valid, 2 it is not or cannot be read.
 
@@ -366,11 +379,12 @@ the product file of that commit and the artifacts built from it. The master
 keeps every release it is given, numbered per product; one that cannot be
 used is kept as rejected, with the reason.
 
-A product with release.ref in the master's configuration has its releases
-taken from the registry: the image <ref>:latest holds /release.yaml, and the
-master looks at it every release.interval and when asked by "release
-check". "release push" gives the master a document directly. See [how a
-release reaches the master](/release-document#how-a-release-reaches-the-master).
+A product with a registry section in the master's configuration has its
+set read from the registry: the description image
+`<registry.description>:latest` and the images its services follow. The
+master looks at it every `registry.interval` and when asked by `release
+check`. `release push` gives the master a document directly. See [what the
+master reads in the registry](/release-document#what-the-master-reads-in-the-registry).
 
 A client command: the master and the token come from [the usual places](#connecting-to-the-master).
 
@@ -414,18 +428,18 @@ cat release.yaml | onedeploy release push -f - crafter
 onedeploy release check <product>
 ```
 
-Asks the master to look at the image `<release.ref>:latest` of the product
-now, instead of at its next `release.interval` (the "ping" a build system
-sends after it published a release image). The master answers at once and
-looks in the background: a new `/release.yaml` is taken as `release push`
-would take it; `onedeploy releases <product>` shows it a moment later.
-Nothing is lost if the ping is: the master looks every `release.interval`
-anyway.
+Asks the master to read the [set of the
+product](/release-document#what-the-master-reads-in-the-registry) in the
+registry now (the description image `<registry.description>:latest` and
+the images its services follow), instead of at its next
+`registry.interval` (the "ping" a build system sends after it published
+images). The master answers at once and looks in the background. Nothing
+is lost if the ping is: the master looks every `registry.interval` anyway.
 
-A product without `release.ref` takes releases only by `release push`: the
-master answers 409 (`product flat683 has no release.ref: releases are taken
-only by "onedeploy release push"`). A user token or the publisher token of
-the product may ask.
+A product without a registry section takes releases only by `release
+push`: the master answers 409 (`product flat683 has no registry section:
+releases come only by "onedeploy release push"`). A user token or the
+publisher token of the product may ask.
 
 Prints `asked the master to check <ref> now`.
 
@@ -435,7 +449,7 @@ A client command: the master and the token come from [the usual places](#connect
 |---|---|
 | `-o, --output string` | output format: text or json (the API's JSON, indented) (default "text") |
 
-Exit codes: 0 asked, 1 the call failed (also: an unknown product, one without release.ref), 2 a usage or configuration error.
+Exit codes: 0 asked, 1 the call failed (also: an unknown product, one without a registry section), 2 a usage or configuration error.
 
 ```sh
 onedeploy release check crafter

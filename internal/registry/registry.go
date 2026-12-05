@@ -1,7 +1,8 @@
 // Package registry reads one file from an image in a docker registry: a
 // minimal client of the Registry HTTP API v2 (the OCI distribution API),
-// enough to find the digest of a tag and to read a small file, such as
-// /release.yaml, from the layers of the image.
+// enough to find the digest of a tag, to read the labels of an image and
+// to read a small file, such as /.onedeploy.yaml of the description image,
+// from the layers of the image.
 //
 // The image is content from another host: every answer is bounded, every
 // blob is checked against its digest, the names in a layer are only
@@ -53,7 +54,7 @@ const (
 	MaxFile = 1 << 20
 	// maxRedirects bounds the redirects of a blob download.
 	maxRedirects = 3
-	// MaxLayers bounds the layers of an image: a release image has one.
+	// MaxLayers bounds the layers of an image: a description image has one.
 	MaxLayers = 16
 	// maxIndexEntries bounds the manifests of an index looked at.
 	maxIndexEntries = 64
@@ -286,7 +287,7 @@ func (c *Client) File(ctx context.Context, tag, name string) ([]byte, error) {
 		return nil, err
 	}
 	if len(m.Layers) > MaxLayers {
-		return nil, badImagef("%s:%s: the image has %d layers, more than %d: a release image has one", c.ref, tag, len(m.Layers), MaxLayers)
+		return nil, badImagef("%s:%s: the image has %d layers, more than %d: a description image has one", c.ref, tag, len(m.Layers), MaxLayers)
 	}
 	for i := len(m.Layers) - 1; i >= 0; i-- {
 		data, found, err := c.fileInLayer(ctx, m.Layers[i], want)

@@ -44,7 +44,7 @@ Rules for anyone (human or AI agent) changing this repository.
 | `internal/spec` | the product file `.onedeploy.yaml` |
 | `internal/release` | the release document |
 | `internal/registry` | minimal client of a docker registry: the digest of a tag, one file from an image's layers; `registrytest`: a fake registry for tests |
-| `internal/intake` | release intake: `Accept` (push and registry alike) and the watcher of `release.ref` |
+| `internal/intake` | release intake: `Accept` of pushed documents, the reader of the set of a product in the registry and the watcher that looks at it (`registry` section) |
 | `internal/state` | the state document, deriving and diffing |
 | `internal/schema` | JSON Schema validation |
 | `internal/modules` | module discovery and process execution |

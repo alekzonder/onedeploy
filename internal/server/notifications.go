@@ -109,8 +109,8 @@ func (s *Server) eventDetails(e *reconciler.Event) notify.Details {
 	return d
 }
 
-// releaseRejected acts on a rejected release newly stored, pushed or taken
-// from the registry: it is logged at warn and notified.
+// releaseRejected acts on a rejected release newly stored: it is logged
+// at warn and notified.
 func (s *Server) releaseRejected(product string, row store.ReleaseRow) {
 	s.log.Warn("release rejected", "product", product, "number", row.Number, "reason", row.Reason)
 	s.post(notify.KindReleaseRejected, func() notify.Message {

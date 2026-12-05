@@ -99,7 +99,7 @@ func TestServerValidateCommand(t *testing.T) {
 		return code, out.String(), errb.String()
 	}
 	code, out, errs := run("server", "validate", "-c", good)
-	if want := "OK " + good + "\n  product p: a, b\n  secrets: none\n"; code != 0 || out != want || errs != "" {
+	if want := "OK " + good + "\n  product p: a, b\n    release: approve\n  secrets: none\n"; code != 0 || out != want || errs != "" {
 		t.Errorf("good: code=%d out=%q err=%q", code, out, errs)
 	}
 	code, out, errs = run("server", "validate", "--config", bad)
@@ -122,11 +122,11 @@ func TestServerValidateCommand(t *testing.T) {
 	}
 }
 
-func TestServerValidateRelease(t *testing.T) {
+func TestServerValidatePrintsTheRegistry(t *testing.T) {
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "server.yaml")
-	body := "tls: off\nproducts:\n  p:\n    environments: {e: {}}\n" +
-		"    release: {ref: registry.example.org/p/onedeploy-release, username: pull, password_file: registry.password}\n"
+	body := "tls: off\nproducts:\n  p:\n    environments: {e: {}}\n    release: auto\n" +
+		"    registry: {description: registry.example.org/p/deploy-config, username: pull, password_file: registry.password}\n"
 	if err := os.WriteFile(cfg, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestServerValidateRelease(t *testing.T) {
 		return code, out.String(), errb.String()
 	}
 	code, out, errs := run()
-	if code != 2 || out != "" || !strings.Contains(errs, `product p: release.password_file: `) || !strings.Contains(errs, "registry.password") {
+	if code != 2 || out != "" || !strings.Contains(errs, `product p: registry.password_file: `) || !strings.Contains(errs, "registry.password") {
 		t.Errorf("missing password file: code=%d out=%q err=%q", code, out, errs)
 	}
 	pw := filepath.Join(dir, "registry.password")
@@ -144,8 +144,9 @@ func TestServerValidateRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, out, errs = run()
-	want := "OK " + cfg + "\n  product p: e\n    release: registry.example.org/p/onedeploy-release:latest every 30s\n  secrets: none\n" +
-		"  warning: product p: release.password_file " + pw + " holds the password of the registry and can be read by others than its owner: chmod 600 " + pw + "\n"
+	want := "OK " + cfg + "\n  product p: e\n    release: auto\n" +
+		"    registry: registry.example.org/p/deploy-config:latest every 30s, wait 10m0s\n  secrets: none\n" +
+		"  warning: product p: registry.password_file " + pw + " holds the password of the registry and can be read by others than its owner: chmod 600 " + pw + "\n"
 	if code != 0 || out != want || errs != "" {
 		t.Errorf("readable password file: code=%d out=%q err=%q", code, out, errs)
 	}

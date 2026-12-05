@@ -811,8 +811,10 @@ onedeploy-tour/production  approve  no revision yet  EMPTY
     no services
 ```
 
-A release is published as a tiny image with the file `/release.yaml` (see
-[how a release reaches the master](/release-document#how-a-release-reaches-the-master)).
+A release is published as a tiny image with the file `/release.yaml`. (This
+step still shows the release image of earlier versions, which the master
+no longer reads; see [what the master reads in the registry](/release-document#what-the-master-reads-in-the-registry)
+for what replaced it.)
 This one is the release of the tour with `production` beside `testing`,
 and `web` reads the secret `db_password`:
 

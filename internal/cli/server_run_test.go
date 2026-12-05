@@ -218,6 +218,18 @@ func TestServerCommandConfigError(t *testing.T) {
 	}
 }
 
+func TestServerCommandRefusesAMissingPasswordFile(t *testing.T) {
+	path, dbPath := masterConfig(t, "    registry: {description: registry.example.org/crafter/deploy-config, username: pull, password_file: missing.password}\n")
+	code, out, errs := runCommand(t, "server", "-c", path)
+	if code != 2 || out != "" || !strings.Contains(errs, path+": product crafter: registry.password_file: ") ||
+		!strings.Contains(errs, "missing.password") {
+		t.Errorf("%d %q %q", code, out, errs)
+	}
+	if _, err := os.Stat(dbPath); !os.IsNotExist(err) {
+		t.Errorf("the database was made: %v", err)
+	}
+}
+
 func TestServerCommandRefusesADatabaseOf010(t *testing.T) {
 	path, dbPath := masterConfig(t, "")
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o700); err != nil {

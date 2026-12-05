@@ -9,7 +9,7 @@ import (
 // struct v, by their yaml tags, as dotted paths: a nested struct adds its
 // keys under its own (log.level), a map of structs adds them under a
 // placeholder named after the map's key without its plural s
-// (products.<product>.release.ref), a list of structs under "[]"
+// (products.<product>.registry.description), a list of structs under "[]"
 // (serves[].product). A struct without yaml tags (one that reads itself),
 // a map of scalars or of anything and a list of scalars is one key. The
 // configuration page's test uses it to find keys the page lacks.

@@ -25,10 +25,16 @@ func newClient(t *testing.T, ref, user, pass string) *Client {
 	return c
 }
 
+// fileLayer is the gzip layer of an image FROM scratch with the single
+// file release.yaml holding the content.
+func fileLayer(content string) []byte {
+	return rt.Gzip(rt.Tar(rt.File{Name: "release.yaml", Body: []byte(content)}))
+}
+
 func TestDigestAndFile(t *testing.T) {
 	ctx := context.Background()
 	r := rt.New(t, "crafter/onedeploy-release")
-	want := r.PushRelease("latest", []byte(doc))
+	want := r.PushImage("latest", fileLayer(doc))
 	c := newClient(t, r.Ref(), "", "")
 	d, err := c.Digest(ctx, "latest")
 	if err != nil || d != want {
@@ -94,7 +100,7 @@ func TestDigestAndFile(t *testing.T) {
 func TestFileTakesOnlyARegularFile(t *testing.T) {
 	ctx := context.Background()
 	r := rt.New(t, "crafter/onedeploy-release")
-	r.PushRelease("latest", []byte(doc))
+	r.PushImage("latest", fileLayer(doc))
 	c := newClient(t, r.Ref(), "", "")
 	// Only a regular file is the file: a hard link, a symbolic link or a
 	// directory of the name is passed over, in its layer and down to the
@@ -132,7 +138,7 @@ func TestFileTakesOnlyARegularFile(t *testing.T) {
 func TestFileRefusesABadImage(t *testing.T) {
 	ctx := context.Background()
 	r := rt.New(t, "crafter/onedeploy-release")
-	r.PushRelease("latest", []byte(doc))
+	r.PushImage("latest", fileLayer(doc))
 	c := newClient(t, r.Ref(), "", "")
 	// A zstd layer is refused with a clear error.
 	r.PushImage("zstd", []byte{0x28, 0xb5, 0x2f, 0xfd, 0, 0, 0})
@@ -159,7 +165,7 @@ func TestBlobRedirectWithoutCredentials(t *testing.T) {
 	r := rt.New(t, "crafter/release")
 	r.UseBasic("pull", "s3cret")
 	r.RedirectBlobs(t)
-	r.PushRelease("latest", []byte(doc))
+	r.PushImage("latest", fileLayer(doc))
 	c := newClient(t, r.Ref(), "pull", "s3cret")
 	got, err := c.File(context.Background(), "latest", "release.yaml")
 	if err != nil || string(got) != doc {
@@ -185,7 +191,7 @@ func TestRedirectsCarryNoCredentials(t *testing.T) {
 	ctx := context.Background()
 	r := rt.New(t, "crafter/release")
 	r.UseBasic("pull", "s3cret")
-	r.PushRelease("latest", []byte(doc))
+	r.PushImage("latest", fileLayer(doc))
 	r.RedirectManifests(r.Trap(t) + "/elsewhere")
 	c := newClient(t, r.Ref(), "pull", "s3cret")
 	if _, err := c.Digest(ctx, "latest"); err == nil {
@@ -197,7 +203,7 @@ func TestRedirectsCarryNoCredentials(t *testing.T) {
 
 	b := rt.New(t, "crafter/release")
 	b.UseBearer(t, "pull", "s3cret")
-	b.PushRelease("latest", []byte(doc))
+	b.PushImage("latest", fileLayer(doc))
 	b.RedirectToken(r.Trap(t) + "/token")
 	cb := newClient(t, b.Ref(), "pull", "s3cret")
 	if _, err := cb.Digest(ctx, "latest"); err == nil {
@@ -216,7 +222,7 @@ func TestBlobRedirectLimitsAndRedaction(t *testing.T) {
 	r := rt.New(t, "crafter/release")
 	r.UseBearer(t, "pull", "s3cret")
 	r.RedirectBlobs(t)
-	r.PushRelease("latest", []byte(doc))
+	r.PushImage("latest", fileLayer(doc))
 	c := newClient(t, r.Ref(), "pull", "s3cret")
 	if got, err := c.File(ctx, "latest", "release.yaml"); err != nil || string(got) != doc {
 		t.Fatalf("File = %q %v", got, err)
@@ -282,7 +288,7 @@ func TestBasicAuth(t *testing.T) {
 	ctx := context.Background()
 	r := rt.New(t, "crafter/release")
 	r.UseBasic("pull", "s3cret")
-	want := r.PushRelease("latest", []byte(doc))
+	want := r.PushImage("latest", fileLayer(doc))
 	c := newClient(t, r.Ref(), "pull", "s3cret")
 	if d, err := c.Digest(ctx, "latest"); err != nil || d != want {
 		t.Fatalf("Digest = %q %v", d, err)
@@ -309,7 +315,7 @@ func TestBearerTokenFlow(t *testing.T) {
 	ctx := context.Background()
 	r := rt.New(t, "crafter/release")
 	r.UseBearer(t, "pull", "s3cret")
-	want := r.PushRelease("latest", []byte(doc))
+	want := r.PushImage("latest", fileLayer(doc))
 	c := newClient(t, r.Ref(), "pull", "s3cret")
 	if d, err := c.Digest(ctx, "latest"); err != nil || d != want {
 		t.Fatalf("Digest = %q %v", d, err)
@@ -573,7 +579,7 @@ func TestFakeServesSeveralRepositories(t *testing.T) {
 	api := r.PushLabelled("crafter/api", "latest", map[string]string{"org.opencontainers.image.version": "1"},
 		rt.File{Name: "f", Body: []byte("api")})
 	r.PushLabelled("crafter/web", "latest", map[string]string{"org.opencontainers.image.version": "2"})
-	r.PushRelease("latest", []byte(doc))
+	r.PushImage("latest", fileLayer(doc))
 	for repo, version := range map[string]string{"crafter/api": "1", "crafter/web": "2"} {
 		c := newClient(t, r.RefOf(repo), "", "")
 		got, err := c.Labels(ctx, "latest")

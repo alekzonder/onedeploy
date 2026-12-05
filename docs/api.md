@@ -132,10 +132,11 @@ number; see [releases](/history#releases)).
 
 ### Ping
 
-A build system that published a [release image](/release-document#how-a-release-reaches-the-master)
-asks the master to look at it now instead of at its next `release.interval`.
-The call carries no data (no body, or `{}`): the master reads the image
-itself. It answers at once and looks in the background:
+A build system that published images asks the master to read the
+[set of the product](/release-document#what-the-master-reads-in-the-registry)
+in the registry now instead of at its next `registry.interval`. The call
+carries no data (no body, or `{}`): the master reads the images itself. It
+answers at once and looks in the background:
 
 ```sh
 curl -s -X POST -H "Authorization: Bearer $PUBLISHER_TOKEN" \
@@ -143,17 +144,16 @@ curl -s -X POST -H "Authorization: Bearer $PUBLISHER_TOKEN" \
 ```
 
 ```json
-{"checking":true,"ref":"registry.example.org/crafter/onedeploy-release"}
+{"checking":true,"ref":"registry.example.internal/crafter/deploy-config"}
 ```
 
-202 always for a product with `release.ref`; several pings while a look
-runs make one more look, and a ping within 2 s of the end of the last look
-is served by one look 2 s after it. A product without `release.ref` is 409: `product
-flat683 has no release.ref: releases are taken only by "onedeploy release
+`ref` is the product's `registry.description`. 202 always for a product
+with a `registry` section; several pings while a look runs make one more
+look, and a ping within 2 s of the end of the last look is served by one
+look 2 s after it. A product without a `registry` section is 409: `product
+flat683 has no registry section: releases come only by "onedeploy release
 push"`. A lost ping loses nothing: the master looks every
-`release.interval` anyway. The release taken is written to the audit log
-under the name `registry`, as a `release.push` whose detail ends with
-`from <ref>@<digest>`.
+`registry.interval` anyway.
 
 ### Plan
 
@@ -441,7 +441,7 @@ action written to the audit log, `-` when the call is not audited.
 | Route | Tokens | Audit | What it does |
 |---|---|---|---|
 | `POST /api/v1/products/{product}/releases` | user, publisher | `release.push` | Push a release document (YAML body); 201 new (triggers automation), 200 known, 422 rejected |
-| `POST /api/v1/products/{product}/releases/check` | user, publisher | `release.check` | The ping: look at the release image `<release.ref>:latest` now; no body or `{}`; 202 `{"checking":true,"ref":"…"}`, 409 without `release.ref` |
+| `POST /api/v1/products/{product}/releases/check` | user, publisher | `release.check` | The ping: read the set of the product in the registry now; no body or `{}`; 202 `{"checking":true,"ref":"…"}`, 409 without a `registry` section |
 | `GET /api/v1/products/{product}/releases` | user | - | List the releases of a product, newest first; `limit` |
 | `GET /api/v1/products/{product}/releases/{number}` | user | - | One release with its document; `number` may be `latest` |
 | `POST /api/v1/agent/hello` | agent | `agent.hello` | Register an agent; answers the heartbeat, the protocol and a session |

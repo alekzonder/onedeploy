@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	rt "github.com/alekzonder/onedeploy/internal/registry/registrytest"
 	"github.com/alekzonder/onedeploy/internal/server/config"
 	"github.com/alekzonder/onedeploy/internal/store"
 )
@@ -39,11 +38,11 @@ func openStore(t *testing.T) *store.Store {
 	return st
 }
 
-func testConfig(ref string, interval time.Duration) *config.Config {
+func testConfig(description string, interval time.Duration) *config.Config {
 	return &config.Config{Products: map[string]config.Product{
-		"crafter": {Release: config.Release{Ref: ref, Interval: interval},
+		"crafter": {Release: config.ReleaseApprove, Registry: config.Registry{Description: description, Interval: interval},
 			Environments: map[string]config.Environment{"testing": {Deploy: config.DeployAuto}}},
-		"flat683": {Environments: map[string]config.Environment{"production": {Deploy: config.DeployApprove}}},
+		"flat683": {Release: config.ReleaseApprove, Environments: map[string]config.Environment{"production": {Deploy: config.DeployApprove}}},
 	}}
 }
 
@@ -64,90 +63,6 @@ func (b *lockedBuffer) String() string {
 	return b.buf.String()
 }
 
-// harness is a watcher over a fake registry and a store, with what its
-// callbacks were called with.
-type harness struct {
-	t   *testing.T
-	st  *store.Store
-	cfg *config.Config
-	reg *rt.Registry
-	log *lockedBuffer
-
-	// configure changes the watcher before it runs; may be nil.
-	configure func(*Watcher)
-
-	mu       sync.Mutex
-	accepted []string
-	rejected []string
-}
-
-func newHarness(t *testing.T, interval time.Duration) *harness {
-	t.Helper()
-	h := &harness{t: t, st: openStore(t), reg: rt.New(t, "crafter/onedeploy-release"), log: &lockedBuffer{}}
-	h.cfg = testConfig(h.reg.Ref(), interval)
-	return h
-}
-
-// run starts a watcher; the returned function stops it and waits for it.
-func (h *harness) run() (*Watcher, func()) {
-	log := slog.New(slog.NewTextHandler(h.log, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	w := NewWatcher(h.st, h.cfg,
-		func(product string, number int) {
-			h.mu.Lock()
-			defer h.mu.Unlock()
-			h.accepted = append(h.accepted, fmt.Sprintf("%s %d", product, number))
-		},
-		func(product string, row store.ReleaseRow) {
-			h.mu.Lock()
-			defer h.mu.Unlock()
-			h.rejected = append(h.rejected, fmt.Sprintf("%s %d", product, row.Number))
-		}, log)
-	w.maxDelay, w.pingFloor = 0, 0
-	if h.configure != nil {
-		h.configure(w)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		w.Run(ctx)
-	}()
-	stop := func() {
-		cancel()
-		<-done
-	}
-	h.t.Cleanup(stop)
-	return w, stop
-}
-
-func (h *harness) calls() (accepted, rejected []string) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return append([]string(nil), h.accepted...), append([]string(nil), h.rejected...)
-}
-
-func (h *harness) releases() []store.ReleaseRow {
-	h.t.Helper()
-	rows, err := h.st.Releases("crafter", 0)
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	return rows
-}
-
-func (h *harness) audit() []string {
-	h.t.Helper()
-	entries, err := h.st.AuditEntries("crafter", "", 0)
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	var out []string
-	for _, e := range entries {
-		out = append(out, fmt.Sprintf("%s/%s %s ok=%v %s", e.Token, e.TokenKind, e.Action, e.OK, e.Detail))
-	}
-	return out
-}
-
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -159,13 +74,104 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	}
 }
 
-// heads waits until the registry saw n more looks at latest.
+// harness is a watcher of crafter over the fake registry of a fixture.
+type harness struct {
+	*fixture
+	cfg *config.Config
+	log *lockedBuffer
+	w   *Watcher
+}
+
+// newHarness makes the watcher, without starting it: no first delay, no
+// ping floor; a test changes h.w before it runs or asks.
+func newHarness(t *testing.T, interval time.Duration) *harness {
+	t.Helper()
+	f := newFixture(t)
+	h := &harness{fixture: f, cfg: testConfig(f.desc, interval), log: &lockedBuffer{}}
+	log := slog.New(slog.NewTextHandler(h.log, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	h.w = NewWatcher(openStore(t), h.cfg, log)
+	h.w.maxDelay, h.w.pingFloor = 0, 0
+	return h
+}
+
+// run starts the watcher's loops; the returned function stops them and
+// waits for them.
+func (h *harness) run() func() {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.w.Run(ctx)
+	}()
+	stop := func() {
+		cancel()
+		<-done
+	}
+	h.t.Cleanup(stop)
+	return stop
+}
+
+// remembered is what the watcher remembers of crafter.
+func (h *harness) remembered() Look {
+	h.t.Helper()
+	l, ok := h.w.Remembered("crafter")
+	if !ok {
+		h.t.Fatal("crafter has no registry section")
+	}
+	return l
+}
+
+// look asks the watcher to look at crafter now.
+func (h *harness) look() Look {
+	h.t.Helper()
+	l, ok := h.w.Look(context.Background(), "crafter")
+	if !ok {
+		h.t.Fatal("crafter has no registry section")
+	}
+	return l
+}
+
+// reads is how many times the registry was asked for the description's
+// latest.
+func (h *harness) reads() int {
+	return h.reg.Count(http.MethodHead, "/"+descRepo+"/manifests/latest")
+}
+
+// heads waits until the registry saw n more looks.
 func (h *harness) heads(n int) {
 	h.t.Helper()
-	from := h.reg.Count(http.MethodHead, "/manifests/latest")
-	waitFor(h.t, fmt.Sprintf("%d more checks", n), func() bool {
-		return h.reg.Count(http.MethodHead, "/manifests/latest") >= from+n
+	from := h.reads()
+	waitFor(h.t, fmt.Sprintf("%d more looks", n), func() bool { return h.reads() >= from+n })
+}
+
+// settledHeads waits until the registry saw no look for a while (a look a
+// ping still makes comes at once: the tests have no floor), and returns
+// how many it saw.
+func (h *harness) settledHeads() int {
+	h.t.Helper()
+	const quiet = 300 * time.Millisecond
+	n, since := h.reads(), time.Now()
+	waitFor(h.t, "the looks to settle", func() bool {
+		if m := h.reads(); m != n {
+			n, since = m, time.Now()
+		}
+		return time.Since(since) >= quiet
 	})
+	return n
+}
+
+// clock is a fake clock for the watcher: every reading is a second after
+// the one before.
+type clock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *clock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(time.Second)
+	return c.t
 }
 
 func TestAcceptStoresRejectedOnce(t *testing.T) {
@@ -198,253 +204,187 @@ func TestAcceptStoresRejectedOnce(t *testing.T) {
 	}
 }
 
-func TestWatcherPicksUpNewLatest(t *testing.T) {
-	h := newHarness(t, 20*time.Millisecond)
-	d1 := h.reg.PushRelease("latest", exampleRelease(t, "a"))
+func TestWatcherRemembersTheSet(t *testing.T) {
+	h := newHarness(t, time.Hour)
+	if l := h.remembered(); l.Set != nil || !l.At.IsZero() || !l.Since.IsZero() || l.Err != "" {
+		t.Errorf("before the first look: %+v", l)
+	}
+	h.ready()
 	h.run()
-	waitFor(t, "release 1", func() bool { return len(h.releases()) == 1 })
-	d2 := h.reg.PushRelease("latest", exampleRelease(t, "b"))
-	waitFor(t, "release 2", func() bool { return len(h.releases()) == 2 })
-	rows := h.releases()
-	if rows[0].Subject != "b" || rows[1].Subject != "a" || rows[0].Status != store.ReleaseAccepted {
-		t.Errorf("rows %+v", rows)
+	waitFor(t, "the first look", func() bool { return h.remembered().Set != nil })
+	l := h.remembered()
+	want := "description=4\n" + h.api + "=15\n" + h.web + "=32"
+	if l.Set.State != SetReady || l.Set.Key() != want || l.At.IsZero() || !l.Since.Equal(l.At) || l.Err != "" {
+		t.Errorf("look: %+v, key %q", l, l.Set.Key())
 	}
-	waitFor(t, "the callbacks", func() bool { a, _ := h.calls(); return len(a) == 2 })
-	if a, r := h.calls(); strings.Join(a, ",") != "crafter 1,crafter 2" || len(r) != 0 {
-		t.Errorf("callbacks %q %q", a, r)
+	if l.At.After(h.w.Now()) {
+		t.Errorf("At %s is after the watcher's clock", l.At)
 	}
-	audit := h.audit()
-	want := []string{
-		"registry/ release.push ok=true release 2 added, revision a1b2c3d4e5f60718293a4b5c6d7e8f9012345678, from " + h.reg.Ref() + "@" + d2,
-		"registry/ release.push ok=true release 1 added, revision a1b2c3d4e5f60718293a4b5c6d7e8f9012345678, from " + h.reg.Ref() + "@" + d1,
-	}
-	if strings.Join(audit, "\n") != strings.Join(want, "\n") {
-		t.Errorf("audit\n%s\nwant\n%s", strings.Join(audit, "\n"), strings.Join(want, "\n"))
-	}
-	if !strings.Contains(h.log.String(), "release taken from the registry") {
+	if !strings.Contains(h.log.String(), `level=INFO msg="the registry was read" product=crafter state=ready reason=""`) {
 		t.Errorf("log:\n%s", h.log)
+	}
+	if _, ok := h.w.Remembered("flat683"); ok {
+		t.Error("flat683 has no registry section, yet a look is remembered")
 	}
 }
 
-func TestWatcherIgnoresUnchangedDigest(t *testing.T) {
-	h := newHarness(t, 10*time.Millisecond)
-	h.reg.PushRelease("latest", exampleRelease(t, "a"))
-	h.run()
-	waitFor(t, "release 1", func() bool { return len(h.releases()) == 1 })
-	h.heads(10)
-	if n := h.reg.Count(http.MethodGet, "/manifests/"); n != 1 {
-		t.Errorf("the manifest was read %d times, want 1", n)
+func TestWatcherSinceMovesOnlyWhenTheSetChanges(t *testing.T) {
+	h := newHarness(t, time.Hour)
+	c := &clock{t: time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)}
+	h.w.now = c.now
+	h.ready()
+	first := h.look()
+	if first.Set == nil || first.Err != "" || !first.Since.Equal(first.At) {
+		t.Fatalf("first look: %+v", first)
 	}
-	if len(h.releases()) != 1 || len(h.audit()) != 1 {
-		t.Errorf("releases %d, audit %q", len(h.releases()), h.audit())
+	var l Look
+	for range 2 {
+		l = h.look()
+		if !l.At.After(first.At) || !l.Since.Equal(first.At) || l.Err != "" {
+			t.Errorf("an equal look: %+v, first at %s", l, first.At)
+		}
 	}
-	if a, _ := h.calls(); len(a) != 1 {
-		t.Errorf("accepted %q", a)
+	h.push(apiRepo, labels("16"))
+	moved := h.look()
+	if !moved.Since.Equal(moved.At) || !moved.At.After(l.At) || !strings.Contains(moved.Set.Key(), h.api+"=16") {
+		t.Errorf("a new api version: %+v", moved)
+	}
+	h.reg.Fail(http.StatusInternalServerError)
+	failed := h.look()
+	if failed.Set != moved.Set || !failed.At.Equal(moved.At) || !failed.Since.Equal(moved.Since) ||
+		!strings.Contains(failed.Err, "500 Internal Server Error") {
+		t.Errorf("a failed look: %+v, the look before %+v", failed, moved)
+	}
+	if r := h.remembered(); r != failed {
+		t.Errorf("remembered %+v, want %+v", r, failed)
 	}
 }
 
 func TestWatcherSurvivesErrors(t *testing.T) {
 	h := newHarness(t, 10*time.Millisecond)
+	h.ready()
 	h.run()
-	// Nothing published yet: said once, at info.
-	h.heads(5)
-	if n := strings.Count(h.log.String(), "nothing is published"); n != 1 {
-		t.Errorf("not found said %d times:\n%s", n, h.log)
-	}
+	waitFor(t, "the first look", func() bool { return h.remembered().Set != nil })
 	h.reg.Fail(http.StatusInternalServerError)
 	h.heads(5)
 	h.reg.Fail(http.StatusBadGateway)
 	h.heads(5)
 	log := h.log.String()
 	if n := strings.Count(log, "level=WARN"); n != 2 || strings.Count(log, "500 Internal Server Error") != 1 ||
-		strings.Count(log, "502 Bad Gateway") != 1 {
+		strings.Count(log, "502 Bad Gateway") != 1 ||
+		!strings.Contains(log, `level=WARN msg="reading the registry failed" product=crafter description=`+h.desc+" error=") {
 		t.Errorf("warnings %d:\n%s", n, log)
 	}
+	if l := h.remembered(); l.Set == nil || l.Set.State != SetReady || !strings.Contains(l.Err, "502 Bad Gateway") {
+		t.Errorf("look while failing: %+v", l)
+	}
 	h.reg.Fail(0)
-	h.reg.PushRelease("latest", exampleRelease(t, "a"))
-	waitFor(t, "release 1", func() bool { return len(h.releases()) == 1 })
+	waitFor(t, "a look that works", func() bool { return h.remembered().Err == "" })
 	h.heads(3)
-	if n := strings.Count(h.log.String(), "the registry answers again"); n != 1 {
-		t.Errorf("recovery said %d times:\n%s", n, h.log)
+	log = h.log.String()
+	if n := strings.Count(log, "the registry answers again"); n != 1 {
+		t.Errorf("recovery said %d times:\n%s", n, log)
 	}
-	if len(h.audit()) != 1 {
-		t.Errorf("audit %q", h.audit())
-	}
-}
-
-func TestRejectedReleaseIsStoredOnce(t *testing.T) {
-	h := newHarness(t, 10*time.Millisecond)
-	d := h.reg.PushRelease("latest", []byte("format: 2\n"))
-	_, stop := h.run()
-	waitFor(t, "the rejected release", func() bool { return len(h.releases()) == 1 })
-	h.heads(5)
-	stop()
-	// A restarted master reads the image again, stores nothing new.
-	gets := h.reg.Count(http.MethodGet, "/manifests/")
-	h.run()
-	waitFor(t, "a read after the restart", func() bool { return h.reg.Count(http.MethodGet, "/manifests/") > gets })
-	h.heads(5)
-	rows := h.releases()
-	if len(rows) != 1 || rows[0].Status != store.ReleaseRejected || rows[0].Number != 1 {
-		t.Fatalf("rows %+v", rows)
-	}
-	if a, r := h.calls(); len(a) != 0 || strings.Join(r, ",") != "crafter 1" {
-		t.Errorf("callbacks %q %q", a, r)
-	}
-	audit := h.audit()
-	if len(audit) != 1 || !strings.HasPrefix(audit[0], "registry/ release.push ok=false release 1 rejected: ") ||
-		!strings.HasSuffix(audit[0], ", from "+h.reg.Ref()+"@"+d) {
-		t.Errorf("audit %q", audit)
-	}
-	if n := h.reg.Count(http.MethodGet, "/manifests/"); n != gets+1 {
-		t.Errorf("the manifest was read %d times after the restart, want 1", n-gets)
+	// The same set as before the errors: read once, logged once.
+	if n := strings.Count(log, "the registry was read"); n != 1 {
+		t.Errorf("the set logged %d times:\n%s", n, log)
 	}
 }
 
 func TestPingChecksNow(t *testing.T) {
 	h := newHarness(t, time.Hour)
-	w, _ := h.run()
-	h.heads(1) // the first check, at the start
-	h.reg.PushRelease("latest", exampleRelease(t, "a"))
-	// The interval is an hour: only the ping can bring the release within
+	h.run()
+	waitFor(t, "the first look", func() bool { return h.remembered().Set != nil })
+	if l := h.remembered(); l.Set.State != SetWaiting {
+		t.Fatalf("an empty registry: %+v", l.Set)
+	}
+	h.ready()
+	// The interval is an hour: only the ping can bring the set within
 	// waitFor's bound.
-	w.Check("crafter")
-	waitFor(t, "release 1", func() bool { return len(h.releases()) == 1 })
-	// Pings while a check runs are coalesced; a ping of a product without
-	// release.ref or of no product does nothing.
+	h.w.Check("crafter")
+	waitFor(t, "the ready set", func() bool { return h.remembered().Set.State == SetReady })
+	// Pings while a look runs are coalesced; a ping of a product without
+	// a registry section or of no product does nothing.
 	before := h.settledHeads()
 	for range 20 {
-		w.Check("crafter")
-		w.Check("flat683")
-		w.Check("nosuch")
+		h.w.Check("crafter")
+		h.w.Check("flat683")
+		h.w.Check("nosuch")
 	}
 	h.heads(1)
 	if n := h.settledHeads() - before; n < 1 || n > 2 {
-		t.Errorf("%d checks for 20 pings", n)
+		t.Errorf("%d looks for 20 pings", n)
 	}
 }
 
-// settledHeads waits until the registry saw no look at latest for a while
-// (a check a ping still makes comes at once: the tests have no floor), and
-// returns how many it saw.
-func (h *harness) settledHeads() int {
-	h.t.Helper()
-	const quiet = 300 * time.Millisecond
-	n, since := h.reg.Count(http.MethodHead, "/manifests/latest"), time.Now()
-	waitFor(h.t, "the looks at latest to settle", func() bool {
-		if m := h.reg.Count(http.MethodHead, "/manifests/latest"); m != n {
-			n, since = m, time.Now()
-		}
-		return time.Since(since) >= quiet
-	})
-	return n
-}
-
-// A registry whose GET by tag lags behind its HEAD (a replica, a cache):
-// the image is read by the digest of the HEAD, so the new release is taken.
-func TestWatcherReadsTheDigestItRemembers(t *testing.T) {
-	h := newHarness(t, 10*time.Millisecond)
-	h.reg.PushRelease("latest", exampleRelease(t, "a"))
-	oldBody := h.reg.Manifest("latest")
-	h.run()
-	waitFor(t, "release 1", func() bool { return len(h.releases()) == 1 })
-	h.reg.PushRelease("latest", exampleRelease(t, "b"))
-	h.reg.StaleGet("latest", rt.OCIManifest, oldBody)
-	waitFor(t, "release 2", func() bool { return len(h.releases()) == 2 })
-	if rows := h.releases(); rows[0].Subject != "b" {
-		t.Errorf("rows %+v", rows)
-	}
-}
-
-// An image that cannot give release.yaml is read once per digest; a new
-// latest is read again.
-func TestWatcherRemembersABadImage(t *testing.T) {
-	h := newHarness(t, 10*time.Millisecond)
-	h.reg.PushImage("latest", rt.Gzip(rt.Tar(rt.File{Name: "other", Body: []byte("x")})))
-	h.run()
-	h.heads(10)
-	if n := h.reg.Count(http.MethodGet, "/manifests/"); n != 1 {
-		t.Errorf("the bad image was read %d times, want 1", n)
-	}
-	if n := strings.Count(h.log.String(), "has no file release.yaml"); n != 1 {
-		t.Errorf("warned %d times:\n%s", n, h.log)
-	}
-	h.reg.PushRelease("latest", exampleRelease(t, "a"))
-	waitFor(t, "release 1", func() bool { return len(h.releases()) == 1 })
-}
-
-// A failure of the store is not remembered: the next check reads the image
-// again and stores it.
-func TestWatcherRetriesAfterAStoreError(t *testing.T) {
-	h := newHarness(t, 10*time.Millisecond)
-	h.reg.PushRelease("latest", exampleRelease(t, "a"))
-	var mu sync.Mutex
-	fails := 2
-	h.configure = func(w *Watcher) {
-		w.accept = func(st *store.Store, cfg *config.Config, product string, doc []byte, by string) (store.ReleaseRow, bool, error) {
-			mu.Lock()
-			defer mu.Unlock()
-			if fails > 0 {
-				fails--
-				return store.ReleaseRow{}, false, fmt.Errorf("database is locked")
-			}
-			return Accept(st, cfg, product, doc, "")
-		}
-	}
-	h.run()
-	waitFor(t, "release 1", func() bool { return len(h.releases()) == 1 })
-	waitFor(t, "the recovery logged", func() bool { return strings.Contains(h.log.String(), "the registry answers again") })
-	if n := h.reg.Count(http.MethodGet, "/manifests/"); n != 3 {
-		t.Errorf("the image was read %d times, want 3", n)
-	}
-	log := h.log.String()
-	if strings.Count(log, "database is locked") != 1 {
-		t.Errorf("log:\n%s", log)
-	}
-}
-
-// After the registry refused the credentials, the password file is read
-// again: a rotated password is taken without a restart.
-func TestWatcherRereadsThePasswordAfterA401(t *testing.T) {
-	h := newHarness(t, 10*time.Millisecond)
-	h.reg.UseBasic("pull", "new-password")
-	h.reg.PushRelease("latest", exampleRelease(t, "a"))
-	pw := filepath.Join(t.TempDir(), "registry.password")
-	if err := os.WriteFile(pw, []byte("old-password\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	p := h.cfg.Products["crafter"]
-	p.Release.Username, p.Release.PasswordFile = "pull", pw
-	h.cfg.Products["crafter"] = p
-	h.run()
-	h.heads(3)
-	if !strings.Contains(h.log.String(), "401 Unauthorized") || len(h.releases()) != 0 {
-		t.Fatalf("log:\n%s", h.log)
-	}
-	if err := os.WriteFile(pw, []byte("new-password\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "release 1", func() bool { return len(h.releases()) == 1 })
-	if strings.Contains(h.log.String(), "password\n") || strings.Contains(h.log.String(), "old-password") {
-		t.Errorf("a password in the log:\n%s", h.log)
-	}
-}
-
-// Pings right after a check are served by one check at the floor.
+// Pings right after a look are served by one look at the floor.
 func TestPingFloor(t *testing.T) {
 	h := newHarness(t, time.Hour)
-	h.configure = func(w *Watcher) { w.pingFloor = 300 * time.Millisecond }
-	w, _ := h.run()
+	h.w.pingFloor = 300 * time.Millisecond
+	h.run()
 	h.heads(1)
+	waitFor(t, "the first look", func() bool { return h.remembered().Set != nil })
 	start := time.Now()
 	for range 10 {
-		w.Check("crafter")
+		h.w.Check("crafter")
 	}
 	h.heads(1)
 	if d := time.Since(start); d < 250*time.Millisecond {
 		t.Errorf("the ping was served after %s, before the floor", d)
 	}
 	if n := h.settledHeads(); n != 2 {
-		t.Errorf("%d checks, want 2", n)
+		t.Errorf("%d looks, want 2", n)
+	}
+}
+
+func TestLookReusesAFreshLook(t *testing.T) {
+	h := newHarness(t, time.Hour)
+	h.w.pingFloor = time.Minute
+	h.ready()
+	a, b := h.look(), h.look()
+	if n := h.reads(); n != 1 {
+		t.Errorf("the registry was read %d times, want 1", n)
+	}
+	if a.Set == nil || a != b {
+		t.Errorf("looks %+v and %+v", a, b)
+	}
+}
+
+func TestLookGivesUpAfterTheAskTimeout(t *testing.T) {
+	h := newHarness(t, time.Hour)
+	h.w.askTimeout = 50 * time.Millisecond
+	h.ready()
+	first := h.look()
+	release := h.reg.Hold()
+	start := time.Now()
+	l := h.look()
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("Look returned after %s", d)
+	}
+	if l.Set != first.Set || !l.At.Equal(first.At) || l.Err != "the registry did not answer within 50ms" {
+		t.Errorf("look: %+v, the look before %+v", l, first)
+	}
+	if r := h.remembered(); r.Err != "" {
+		t.Errorf("the timeout is remembered: %+v", r)
+	}
+	release()
+	waitFor(t, "a look after the registry answered", func() bool {
+		l := h.look()
+		return l.Err == "" && l.At.After(first.At)
+	})
+}
+
+func TestLookWithoutARegistrySection(t *testing.T) {
+	h := newHarness(t, time.Hour)
+	for _, product := range []string{"flat683", "nosuch"} {
+		if l, ok := h.w.Look(context.Background(), product); ok || l != (Look{}) {
+			t.Errorf("%s: %+v %v", product, l, ok)
+		}
+		if _, ok := h.w.Remembered(product); ok {
+			t.Errorf("%s: remembered", product)
+		}
+	}
+	if n := len(h.reg.Requests()); n != 0 {
+		t.Errorf("%d requests to the registry", n)
 	}
 }

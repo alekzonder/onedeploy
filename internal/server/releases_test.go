@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 	"testing"
@@ -147,26 +148,27 @@ func TestPublisherTokenScope(t *testing.T) {
 	}
 }
 
-// releaseConfig is the test configuration with crafter's releases taken
-// from the fake registry.
-func releaseConfig(reg *rt.Registry) *config.Config {
+// registryConfig is the test configuration with crafter's set read from
+// the fake registry.
+func registryConfig(reg *rt.Registry) *config.Config {
 	cfg := testConfig()
 	p := cfg.Products["crafter"]
-	p.Release = config.Release{Ref: reg.Ref(), Interval: time.Hour}
+	p.Registry = config.Registry{Description: reg.RefOf("crafter/deploy-config"), Interval: time.Hour, Wait: 10 * time.Minute}
 	cfg.Products["crafter"] = p
 	return cfg
 }
 
-func TestPingRoute(t *testing.T) {
-	reg := rt.New(t, "crafter/onedeploy-release")
-	e := newEnvWith(t, releaseConfig(reg))
+func TestCheckReleases(t *testing.T) {
+	reg := rt.New(t, "crafter/deploy-config")
+	e := newEnvWith(t, registryConfig(reg))
+	desc := reg.RefOf("crafter/deploy-config")
 	code, body := e.do("POST", "/api/v1/products/nosuch/releases/check", e.user, nil)
 	if code != 404 || errorOf(t, body).Error != "unknown product nosuch" {
 		t.Fatalf("unknown product: %d %s", code, body)
 	}
 	code, body = e.do("POST", "/api/v1/products/flat683/releases/check", e.user, nil)
-	if code != 409 || errorOf(t, body).Error != `product flat683 has no release.ref: releases are taken only by "onedeploy release push"` {
-		t.Fatalf("no release.ref: %d %s", code, body)
+	if code != 409 || errorOf(t, body).Error != `product flat683 has no registry section: releases come only by "onedeploy release push"` {
+		t.Fatalf("no registry section: %d %s", code, body)
 	}
 	for _, bad := range []string{`{"x":1}`, `[]`, `nonsense`} {
 		if code, body = e.do("POST", "/api/v1/products/crafter/releases/check", e.user, []byte(bad)); code != 400 {
@@ -177,29 +179,28 @@ func TestPingRoute(t *testing.T) {
 		code, body = e.do("POST", "/api/v1/products/crafter/releases/check", e.user, ok)
 		var res api.CheckResult
 		decode(t, body, &res)
-		if code != 202 || !res.Checking || res.Ref != reg.Ref() {
+		if code != 202 || !res.Checking || res.Ref != desc {
 			t.Fatalf("body %q: %d %s", ok, code, body)
 		}
 	}
 	entries, err := e.st.AuditEntries("crafter", "", 1)
 	if err != nil || len(entries) != 1 || entries[0].Action != "release.check" || entries[0].Token != "alice" ||
-		entries[0].Detail != "check "+reg.Ref()+" now" {
+		entries[0].Detail != "check "+desc+" now" {
 		t.Fatalf("audit %+v %v", entries, err)
 	}
 }
 
 func TestPublisherMayPing(t *testing.T) {
-	reg := rt.New(t, "crafter/onedeploy-release")
-	e := newEnvWith(t, releaseConfig(reg))
-	reg.PushRelease("latest", exampleRelease(t, "crafter", "a"))
+	reg := rt.New(t, "crafter/deploy-config")
+	e := newEnvWith(t, registryConfig(reg))
 	e.s.startBackground()
 	code, body := e.do("POST", "/api/v1/products/crafter/releases/check", e.publisher, nil)
 	if code != 202 {
 		t.Fatalf("%d %s", code, body)
 	}
-	waitFor(t, "the release from the registry", func() bool {
-		row, _ := e.st.LatestRelease("crafter")
-		return row != nil
+	// The ping makes the watcher look at the registry.
+	waitFor(t, "a look at the description", func() bool {
+		return reg.Count(http.MethodHead, "/crafter/deploy-config/manifests/latest") > 0
 	})
 	// The publisher of crafter may not ping another product.
 	if code, body = e.do("POST", "/api/v1/products/flat683/releases/check", e.publisher, nil); code != 403 {
@@ -211,16 +212,9 @@ func TestPublisherMayPing(t *testing.T) {
 }
 
 func TestRejectedReleaseIsLogged(t *testing.T) {
-	reg := rt.New(t, "crafter/onedeploy-release")
-	e := newEnvWith(t, releaseConfig(reg))
-	reg.PushRelease("latest", []byte("format: 2\n"))
-	e.s.startBackground()
-	waitFor(t, "the rejected release logged", func() bool {
-		return strings.Contains(e.logText(), "level=WARN msg=\"release rejected\" product=crafter number=1")
-	})
-	// A rejected push is logged the same way.
+	e := newEnv(t)
 	e.do("POST", "/api/v1/products/crafter/releases", e.user, []byte("garbage\n"))
-	if !strings.Contains(e.logText(), "level=WARN msg=\"release rejected\" product=crafter number=2") {
+	if !strings.Contains(e.logText(), "level=WARN msg=\"release rejected\" product=crafter number=1") {
 		t.Errorf("log:\n%s", e.logText())
 	}
 }

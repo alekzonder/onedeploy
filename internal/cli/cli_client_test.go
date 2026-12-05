@@ -143,7 +143,8 @@ func newCLIEnvWith(t *testing.T, tls bool) *cliEnv {
 	cfg := &config.Config{
 		TLS: config.TLS{Off: true}, AgentTimeout: 90 * time.Second, CheckTimeout: time.Minute,
 		Products: map[string]config.Product{
-			"crafter": {Release: config.Release{Ref: "127.0.0.1:5000/crafter/onedeploy-release", Interval: time.Hour},
+			"crafter": {Release: config.ReleaseApprove,
+				Registry: config.Registry{Description: "127.0.0.1:5000/crafter/deploy-config", Interval: time.Hour, Wait: 10 * time.Minute},
 				Environments: map[string]config.Environment{
 					"testing":    {Deploy: config.DeployAuto},
 					"production": {Deploy: config.DeployApprove, After: "testing"},
@@ -483,12 +484,12 @@ func TestCLIReleasePushShowAndList(t *testing.T) {
 func TestCLIReleaseCheck(t *testing.T) {
 	e := newCLIEnv(t)
 	if code, out, errs := e.exec("", "release", "check", "crafter"); code != 0 ||
-		out != "asked the master to check 127.0.0.1:5000/crafter/onedeploy-release now\n" {
+		out != "asked the master to check 127.0.0.1:5000/crafter/deploy-config now\n" {
 		t.Errorf("check: %d %q %q", code, out, errs)
 	}
 	code, out, _ := e.exec("", "release", "check", "crafter", "--output", "json")
 	var res api.CheckResult
-	if code != 0 || json.Unmarshal([]byte(out), &res) != nil || !res.Checking || res.Ref != "127.0.0.1:5000/crafter/onedeploy-release" {
+	if code != 0 || json.Unmarshal([]byte(out), &res) != nil || !res.Checking || res.Ref != "127.0.0.1:5000/crafter/deploy-config" {
 		t.Errorf("json: %d %q", code, out)
 	}
 	if code, _, errs := e.exec("", "release", "check", "nosuch"); code != 1 || !strings.Contains(errs, "unknown product nosuch") {

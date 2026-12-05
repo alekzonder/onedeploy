@@ -106,14 +106,17 @@ All keys of both configuration files are also on one page,
 | `secrets.params.ca_file` | a PEM CA to trust for OpenBao's certificate (https only), relative to this file | the system's CAs |
 | `secrets.params.path` | the template of a secret's path, of `{product}`, `{environment}`, `{service}` and `{name}`; must contain `{name}` | `onedeploy/{product}/{environment}/{service}/{name}` |
 | `products` | the products, see below | none (may be empty) |
-| `products.<p>.release.ref` | the release image of the product in a docker registry, `host[:port]/path`, without a scheme, a tag or a digest; see [how a release reaches the master](/release-document#how-a-release-reaches-the-master) | none: releases come only by `onedeploy release push` |
-| `products.<p>.release.interval` | how often the master looks at `<ref>:latest`; at least `5s` | `30s` |
-| `products.<p>.release.username` | the user of the registry; given together with `password_file` | none: no credentials |
-| `products.<p>.release.password_file` | a file holding the registry's password, relative to this file; one trailing line break is not part of it; keep it `0600` | none |
-| `products.<p>.release.ca_file` | a PEM CA to trust for the registry's certificate, relative to this file (https only) | the system's CAs |
+| `products.<p>.release` | `auto` or `approve`: whether the master makes the releases of the sets it reads in the registry by itself or a person makes them; `auto` needs the `registry` section | `approve` |
+| `products.<p>.registry.description` | the description image of the product in a docker registry, `host[:port]/path`, without a scheme, a tag or a digest; see [what the master reads in the registry](/release-document#what-the-master-reads-in-the-registry) | none: releases come only by `onedeploy release push` |
+| `products.<p>.registry.interval` | how often the master reads the set of the product; at least `5s` | `30s` |
+| `products.<p>.registry.wait` | how long the master waits for the report of a build of versions no report named; at least `1s` | `10m` |
+| `products.<p>.registry.username` | the user of the registry of the description; given together with `password_file` | none: no credentials |
+| `products.<p>.registry.password_file` | a file holding that registry's password, relative to this file; one trailing line break is not part of it; keep it `0600` | none |
+| `products.<p>.registry.ca_file` | a PEM CA to trust for that registry's certificate, relative to this file (https only) | the system's CAs |
 
 Durations are Go duration strings (`90s`, `15m`) and must be positive
-(`log.max_age` also takes days, `90d`, and `0`).
+(`log.max_age` also takes days, `90d`, and `0`; `registry.interval` and
+`registry.wait` have the least values given above).
 
 ```yaml
 notify:
@@ -157,8 +160,8 @@ opened when the file is validated.
 
 A product name follows the same rule as in the [product file](/product-file):
 `^[a-z0-9][a-z0-9-]*$`, at most 40 characters. A product has `environments`
-(at least one) and optionally `release`, where the master takes its
-releases from (below). Each environment has:
+(at least one) and optionally `release` and `registry`, how its releases
+are made and where the master reads its set (below). Each environment has:
 
 - `deploy`: `auto` or `approve` (default `approve`): whether
   [automation](/automation#auto-and-approve) applies the plans it builds
@@ -174,9 +177,11 @@ and take releases.
 ```yaml
 products:
   crafter:
-    release:
-      ref: registry.example.org/crafter/onedeploy-release
-      interval: 30s
+    release: auto             # auto | approve; default approve
+    registry:
+      description: registry.example.internal/crafter/deploy-config
+      interval: 30s           # at least 5s
+      wait: 10m               # at least 1s
       username: crafter-pull
       password_file: /etc/onedeploy/crafter-registry.password
       ca_file: ""
@@ -185,21 +190,44 @@ products:
       production: { deploy: approve, after: testing }
 ```
 
-With `release.ref` the master reads `/release.yaml` of the image
-`<ref>:latest` every `interval` and when [pinged](/release-document#the-ping)
-(see [how a release reaches the master](/release-document#how-a-release-reaches-the-master)).
+With a `registry` section the master reads the set of the product, the
+description image `<description>:latest` and the images its services
+follow, every `interval` and when [pinged](/cli#onedeploy-release-check)
+(see [what the master reads in the registry](/release-document#what-the-master-reads-in-the-registry)).
+Without the section the product takes releases only by `onedeploy release
+push`.
+
+`release` says who makes a release of a set the master read: `approve` (the
+default) a person, `auto` the master by itself. `release: auto` needs the
+`registry` section.
+
 A registry on a loopback host (`localhost`, `127.0.0.1`, `[::1]`) is reached
 by `http`, any other by `https`: credentials never travel in clear to
 another host, so there is no plain-http warning to give. `ca_file` is
-therefore only for a registry that is not on a loopback host. An unknown key
-under `release`, a `ref` with a scheme, a tag or a digest, an `interval`
-under `5s`, or `username` without `password_file` (or the reverse) is an
-error that names it.
+therefore only for a registry that is not on a loopback host. The
+credentials and the CA go only to the host of `description`; images on
+other hosts are read without them.
+
+Errors, each after `product "<p>": `:
+
+| Error | Why |
+|---|---|
+| `release "sometimes": must be auto or approve` | another value of `release` |
+| `release must be auto or approve; the registry is described by the registry section` | a mapping under `release` (the release image of earlier versions is gone) |
+| `release: auto needs the registry section: without it releases come only by "onedeploy release push"` | `release: auto` without `registry` |
+| `registry.description is required` | a `registry` section without `description` |
+| `registry.description ref "<ref>": must be host[:port]/path, ...` | a `description` with a scheme, a tag, a digest or no path |
+| `registry.interval "1s": must be at least 5s` | an `interval` under `5s` |
+| `registry.wait "0s": must be at least 1s` | a `wait` under `1s` |
+| `registry.username and registry.password_file go together: give both or neither` | one of the two alone |
+| `registry.ca_file is only for https; <ref> is on a loopback host, reached by http` | `ca_file` for a registry on a loopback host |
+
+An unknown key under `registry` is an error that names it and its line.
 
 The master reads the password file when it starts; a password file that is
 missing or cannot be read, or a CA file that holds no certificate, keeps it
 from starting (exit `2`), and a password file that its group or anybody can
-read is a warning (`product <p>: release.password_file <file> holds the
+read is a warning (`product <p>: registry.password_file <file> holds the
 password of the registry and can be read by others than its owner: chmod
 600 <file>`). After the registry refuses the credentials (401) the master
 reads the file again at the next look, so a rotated password is picked up
@@ -212,14 +240,16 @@ onedeploy server validate [-c <file>]
 ```
 
 Reads the file and prints `OK <file>` followed by the products and their
-environments (with the release image and its interval for a product with
-`release.ref`), the secrets provider (`none` without one) and, with one, the
-template of the secrets' paths:
+environments (with the value of `release`, and for a product with a
+`registry` section the description image, its interval and its wait), the
+secrets provider (`none` without one) and, with one, the template of the
+secrets' paths:
 
 ```
 OK ./server.yaml
   product crafter: production, testing
-    release: registry.example.org/crafter/onedeploy-release:latest every 30s
+    release: auto
+    registry: registry.example.internal/crafter/deploy-config:latest every 30s, wait 10m0s
   secrets: openbao
   secrets path: onedeploy/{product}/{environment}/{service}/{name}
 ```
@@ -483,8 +513,9 @@ The audit log holds the calls of people and tokens (and the releases the
 master took from the registry) only. A deployment that automation started
 is not in it: it is recorded with the name `automation` in the deployment
 and in its plan (`by automation` in `onedeploy deployments`, `plans` and
-`history`). Who can make automation deploy, through a release, is in
-[who can deploy](/release-document#who-can-deploy).
+`history`). Who can make automation deploy is whoever can give the master a
+release: see [`release push`](/cli#onedeploy-release-push) and [what the
+master reads in the registry](/release-document#what-the-master-reads-in-the-registry).
 
 See [`onedeploy audit`](/cli#onedeploy-audit) and [history](/history#the-audit-log).
 

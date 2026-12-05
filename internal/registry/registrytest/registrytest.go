@@ -444,13 +444,6 @@ func (r *Registry) PushLabelled(repo, tag string, labels map[string]string, file
 	return d
 }
 
-// PushRelease stores the image onebuilder publishes, FROM scratch with the
-// single file /release.yaml, under the tag; it returns the digest of its
-// manifest.
-func (r *Registry) PushRelease(tag string, doc []byte) string {
-	return r.PushImage(tag, Gzip(Tar(File{Name: "release.yaml", Body: doc})))
-}
-
 func (r *Registry) serve(w http.ResponseWriter, req *http.Request) {
 	r.record("registry", req)
 	r.mu.Lock()

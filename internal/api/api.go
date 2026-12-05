@@ -384,12 +384,12 @@ type PushResult struct {
 	Added bool `json:"added"`
 }
 
-// CheckResult answers a ping: the master checks the release image of the
-// product now, in the background.
+// CheckResult answers a ping: the master looks at the set of the product
+// in the registry now, in the background.
 type CheckResult struct {
 	// Checking is always true.
 	Checking bool `json:"checking"`
-	// Ref is the release.ref of the product, without the tag.
+	// Ref is the registry.description of the product, without the tag.
 	Ref string `json:"ref"`
 }
 

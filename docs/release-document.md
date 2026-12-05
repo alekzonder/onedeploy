@@ -9,6 +9,12 @@ keyed by the image's `ref`, each with its own version and the commit it was
 built from. onedeploy takes releases as they are and never changes them.
 From a release and an environment it derives a [state](/state).
 
+A release reaches the master by `onedeploy release push` (a document, as
+on this page), or is made by the master of what it reads in a docker
+registry, for a product with a `registry` section in the [master's
+configuration](/server#products): see [what the master reads in the
+registry](#what-the-master-reads-in-the-registry).
+
 Check a release with `onedeploy validate release.yaml`. The kind is guessed
 when the file has the top-level keys `format` and `artifacts`; a release
 without `artifacts` must be named with `--kind release`, otherwise it is read
@@ -141,106 +147,125 @@ code (`Release.Digest`); the master stores it with every release
 has seen already: pushing the same content again answers `already known as
 release <n>`.
 
-## How a release reaches the master
+## What the master reads in the registry
 
-The main path is the registry. The build system publishes a release as a
-tiny image built `FROM scratch` with the single file `/release.yaml`,
-tagged with the commit and `latest`, in the repository named by
-`release.ref` of the product in the [master's configuration](/server#products).
-The master reads `<ref>:latest`:
+For a product with a `registry` section the master reads the product's
+*set* in the registry every `registry.interval` (30 s by default) and when
+it is pinged (`onedeploy release check <product>`, see
+[`release check`](/cli#onedeploy-release-check)). A ping that comes while
+the master looks makes one more look; a ping within 2 s of the end of the
+last look is served by one look 2 s after it. A lost ping is picked up by
+the next interval. Without the section the product takes releases only by
+`onedeploy release push`.
 
-- every `release.interval` (30 s by default) it asks the registry for the
-  digest of `latest` (a `HEAD` of the manifest). When the digest is the one
-  it took last, nothing more happens; when it changed, the master reads
-  `/release.yaml` from the layers of the image of that digest (read by the
-  digest, so that a registry whose tag lags behind cannot make it skip a
-  release) and takes it as a push would be taken: accepted once per content, or rejected with the reason once per
-  document (see [releases](/history#releases));
-- when it is [pinged](#the-ping), at once.
+### Two kinds of image
 
-The master remembers the last digest in memory only: after a restart it
-reads the file once more, and stores nothing it already has. A release it
-took is in the audit log under the name `registry`, with the detail
-`release 7 added, revision ..., from <ref>@<digest>`. Errors of the
-registry are logged at warn once per distinct error and the master goes on
-looking; `the registry answers again` is logged when it does. `latest` not
-published yet is logged once, at info. An image that cannot give the file
-(no `release.yaml`, a layer or the file too large, more than 16 layers, a
-layer that is not a gzip or plain tar) is read once per digest: it is not
-downloaded again until `latest` moves. Any other error (the network, a
-5xx, a blob that does not match its digest, the store) is tried again at
-the next look.
+- The **description image**, `<registry.description>:latest`: an image
+  that holds the [product file](/product-file) of the product as
+  `/.onedeploy.yaml`.
+- The **images the product follows**: `<ref>:latest` of every
+  [followed image](/product-file#followed-images) of that product file
+  (`artifact.ref` of every service that is in an environment and has no
+  `version`). An image followed by several services is read once; a
+  service with a `version` of its own or in no environment is not asked
+  for.
 
-onebuilder's support for publishing such an image is not part of this
-repository: the master only needs the image to exist. By hand it is two
-lines of a Dockerfile:
+Every image, the description image included, carries its version in its
+labels:
 
-```dockerfile
-FROM scratch
-COPY release.yaml /release.yaml
-```
+| Label | | Meaning |
+|---|---|---|
+| `org.opencontainers.image.version` | required | the version of the image; it must be a valid tag |
+| `org.opencontainers.image.revision` | optional | the commit the image was built from; left out when it is empty, longer than 200 bytes or holds a space or a control character |
+| `io.onebuilder.modified` | optional | `true`: built from a tree with changes that were not committed; any other value is false |
 
-```sh
-docker build -t registry.example.org/crafter/onedeploy-release:a1b2c3d \
-  -t registry.example.org/crafter/onedeploy-release:latest .
-docker push --all-tags registry.example.org/crafter/onedeploy-release
-onedeploy release check crafter    # optional: the master looks now
-```
+The version rule: the tag `<ref>:<version>` must exist and name the same
+image (the same manifest) as `<ref>:latest`. So `latest` is never read
+alone: what the master reads is always also reachable by the tag of its
+version, and a release made of it can name that tag.
 
-What the master reads: OCI and Docker v2 image manifests and indexes (for a
+### The set
+
+The set of a look is the description image and every followed image, each
+with its version, revision and mark. Two sets are equal when they have the
+same versions: the version of the description and the version of every
+followed image, by `ref`. Revisions and marks do not count, and neither do
+digests: the same versions pushed again are the same set.
+
+A set is in one of these states:
+
+- **ready**: every image was read and follows the version rule; a release
+  can be made of it;
+- **nothing new**: a ready set equal to the set the last release of the
+  product was made of; there is nothing to make;
+- **waiting**: a tag is missing, which may still come (images are pushed
+  one after the other);
+- **unusable**: what is published cannot make a release until something is
+  pushed again.
+
+The master reads everything it can, so that the versions can be shown, and
+collects the problems:
+
+| Problem | State | Text |
+|---|---|---|
+| no tag `latest` | waiting | `<ref>:latest does not exist` |
+| no tag of the version | waiting | `<ref>:<version> does not exist (latest is version <version>)` |
+| no version label | unusable | `<ref>:latest has no label org.opencontainers.image.version` |
+| the version is not a valid tag | unusable | `<ref>:latest: version "<v>" is not a valid tag` |
+| the tag of the version names another image | unusable | `<ref>:<version> is not the image of <ref>:latest` |
+| the labels cannot be read (the image config is too large or broken) | unusable | `<ref>:latest: <the error>` |
+| the description has no `/.onedeploy.yaml`, it is too large, or the product file is invalid | unusable | `description: <the error>` |
+| the product file is of another product | unusable | `description: the file is of product shop, not of crafter` |
+| a followed `ref` is not `host[:port]/path` | unusable | `description: artifact.ref "api": <the error>` |
+
+A set with an unusable problem is unusable, else one with a waiting
+problem is waiting. Its reason is the problems of that kind, the
+description's first, then by `ref`, joined by `; `: the first three, then
+` (and N more)`.
+
+The master remembers the last look in memory (the set, when it was read,
+and since when the sets read are equal); after a restart it reads again.
+It logs `the registry was read` (with the state and the reason) at info
+when the set, its state or its reason changed. When the registry does not
+answer (the network, a 5xx, a 401, the password file) the master keeps the
+set it read last, logs `reading the registry failed` at warn once per
+distinct error, and goes on looking; `the registry answers again` is
+logged when it does.
+
+What the master makes of a set (`release: auto` or `approve`) is the
+product's `release` key in the [master's configuration](/server#products).
+
+### Bounds of reading
+
+The master asks for the digest of every `latest` and of every version tag
+at every look (a `HEAD` of the manifest); it reads the labels, and the
+file of the description, only when the digest of `latest` changed, by
+that digest, so that a registry whose tag lags behind cannot make it read
+something else. What it read of an image that cannot give its labels or
+its file is kept until `latest` moves.
+
+It reads OCI and Docker v2 image manifests and indexes (for a
 multi-platform index, the first manifest that is not an attestation),
-layers that are gzip or plain tar, at most 16 of them (a release image has
-one); the last layer that has `release.yaml` as a regular file wins (an
-entry of that name that is a link, a directory or a device is passed over,
-a name with a `..` element never matches, a whiteout removes the file of
-the layers below). A layer is at most 10 MiB, compressed and decompressed,
-`release.yaml` at most 1 MiB; every blob is checked
-against its digest, and nothing of the image is written to disk.
+layers that are gzip or plain tar, at most 16 of them (a description image
+has one); the last layer that has `.onedeploy.yaml` as a regular file wins
+(an entry of that name that is a link, a directory or a device is passed
+over, a name with a `..` element never matches, a whiteout removes the file
+of the layers below). A layer is at most 10 MiB, compressed and
+decompressed, the file at most 1 MiB, an image config at most 1 MiB; every
+blob is checked against its digest, and nothing of an image is written to
+disk.
 
 A registry on a loopback host (`localhost`, `127.0.0.1`, `[::1]`) is reached
 by `http`, any other by `https`. The credentials (`username` and
-`password_file`) are sent as Basic auth to the registry, or, when the
-registry asks for a token (`WWW-Authenticate: Bearer realm=...`), to its
-token service, which must be `https` (or on a loopback host): the master
-refuses to send the password in clear anywhere else. They are never sent
-along a redirect to another host: a blob redirected to object storage is
-downloaded without them.
-
-### The ping
-
-`onedeploy release check <product>` (`POST
-/api/v1/products/<product>/releases/check`, a user token or the publisher
-token of the product) makes the master look at once. The build system calls
-it after it pushed the image. The ping carries no data: the master reads
-the image itself, and a lost ping is picked up by the next interval.
-Pings that come while the master looks make one more look; a ping within
-2 s of the end of the last look is served by one look 2 s after it.
-
-### onedeploy release push
-
-`onedeploy release push -f release.yaml` gives the master a document
-directly, without a registry: for a product without `release.ref`, for
-tests, or to take a document the registry does not have. Both ways end the
-same: the same checks, the same deduplication, the same rejected releases.
-
-## Who can deploy
-
-A release the master accepts is what automation brings to the environments
-with `deploy: auto` (after the environments their `after` names verified
-it), with the params, the hosts (`where`) and the secret names its
-[product file](/product-file) gives. So whoever can publish a release of a
-product decides what its `auto` environments run and how:
-
-- whoever can push to the repository `release.ref` names in the registry
-  (the master takes `latest` from there);
-- whoever holds a publisher token of the product (`onedeploy release
-  push`).
-
-That is the trust boundary of intake. Where it is too wide, use `deploy:
-approve` for the environments that matter (a person applies every plan),
-and give the registry repository of releases its own credentials, separate
-from those of the images. Who can then run what on a host is described for
-the docker module in [who is trusted](/modules/docker#who-is-trusted).
+`password_file`) and `ca_file` go only to the host of
+`registry.description`; images on other hosts are read without
+credentials and with the system's CAs. The credentials are sent as Basic
+auth to the registry, or, when the registry asks for a token
+(`WWW-Authenticate: Bearer realm=...`), to its token service, which must
+be `https` (or on a loopback host): the master refuses to send the
+password in clear anywhere else. They are never sent along a redirect to
+another host: a blob redirected to object storage is downloaded without
+them.
 
 ## From a release to a state
 

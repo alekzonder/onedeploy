@@ -15,8 +15,9 @@ that plan is the environment's `deploy` mode, set in
 
 Plans and deployments of automation carry the name `automation` where a
 person's carry the name of their token (`by automation` in `plans`,
-`deployments` and `history`). Who can make automation deploy, through a
-release, is in [who can deploy](/release-document#who-can-deploy).
+`deployments` and `history`). Who can make automation deploy is whoever can
+give the master a release: see [`release push`](/cli#onedeploy-release-push)
+and [what the master reads in the registry](/release-document#what-the-master-reads-in-the-registry).
 
 A master upgraded from a version without automation starts with
 automation on for every environment: at the first start an environment

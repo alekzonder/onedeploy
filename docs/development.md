@@ -62,7 +62,7 @@ Every directory `cmd/onedeploy-<name>` is built as a module.
 | `internal/server/tasks` | the queue of tasks the master hands to agents |
 | `internal/secrets` | the secrets provider, OpenBao KV v2: versions for the master, values for the agent; `baotest`: a KV v2 mount in memory for the tests and [the OpenBao stand-in](#the-openbao-stand-in) |
 | `internal/registry` | the minimal client of a docker registry: the digest of a tag, the labels of an image, one file of an image; `registrytest`: a fake registry for tests that serves every repository pushed to |
-| `internal/intake` | taking releases in: pushed ones and the watcher of `release.ref` |
+| `internal/intake` | taking releases in: pushed ones, the reader of the set of a product in the registry and the watcher that looks at it |
 | `internal/notify` | the texts of the notifications and their sender, `onenotify send` |
 | `internal/planner` | making plans: placement, checks, actions |
 | `internal/deployer` | applying plans: deployments, their steps, resuming after a restart |

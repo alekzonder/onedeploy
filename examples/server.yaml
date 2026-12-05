@@ -31,9 +31,14 @@ secrets:              # the values of secrets live in OpenBao (docs: secrets)
 
 products:
   crafter:
-    release:          # the master reads <ref>:latest (docs: release document)
-      ref: registry.example.org/crafter/onedeploy-release
-      interval: 30s
+    release: auto     # auto | approve; default approve
+    registry:         # where the master reads the set (docs: release document)
+      description: registry.example.internal/crafter/deploy-config
+      interval: 30s   # at least 5s
+      wait: 10m       # at least 1s
+      username: crafter-pull
+      password_file: /etc/onedeploy/crafter-registry.password
+      ca_file: ""
     environments:
       testing:
         deploy: auto

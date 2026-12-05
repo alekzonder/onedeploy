@@ -78,7 +78,7 @@ func (a *app) runServer(ctx context.Context, path string) error {
 	if err != nil {
 		return &exitError{code: exitUsage, msg: fmt.Sprintf("%s: %v", path, err)}
 	}
-	if err := checkReleaseRefs(cfg); err != nil {
+	if err := checkRegistries(cfg); err != nil {
 		return &exitError{code: exitUsage, msg: fmt.Sprintf("%s: %v", path, err)}
 	}
 	log, closeLog, err := newLogger(logSetup{level: cfg.Log.Level, format: cfg.Log.Format, dir: cfg.Log.Dir,
@@ -135,13 +135,15 @@ current user) as a strict document and prints OK, the file, the products
 with their environments and the secrets provider. Unknown keys, a missing
 tls, a bad duration, a bad name, a wrong "after", an unknown secrets
 provider, a token file of the provider or a password or CA file of a
-product's release section that is missing or cannot be read, and a bad
-release.ref, and an unknown kind in notify.on are errors; a token file of
-the provider or a password file that its group or anybody can read, and
-an enabled notify whose command is not found, are warnings. A product with release.ref
-gets a line "release: <ref>:latest every <interval>". The files named by
-tls are not opened, and neither the provider, the registry nor any agent is
-contacted.
+product's registry section that is missing or cannot be read, a bad
+registry.description, a release other than auto or approve, release: auto
+without a registry section, and an unknown kind in notify.on are errors; a
+token file of the provider or a password file that its group or anybody
+can read, and an enabled notify whose command is not found, are warnings.
+Every product gets a line "release: auto|approve"; a product with a
+registry section gets a line "registry: <description>:latest every
+<interval>, wait <wait>". The files named by tls are not opened, and
+neither the provider, the registry nor any agent is contacted.
 
 Exit codes: 0 the configuration is valid, 2 it is not or cannot be read.`,
 		Example: "  onedeploy server validate\n  onedeploy server validate -c ./server.yaml",
@@ -154,15 +156,16 @@ Exit codes: 0 the configuration is valid, 2 it is not or cannot be read.`,
 			if _, err := masterSecrets(c); err != nil {
 				return &exitError{code: exitUsage, msg: fmt.Sprintf("%s: %v", *configPath, err)}
 			}
-			if err := checkReleaseRefs(c); err != nil {
+			if err := checkRegistries(c); err != nil {
 				return &exitError{code: exitUsage, msg: fmt.Sprintf("%s: %v", *configPath, err)}
 			}
 			fmt.Fprintf(a.stdout, "OK %s\n", *configPath)
 			for _, pn := range slices.Sorted(maps.Keys(c.Products)) {
 				envs := slices.Sorted(maps.Keys(c.Products[pn].Environments))
 				fmt.Fprintf(a.stdout, "  product %s: %s\n", pn, strings.Join(envs, ", "))
-				if r := c.Products[pn].Release; r.Ref != "" {
-					fmt.Fprintf(a.stdout, "    release: %s:%s every %s\n", r.Ref, intake.Tag, r.Interval)
+				fmt.Fprintf(a.stdout, "    release: %s\n", c.Products[pn].Release)
+				if r := c.Products[pn].Registry; r.Description != "" {
+					fmt.Fprintf(a.stdout, "    registry: %s:%s every %s, wait %s\n", r.Description, intake.Tag, r.Interval, r.Wait)
 				}
 			}
 			fmt.Fprintf(a.stdout, "  secrets: %s\n", secretsText(c.Secrets.Provider))
@@ -177,13 +180,13 @@ Exit codes: 0 the configuration is valid, 2 it is not or cannot be read.`,
 	}
 }
 
-// checkReleaseRefs makes the registry client of every product with
-// release.ref, reading its password file and its CA file; the registry is
-// not contacted.
-func checkReleaseRefs(cfg *config.Config) error {
+// checkRegistries checks the registry section of every product that has
+// one, reading its password file and its CA file; the registry is not
+// contacted.
+func checkRegistries(cfg *config.Config) error {
 	for _, pn := range slices.Sorted(maps.Keys(cfg.Products)) {
-		if r := cfg.Products[pn].Release; r.Ref != "" {
-			if _, err := intake.NewClient(r); err != nil {
+		if r := cfg.Products[pn].Registry; r.Description != "" {
+			if err := intake.NewReader(intake.SourceOf(pn, r)).Check(); err != nil {
 				return fmt.Errorf("product %s: %w", pn, err)
 			}
 		}
