@@ -15,13 +15,29 @@ that plan is the environment's `deploy` mode, set in
 
 Plans and deployments of automation carry the name `automation` where a
 person's carry the name of their token (`by automation` in `plans`,
-`deployments` and `history`). Who can make automation deploy is whoever can
-give the master a release: see [`release push`](/cli#onedeploy-release-push)
-and [what the master reads in the registry](/release-document#what-the-master-reads-in-the-registry).
-A product with `release: auto` makes its releases by itself of the images
-the builder pushed to the registry (see [when a release is
-made](/release-document#when-a-release-is-made)); such a release starts
-automation of the environments like a pushed one, with no command.
+`deployments` and `history`).
+
+Releases, which automation takes to the environments, come from three
+places, and automation treats them all alike:
+
+- the master makes them itself, with `release: auto` in
+  [server.yaml](/server#products), of the images the builder pushed to the
+  registry ([what the master reads in the
+  registry](/release-document#what-the-master-reads-in-the-registry)), when
+  the builder's [report](/release-document#the-builders-report) says every
+  build is done, or when nobody reported the versions within
+  `registry.wait` and no build is recorded as not done ([when a release is
+  made](/release-document#when-a-release-is-made));
+- a person makes them with [`onedeploy release
+  create`](/cli#onedeploy-release-create), in either mode, after
+  [`onedeploy release next`](/cli#onedeploy-release-next) showed what the
+  release would hold;
+- a person or a pipeline pushes a document with [`onedeploy release
+  push`](/cli#onedeploy-release-push).
+
+So who can make automation deploy is whoever holds a `user` token, and,
+with `release: auto`, whoever can push images to the registry of the
+product (the builder's `publisher` token only reports how its runs ended).
 
 A master upgraded from a version without automation starts with
 automation on for every environment: at the first start an environment

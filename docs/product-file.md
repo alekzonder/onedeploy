@@ -6,10 +6,11 @@ description: .onedeploy.yaml, the file a product keeps in its repository - every
 A product describes itself in `.onedeploy.yaml` in the root of its
 repository: which services it has, which image each runs, which module
 deploys each, with which params, and in which environments each service
-exists. onebuilder reads the
-file when it builds a commit and puts its parsed content into the
-[release document](/release-document); from there it reaches the
-[state](/state) of an environment.
+exists. The builder publishes the file as an ordinary image that holds it
+as `/.onedeploy.yaml` (the description image); the master reads it there
+and puts its parsed content into the [release
+document](/release-document#what-the-master-reads-in-the-registry); from
+there it reaches the [state](/state) of an environment.
 
 Check a file with `onedeploy validate .onedeploy.yaml`; add
 `--modules <dir>` to check the params of every service against the schema of

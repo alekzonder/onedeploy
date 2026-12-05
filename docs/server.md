@@ -483,15 +483,17 @@ deployment's log whose write failed is not written again.
 ### The audit log
 
 Every call that changes something is written to the audit log, together
-with the calls the master refused: a release push, a ping
-(`release.check`), a plan made or cancelled, a plan applied, an agent's
+with the calls the master refused: a release push, a release made with
+`release create`, a ping (`release.check`), a builder's report
+(`build.report`), a pin set or removed, a hold set or cleared, a plan made
+or cancelled, a plan applied, an agent's
 hello, an agent disabled or enabled. A release the master made by itself
 (`release: auto`) is written as well, under the name `registry` without a
 kind, with the action `release.create` and the detail `release 9 made from
 the report of a1b2c3d` or `release 9 made from the versions in the
 registry`; a look at the registry that makes no release writes nothing.
 Each entry has the time (UTC), the token's name and kind, the
-action (`release.push`, `release.check`, `release.create`, `plan.create`, `plan.cancel`, `plan.apply`, `agent.hello`, `agent.disable`,
+action (`release.push`, `release.check`, `release.create`, `build.report`, `pin.set`, `pin.remove`, `hold.set`, `hold.resume`, `plan.create`, `plan.cancel`, `plan.apply`, `agent.hello`, `agent.disable`,
 `agent.enable`), the product and environment, `ok` or `refused`, and a
 detail such as `deployment 3 of plan 3 started` or `plan 5 ready (rollback to
 3)`. Reading is not audited, and neither are an agent's polls, log lines,
@@ -501,28 +503,39 @@ newest entry, so the log holds one entry per change of the reason, not one
 per try.
 
 ```console
-$ onedeploy audit
-TIME                 WHO                         ACTION        ENVIRONMENT             RESULT  DETAIL
-2026-12-03 10:20:00  demo (user)                 plan.apply    onedeploy-demo/testing  ok      deployment 3 of plan 3 started
-2026-12-03 10:20:00  demo (user)                 plan.create   onedeploy-demo/testing  ok      plan 3 ready (rollback to 1)
-2026-12-03 10:19:48  demo (user)                 plan.apply    onedeploy-demo/testing  ok      deployment 2 of plan 2 started
-2026-12-03 10:19:48  demo (user)                 plan.create   onedeploy-demo/testing  ok      plan 2 ready
-2026-12-03 10:19:47  onedeploy-demo (publisher)  release.push  onedeploy-demo          ok      release 2 added, revision 2b70ec53b3901aa1ecec0ff70836098ad9e613f8
-2026-12-03 10:19:39  demo (user)                 plan.apply    onedeploy-demo/testing  ok      deployment 1 of plan 1 started
-2026-12-03 10:19:39  demo (user)                 plan.create   onedeploy-demo/testing  ok      plan 1 ready
-2026-12-03 10:19:39  onedeploy-demo (publisher)  release.push  onedeploy-demo          ok      release 1 added, revision d844a7be883cf1a325700448f92f6e7252c61864
-2026-12-03 10:19:39  demo-host (agent)           agent.hello   -                       ok      version dev, serves onedeploy-demo/testing
+$ onedeploy audit onedeploy-demo
+TIME                 WHO                         ACTION          ENVIRONMENT                RESULT   DETAIL
+2026-12-05 21:19:08  demo (user)                 plan.apply      onedeploy-demo/testing     ok       deployment 10 of plan 14 started; hold set: manual apply of plan 14
+2026-12-05 21:19:08  demo (user)                 plan.create     onedeploy-demo/testing     ok       plan 14 ready (rollback to 5)
+2026-12-05 21:19:07  registry                    release.create  onedeploy-demo             ok       release 8 made from the report of 977de53
+2026-12-05 21:19:06  onedeploy-demo (publisher)  build.report    onedeploy-demo             ok       report of 977de53: 2 builds, clean
+2026-12-05 21:18:45  registry                    release.create  onedeploy-demo             ok       release 7 made from the report of 70f3926
+2026-12-05 21:18:44  onedeploy-demo (publisher)  build.report    onedeploy-demo             ok       report of 70f3926: 2 builds, clean
+2026-12-05 21:18:34  demo (user)                 pin.remove      onedeploy-demo/testing     ok       unpin absent
+2026-12-05 21:18:33  demo (user)                 pin.set         onedeploy-demo/testing     ok       pin absent to version 1
+2026-12-05 21:18:32  demo (user)                 release.push    onedeploy-demo             ok       release 6 added, revision 8704e8eb9e385c042077d220a81c8d0df2d7ed83
+2026-12-05 21:18:32  demo (user)                 release.push    onedeploy-demo             refused  unsupported release format 2
+2026-12-05 21:18:20  demo (user)                 release.create  onedeploy-demo             ok       release 5 made from the registry, around: docs failed at f7b1d2b (reported 21:18 UTC)
+2026-12-05 21:18:08  onedeploy-demo (publisher)  build.report    onedeploy-demo             ok       report of f7b1d2b: 2 builds, not done: docs failed
+2026-12-05 21:17:55  registry                    release.create  onedeploy-demo             ok       release 4 made from the versions in the registry
+2026-12-05 21:17:45  demo (user)                 release.check   onedeploy-demo             ok       check 127.0.0.1:34185/onedeploy-demo/deploy-config now
+...
+2026-12-05 21:16:17  demo (user)                 release.create  onedeploy-demo             ok       release 1 made from the registry
+2026-12-05 21:16:17  onedeploy-demo (publisher)  build.report    onedeploy-demo             ok       report of f2c85f5: 2 builds, clean
 ```
 
-(The whole log of one run of the [local demo](/getting-started#the-local-demo).)
+(The newest entries and the first two of one run of the [local
+demo](/getting-started#the-local-demo); `...` stands for the entries left
+out. The publisher token of the builder sends reports; the releases are
+made by the master itself (`registry`) or by a person with `release
+create`, and `release.push` is a document a person pushed.)
 
 The audit log holds the calls of people and tokens (and the releases the
 master made by itself) only. A deployment that automation started
 is not in it: it is recorded with the name `automation` in the deployment
 and in its plan (`by automation` in `onedeploy deployments`, `plans` and
 `history`). Who can make automation deploy is whoever can give the master a
-release: see [`release push`](/cli#onedeploy-release-push) and [what the
-master reads in the registry](/release-document#what-the-master-reads-in-the-registry).
+release: see [where releases come from](/automation).
 
 See [`onedeploy audit`](/cli#onedeploy-audit) and [history](/history#the-audit-log).
 

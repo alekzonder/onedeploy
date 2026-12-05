@@ -1,6 +1,6 @@
 ---
 title: Getting started
-description: Install onedeploy, validate documents, drive the docker module by hand, run a master and an agent and deploy, update and roll back a service, then let automation release from a registry with notifications and a secret; the local demo.
+description: Install onedeploy, validate documents, drive the docker module by hand, run a master and an agent and deploy, update and roll back a service, then let the master make releases from the builder's images in a registry, with automation, notifications and a secret; the local demo.
 ---
 
 This page installs onedeploy and validates the example documents. Then it
@@ -10,9 +10,10 @@ goes two ways:
   `docker` module yourself, the way the agent drives it, without a master or
   an agent;
 - [with a master and an agent](#a-master-and-an-agent): the way onedeploy is
-  meant to run, here on one machine: push a release, plan, apply, change it
-  and roll it back; then [from zero to an automatic
-  release](#from-zero-to-an-automatic-release): releases from a registry,
+  meant to run, here on one machine: push a release written by hand, plan,
+  apply, change it and roll it back; then [from zero to an automatic
+  release](#from-zero-to-an-automatic-release): the builder pushes images
+  and reports its runs, the master makes the releases itself, with
   automation, notifications and a secret.
 
 [The local demo](#the-local-demo) does all of it in a single command, with
@@ -446,6 +447,8 @@ onedeploy server validate -c master/server.yaml
 ```text
 OK master/server.yaml
   product onedeploy-tour: testing
+    release: approve
+  secrets: none
 ```
 
 Make a token for you and one for the agent. A token is printed once, on
@@ -514,7 +517,9 @@ web-1  online  2026-12-03 10:10:49  dev      onedeploy-tour/testing  role=web  d
 
 ### Push a release
 
-CI would push a [release](/release-document) for every commit; here you
+A product with a registry gets its [releases](/release-document) made by
+the master from the images the builder pushed (the next part does that); a
+product without one takes releases pushed with a user token. Here you
 write one. The service `web` runs the public image `busybox:1.37` as a small
 web server in two containers, as in the part by hand:
 
@@ -682,17 +687,29 @@ you are done.
 
 ## From zero to an automatic release
 
-The tour above plans and applies by hand. This part makes the master do it
-by itself: releases come from a docker registry, `testing` deploys on its
-own (`deploy: auto`), `production` waits for you (`deploy: approve`, `after:
-testing`), the service reads a secret from [OpenBao](/secrets), and every
-step is told through [onenotify](/notifications). It starts from nothing:
-a directory, a master and an agent of its own (stop those of the tour
-first; their ports are the same).
+The tour above writes the release itself and plans and applies by hand.
+This part makes the master do it: the builder,
+[onebuilder](https://github.com/alekzonder/onebuilder), pushes the images of
+the product to a docker registry and reports every run; the master reads
+the versions in the registry and makes the release by itself; `testing`
+deploys on its own (`deploy: auto`), `production` waits for you (`deploy:
+approve`, `after: testing`), the service reads a secret from
+[OpenBao](/secrets), and every step is told through
+[onenotify](/notifications). It starts from nothing: a directory, a master
+and an agent of its own (stop those of the tour first; their ports are the
+same).
+
+```text
+git ─► onebuilder ─► registry: the image of web and the image with .onedeploy.yaml
+            │                      ▲
+            │ the report of a run  │ the master reads the labels and the file
+            ▼                      │
+          master: what is new ─► release N ─► testing (auto) ─► production (approve)
+```
 
 ```sh
 export AUTO=$HOME/onedeploy-auto
-mkdir -p $AUTO/master $AUTO/agent $AUTO/release
+mkdir -p $AUTO/master $AUTO/agent $AUTO/builder $AUTO/repo/web $AUTO/repo/deploy
 cd $AUTO
 ```
 
@@ -703,9 +720,7 @@ version 2 engine at `secret/` and has one root token: these are the
 image's dev-mode settings, and the command names the token
 (`BAO_DEV_ROOT_TOKEN_ID`) and the listen address inside the container
 (`BAO_DEV_LISTEN_ADDRESS`) instead of relying on their defaults. Use your
-own registry and OpenBao when you have them. The service is the busybox
-web server of the tour, so the first release makes docker pull
-`busybox:1.37` too, unless it is already there.
+own registry and OpenBao when you have them.
 
 ```sh
 docker run -d --name tour-registry -p 127.0.0.1:5000:5000 registry:2
@@ -726,13 +741,95 @@ for env in testing production; do
 done
 ```
 
-The master gets the release image, the two environments, notifications and
-the secrets provider. With [onenotify](https://github.com/alekzonder/onenotify)
-installed and configured, notifications reach your channels; without it
-leave the `notify` section out (the events are in the master's log either
-way). The root token of a dev server serves the master and the agent
-alike here; on a real OpenBao each gets a token of its own, the master's
-reading metadata only (see [the master's token](/secrets#the-masters-token)).
+### The product's repository
+
+The repository describes its services in [`.onedeploy.yaml`](/product-file).
+`web` is the busybox web server of the tour, now built into an image of the
+product, `127.0.0.1:5000/onedeploy-tour/web`; its artifact names that image
+without a version, so the release takes the version the registry holds:
+
+```sh
+cd $AUTO/repo
+cat > .onedeploy.yaml <<'EOF'
+product: onedeploy-tour
+services:
+  web:
+    module: docker
+    artifact: { ref: 127.0.0.1:5000/onedeploy-tour/web }
+    where: { role: web }
+    secrets: [db_password]
+    params:
+      port: 8080
+      replicas: 2
+      env: { GREETING: "hello" }
+      healthcheck:
+        test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ >/dev/null"]
+        interval: 2s
+        retries: 1
+        start_period: 5s
+      rollout: { settle: 2s }
+      extra:
+        init: true
+        command: ["sh", "-c", "echo \"$GREETING from $HOSTNAME\" > /tmp/index.html && exec httpd -f -p 8080 -h /tmp"]
+    environments:
+      testing: {}
+      production: {}
+EOF
+echo 'FROM busybox:1.37' > web/Dockerfile
+onedeploy validate .onedeploy.yaml
+```
+
+The master reads the product file from the registry too, from an ordinary
+image that holds it as `/.onedeploy.yaml`: the *description image*. Its
+Dockerfile has two lines:
+
+```sh
+printf 'FROM scratch\nCOPY .onedeploy.yaml /.onedeploy.yaml\n' > deploy/config.Dockerfile
+```
+
+For the builder the description image is one more build, `deploy-config`,
+built when the product file or its Dockerfile changes. `.onebuilder.yaml` in
+the repository lists both builds (see [builds in the
+repository](https://github.com/alekzonder/onebuilder/blob/main/docs/configuration.md#builds-in-the-repository)):
+
+```sh
+cat > .onebuilder.yaml <<'EOF'
+builds:
+  - name: web
+    module: docker
+    dir: web
+    params: { image: 127.0.0.1:5000/onedeploy-tour/web }
+  - name: deploy-config
+    module: docker
+    watch: [.onedeploy.yaml, deploy/config.Dockerfile]
+    params:
+      image: 127.0.0.1:5000/onedeploy-tour/deploy-config
+      dockerfile: deploy/config.Dockerfile
+EOF
+git init -q && git add -A && git commit -qm "say hello"
+cd $AUTO
+```
+
+onebuilder labels every image with its version
+(`org.opencontainers.image.version`) and commit
+(`org.opencontainers.image.revision`), and marks one built from a tree with
+changes that were not committed (`io.onebuilder.modified=true`); it pushes
+the version tag, then `latest`. The master needs no more than that: see
+[what the master reads in the registry](/release-document#what-the-master-reads-in-the-registry).
+
+### The master and the agent
+
+The master gets the product with `release: auto` and its `registry`
+section, the two environments, notifications and the secrets provider.
+`registry.description` is the description image; the master looks at the
+registry every `interval`, and `wait` is how long it waits for the report
+of versions nobody reported. With
+[onenotify](https://github.com/alekzonder/onenotify) installed and
+configured, notifications reach your channels; without it leave the
+`notify` section out (the events are in the master's log either way). The
+root token of a dev server serves the master and the agent alike here; on a
+real OpenBao each gets a token of its own, the master's reading metadata
+only (see [the master's token](/secrets#the-masters-token)).
 
 ```sh
 cat > master/server.yaml <<'EOF'
@@ -742,9 +839,11 @@ paths:
   data: data
 products:
   onedeploy-tour:
-    release:
-      ref: 127.0.0.1:5000/onedeploy-tour/release
+    release: auto
+    registry:
+      description: 127.0.0.1:5000/onedeploy-tour/deploy-config
       interval: 30s
+      wait: 10m
     environments:
       testing: { deploy: auto }
       production: { deploy: approve, after: testing }
@@ -760,19 +859,28 @@ secrets:
     mount: secret
 EOF
 onedeploy server validate -c master/server.yaml
-onedeploy server token create -c master/server.yaml --kind user --name alice > alice.token
-onedeploy server token create -c master/server.yaml --kind agent --name web-2 \
-  --serve onedeploy-tour/testing --serve onedeploy-tour/production > agent/agent.token
-chmod 600 alice.token agent/agent.token
-onedeploy server -c master/server.yaml 2> master/server.log &
 ```
 
 ```text
 OK master/server.yaml
   product onedeploy-tour: production, testing
-    release: 127.0.0.1:5000/onedeploy-tour/release:latest every 30s
+    release: auto
+    registry: 127.0.0.1:5000/onedeploy-tour/deploy-config:latest every 30s, wait 10m0s
   secrets: openbao
   secrets path: onedeploy/{product}/{environment}/{service}/{name}
+```
+
+Three tokens: yours, the agent's, and the builder's. The builder gets a
+`publisher` token of the product: it may send the reports of that product
+and nothing else.
+
+```sh
+onedeploy server token create -c master/server.yaml --kind user --name alice > alice.token
+onedeploy server token create -c master/server.yaml --kind agent --name web-2 \
+  --serve onedeploy-tour/testing --serve onedeploy-tour/production > agent/agent.token
+onedeploy server token create -c master/server.yaml --kind publisher --name onedeploy-tour > builder/report.token
+chmod 600 alice.token agent/agent.token builder/report.token
+onedeploy server -c master/server.yaml 2> master/server.log &
 ```
 
 The agent serves both environments here (on real hosts each environment
@@ -811,76 +919,78 @@ onedeploy-tour/production  approve  no revision yet  EMPTY
     no services
 ```
 
-A release is published as a tiny image with the file `/release.yaml`. (This
-step still shows the release image of earlier versions, which the master
-no longer reads; see [what the master reads in the registry](/release-document#what-the-master-reads-in-the-registry)
-for what replaced it.)
-This one is the release of the tour with `production` beside `testing`,
-and `web` reads the secret `db_password`:
+### The builder
+
+The builder's configuration on the build host names the repository, takes
+the builds from its `.onebuilder.yaml`, and sends the report of every run to
+the master, with the publisher token as `report.token_file` (see [the
+report](https://github.com/alekzonder/onebuilder/blob/main/docs/configuration.md#report)
+in onebuilder's documentation):
 
 ```sh
-cat > release/release.yaml <<'EOF'
-format: 1
-product: onedeploy-tour
-revision: 1111111111111111111111111111111111111111
-subject: "say hello"
-created: 2026-12-03T10:00:00Z
-spec:
-  product: onedeploy-tour
-  services:
-    web:
-      module: docker
-      artifact: { ref: busybox, version: "1.37" }
-      where: { role: web }
-      secrets: [db_password]
-      params:
-        port: 8080
-        replicas: 2
-        env: { GREETING: "hello" }
-        healthcheck:
-          test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ >/dev/null"]
-          interval: 2s
-          retries: 1
-          start_period: 5s
-        rollout: { settle: 2s }
-        extra:
-          init: true
-          command: ["sh", "-c", "echo \"$GREETING from $HOSTNAME\" > /tmp/index.html && exec httpd -f -p 8080 -h /tmp"]
-      environments:
-        testing: {}
-        production: {}
+cat > builder/onedeploy-tour.yaml <<EOF
+name: onedeploy-tour
+source:
+  url: $AUTO/repo
+  ref: main
+  builds_file: .onebuilder.yaml
+report:
+  url: http://127.0.0.1:8443/api/v1/products/onedeploy-tour/builds/report
+  token_file: report.token
 EOF
-onedeploy validate --kind release release/release.yaml
-printf 'FROM scratch\nCOPY release.yaml /release.yaml\n' > release/Dockerfile
-docker build -q -t 127.0.0.1:5000/onedeploy-tour/release:latest release
-docker push -q 127.0.0.1:5000/onedeploy-tour/release:latest
-onedeploy release check onedeploy-tour      # the master looks now, not in 30s
 ```
 
-```text
-OK  release/release.yaml  (release)
-sha256:4fa3693666217394f07af5bbf5cd86dbef046a6deeead479146e86bc9baf4d0c
-127.0.0.1:5000/onedeploy-tour/release:latest
-asked the master to check 127.0.0.1:5000/onedeploy-tour/release now
+(`ref` is the branch `git init` made; it may be `master` on your machine.)
+
+### What happens on a commit
+
+Run the builder (on a schedule it runs by itself, see onebuilder's
+documentation):
+
+```console
+$ onebuilder -c builder/onedeploy-tour.yaml
+BUILT  onedeploy-tour/web            1  7fdcfe4  (docker, 3s)
+BUILT  onedeploy-tour/deploy-config  1  7fdcfe4  (docker, 1s)
+
+2 builds: 2 built, 0 skipped, 0 failed
 ```
 
-The master reads the image, accepts the release and, without a command of
-yours, plans and applies it on `testing`. The plan took the latest version
-of the secret, which the agent wrote to a file the containers get as
-`/run/secrets/db_password`. A moment later:
+The registry now holds `web:1` and `deploy-config:1`, each also as
+`latest`. The builder's report says that every build of `7fdcfe4` is done;
+the master looks at the registry at once, reads the product file and the
+versions, and makes release 1 by itself:
+
+```console
+$ onedeploy releases onedeploy-tour
+NUMBER  MADE    COMMIT   CREATED              SUBJECT
+1       report  7fdcfe4  2026-12-05 10:12:04  say hello
+$ onedeploy release show onedeploy-tour 1
+release 1 of onedeploy-tour  made by automation from the report of 7fdcfe4
+  commit       7fdcfe4d2c0e1b9a8f7e6d5c4b3a291807f6e5d4
+  subject      say hello
+  created      2026-12-05 10:12:04
+  received     2026-12-05 10:12:04
+  digest       9c1f3e0a7b5d2c4e6f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6
+  description  127.0.0.1:5000/onedeploy-tour/deploy-config  1 (7fdcfe4)
+  artifact     127.0.0.1:5000/onedeploy-tour/web  1 (7fdcfe4)
+```
+
+Automation takes release 1 to `testing` without a command of yours. The
+plan took the latest version of the secret, which the agent wrote to a file
+the containers get as `/run/secrets/db_password`. A moment later:
 
 ```console
 $ onedeploy status onedeploy-tour testing
 onedeploy-tour/testing  auto  revision 1 (release 1), verified release 1  SYNCED
   automation: applied: release 1 is applied
   web-2  online
-    web  1.37  1.37  2/2
+    web  1 (7fdcfe4)  1 (7fdcfe4)  2/2
 $ onedeploy state get onedeploy-tour testing | grep -A1 secrets:
     secrets:
       db_password: 1
 $ onedeploy plans onedeploy-tour production
 ID  CREATED              PRODUCT         ENVIRONMENT  SOURCE     STATUS  BY
-2   2026-12-03 17:22:05  onedeploy-tour  production   release 1  ready   automation
+2   2026-12-05 10:12:09  onedeploy-tour  production   release 1  ready   automation
 ```
 
 `production` got a plan of release 1 only because release 1 worked on
@@ -895,18 +1005,23 @@ environment on hold:
 $ onedeploy apply 2 --yes
 plan 2  onedeploy-tour/production  (release 1)  READY
   web-2
-    + web  1.37
+    + web  1 (7fdcfe4)
   checks: state ok, placement ok, artifact ok, secrets ok
 apply with: onedeploy apply 2
 deployment 2 started
 ...
 deployment 2 applied: onedeploy-tour/production is at revision 1
-$ onedeploy status onedeploy-tour production
-onedeploy-tour/production  approve  revision 1 (release 1), verified release 1  SYNCED
-  automation: applied: release 1 is applied
-  web-2  online
-    web  1.37  1.37  2/2
 ```
+
+From here on every commit goes the same way: the builder builds what
+changed and reports the run, the master makes the next release of what the
+registry holds, testing takes it and production waits for an apply. When a
+build fails, the report says so and the master makes no release by itself
+until a later report says every build is done: a new `web` never goes out
+beside a description whose build failed. Versions nobody reported (an
+image pushed by hand, a lost report) are released after `registry.wait`
+when no build is recorded as not done. The rules are in [when a release is
+made](/release-document#when-a-release-is-made).
 
 A new version of the secret is a new target too: within `secrets.interval`
 (60 seconds here) the master sees it and `testing` is deployed again by
@@ -918,48 +1033,73 @@ curl -sf -H "X-Vault-Token: tour-root" -d '{"data":{"value":"s3cr3t-2"}}' \
   http://127.0.0.1:8200/v1/secret/data/onedeploy/onedeploy-tour/testing/web/db_password >/dev/null
 ```
 
-```console
-$ onedeploy state get onedeploy-tour testing | grep -A1 secrets:
-    secrets:
-      db_password: 2
-$ onedeploy state get onedeploy-tour production | grep -A1 secrets:
-    secrets:
-      db_password: 1
-$ onedeploy deployments onedeploy-tour testing
-ID  ENVIRONMENT             PLAN  STATUS   STAGE    REVISION  BY          STARTED              FINISHED
-3   onedeploy-tour/testing  3     applied  release  2         automation  2026-12-03 17:22:58  2026-12-03 17:23:04
-1   onedeploy-tour/testing  1     applied  release  1         automation  2026-12-03 17:22:01  2026-12-03 17:22:04
-```
-
 The notification of that deployment, as onenotify gets it (`APPLIED
 onedeploy-tour/testing`):
 
 ```text
-web: 1.37
+web: 1 (7fdcfe4)
   secrets: db_password 1 -> 2
-source: release 1 (1111111 say hello)
+source: release 1 (7fdcfe4 say hello)
 revision: 2
 took: 6s
 by: automation
 ```
 
-From here on, every image pushed as `latest` is a release: testing takes it,
-production waits for an apply. `onedeploy hold` stops automation on an
-environment and `onedeploy resume` gives it back; `onedeploy pin` keeps a
-service at a version: see [automation](/automation).
+### Looking before a release: release next and release create
+
+`onedeploy release next` shows what a release would be made of now: every
+image of the product in the last release and in the registry, and in one
+line whether a release can be made. After a commit that changed the
+greeting and a run of the builder:
+
+```console
+$ onedeploy release next onedeploy-tour
+               RELEASE 1     IN REGISTRY
+web            1  7fdcfe4    2  b2c3d4e   new
+deploy-config  1  7fdcfe4    1  7fdcfe4
+
+ready: every build of b2c3d4e is done
+create it:  onedeploy release create onedeploy-tour
+```
+
+With `release: auto` the master makes that release by itself a moment
+later. With `release: approve` (the default) it makes none: the set waits
+for a person, who runs
+
+```console
+$ onedeploy release create onedeploy-tour --yes
+...
+ready: every build of b2c3d4e is done
+release 2 of onedeploy-tour made
+```
+
+`release create` works in either mode, also when automation would not make
+the release (a build is recorded as failed, or the report may still come):
+it says what it goes around, `automation would not make this release:
+waiting: docs failed at b2c3d4e (reported 10:20 UTC)`, and makes it.
+`onedeploy status` and `onedeploy plan` hint on stderr when the registry
+holds versions newer than the last release. See [`release
+next`](/cli#onedeploy-release-next) and [`release
+create`](/cli#onedeploy-release-create).
+
+`onedeploy hold` stops automation on an environment and `onedeploy resume`
+gives it back; `onedeploy pin` keeps a service at a version: see
+[automation](/automation).
 
 To clean up, apply an empty state to both environments as at the end of
 the tour (`deploy: auto` does not undo it: automation acts on a new release
 or secret version only, and an apply with `-f` puts the environment on
 hold), stop the agent and the master (`kill %1 %2`), then `docker rm -f
-tour-registry tour-openbao`, `docker image rm
-127.0.0.1:5000/onedeploy-tour/release:latest` and remove `$AUTO`.
+tour-registry tour-openbao`, remove the images the builder built
+(`docker image rm 127.0.0.1:5000/onedeploy-tour/web:1
+127.0.0.1:5000/onedeploy-tour/web:latest` and the same for
+`deploy-config`) and remove `$AUTO`.
 
 ## The local demo
 
 `make demo` in a clone of the repository runs all of the above in one go,
-with a check after every step, against the docker of your machine, in a
-few minutes:
+with a check after every step, against the docker of your machine, in three
+to four minutes:
 
 ```sh
 make demo
@@ -968,33 +1108,64 @@ make demo
 It builds onedeploy, the docker module, the test registry and the OpenBao
 stand-in; starts the registry and the secrets provider (OpenBao's dev
 server when the image `openbao/openbao` is present, else the stand-in; it
-says which); builds three versions of a small busybox web service and
-pushes them; writes a random secret for each environment (never shown);
-starts a master with automation, notifications to a recording fake
-onenotify and the secrets provider, and two agents, `demo-testing` and
-`demo-production`, each with its own state directory. Then:
+says which); writes a random secret for each environment (never shown);
+makes the tokens, among them the publisher token of the builder, kept in a
+file of mode 0600; starts a master with `release: approve`, the registry
+section (`interval: 5s`, `wait: 10s`), automation, notifications to a
+recording fake onenotify and the secrets provider, and two agents,
+`demo-testing` and `demo-production`, each with its own state directory.
+It needs no onebuilder: it plays the builder with `docker build --label`,
+`docker push` (the version tag, then `latest`) and the report posted with
+`curl`, the token sent from its file. Then:
 
 1. the status before any release: `automation: waiting; ...` says why
    nothing happens;
-2. release 1 and release 2, each published as a release image and taken by
-   the master's watcher: testing is planned and applied by automation alone,
-   production gets a ready plan that the demo applies; both serve the
-   version, with the secret's file in the container (compared by sha256);
-3. a new version of the secret of testing: the secrets tick deploys it by
+2. the description image and version 1 of the service, and a clean report:
+   with `release: approve` the master makes no release; `release next`
+   shows the new versions and `ready: every build of ...`, and `release
+   create --yes` makes release 1; testing is planned and applied by
+   automation alone, production gets a ready plan that the demo applies;
+   both serve the version, with the secret's file in the container
+   (compared by sha256);
+3. the master is stopped and started again on the same address with
+   `release: auto`; the agents reconnect by themselves;
+4. version 2, and a clean report: the master makes release 2 by itself
+   (`made by automation from the report of ...`), and it goes the same
+   way;
+5. a new version of the secret of testing: the secrets tick deploys it by
    itself; the agent keeps the files of this and the previous release;
-4. a pin of production to version 1 (the plan says so), then unpin: the
+6. a pin of production to version 1 (the plan says so), then unpin: the
    plan of the pin is superseded;
-5. hold on production: release 3 reaches testing only, and the file of the
-   oldest version of the secret is gone; `resume --yes`, and the plan of
-   release 3 appears and is applied;
-6. a release whose document is invalid: refused by the master and not
-   stored, nothing planned; a release whose image does not exist: the plan fails
-   its checks, notified once, both environments keep serving;
-7. a rollback of testing: the previous version serves, testing is on hold
-   and `status` says why;
-8. `history`, `deployments` and `status` of both environments, the titles of
-   every notification, and a search of every log, the notifications, the
-   database and its own output for the values of the secret.
+7. hold on production: release 3 (an image and a report) reaches testing
+   only, and the file of the oldest version of the secret is gone; `resume
+   --yes`, and the plan of release 3 appears and is applied;
+8. version 4, built from a modified tree, pushed with no report: `release
+   next` says `waiting for the report of the build until ...`; after
+   `registry.wait` the master makes release 4 itself (`made by automation
+   from the versions in the registry`), and the plan, `status`, `history`
+   and the `APPLIED` notification of testing say `modified tree`;
+9. a report in which the build `docs` failed, then version 5: `release
+   next` says `waiting: docs failed at ...`, `status` hints at the new
+   versions, and after two more looks and more than `registry.wait` there
+   is still no release; `release create --yes` makes release 5 and says
+   what it went around;
+10. a pushed document that cannot be a release: refused, no number, nothing
+    planned or notified; a document pushed by hand that names version 9,
+    which is never built: the plan of testing fails its checks, notified
+    once, and while `docs` is recorded as failed the master makes no
+    release of the registry's set;
+11. a clean report: the master makes release 7 of what the registry holds,
+    and testing is in sync again;
+12. a description whose product file lacks the artifact of `web`: one
+    `RELEASE FAILED onedeploy-demo` notification over three looks, no
+    release, `release next` says `cannot be made: description: ...`; a good
+    description under a new version and a clean report make release 8;
+13. a rollback of testing: the previous version serves, testing is on hold
+    and `status` says why;
+14. `history`, `deployments` and `status` of both environments, the
+    releases, the audit log, the titles of every notification, and a search
+    of every log, the notifications, the database and its own output for
+    the values of the secret and the publisher token.
 
 After each stage it prints the titles of the notifications sent and checks
 that the expected ones arrived. It fails with `local-demo: FAILED: <what>`
@@ -1007,21 +1178,22 @@ Ubuntu: `busybox-static`) or the image `busybox:1.37` already present. No
 image has to be present and nothing is pulled from outside: the service is
 built on `busybox:1.37` when that image is there, else on a base image
 `onedeploy-demo-base:local` that the demo builds `FROM scratch` from the
-host's busybox. It says which base it uses, and stops before it creates
-anything when it has neither.
+host's busybox; the description image is `FROM scratch`. It says which base
+it uses, and stops before it creates anything when it has neither.
 
 What it touches: every docker object it makes is named `onedeploy-demo*`
 (the containers `onedeploy-demo_testing_web-app-N` and
 `onedeploy-demo_production_web-app-N` with their networks, the images
 `127.0.0.1:<port>/onedeploy-demo/app:<n>` and
-`127.0.0.1:<port>/onedeploy-demo/release:r<n>` and `:latest`, the base image
-`onedeploy-demo-base:local` when it built one, and the container
-`onedeploy-demo-openbao` when it runs OpenBao), and it removes only objects
-named that way, by their exact names, never with `docker ... prune`;
-`busybox:1.37` and `openbao/openbao` are never removed. It removes what an
-earlier interrupted run left behind the same way, including the container
-and the volume `onedeploy-demo-registry` of earlier versions of the demo.
-Everything else, the registry's content included, lives in a temporary
-directory that is deleted at the end, and the master, the agents, the
-registry and the stand-in it started are stopped. See [the local
-demo](/development#the-local-demo) for the rules the script keeps.
+`127.0.0.1:<port>/onedeploy-demo/deploy-config:<n>`, each also as
+`:latest`, the base image `onedeploy-demo-base:local` when it built one, and
+the container `onedeploy-demo-openbao` when it runs OpenBao), and it removes
+only objects named that way, by their exact names, never with `docker ...
+prune`; `busybox:1.37` and `openbao/openbao` are never removed. It removes
+what an earlier interrupted run left behind the same way, including the
+release images, the container and the volume `onedeploy-demo-registry` of
+earlier versions of the demo. Everything else, the registry's content
+included, lives in a temporary directory that is deleted at the end, and
+the master, the agents, the registry and the stand-in it started are
+stopped. See [the local demo](/development#the-local-demo) for the rules the
+script keeps.

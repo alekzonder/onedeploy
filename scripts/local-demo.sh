@@ -5,10 +5,15 @@
 # demo-production, each with its own state directory, serving the
 # environments testing (deploy: auto) and production (deploy: approve,
 # after: testing) of the product onedeploy-demo; the docker module. The
-# releases come from the repo's test registry as images FROM scratch with
-# /release.yaml, read by the master's watcher. The secrets come from
-# OpenBao when the image openbao/openbao is present, else from the repo's
-# KV v2 stand-in (internal/testmods/openbao).
+# master makes the releases itself from the repo's test registry: the
+# description image onedeploy-demo/deploy-config holds the product file
+# /.onedeploy.yaml, the service follows the image onedeploy-demo/app, and
+# the demo plays the builder with "docker build --label", "docker push"
+# and a report posted with curl and a publisher token. The master starts
+# with "release: approve" (a person makes the first release) and is
+# restarted with "release: auto". The secrets come from OpenBao when the
+# image openbao/openbao is present, else from the repo's KV v2 stand-in
+# (internal/testmods/openbao).
 #
 # The machine may run other containers: every docker object the demo makes
 # is named onedeploy-demo* (the product is onedeploy-demo), and it removes
@@ -16,13 +21,14 @@
 # No image has to be present and nothing is pulled from outside: the
 # service is built on busybox:1.37 when that image is present, else on
 # onedeploy-demo-base:local, built FROM scratch from the host's static
-# busybox; the docker module pulls the service's images from the demo's
-# own registry on loopback. Everything else lives in one temporary
-# directory, removed on exit.
+# busybox; the description image is FROM scratch; the docker module pulls
+# the service's images from the demo's own registry on loopback.
+# Everything else lives in one temporary directory, removed on exit.
 #
-# The values of the secrets are random per run and never printed: the
-# demo compares their sha256 sums, and at the end searches every log, the
-# notifications and its own output for them.
+# The values of the secrets and the publisher token are random per run and
+# never printed: the demo compares the sha256 sums of the secrets, and at
+# the end searches every log, the notifications and its own output for
+# them.
 set -euo pipefail
 
 PREFIX=onedeploy-demo
@@ -38,16 +44,23 @@ BUSYBOX_IMAGE=busybox:1.37            # the base when it is present; never remov
 BUILT_BASE=onedeploy-demo-base:local  # else this, built from the host's busybox
 APPLETS="sh mkdir chmod httpd wget sleep test echo false cat sha256sum"
 NO_BASE="nothing is pulled: make the image $BUSYBOX_IMAGE present, or install a statically linked busybox (Debian and Ubuntu: busybox-static) in PATH to build $BUILT_BASE from"
+WAIT=10 # registry.wait of the product, in seconds
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+# The names of the containers and networks the demo makes (and the registry
+# container of earlier versions): other objects whose names merely start
+# with onedeploy-demo are left alone.
+OWN_CONTAINERS="^${PREFIX}(_(testing|production)_${SERVICE}-app-[0-9]+|-openbao|-registry)$"
+OWN_NETWORKS="^${PREFIX}_(testing|production)_${SERVICE}_default$"
 
 WORK=""
 MASTER_PID=""
+MASTER_ADDR=""
 AGENT_TESTING_PID=""
 AGENT_PRODUCTION_PID=""
 REGISTRY_PID=""
 BAO_PID=""
 IMAGE=""        # the service's image, without a tag
-RELEASE_REF=""  # the release image, without a tag
+DESCRIPTION=""  # the description image, without a tag
 BASE=""         # the image the service is built on
 HOST_BUSYBOX="" # the busybox BUILT_BASE is built from
 BAO_ADDR=""
@@ -77,7 +90,7 @@ show() {
 
 remove_containers() {
 	local c
-	for c in $(docker ps -a --filter "name=^${PREFIX}" --format '{{.Names}}' | grep -E "^${PREFIX}" || true); do
+	for c in $(docker ps -a --filter "name=^${PREFIX}" --format '{{.Names}}' | grep -E "$OWN_CONTAINERS" || true); do
 		info "remove container $c"
 		docker rm -f "$c" >/dev/null || true
 	done
@@ -85,7 +98,7 @@ remove_containers() {
 
 remove_networks() {
 	local n
-	for n in $(docker network ls --filter "name=^${PREFIX}" --format '{{.Name}}' | grep -E "^${PREFIX}" || true); do
+	for n in $(docker network ls --filter "name=^${PREFIX}" --format '{{.Name}}' | grep -E "$OWN_NETWORKS" || true); do
 		info "remove network $n"
 		docker network rm "$n" >/dev/null || true
 	done
@@ -99,10 +112,11 @@ remove_volume() {
 }
 
 # demo_tags lists the tags of the images the demo builds: those of this
-# run and those of an earlier run (another registry port).
+# run and those of an earlier run (another registry port), the release
+# images of earlier versions of the demo included.
 demo_tags() {
 	docker image ls --format '{{.Repository}}:{{.Tag}}' |
-		grep -E "^127\.0\.0\.1:[0-9]+/${PREFIX}/(app:[0-9]+|release:(r[0-9]+|latest))$" || true
+		grep -E "^127\.0\.0\.1:[0-9]+/${PREFIX}/((app|deploy-config):([0-9]+|latest)|release:(r[0-9]+|latest))$" || true
 }
 
 # remove_images removes the images of the demo by their exact tags, then
@@ -165,8 +179,8 @@ stop_process() {
 
 # left_behind prints every docker object of the demo that still exists.
 left_behind() {
-	docker ps -a --filter "name=^${PREFIX}" --format 'container {{.Names}}' | grep -E "^container ${PREFIX}"
-	docker network ls --filter "name=^${PREFIX}" --format 'network {{.Name}}' | grep -E "^network ${PREFIX}"
+	docker ps -a --filter "name=^${PREFIX}" --format '{{.Names}}' | grep -E "$OWN_CONTAINERS" | sed 's/^/container /'
+	docker network ls --filter "name=^${PREFIX}" --format '{{.Name}}' | grep -E "$OWN_NETWORKS" | sed 's/^/network /'
 	if docker volume inspect "$OLD_REGISTRY_VOLUME" >/dev/null 2>&1; then
 		echo "volume $OLD_REGISTRY_VOLUME"
 	fi
@@ -272,7 +286,7 @@ sha_of() { printf '%s' "$1" | sha256sum | cut -d' ' -f1; }
 # status_head is the head line of the status of an environment.
 status_head() {
 	local out
-	out=$(od status "$PRODUCT" "$1") || return 1
+	out=$(od status "$PRODUCT" "$1" 2>/dev/null) || return 1
 	printf '%s\n' "${out%%$'\n'*}"
 }
 
@@ -302,6 +316,13 @@ ready_plan() {
 }
 
 has_ready_plan() { [ -n "$(ready_plan "$1" "$2")" ]; }
+
+# plan_of prints the id of the newest plan of the source on env.
+plan_of() {
+	od plans "$PRODUCT" "$1" | awk -v src="$2" '
+		{ line = $0; sub(/^[0-9]+ +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+ +/, "", line) }
+		line ~ ("^" src " ") && !found { print $1; found = 1 }'
+}
 
 # newest_deployment is the newest line of the deployments of env.
 newest_deployment() { od deployments "$PRODUCT" "$1" | sed -n 2p; }
@@ -343,11 +364,19 @@ wait_line_after() {
 	LINE=$(line_after "$@")
 }
 
-# registry_reads counts the reads of the release image's tag latest in the
-# registry's log: the master's watcher, by its ping or its interval.
-registry_reads() { grep -cE " (GET|HEAD) /v2/${PREFIX}/release/manifests/latest " "$WORK/registry/registry.log" || true; }
+# looks counts the looks of the master at the registry in the registry's
+# log: every look asks for the digest of the description's tag latest.
+looks() { grep -cE " (GET|HEAD) /v2/${PREFIX}/deploy-config/manifests/latest " "$WORK/registry/registry.log" || true; }
 
-reads_grew() { [ "$(registry_reads)" -ge "$(($1 + $2))" ]; }
+looks_grew() { [ "$(looks)" -ge "$(($1 + $2))" ]; }
+
+# wait_looks waits until the master looked at the registry n more times
+# than the count given.
+wait_looks() {
+	local from=$1 n=$2
+	wait_for 60 "$n more looks of the master at the registry" looks_grew "$from" "$n"
+	info "ok: the master looked at the registry $(($(looks) - from)) more times (the registry's log)"
+}
 
 # --- notifications -----------------------------------------------------------
 
@@ -415,74 +444,142 @@ expect_serving() {
 	info "ok: $env serves version $version with the secret's value"
 }
 
-# release_doc writes the release of a version to stdout.
-release_doc() {
-	local version=$1 commit=$2
+# --- the builder, played by docker and curl ---------------------------------
+
+# commit_of is the commit of run n of the builder (40 hex characters);
+# short_of its first 7 characters, as onedeploy shows a commit.
+commit_of() { printf 'onedeploy demo commit %s' "$1" | sha1sum | cut -c1-40; }
+short_of() { commit_of "$1" | cut -c1-7; }
+
+# product_file writes the product file .onedeploy.yaml; with "broken" the
+# service web has no artifact, which a service in an environment needs.
+product_file() {
+	local artifact="artifact: { ref: ${IMAGE} }"
+	if [ "${1:-}" = broken ]; then
+		artifact="# no artifact"
+	fi
 	cat <<EOF
-format: 1
 product: ${PRODUCT}
-revision: ${commit}
-subject: "demo version ${version}"
-created: $(date -u +%Y-%m-%dT%H:%M:%SZ)
-spec:
-  product: ${PRODUCT}
-  services:
-    ${SERVICE}:
-      module: docker
-      artifact: { ref: ${IMAGE} }
-      secrets: [${SECRET}]
-      params:
-        port: 3000
-        replicas: 1
-        healthcheck:
-          test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/"]
-          interval: 1s
-          timeout: 1s
-          retries: 1
-          start_period: 15s
-        stop_grace: 2s
-        drain: { wait: 1s }
-        rollout: { strategy: rolling, timeout: 60s, settle: 1s }
-      environments:
-        testing: {}
-        production: {}
-artifacts:
-  ${IMAGE}: { version: "${version}", revision: ${commit} }
+services:
+  ${SERVICE}:
+    module: docker
+    ${artifact}
+    secrets: [${SECRET}]
+    params:
+      port: 3000
+      replicas: 1
+      healthcheck:
+        test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/"]
+        interval: 1s
+        timeout: 1s
+        retries: 1
+        start_period: 15s
+      stop_grace: 2s
+      drain: { wait: 1s }
+      rollout: { strategy: rolling, timeout: 60s, settle: 1s }
+    environments:
+      testing: {}
+      production: {}
 EOF
 }
 
-commit_of() { printf 'onedeploy demo version %s' "$1" | sha1sum | cut -c1-40; }
-
-# publish builds the release image of release n (its document in a file)
-# FROM scratch, tags it r<n> and latest, pushes both, and pings the master.
-publish() {
-	local n=$1 doc=$2 dir="$WORK/release-image-$1"
-	mkdir -p "$dir"
-	cp "$doc" "$dir/release.yaml"
-	printf 'FROM scratch\nCOPY release.yaml /release.yaml\n' >"$dir/Dockerfile"
-	docker build -q --pull=false -t "$RELEASE_REF:r$n" -t "$RELEASE_REF:latest" "$dir" >/dev/null ||
-		die "docker build of the release image r$n failed"
-	docker push -q "$RELEASE_REF:r$n" >/dev/null || die "docker push of $RELEASE_REF:r$n failed"
-	docker push -q "$RELEASE_REF:latest" >/dev/null || die "docker push of $RELEASE_REF:latest failed"
-	info "pushed $RELEASE_REF:r$n and :latest"
-	run_od release check "$PRODUCT"
+# push_tags pushes the version tag of an image, then latest, as the
+# builder does.
+push_tags() {
+	local ref=$1 version=$2
+	docker push -q "$ref:$version" >/dev/null || die "docker push of $ref:$version failed"
+	docker push -q "$ref:latest" >/dev/null || die "docker push of $ref:latest failed"
+	info "pushed $ref:$version and :latest"
 }
+
+# push_app builds version n of the service from commit c with the labels
+# of the builder (modified: true or false) and pushes it.
+push_app() {
+	local version=$1 commit=$2 modified=${3:-false}
+	docker build -q --pull=false --target app --build-arg "BASE=$BASE" --build-arg "VERSION=$version" \
+		--build-arg "REVISION=$commit" \
+		--label "org.opencontainers.image.version=$version" --label "org.opencontainers.image.revision=$commit" \
+		--label "io.onebuilder.build=$SERVICE" --label "io.onebuilder.modified=$modified" \
+		-t "$IMAGE:$version" -t "$IMAGE:latest" "$ROOT/cmd/onedeploy-docker/testdata/e2e" >/dev/null ||
+		die "docker build of $IMAGE:$version failed"
+	push_tags "$IMAGE" "$version"
+}
+
+# push_description builds version n of the description image (FROM
+# scratch, the product file as /.onedeploy.yaml) from commit c and pushes
+# it; "broken" gives it a product file that cannot make a release.
+push_description() {
+	local version=$1 commit=$2 kind=${3:-} dir="$WORK/description-$1"
+	mkdir -p "$dir"
+	product_file "$kind" >"$dir/.onedeploy.yaml"
+	printf 'FROM scratch\nCOPY .onedeploy.yaml /.onedeploy.yaml\n' >"$dir/Dockerfile"
+	docker build -q --pull=false \
+		--label "org.opencontainers.image.version=$version" --label "org.opencontainers.image.revision=$commit" \
+		--label "io.onebuilder.build=deploy-config" --label "io.onebuilder.modified=false" \
+		-t "$DESCRIPTION:$version" -t "$DESCRIPTION:latest" "$dir" >/dev/null ||
+		die "docker build of $DESCRIPTION:$version failed"
+	push_tags "$DESCRIPTION" "$version"
+}
+
+# build_json is one build of a report: name, module, status, version.
+build_json() {
+	local name=$1 module=$2 status=$3 version=$4 commit=$5 ref=$6
+	case "$status" in
+	built) printf '{"config":"%s","build":"%s","module":"%s","status":"built","version":"%s","revision":"%s","ref":"%s:%s","duration_ms":1200,"modified":false}' \
+		"$PRODUCT" "$name" "$module" "$version" "$commit" "$ref" "$version" ;;
+	skipped) printf '{"config":"%s","build":"%s","module":"%s","status":"skipped","duration_ms":0}' "$PRODUCT" "$name" "$module" ;;
+	*) printf '{"config":"%s","build":"%s","module":"%s","status":"%s","stage":"test","error":"exit code 1","attempt":1,"attempts":3,"duration_ms":300}' \
+		"$PRODUCT" "$name" "$module" "$status" ;;
+	esac
+}
+
+# report posts the report of run n of the builder, a complete run on the
+# commit of n that names the builds web (status, version) and docs
+# (status), with the publisher token; the token is in a file of mode
+# 0600, sent by curl -H @file, never on a command line.
+report() {
+	local n=$1 web=$2 version=$3 docs=$4 file="$WORK/builder/report-$1.json" answer
+	printf '{"format":1,"config":"%s","revision":"%s","subject":"demo commit %s","source":"repository","complete":true,"builds":[%s,%s]}\n' \
+		"$PRODUCT" "$(commit_of "$n")" "$n" \
+		"$(build_json "$SERVICE" docker "$web" "$version" "$(commit_of "$n")" "$IMAGE")" \
+		"$(build_json docs command "$docs" "$n" "$(commit_of "$n")" docs)" >"$file"
+	answer=$(curl -sf -H "@$WORK/builder/header" --data-binary "@$file" \
+		"http://$MASTER_ADDR/api/v1/products/$PRODUCT/builds/report") ||
+		die "the report of commit $(short_of "$n") was not taken"
+	info "reported commit $(short_of "$n"): web $web, docs $docs; the master answered $answer"
+}
+
+# next_has runs "release next" and checks that its output holds the
+# string; the output is in $NEXT. A look of the master within 2 s of the
+# one before is served late, so "release next" may show the set of that
+# look for a moment.
+NEXT=""
+next_has() { NEXT=$(od release next "$PRODUCT" 2>&1) && [[ "$NEXT" == *"$1"* ]]; }
+
+# expect_next waits until "release next" says the string, then shows it.
+expect_next() {
+	local want=$1 what=$2
+	wait_for 30 "release next to say \"$want\"" next_has "$want"
+	show "$NEXT"
+	OUT=$NEXT
+	info "ok: $what"
+}
+
+releases_count() { od releases "$PRODUCT" | grep -cE '^[0-9]+ ' || true; }
 
 latest_release_is() {
 	local out
 	out=$(od release show "$PRODUCT" latest 2>/dev/null) || return 1
-	grep -Eq "^release $1 of ${PRODUCT} +accepted" <<<"${out%%$'\n'*}"
+	grep -Eq "^release $1 of ${PRODUCT} " <<<"${out%%$'\n'*}"
 }
 
-# release publishes release n of a version and waits until the master took
-# it.
-release() {
-	local n=$1 version=$2
-	step "release $n (version $version): publish the release image and ping the master"
-	release_doc "$version" "$(commit_of "$version")" >"$WORK/release-$n.yaml"
-	publish "$n" "$WORK/release-$n.yaml"
-	wait_for 30 "the master to accept release $n from the registry" latest_release_is "$n"
-	info "ok: the watcher took release $n from $RELEASE_REF:latest"
+# wait_release waits until release n exists, shows it and checks how it was
+# made.
+wait_release() {
+	local n=$1 made=$2
+	wait_for 60 "the master to make release $n" latest_release_is "$n"
+	run_od release show "$PRODUCT" "$n"
+	expect_in "${OUT%%$'\n'*}" "release $n of ${PRODUCT}  $made" "release $n was $made"
 }
 
 # --- secrets -----------------------------------------------------------------
@@ -579,20 +676,9 @@ start_registry() {
 	info "registry: $addr (log: $WORK/registry/registry.log)"
 	wait_for 30 "the registry" curl -sf "http://$addr/v2/"
 	IMAGE="$addr/${PREFIX}/app"
-	RELEASE_REF="$addr/${PREFIX}/release"
-}
-
-build_images() {
-	local v
-	for v in 1 2 3; do
-		step "build and push $IMAGE:$v"
-		docker build -q --pull=false --target app --build-arg "BASE=$BASE" --build-arg "VERSION=$v" \
-			--build-arg "REVISION=$(commit_of "$v")" -t "$IMAGE:$v" "$ROOT/cmd/onedeploy-docker/testdata/e2e" >/dev/null ||
-			die "docker build of $IMAGE:$v failed"
-		docker push -q "$IMAGE:$v" >/dev/null || die "docker push of $IMAGE:$v failed"
-		info "pushed $IMAGE:$v"
-	done
-	info "version 9 is never built: the release that names it fails its checks"
+	DESCRIPTION="$addr/${PREFIX}/deploy-config"
+	info "the service follows $IMAGE; the description image is $DESCRIPTION"
+	info "version 9 of the service is never built: the release that names it fails its checks"
 }
 
 # start_openbao starts the secrets provider: OpenBao in a dev server when
@@ -667,11 +753,12 @@ write_first_secrets() {
 	info "wrote $(secret_path testing) and $(secret_path production)"
 }
 
-start_master() {
-	step "write server.yaml: automation, the release image, notifications, secrets"
-	mkdir -p "$WORK/master" "$WORK/notify"
+# write_server_yaml writes the master's configuration with the release
+# mode (approve or auto) and the listen address.
+write_server_yaml() {
+	local mode=$1 listen=$2
 	cat >"$WORK/master/server.yaml" <<EOF
-listen: 127.0.0.1:0
+listen: ${listen}
 tls: off
 paths:
   data: data
@@ -680,9 +767,11 @@ log:
 agent_timeout: 30s
 products:
   ${PRODUCT}:
-    release:
-      ref: ${RELEASE_REF}
+    release: ${mode}
+    registry:
+      description: ${DESCRIPTION}
       interval: 5s
+      wait: ${WAIT}s
     environments:
       testing: { deploy: auto }
       production: { deploy: approve, after: testing }
@@ -699,8 +788,21 @@ secrets:
     mount: ${BAO_MOUNT}
 EOF
 	run_od server validate -c "$WORK/master/server.yaml"
+}
 
-	step "create the tokens: a user and the two agents (the releases come from the registry: no publisher token)"
+# run_master starts onedeploy server and waits until it listens.
+run_master() {
+	# Started directly, not through od: $! must be the pid of onedeploy itself.
+	FAKE_ONENOTIFY_DIR="$WORK/notify" "$WORK/bin/onedeploy" server -c "$WORK/master/server.yaml" >>"$WORK/master/server.log" 2>&1 &
+	MASTER_PID=$!
+}
+
+start_master() {
+	step "write server.yaml: release: approve, the registry, automation, notifications, secrets"
+	mkdir -p "$WORK/master" "$WORK/notify" "$WORK/builder"
+	write_server_yaml approve 127.0.0.1:0
+
+	step "create the tokens: a user, the two agents and the publisher (the builder's, for its reports)"
 	USER_TOKEN=$(od server token create -c "$WORK/master/server.yaml" --kind user --name demo 2>/dev/null)
 	local env
 	for env in testing production; do
@@ -708,16 +810,20 @@ EOF
 		(umask 077 && od server token create -c "$WORK/master/server.yaml" --kind agent --name "demo-$env" \
 			--serve "$PRODUCT/$env" >"$WORK/agent-$env/agent.token" 2>/dev/null)
 	done
+	(umask 077 && od server token create -c "$WORK/master/server.yaml" --kind publisher --name "$PRODUCT" \
+		>"$WORK/builder/report.token" 2>/dev/null)
+	(umask 077 && printf 'Authorization: Bearer %s\nContent-Type: application/json\n' \
+		"$(cat "$WORK/builder/report.token")" >"$WORK/builder/header")
+	info "the publisher token is in $WORK/builder/report.token (mode 0600), as the builder's report.token_file"
 	run_od server token list -c "$WORK/master/server.yaml"
 
 	step "start onedeploy server (notifications go to the fake onenotify in $WORK/notify)"
-	# Started directly, not through od: $! must be the pid of onedeploy itself.
-	FAKE_ONENOTIFY_DIR="$WORK/notify" "$WORK/bin/onedeploy" server -c "$WORK/master/server.yaml" >"$WORK/master/server.log" 2>&1 &
-	MASTER_PID=$!
+	run_master
 	wait_for 30 "the master to listen" grep -q 'msg=listening address=' "$WORK/master/server.log"
 	MASTER_ADDR=$(sed -n 's/.*msg=listening address=\([^ ]*\).*/\1/p;T;q' "$WORK/master/server.log")
 	case "$MASTER_ADDR" in 127.0.0.1:*) ;; *) die "the master listens on \"$MASTER_ADDR\", not on 127.0.0.1" ;; esac
 	info "the master listens on $MASTER_ADDR (log: $WORK/master/server.log)"
+	info "the builder's report.url: http://$MASTER_ADDR/api/v1/products/$PRODUCT/builds/report"
 	export ONEDEPLOY_SERVER="http://$MASTER_ADDR" ONEDEPLOY_TOKEN="$USER_TOKEN"
 }
 
@@ -780,11 +886,10 @@ apply_production() {
 	expect_not_in "$OUT" "on hold" "applying the plan of automation sets no hold"
 }
 
-# release_to_both: release n of a version goes to testing by automation
-# alone; production gets a ready plan that a person applies.
-release_to_both() {
-	local n=$1 version=$2 prod_revision
-	release "$n" "$version"
+# testing_takes: automation plans and applies release n (of the version)
+# on testing by itself.
+testing_takes() {
+	local n=$1 version=$2
 	step "testing: automation plans and applies release $n by itself (deploy auto)"
 	wait_status testing "\(release $n\), verified release $n +SYNCED" "testing is at release $n, verified, synced"
 	grep -q ' automation' <<<"$(newest_deployment testing)" || die "the newest deployment of testing is not by automation"
@@ -792,24 +897,90 @@ release_to_both() {
 	expect_note "PLAN ${PRODUCT}/testing" "applying now"
 	expect_note "APPLIED ${PRODUCT}/testing"
 	expect_serving testing "$version" "$(sha_of "${SECRET_TESTING[${#SECRET_TESTING[@]} - 1]}")"
+}
 
+# release_to_both: release n of a version goes to testing by automation
+# alone; production gets a ready plan that a person applies.
+release_to_both() {
+	local n=$1 version=$2
+	testing_takes "$n" "$version"
 	step "production: automation's plan of release $n waits for a person (deploy approve, after testing)"
 	apply_production "release $n"
 	wait_status production "\(release $n\).* +SYNCED" "production is at release $n, synced"
 	expect_note "APPLIED ${PRODUCT}/production"
 	expect_serving production "$version" "$(sha_of "${SECRET_PRODUCTION[1]}")"
 	notes_since
-	prod_revision=$(status_head production | sed -n 's/.*revision \([0-9]*\) .*/\1/p')
-	info "production is at revision $prod_revision"
 }
 
-stage_first_release() {
+# stage_approve: with release: approve the builder's images and its clean
+# report make no release; a person looks with "release next" and makes it
+# with "release create".
+stage_approve() {
+	step "the builder's run on commit $(short_of 1): the description and version 1 of the service, then a clean report"
+	push_description 1 "$(commit_of 1)"
+	push_app 1 "$(commit_of 1)"
+	local from
+	from=$(looks)
+	report 1 built 1 built
+	wait_looks "$from" 1
+	run_od releases "$PRODUCT"
+	expect_in "$OUT" "no releases" "release: approve: the master made no release by itself"
+
+	step "onedeploy release next: what a release would be made of now"
+	expect_next "ready: every build of $(short_of 1) is done" "the set is ready by the report"
+	expect_in "$OUT" "new" "the versions in the registry are new"
+	expect_in "$OUT" "create it:  onedeploy release create ${PRODUCT}" "release next says how to make the release"
+
+	step "onedeploy release create --yes: a person makes release 1"
+	run_od release create "$PRODUCT" --yes
+	expect_in "$OUT" "release 1 of ${PRODUCT} made" "release 1 is made"
+	wait_release 1 'made by demo with "onedeploy release create"'
+
 	release_to_both 1 1
 	step "the plan of testing resolved the version of the secret"
 	run_od state get "$PRODUCT" testing
 	expect_in "$OUT" "${SECRET}: 1" "the state of testing names version 1 of $SECRET"
 	version_files_are testing 1 || die "the files of $SECRET on demo-testing are \"$(version_files testing)\", expected \"1\""
 	info "ok: demo-testing holds the file of version 1 only"
+}
+
+# reconnected: both agents registered with the master again after line
+# from of their logs.
+reconnected() {
+	has_line_after "$WORK/agent-testing/agent.log" "$1" 'msg="registered with the master"' &&
+		has_line_after "$WORK/agent-production/agent.log" "$2" 'msg="registered with the master"'
+}
+
+# stage_restart_auto stops the master and starts it again on the same
+# address with release: auto; the agents reconnect by themselves.
+stage_restart_auto() {
+	step "stop the master and start it again on $MASTER_ADDR with release: auto"
+	local t p
+	t=$(lines_of "$WORK/agent-testing/agent.log")
+	p=$(lines_of "$WORK/agent-production/agent.log")
+	stop_process "$MASTER_PID" master || die "the master did not stop"
+	MASTER_PID=""
+	write_server_yaml auto "$MASTER_ADDR"
+	local from
+	from=$(lines_of "$(master_log)")
+	run_master
+	wait_line_after 30 "the master to listen again" "$(master_log)" "$from" "msg=listening address=$MASTER_ADDR"
+	info "the master listens on $MASTER_ADDR again"
+	wait_for 60 "both agents to register with the master again" reconnected "$t" "$p"
+	info "ok: both agents registered with the master again"
+	run_od agents
+	wait_status testing "\(release 1\), verified release 1 +SYNCED" "testing is still at release 1"
+	notes_since
+}
+
+# release_by_report: the builder's run n pushes version n of the service and
+# reports it clean; the master makes release n with no command.
+release_by_report() {
+	local n=$1
+	step "the builder's run on commit $(short_of "$n"): version $n of the service, then a clean report"
+	push_app "$n" "$(commit_of "$n")"
+	report "$n" built "$n" built
+	wait_release "$n" "made by automation from the report of $(short_of "$n")"
 }
 
 stage_rotate_secret() {
@@ -864,7 +1035,7 @@ stage_hold() {
 	run_od hold "$PRODUCT" production --reason "the demo shows hold"
 	local from
 	from=$(lines_of "$(master_log)")
-	release 3 3
+	release_by_report 3
 	wait_status testing "\(release 3\), verified release 3 +SYNCED" "release 3 reached testing by automation"
 	wait_line_after 30 "the master to log release 3 verified on testing" "$(master_log)" "$from" \
 		'msg="automation: release verified"' "product=$PRODUCT" "environment=testing" "release=3"
@@ -888,6 +1059,89 @@ stage_hold() {
 	notes_since
 }
 
+# stage_modified: a version nobody reported, built from a modified tree. No
+# build is recorded as not done, so after registry.wait the master makes
+# the release of what the registry holds, and the mark shows everywhere.
+stage_modified() {
+	step "version 4 of the service, built from a modified tree, pushed by hand: no report follows"
+	push_app 4 "$(commit_of 4)" true
+	run_od release check "$PRODUCT"
+	expect_next "waiting for the report of the build until" "the master waits for a report first"
+	expect_in "$OUT" "$(short_of 4), modified tree" "release next marks the version built from a modified tree"
+	wait_release 4 "made by automation from the versions in the registry"
+	expect_in "$OUT" "modified tree" "release show marks the version"
+
+	testing_takes 4 4
+	local id
+	id=$(plan_of testing "release 4")
+	run_od plans show "$id"
+	expect_in "$OUT" "-> 4 ($(short_of 4), modified tree)" "the plan of testing marks the version"
+	run_od status "$PRODUCT" testing
+	expect_in "$OUT" "modified tree" "status marks the version"
+	run_od history "$PRODUCT" testing
+	expect_in "$OUT" "modified tree" "history marks the version"
+	expect_note "APPLIED ${PRODUCT}/testing" "${SERVICE}: 3 ($(short_of 3)) -> 4 ($(short_of 4), modified tree)"
+	notes_since
+}
+
+# stage_not_done: a build not done holds automation, however long it
+# waits; release create goes around it.
+stage_not_done() {
+	step "the builder's run on commit $(short_of 5): docs failed; then version 5 of the service"
+	report 5 built 5 failed
+	push_app 5 "$(commit_of 5)"
+	local pushed=$SECONDS from
+	expect_next "waiting: docs failed at $(short_of 5)" "release next says what holds the release"
+	run_od status "$PRODUCT" testing
+	expect_in "$OUT" "${PRODUCT}: the registry holds versions newer than release 4: onedeploy release next ${PRODUCT}" "status hints at the new versions"
+	from=$(looks)
+	wait_looks "$from" 2
+	while [ "$((SECONDS - pushed))" -le "$WAIT" ]; do sleep 0.5; done
+	info "more than registry.wait (${WAIT}s) passed since version 5 was pushed"
+	[ "$(releases_count)" = 4 ] || die "a release was made while docs is recorded as failed"
+	info "ok: no release while docs is recorded as failed"
+
+	step "onedeploy release create --yes: a person makes release 5 around the failed build"
+	run_od release create "$PRODUCT" --yes
+	expect_in "$OUT" "automation would not make this release: waiting: docs failed at $(short_of 5)" "release create says what it goes around"
+	expect_in "$OUT" "release 5 of ${PRODUCT} made" "release 5 is made"
+	testing_takes 5 5
+	notes_since
+}
+
+# stage_refused: a pushed document that cannot be a release is refused,
+# gets no number, is not stored and makes nothing.
+stage_refused() {
+	step "a pushed document that cannot be a release: refused, no number, nothing planned or notified"
+	local plans_before notes_before code=0
+	plans_before=$(od plans "$PRODUCT" | wc -l)
+	notes_before=$(notes_count)
+	pushed_doc 9 | sed 's/^format: 1$/format: 2/' >"$WORK/refused.yaml"
+	OUT=$(od release push -f "$WORK/refused.yaml" 2>&1) || code=$?
+	show "$OUT"
+	[ "$code" = 1 ] || die "release push of an invalid document exited $code, expected 1"
+	expect_in "$OUT" "release of ${PRODUCT} refused: " "the master refused the document"
+	run_od releases "$PRODUCT"
+	[ "$(releases_count)" = 5 ] || die "the refused document got a number"
+	info "ok: the refused document got no number"
+	[ "$(od plans "$PRODUCT" | wc -l)" = "$plans_before" ] || die "a plan was made after the refused document"
+	info "ok: nothing was planned"
+	[ "$(notes_count)" = "$notes_before" ] || die "a notification was sent for the refused document"
+	info "ok: nothing was notified"
+}
+
+# pushed_doc writes a release document of version n of the service, as a
+# person writes one for "release push", with a commit no run of the
+# builder has.
+pushed_doc() {
+	local version=$1 commit
+	commit=$(commit_of "by-hand-$version")
+	printf 'format: 1\nproduct: %s\nrevision: %s\nsubject: "demo version %s, written by hand"\ncreated: %s\nspec:\n' \
+		"$PRODUCT" "$commit" "$version" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+	product_file | sed 's/^/  /'
+	printf 'artifacts:\n  %s: { version: "%s", revision: %s }\n' "$IMAGE" "$version" "$commit"
+}
+
 # failed_pass_or_note: testing had a pass after line $1 of the master's log
 # that found the failure it had told already, or plan-failed was told
 # again (which the check then reports).
@@ -897,37 +1151,19 @@ failed_pass_or_note() {
 		[ "$(count_notes "PLAN FAILED ${PRODUCT}/testing")" -gt 1 ]
 }
 
-stage_failures() {
-	step "a release whose document is invalid: rejected, notified once, nothing planned"
-	local plans_before from
-	plans_before=$(od plans "$PRODUCT" | wc -l)
-	release_doc 3 "$(commit_of 3)" | sed 's/^format: 1$/format: 2/' >"$WORK/release-4.yaml"
-	publish 4 "$WORK/release-4.yaml"
-	expect_note "RELEASE REJECTED ${PRODUCT}" "reason: unsupported release format 2"
-	run_od releases "$PRODUCT"
-	expect_in "$OUT" "rejected" "the release is stored as rejected"
-	# Two more looks at the same image, the ping's and the interval's, seen
-	# in the registry's log: the document is not taken or told again.
-	local reads
-	reads=$(registry_reads)
-	run_od release check "$PRODUCT"
-	wait_for 30 "two more reads of the release image by the master" reads_grew "$reads" 2
-	info "ok: the master read $RELEASE_REF:latest $(($(registry_reads) - reads)) more times after the rejection"
-	[ "$(od plans "$PRODUCT" | wc -l)" = "$plans_before" ] || die "a plan was made after the rejected release"
-	info "ok: nothing was planned"
-	[ "$(count_notes "RELEASE REJECTED ${PRODUCT}")" = 1 ] || die "release-rejected was notified $(count_notes "RELEASE REJECTED ${PRODUCT}") times"
-	info "ok: release-rejected was notified once"
-	notes_since
-
-	step "a release whose image does not exist: the plan fails its checks, the environments keep serving"
-	release_doc 9 "$(commit_of 9)" >"$WORK/release-5.yaml"
-	publish 5 "$WORK/release-5.yaml"
-	wait_for 30 "the master to accept release 5" latest_release_is 5
+# stage_missing_image: a release pushed by hand names version 9, which is
+# never built. docs is still recorded as failed, so automation makes no
+# release of the registry's set meanwhile.
+stage_missing_image() {
+	step "a release whose image does not exist (pushed by hand): the plan fails its checks, the environments keep serving"
+	pushed_doc 9 >"$WORK/release-9.yaml"
+	run_od release push -f "$WORK/release-9.yaml"
+	expect_in "$OUT" "release 6 of ${PRODUCT} accepted" "the master took release 6"
 	expect_note "PLAN FAILED ${PRODUCT}/testing"
 	run_od status "$PRODUCT" testing
-	expect_in "$OUT" "automation: plan-failed: the plan of release 5 failed its checks" "status says the plan failed"
+	expect_in "$OUT" "automation: plan-failed: the plan of release 6 failed its checks" "status says the plan failed"
 	step "two more passes of testing (a pin and an unpin of a service no release has): plan-failed is not told again"
-	local args
+	local args from
 	for args in "pin $PRODUCT testing absent 1" "unpin $PRODUCT testing absent"; do
 		from=$(lines_of "$(master_log)")
 		# shellcheck disable=SC2086 # the words of the command
@@ -935,10 +1171,52 @@ stage_failures() {
 		wait_for 30 "a pass of testing after: $args" failed_pass_or_note "$from"
 	done
 	info "ok: testing had two passes after the pin and the unpin (their lines in the log, or a new notification)"
+	step "two more looks at the registry: its set differs from release 6, but docs is recorded as failed"
+	from=$(looks)
+	wait_looks "$from" 2
+	[ "$(releases_count)" = 6 ] || die "a release was made while docs is recorded as failed"
+	info "ok: no release of the registry's set"
 	[ "$(count_notes "PLAN FAILED ${PRODUCT}/testing")" = 1 ] || die "plan-failed was notified $(count_notes "PLAN FAILED ${PRODUCT}/testing") times"
 	info "ok: plan-failed was notified once"
-	expect_serving testing 3 "$(sha_of "${SECRET_TESTING[2]}")"
+	expect_serving testing 5 "$(sha_of "${SECRET_TESTING[2]}")"
 	expect_serving production 3 "$(sha_of "${SECRET_PRODUCTION[1]}")"
+	notes_since
+}
+
+# stage_clean_report: a clean complete report makes the next release of
+# what the registry holds; testing is in sync again.
+stage_clean_report() {
+	step "the builder's run on commit $(short_of 7): docs is built again, web is skipped (a clean report)"
+	report 7 skipped 5 built
+	wait_release 7 "made by automation from the report of $(short_of 7)"
+	wait_status testing "verified release 7 +SYNCED" "release 7 is verified on testing, synced"
+	expect_in "$OUT" "automation: applied: release 7 changes nothing here" "release 7 changes nothing on testing: version 5 of release 5 runs"
+	expect_serving testing 5 "$(sha_of "${SECRET_TESTING[2]}")"
+	notes_since
+}
+
+# stage_bad_description: a description that cannot be used is notified
+# once and makes no release; a good one under a new version does.
+stage_bad_description() {
+	step "a description whose product file lacks the artifact of $SERVICE: no release, notified once"
+	local before from
+	before=$(releases_count)
+	push_description 2 "$(commit_of 8)" broken
+	expect_note "RELEASE FAILED ${PRODUCT}"
+	from=$(looks)
+	wait_looks "$from" 3
+	[ "$(count_notes "RELEASE FAILED ${PRODUCT}")" = 1 ] || die "release-failed was notified $(count_notes "RELEASE FAILED ${PRODUCT}") times"
+	info "ok: release-failed was notified once over three looks"
+	[ "$(releases_count)" = "$before" ] || die "a release was made of a description that cannot be used"
+	info "ok: the number of releases is unchanged"
+	expect_next "cannot be made: description:" "release next says why no release can be made"
+	notes_since
+
+	step "the builder's run on commit $(short_of 9): a good description as version 3, then a clean report"
+	push_description 3 "$(commit_of 9)"
+	report 9 skipped 5 built
+	wait_release 8 "made by automation from the report of $(short_of 9)"
+	wait_status testing "verified release 8 +SYNCED" "release 8 is verified on testing, synced"
 	notes_since
 }
 
@@ -949,7 +1227,7 @@ stage_rollback() {
 	wait_status testing "SYNCED +HOLD" "testing is synced and on hold"
 	expect_in "$OUT" "HOLD (by demo: " "status says who put testing on hold and why"
 	expect_in "$OUT" "automation: off (hold)" "status says automation is off"
-	expect_serving testing 2 "$(sha_of "${SECRET_TESTING[2]}")"
+	expect_serving testing 4 "$(sha_of "${SECRET_TESTING[2]}")"
 	notes_since
 }
 
@@ -963,6 +1241,10 @@ stage_end() {
 		step "onedeploy status ${PRODUCT} $env"
 		run_od status "$PRODUCT" "$env"
 	done
+	step "onedeploy releases ${PRODUCT}"
+	run_od releases "$PRODUCT"
+	step "onedeploy audit"
+	run_od audit
 	step "the notifications sent (titles, as onenotify got them)"
 	local f
 	for f in $(find "$WORK/notify/calls" -type f | sort); do
@@ -991,23 +1273,25 @@ stage_tokens() {
 # stage_no_value_anywhere searches the logs of the master, the agents, the
 # registry and the stand-in, the notifications, the master's database, the
 # agents' files (but the secret files) and the demo's own output for the
-# values of the secrets. The values are given to grep in a file, never on
-# its command line.
+# values of the secrets and for the publisher token. The values are given
+# to grep in a file, never on its command line.
 stage_no_value_anywhere() {
-	step "no log, notification or output holds a value of the secret"
+	step "no log, notification or output holds a value of the secret or the publisher token"
 	local patterns="$WORK/patterns" v found
 	: >"$patterns"
 	chmod 600 "$patterns"
 	for v in "${SECRET_TESTING[@]:1}" "${SECRET_PRODUCTION[@]:1}"; do
 		printf '%s\n' "$v" >>"$patterns"
 	done
+	cat "$WORK/builder/report.token" >>"$patterns"
 	grep -rqF -f "$patterns" "$(secrets_dir_of testing)" || die "the search does not find the values in their own files"
-	info "ok: the search finds the values in the agent's secret files (it works)"
+	grep -qF -f "$patterns" "$WORK/builder/header" || die "the search does not find the publisher token in the builder's header file"
+	info "ok: the search finds the values in the agent's secret files and the token in the builder's file (it works)"
 	found=$(grep -rlF -f "$patterns" --exclude-dir='*.secrets' \
 		"$WORK/master" "$WORK/agent-testing" "$WORK/agent-production" "$WORK/registry/registry.log" \
 		"$WORK/notify" "$WORK/output.log" "$WORK/openbao/openbao.log" 2>/dev/null || true)
-	[ -z "$found" ] || die "a value of the secret is in: $found"
-	info "ok: no value in the logs of the master, the agents, the registry and the provider, the notifications, the database or the demo's output"
+	[ -z "$found" ] || die "a value of the secret or the publisher token is in: $found"
+	info "ok: no value and no token in the logs of the master, the agents, the registry and the provider, the notifications, the database or the demo's output"
 	rm -f "$patterns"
 }
 
@@ -1024,18 +1308,24 @@ export XDG_CONFIG_HOME="$WORK/xdg" # no client.yaml of the person running the de
 
 build_all
 start_registry
-build_images
 start_openbao
 write_first_secrets
 start_master
 start_agents
 stage_before_releases
-stage_first_release
+stage_approve
+stage_restart_auto
+release_by_report 2
 release_to_both 2 2
 stage_rotate_secret
 stage_pin
 stage_hold
-stage_failures
+stage_modified
+stage_not_done
+stage_refused
+stage_missing_image
+stage_clean_report
+stage_bad_description
 stage_rollback
 stage_end
 stage_tokens

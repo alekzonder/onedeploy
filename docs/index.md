@@ -34,7 +34,8 @@ the first version leaves out is listed under [Status](#status).
 | Environment | A named place a product runs in: `testing`, `production`. Everything is tracked per pair product and environment. |
 | Service | One thing the product runs, deployed by one module. |
 | Product file | `.onedeploy.yaml` in the repository: the services, the module and the params of each, and the environments each one is in. See [the product file](/product-file). |
-| Release | A document onebuilder publishes for a commit: the product file of that commit and the artifact (image, version, commit) of every build. It never changes; the master numbers them per product. See [the release document](/release-document). |
+| Release | A document the master makes of what the registry holds: the product file read from the description image and the version (and commit) of every image the services follow. It never changes; the master numbers them per product. See [the release document](/release-document). |
+| Report | What the builder tells the master after a run: how every build of a commit ended. A clean report lets the master release; a failed build holds it. See [the builder's report](/release-document#the-builders-report). |
 | State | The complete, self-contained description of what should run in one environment of one product. It holds no reference to a release. See [the state document](/state). |
 | Revision | One state an environment was given, numbered per environment. The newest is the desired state. See [history](/history). |
 | Plan | What an apply would change on every host, with the results of checks, stored before anything is touched. See [plan and apply](/plan-and-apply). |
@@ -46,13 +47,15 @@ the first version leaves out is listed under [Status](#status).
 The path of a change:
 
 ```text
-git ─► onebuilder ─► registry (images) + release document
-                              │  onedeploy release push
-                              ▼
-            master: release ─► plan ─► apply ─► new revision
-                              │  tasks
-                              ▼
-            agent on each host ─► module (docker) ─► containers
+git ─► onebuilder ─► registry: the images of the services
+            │                  and the image with .onedeploy.yaml
+            │ the report of a run      ▲
+            ▼                          │ the master reads labels and the file
+          master: release N ◄──────────┘ (by itself, or "onedeploy release create")
+            │  plan ─► apply ─► new revision
+            │  tasks
+            ▼
+          agent on each host ─► module (docker) ─► containers
 ```
 
 ## Status
@@ -60,7 +63,7 @@ git ─► onebuilder ─► registry (images) + release document
 | | Works today | Not yet |
 |---|---|---|
 | Documents | The product file, the release and the state document: strict parsing, merging, `validate`, deriving a state from a release, comparing two states. | |
-| Master | `onedeploy server`: the store, the HTTP API with its OpenAPI document, tokens of three kinds, the audit log, releases (pushed, or taken from the registry: see [the release document](/release-document)), plans with checks (with the versions of secrets in OpenBao), deployments, revisions, rollback and retry. | Retention of old plans and deployments. |
+| Master | `onedeploy server`: the store, the HTTP API with its OpenAPI document, tokens of three kinds, the audit log, releases made from the registry by the master itself or by a person, and pushed ones (see [the release document](/release-document)), the builder's reports, plans with checks (with the versions of secrets in OpenBao), deployments, revisions, rollback and retry. | Retention of old plans and deployments. |
 | Agent | `onedeploy agent`: registration, long polls, tasks, its own state and journal, status reports, [secret files](/secrets) read from OpenBao. | |
 | Commands | The client commands: `release`, `plan`, `apply`, `rollback`, `retry`, `status`, `history`, `state`, `releases`, `plans`, `deployments`, `logs`, `agents`, `audit`, `pin`, `unpin`, `pins`, `hold`, `resume`; and `validate`, `module list`, `version`. See [the command line](/cli). | |
 | Modules | The protocol and the SDK `pkg/module`; the `docker` module with the rolling update. | |

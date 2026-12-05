@@ -16,10 +16,13 @@ itself in a `.onedeploy.yaml` file in its repository.
 
 ## What it does
 
-- **Releases from the registry.** The build system publishes a release as a
-  tiny image with `/release.yaml`; the master reads `<ref>:latest` on a
-  timer or when pinged (`onedeploy release check`). `onedeploy release
-  push` takes a document directly.
+- **Releases from the registry.** The builder pushes the images of the
+  services and an ordinary image that holds `.onedeploy.yaml`, and reports
+  each run to the master. The master reads the versions in the registry and
+  makes the release itself (`release: auto`), or a person makes it with
+  `onedeploy release create` after `onedeploy release next` showed what it
+  would hold (`release: approve`). A build that failed holds automation
+  back. `onedeploy release push` takes a document directly.
 - **Automation.** For every environment the master works out the target
   (the latest release, or for an environment with `after` the last release
   verified there, with its pins and the latest secret versions) and builds
@@ -69,11 +72,14 @@ To see all of it on your local docker in one command, from a clone:
     make demo
 
 In a few minutes it runs a master, two agents (testing and production)
-and the docker module; publishes releases to a registry of its own, which
-automation deploys to testing by itself while production waits for an
-apply; rotates a secret; shows pin, hold, a refused release, a plan that
-fails its checks and a rollback; and checks every step, the notifications
-and that no log holds the secret.
+and the docker module. It pushes images to a registry of its own and
+reports the builds as the builder does: the first release is made with
+`release create`, the next ones by the master itself, and automation
+deploys them to testing while production waits for an apply. It shows a
+version built from a modified tree, a failed build that holds the releases
+back, a release that fails its checks, a description that cannot be used,
+a secret rotation, pin, hold and a rollback. Every step, the notifications
+and the absence of the secret from every log are checked.
 
 It needs Go, Docker with the `docker compose` plugin, `curl`, `sha1sum`,
 `sha256sum`, `pgrep`, and either a statically linked `busybox` in `PATH`

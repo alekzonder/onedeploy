@@ -42,16 +42,16 @@ Rules for anyone (human or AI agent) changing this repository.
 | `internal/names` | name rules |
 | `internal/params` | free-form params: read as written, merge, compare |
 | `internal/spec` | the product file `.onedeploy.yaml` |
-| `internal/release` | the release document |
-| `internal/registry` | minimal client of a docker registry: the digest of a tag, one file from an image's layers; `registrytest`: a fake registry for tests |
-| `internal/intake` | release intake: `Accept` of pushed documents, the reader of the set of a product in the registry and the watcher that looks at it (`registry` section) |
+| `internal/release` | the release document: parsing, the digest, the images it names and how it was made |
+| `internal/registry` | minimal client of a docker registry: the digest of a tag, the labels of an image, one file from an image's layers; `registrytest`: a fake registry for tests (labelled images, tags, held requests) |
+| `internal/intake` | release intake: `Accept` of pushed documents; the reader of a product's set in the registry (the description image and the followed images); the builder's report; the decision on a set; the watcher that looks at the registry, answers `release next`/`create` and makes the releases of `release: auto` |
 | `internal/state` | the state document, deriving and diffing |
 | `internal/schema` | JSON Schema validation |
 | `internal/modules` | module discovery and process execution |
 | `internal/testmods` | module executables for tests, including a fake one; `registry`: the test registry `onedeploy-test-registry` of `make demo` and `make e2e`; `openbao`: the KV v2 stand-in `onedeploy-test-openbao` of `make demo`; `fakeonenotify`: an onenotify that records its calls (none of them a release asset) |
 | `internal/configfile` | what the config files of the master and the agent share: strict decoding, durations, paths |
 | `internal/api` | JSON types of the HTTP API, shared by the master, the agent and the client |
-| `internal/store` | the master's SQLite database: schema, migrations, queries |
+| `internal/store` | the master's SQLite database: schema, migrations, queries (releases and who made them, the builder's reports and the outcomes of builds) |
 | `internal/server` | the master's HTTP API: routes, token auth, audit, the OpenAPI document |
 | `internal/server/config` | the master's config file `server.yaml` |
 | `internal/server/tasks` | the queue of the tasks the master hands to agents |
@@ -62,13 +62,13 @@ Rules for anyone (human or AI agent) changing this repository.
 | `internal/deployer` | applies plans: deployments, their steps, resuming after a restart |
 | `internal/client` | the HTTP client of the master's API |
 | `internal/agent` | the agent: registration, long poll, running tasks with modules, its state |
-| `internal/e2e` | end-to-end test: master, agents and commands in one process, fake module; automation, the registry watcher and secrets with fakes |
+| `internal/e2e` | end-to-end test: master, agents and commands in one process, fake module; automation, releases from a fake registry with the builder's reports (`auto` and `approve`, the publisher token), and secrets with fakes |
 | `internal/cli` | cobra commands |
 | `internal/installsh` | tests of `install.sh` |
 | `docs/` | user documentation (Blume site); `docs/superpowers/`: the design and the plans |
 | `install.sh`, `scripts/`, `.github/workflows/` | installer, helper scripts, CI |
-| `scripts/local-demo.sh` | `make demo`: master with automation, two agents and the docker module on the local docker, releases from the test registry, secrets, notifications; creates and removes only `onedeploy-demo*` objects, by exact name, never prune |
-| `examples/` | one document of each kind and the config files, loaded by the tests; `examples/systemd/`: systemd units of the master and the agent |
+| `scripts/local-demo.sh` | `make demo`: master with automation, two agents and the docker module on the local docker; releases the master makes from the images in the test registry (`onedeploy-demo/app`, `onedeploy-demo/deploy-config`), the builder played by `docker build --label`, `docker push` and `curl` with a publisher token; `release: approve` then `auto`, secrets, notifications; creates and removes only `onedeploy-demo*` objects, by exact name, never prune |
+| `examples/` | one document of each kind (the product file, a release, a state) and the config files of the master (with `release` and `registry`) and the agent, loaded by the tests; `examples/systemd/`: systemd units of the master and the agent |
 
 ## Design rules that must hold
 
