@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/alekzonder/onedeploy/internal/api"
 	"github.com/alekzonder/onedeploy/internal/release"
 	"github.com/alekzonder/onedeploy/internal/server/config"
 	"github.com/alekzonder/onedeploy/internal/store"
@@ -48,13 +49,16 @@ func SourceOf(product string, r config.Registry) Source {
 // Watcher looks at the set of every product that has a registry section:
 // every registry.interval, when asked (Check, Look), and remembers the
 // last look in memory. It judges the remembered set (Judge) and makes a
-// release of it when a person asks (Create).
+// release of it when a person asks (Create). After every successful look
+// at a product with release: auto it makes the release when the decision
+// has a rule, and tells of a set that cannot make a release (OnUnusable).
 type Watcher struct {
 	st  *store.Store
 	cfg *config.Config
 	log *slog.Logger
 
-	onRelease func(product string, row store.ReleaseRow) // see OnRelease; nil: none
+	onRelease  func(product string, row store.ReleaseRow) // see OnRelease; nil: none
+	onUnusable func(product string, set *Set)             // see OnUnusable; nil: none
 
 	// life ends when the context of Run ends: the looks Look starts run
 	// under it, and Run waits for them (looks) before it returns.
@@ -77,9 +81,13 @@ type watch struct {
 	product string
 	reg     config.Registry
 	reader  *Reader
+	auto    bool          // release: auto
 	wake    chan struct{} // one ping waits at most
 
 	run sync.Mutex // held by the look that runs, and by Create: one at a time
+	// told is the Key and Reason of the unusable set told of last, under
+	// run; in memory only.
+	told string
 
 	mu    sync.Mutex // guards what follows
 	look  Look
@@ -95,7 +103,7 @@ func NewWatcher(st *store.Store, cfg *config.Config, log *slog.Logger) *Watcher 
 	w.life, w.endLife = context.WithCancel(context.Background())
 	for name, p := range cfg.Products {
 		if p.Registry.Description != "" {
-			w.products[name] = &watch{product: name, reg: p.Registry,
+			w.products[name] = &watch{product: name, reg: p.Registry, auto: p.Release == config.ReleaseAuto,
 				reader: NewReader(SourceOf(name, p.Registry)), wake: make(chan struct{}, 1)}
 		}
 	}
@@ -108,6 +116,11 @@ func (w *Watcher) Now() time.Time { return w.now() }
 // OnRelease sets the function told of every release the watcher makes;
 // call it before Run and before Create.
 func (w *Watcher) OnRelease(f func(product string, row store.ReleaseRow)) { w.onRelease = f }
+
+// OnUnusable sets the function told, once per Key and Reason, of a set of
+// a product with release: auto that cannot make a release; call it
+// before Run. It is called under the product's lock and must not block.
+func (w *Watcher) OnUnusable(f func(product string, set *Set)) { w.onUnusable = f }
 
 // Run looks at every product with a registry section, each in its own
 // loop, until ctx ends; then the looks Look started end too. It returns
@@ -288,7 +301,8 @@ func sleep(ctx context.Context, d time.Duration) bool {
 }
 
 // lookAt reads the set once, within CheckTimeout, after the look that
-// runs; not when the newest look ended less than fresh ago.
+// runs; not when the newest look ended less than fresh ago. After a
+// successful read of a product with release: auto it acts on the set.
 func (w *Watcher) lookAt(ctx context.Context, p *watch, fresh time.Duration) {
 	p.run.Lock()
 	defer p.run.Unlock()
@@ -302,6 +316,73 @@ func (w *Watcher) lookAt(ctx context.Context, p *watch, fresh time.Duration) {
 		return // the master stops
 	}
 	w.record(p, set, err)
+	if err == nil && p.auto {
+		w.act(p)
+	}
+}
+
+// autoAction is the audit action of a release the watcher makes on its
+// own, the action of the route that makes one for a person.
+const autoAction = "release.create"
+
+// act does what release: auto does after a successful look, under the
+// product's lock: it makes the release of a set ready with a rule, and
+// tells once of a set that cannot make one; anything else waits. A
+// failure is logged: the next look tries again.
+func (w *Watcher) act(p *watch) {
+	l, d, _, err := w.judge(p)
+	if err != nil {
+		w.log.Error("judge the set of the registry", "product", p.product, "error", err)
+		return
+	}
+	switch {
+	case d.State == StateReady && d.Rule != "":
+		w.autoRelease(p, l.Set, d)
+	case d.State == StateUnusable:
+		w.unusable(p, l.Set)
+	}
+}
+
+// autoRelease makes the release of a set ready with a rule, under the
+// token name By, and audits it.
+func (w *Watcher) autoRelease(p *watch, set *Set, d Decision) {
+	madeBy, from := store.MadeByRegistry, "the versions in the registry"
+	if d.Rule == RuleReport {
+		madeBy, from = store.MadeByReport, "the report"
+		if d.Report != nil && d.Report.Revision != "" {
+			from += " of " + short(d.Report.Revision)
+		}
+	}
+	// release logs a failure to mark the report used and goes on: the
+	// report then stays in force until wait runs out, and the next look
+	// releases by it again only if the set changed (an unchanged set is
+	// nothing new against this release).
+	row, err := w.release(p.product, set, d, madeBy, "")
+	if err != nil {
+		w.log.Error("make a release from the registry", "product", p.product, "error", err)
+		return
+	}
+	w.log.Info("release made", "product", p.product, "release", row.Number, "made_by", madeBy)
+	e := api.AuditEntry{Token: By, Action: autoAction, Product: p.product,
+		Detail: fmt.Sprintf("release %d made from %s", row.Number, from), OK: true}
+	if err := w.st.Audit(e); err != nil {
+		w.log.Error("write the audit log", "action", autoAction, "token", By, "error", err)
+	}
+}
+
+// unusable tells of a set that cannot make a release, once per its Key
+// and Reason (the last one told is remembered: the same set is told of
+// again only after another); no number is spent.
+func (w *Watcher) unusable(p *watch, set *Set) {
+	told := set.Key() + "\n" + set.Reason
+	if told == p.told {
+		return
+	}
+	p.told = told
+	w.log.Warn("a release cannot be made", "product", p.product, "reason", set.Reason)
+	if w.onUnusable != nil {
+		w.onUnusable(p.product, set)
+	}
 }
 
 // record remembers a look. A failure keeps the set and is logged at warn

@@ -17,7 +17,7 @@ const releaseAccepted = "accepted"
 // How a release came to be (ReleaseRow.MadeBy).
 const (
 	MadeByReport   = "report"   // the master made it from a run report of the builder
-	MadeByRegistry = "registry" // the master took release.yaml of the release image
+	MadeByRegistry = "registry" // the master made it from versions in the registry that no report named
 	MadeByCreate   = "create"   // a person or a pipeline asked the master to make it
 	MadeByPush     = "push"     // a release document pushed to the master
 )

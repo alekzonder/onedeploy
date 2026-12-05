@@ -420,6 +420,12 @@ Prints `release <n> of <product> accepted`, or `already known as release
 another product) is refused and not stored, and takes no number: the
 command prints `release of <product> refused: <reason>` and exits 1.
 
+In a product with `release: auto` a document pushed by hand is followed,
+at the next look, by a release of what the registry holds: the set is
+compared with the last release, whoever made it, unless a build is
+recorded as not done (see [when a release is
+made](/release-document#when-a-release-is-made)).
+
 It takes a user token: a publisher token may only send the builder's
 report (the master answers 403).
 

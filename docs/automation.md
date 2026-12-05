@@ -18,6 +18,10 @@ person's carry the name of their token (`by automation` in `plans`,
 `deployments` and `history`). Who can make automation deploy is whoever can
 give the master a release: see [`release push`](/cli#onedeploy-release-push)
 and [what the master reads in the registry](/release-document#what-the-master-reads-in-the-registry).
+A product with `release: auto` makes its releases by itself of the images
+the builder pushed to the registry (see [when a release is
+made](/release-document#when-a-release-is-made)); such a release starts
+automation of the environments like a pushed one, with no command.
 
 A master upgraded from a version without automation starts with
 automation on for every environment: at the first start an environment
@@ -104,7 +108,8 @@ head line.
 
 An environment is reconciled when:
 
-- a release of its product is accepted;
+- a release of its product is accepted: pushed, made by `release create`,
+  or made by the master itself (`release: auto`);
 - one of its pins is set or removed;
 - a deployment of the environment ends;
 - the verified release of the environment its `after` names grows;
@@ -230,7 +235,9 @@ When notify is enabled, each event is also sent as a
 [notification](/notifications) through onenotify, with the changed
 services, the source, and for a failure the step, its error and the last
 lines of its log; an agent that goes offline or comes back is notified
-too.
+too, and so is, with `release: auto`, a set in the registry that cannot
+make a release (`release-failed`, before automation of the environments
+has anything to do).
 
 ## What status shows
 

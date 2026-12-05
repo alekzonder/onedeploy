@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/alekzonder/onedeploy/internal/api"
+	rt "github.com/alekzonder/onedeploy/internal/registry/registrytest"
+	"github.com/alekzonder/onedeploy/internal/server/config"
 	"github.com/alekzonder/onedeploy/internal/store"
 )
 
@@ -230,6 +232,48 @@ func TestStatusSaysWhyAutomationWaits(t *testing.T) {
 	waitFor(t, "the reason gone on production", func() bool { return status("production").AutomationWaiting == "" })
 	if st := status("testing"); st.AutomationWaiting != "" {
 		t.Errorf("testing: %+v", st)
+	}
+	cancel()
+	if err := <-stopped; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// newAutoSetEnv is newSetEnv whose crafter has release: auto, with the
+// options given.
+func newAutoSetEnv(t *testing.T, opts ...Option) *setEnv {
+	t.Helper()
+	reg := rt.New(t, "crafter/deploy-config")
+	cfg := registryConfig(reg)
+	p := cfg.Products["crafter"]
+	p.Release = config.ReleaseAuto
+	cfg.Products["crafter"] = p
+	return &setEnv{env: newEnvWithOptions(t, cfg, opts...), reg: reg,
+		desc: reg.RefOf("crafter/deploy-config"), api: reg.RefOf("crafter/api"), wb: reg.RefOf("crafter/web")}
+}
+
+// cleanReport is a report of the builder whose every build is done.
+const cleanReport = `{"format":1,"revision":"a1b2c3d4e5f60718293a4b5c6d7e8f9012345678","subject":"fix login redirect","complete":true,"builds":[{"build":"api","status":"built"},{"build":"web","status":"skipped"}]}`
+
+// TestAutoReleaseTriggersAutomation: a release the watcher makes on its
+// own is planned by automation like a pushed one, with no command.
+func TestAutoReleaseTriggersAutomation(t *testing.T) {
+	e := newAutoSetEnv(t, WithAutomation())
+	e.withRunner()
+	e.withDeployRunner()
+	e.hello()
+	e.description("4")
+	e.image("crafter/api", "15")
+	e.image("crafter/web", "32")
+	e.report(e.publisher, cleanReport)
+	_, stopped, cancel := e.start()
+	waitFor(t, "the plan of release 1 on testing", func() bool {
+		plans, err := e.st.Plans("crafter", "testing", 0)
+		return err == nil && len(plans) > 0 && plans[len(plans)-1].Source == "release 1" && plans[len(plans)-1].Auto
+	})
+	row, err := e.st.LatestRelease("crafter")
+	if err != nil || row.Number != 1 || row.MadeBy != store.MadeByReport || row.Revision != reportCommit {
+		t.Fatalf("release %+v %v", row, err)
 	}
 	cancel()
 	if err := <-stopped; err != nil {

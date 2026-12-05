@@ -34,13 +34,14 @@ const (
 // The kinds that are not events of automation (those are the
 // reconciler's Event kinds).
 const (
-	KindAgentOffline = "agent-offline"
-	KindAgentOnline  = "agent-online"
+	KindReleaseFailed = "release-failed"
+	KindAgentOffline  = "agent-offline"
+	KindAgentOnline   = "agent-online"
 )
 
 // Kinds are every kind of notification, in the order of the
 // documentation; notify.on of the configuration names some of them.
-var Kinds = []string{reconciler.EventPlanReady, reconciler.EventPlanFailed,
+var Kinds = []string{KindReleaseFailed, reconciler.EventPlanReady, reconciler.EventPlanFailed,
 	reconciler.EventApplySucceeded, reconciler.EventApplyFailed, KindAgentOffline, KindAgentOnline}
 
 // maxText is the longest text, in bytes.
@@ -73,6 +74,9 @@ const (
 
 // maxServices is how many changed services a text lists.
 const maxServices = 30
+
+// maxImages is how many images of a set a text lists.
+const maxImages = 30
 
 // Message is one notification.
 type Message struct {
@@ -140,6 +144,42 @@ func Text(e reconciler.Event, d Details) Message {
 	}
 	b.line("%s", e.Text)
 	return b.message(e.Kind, LevelInfo, strings.ToUpper(e.Kind)+" "+pair)
+}
+
+// Image is an image of a set of the registry, as the master read it.
+type Image struct {
+	Ref      string
+	Version  string // "" when it was not read
+	Revision string
+	Modified bool
+}
+
+// ReleaseFailed is the notification of a set of the registry that cannot
+// make a release: the reason, the description and the images it follows.
+func ReleaseFailed(product, reason string, description Image, images []Image) Message {
+	var b text
+	b.multi("reason: ", reason)
+	b.raw("description: " + value(description.Ref) + " " + imageVersion(description))
+	for i, im := range images {
+		if i == maxImages {
+			b.line("… and %d more", len(images)-maxImages)
+			break
+		}
+		b.raw(value(im.Ref) + ": " + imageVersion(im))
+	}
+	b.foot("look: onedeploy release next %s", product)
+	return b.message(KindReleaseFailed, LevelError, "RELEASE FAILED "+product)
+}
+
+// imageVersion is "15 (a1b2c3d, modified tree)", or "not read".
+func imageVersion(im Image) string {
+	if im.Version == "" {
+		return "not read"
+	}
+	if c := value(state.CommitText(im.Revision, im.Modified)); c != "" {
+		return value(im.Version) + " (" + c + ")"
+	}
+	return value(im.Version)
 }
 
 // AgentOffline is the notification of an agent that went offline (silent

@@ -241,7 +241,8 @@ distinct error, and goes on looking; `the registry answers again` is
 logged when it does.
 
 What the master makes of a set (`release: auto` or `approve`) is the
-product's `release` key in the [master's configuration](/server#products).
+product's `release` key in the [master's configuration](/server#products):
+see [when a release is made](#when-a-release-is-made).
 
 ### Bounds of reading
 
@@ -332,8 +333,9 @@ Versions never come from a report: the master takes them from the
 registry, and the report only says how a run on a commit ended. A report
 that changed something makes the master look at the registry at once (as a
 [ping](/cli#onedeploy-release-check)); what it then does with the set is
-in [the next release](/api#the-next-release): a clean report lets
-automation release the set, a build not done holds it. A product without a
+in [when a release is made](#when-a-release-is-made) and [the next
+release](/api#the-next-release): a clean report lets automation release
+the set, a build not done holds it. A product without a
 `registry` section takes reports too.
 
 The answer is 202 with whether the report is clean and what is not done:
@@ -347,6 +349,65 @@ The call is audited as `build.report`: `report of a1b2c3d: 3 builds, not
 done: web failed`, `report of a1b2c3d: 3 builds, clean`, or `the same
 report again`. A `publisher` token may send only this, and only for its own
 product.
+
+## When a release is made
+
+With `release: auto` the master makes a release by itself after a look
+that read the set, when the set is ready (not equal to the last release,
+whoever made that one) and:
+
+1. a **clean report** is in force: a report whose every named build is
+   done. What is recorded of builds it does not name does not matter: a
+   run that built only `api` (`onebuilder --build api`) releases even when
+   `web` failed in an earlier run. This is the way out of a failed build.
+   The release carries the report's commit and subject (`release show`
+   says `made by automation from the report of a1b2c3d`). A clean report is in force for
+   `registry.wait` from when it arrived, and makes one release: it stops
+   being in force when a release was made by it, when the next report
+   arrives (then that one decides), and when `wait` runs out. A report
+   that is not clean cancels a clean one in force;
+2. or no build is recorded as not done, and the set has not changed for
+   `registry.wait`: versions nobody reported (the report was lost, an image
+   was pushed by hand) are released by the master itself, without a
+   commit (`made by automation from the versions in the registry`).
+
+While a build is recorded as not done and no clean report is in force,
+the master never makes a release by itself, however long it waits; also
+after a release made around the failed build (by a clean report that did
+not name it, or by `release create`). The way on is a new report or
+[`onedeploy release create`](#making-a-release-by-hand).
+
+Whatever becomes ready while a clean report is in force is released by
+it: a look that fails, or a registry that shows a new tag late, is
+covered, and so is a version pushed within `wait` after a report that
+found nothing new. So `wait` should be shorter than the time between two
+runs of the builder.
+
+A release made by the master is audited under the name `registry` as
+`release.create` (`release 9 made from the report of a1b2c3d`, `release 9
+made from the versions in the registry`), logged as `release made`, and
+automation of the environments takes it like a pushed one. A store that
+fails is logged and the next look tries again.
+
+With `release: approve` the master makes no release by itself: `release
+next` shows the same decision and a person makes the release.
+
+In both modes a set equal to the last release makes no release, and a set
+that cannot make a release (unusable) gets no number. With `release:
+auto` such a set is logged at warn (`a release cannot be made`) and told
+once per set and reason as the [notification](/notifications#release-failed)
+`RELEASE FAILED crafter`; the master remembers what it told in memory
+only, so after a restart it may be told once more. With `release: approve`
+`release next` and `release create` show the reason. A set that is waiting
+for a tag is neither: it waits.
+
+In a product with `release: auto` a document pushed by hand
+(`onedeploy release push`) is followed, at the next look, by a release of
+what the registry holds: the set is compared with the last release,
+whoever made it, and differs from a pushed document unless it has the
+same versions. The rules above apply to it as to any set: it is released
+after `wait` without a change, or by a clean report, and not while a build
+is recorded as not done.
 
 ## Making a release by hand
 

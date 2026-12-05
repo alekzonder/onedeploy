@@ -185,6 +185,7 @@ func New(cfg *config.Config, st *store.Store, log *slog.Logger, opts ...Option) 
 	s.setUpAutomation()
 	s.watcher = intake.NewWatcher(st, cfg, log)
 	s.watcher.OnRelease(func(product string, row store.ReleaseRow) { s.releaseAccepted(product, row.Number) })
+	s.watcher.OnUnusable(s.releaseFailed)
 	s.routes = s.routeTable()
 	return s
 }

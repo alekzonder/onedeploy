@@ -1,18 +1,46 @@
 package server
 
 import (
+	"context"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/alekzonder/onedeploy/internal/api"
+	"github.com/alekzonder/onedeploy/internal/intake"
 	"github.com/alekzonder/onedeploy/internal/notify"
 	"github.com/alekzonder/onedeploy/internal/reconciler"
+	rt "github.com/alekzonder/onedeploy/internal/registry/registrytest"
 	"github.com/alekzonder/onedeploy/internal/server/config"
 	"github.com/alekzonder/onedeploy/internal/state"
 	"github.com/alekzonder/onedeploy/internal/testmods"
 )
+
+// TestReleaseFailedIsNotified: a set of the registry that cannot make a
+// release is told about once, with the reason and the images; no release
+// is stored.
+func TestReleaseFailedIsNotified(t *testing.T) {
+	e := newAutoSetEnv(t)
+	rec := e.recordNotifications()
+	e.image("crafter/deploy-config", "5", rt.File{Name: ".onedeploy.yaml",
+		Body: []byte("product: crafter\ndefaults: {module: docker}\nservices:\n  web: {environments: {testing: {}}}\n")})
+	for range 3 {
+		if l, _ := e.s.watcher.Look(context.Background(), "crafter"); l.Set == nil || l.Set.State != intake.SetUnusable {
+			t.Fatalf("look %+v", l)
+		}
+	}
+	msgs := rec.all()
+	if len(msgs) != 1 || msgs[0].Title != "RELEASE FAILED crafter" || msgs[0].Kind != notify.KindReleaseFailed || msgs[0].Level != notify.LevelError ||
+		!strings.HasPrefix(msgs[0].Text, "reason: description: ") ||
+		!strings.Contains(msgs[0].Text, "\ndescription: "+e.desc+" 5\n") ||
+		!strings.HasSuffix(msgs[0].Text, "\nlook: onedeploy release next crafter") {
+		t.Fatalf("%+v", msgs)
+	}
+	if row, err := e.st.LatestRelease("crafter"); err != nil || row != nil {
+		t.Errorf("stored %+v %v", row, err)
+	}
+}
 
 // TestEventsAreNotifiedWithTheirDetails: the events of automation are
 // logged as before and notified with what the store knows: the release's

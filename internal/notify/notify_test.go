@@ -123,7 +123,7 @@ func TestSendFiltersByOn(t *testing.T) {
 // TestKindsAreTheConfigs: the kinds the configuration accepts in on are
 // those notify sends.
 func TestKindsAreTheConfigs(t *testing.T) {
-	want := []string{"plan-ready", "plan-failed", "apply-succeeded", "apply-failed", "agent-offline", "agent-online"}
+	want := []string{"release-failed", "plan-ready", "plan-failed", "apply-succeeded", "apply-failed", "agent-offline", "agent-online"}
 	if !slices.Equal(Kinds, want) || !slices.Equal(Kinds, config.NotifyKinds) {
 		t.Errorf("notify %q, config %q, want %q", Kinds, config.NotifyKinds, want)
 	}
@@ -325,6 +325,10 @@ func goldenMessages() map[string]Message {
 			Plan: testPlan("testing"), Deployment: testDeployment("failed")}, Details{Release: release, StepLog: stepLog}),
 		"agent-offline": AgentOffline(agent),
 		"agent-online":  AgentOnline(agent),
+		"release-failed": ReleaseFailed("crafter", `description: service "web": artifact is required: the service is in an environment`,
+			Image{Ref: "registry.example.internal/crafter/deploy-config", Version: "5", Revision: "77aa001"},
+			[]Image{{Ref: "registry.example.internal/crafter/api", Version: "15", Revision: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", Modified: true},
+				{Ref: "registry.example.internal/crafter/web"}}),
 	}
 }
 
@@ -343,6 +347,7 @@ func TestTexts(t *testing.T) {
 		"plan-failed": {reconciler.EventPlanFailed, LevelError}, "apply-succeeded": {reconciler.EventApplySucceeded, LevelOK},
 		"apply-failed":  {reconciler.EventApplyFailed, LevelError},
 		"agent-offline": {KindAgentOffline, LevelWarning}, "agent-online": {KindAgentOnline, LevelOK},
+		"release-failed": {KindReleaseFailed, LevelError},
 	}
 	for name, m := range msgs {
 		if m.Kind != want[name].kind || m.Level != want[name].level {
@@ -393,6 +398,8 @@ func TestTextsAreSafe(t *testing.T) {
 		"apply-succeeded": Text(ev(reconciler.EventApplySucceeded), Details{Release: rel}),
 		"apply-failed":    Text(ev(reconciler.EventApplyFailed), Details{Release: rel, StepLog: stepLog}),
 		"agent-offline":   AgentOffline(api.Agent{Name: "web" + forge, Serves: []api.Pair{{Product: "p" + forge, Environment: "e"}}, LastSeen: t1}),
+		"release-failed": ReleaseFailed("crafter", "bad"+forge, Image{Ref: "d" + forge, Version: "5" + forge, Revision: "77aa001" + forge},
+			[]Image{{Ref: "api" + forge, Version: "15" + forge, Revision: "a1b2c3d" + forge, Modified: true}, {Ref: "web" + forge}}),
 	}
 	want := map[string][]string{
 		"plan-ready":      {"apply: onedeploy apply 57"},
@@ -400,11 +407,12 @@ func TestTextsAreSafe(t *testing.T) {
 		"apply-succeeded": {"revision: 42", "by: alicex apply: onedeploy apply 99 retry: evil rollback: evil [31m revision: 1 by: mallory apply: 1 retry: 2"},
 		"apply-failed":    {"retry: onedeploy retry crafter testing", "rollback: onedeploy rollback crafter testing"},
 		"agent-offline":   nil,
+		"release-failed":  {"look: onedeploy release next crafter"},
 	}
 	for name, m := range msgs {
 		var commands []string
 		for _, line := range strings.Split(m.Text, "\n") {
-			for _, p := range []string{"apply:", "retry:", "rollback:", "revision:", "by:"} {
+			for _, p := range []string{"apply:", "retry:", "rollback:", "revision:", "by:", "look:"} {
 				if strings.HasPrefix(line, p) {
 					commands = append(commands, line)
 				}
@@ -434,6 +442,25 @@ func TestTextsAreSafe(t *testing.T) {
 	}
 	if m := Text(reconciler.Event{Kind: reconciler.EventPlanReady, Product: "a", Environment: "b", Plan: huge}, Details{}); len(m.Text) > maxText || !strings.HasSuffix(m.Text, cutMark+"\napplying now") {
 		t.Errorf("cut: %d bytes", len(m.Text))
+	}
+}
+
+// TestReleaseFailedListsAtMost30Images: a set of many images shows 30
+// of them and how many more there are; the footer stays.
+func TestReleaseFailedListsAtMost30Images(t *testing.T) {
+	var images []Image
+	for i := range 45 {
+		images = append(images, Image{Ref: fmt.Sprintf("registry.example/crafter/svc%02d", i), Version: "1"})
+	}
+	m := ReleaseFailed("crafter", "bad", Image{Ref: "registry.example/crafter/deploy-config"}, images)
+	lines := strings.Split(m.Text, "\n")
+	want := []string{"reason: bad", "description: registry.example/crafter/deploy-config not read"}
+	for i := range 30 {
+		want = append(want, fmt.Sprintf("registry.example/crafter/svc%02d: 1", i))
+	}
+	want = append(want, "… and 15 more", "look: onedeploy release next crafter")
+	if !slices.Equal(lines, want) {
+		t.Errorf("text:\n%s", m.Text)
 	}
 }
 

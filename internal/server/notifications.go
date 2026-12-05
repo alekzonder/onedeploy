@@ -3,6 +3,7 @@ package server
 import (
 	"time"
 
+	"github.com/alekzonder/onedeploy/internal/intake"
 	"github.com/alekzonder/onedeploy/internal/notify"
 	"github.com/alekzonder/onedeploy/internal/planner"
 	"github.com/alekzonder/onedeploy/internal/reconciler"
@@ -49,6 +50,22 @@ func (s *Server) post(kind string, build func() notify.Message) {
 		return
 	}
 	s.notes.Post(build())
+}
+
+// releaseFailed notifies a set of the registry that cannot make a
+// release (the watcher logs it).
+func (s *Server) releaseFailed(product string, set *intake.Set) {
+	s.post(notify.KindReleaseFailed, func() notify.Message {
+		images := make([]notify.Image, 0, len(set.Images))
+		for _, im := range set.Images {
+			images = append(images, notifyImage(im))
+		}
+		return notify.ReleaseFailed(product, set.Reason, notifyImage(set.Description), images)
+	})
+}
+
+func notifyImage(im intake.Image) notify.Image {
+	return notify.Image{Ref: im.Ref, Version: im.Version, Revision: im.Revision, Modified: im.Modified}
 }
 
 // notifyEvent logs an event of automation and notifies it with what the

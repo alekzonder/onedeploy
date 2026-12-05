@@ -1,11 +1,11 @@
 ---
 title: Notifications
-description: How the master tells people what happens through onenotify - the notify section of server.yaml, the six kinds of notifications with their texts, what is never sent, and how to test the setup.
+description: How the master tells people what happens through onenotify - the notify section of server.yaml, the seven kinds of notifications with their texts, what is never sent, and how to test the setup.
 ---
 
-The master tells people what happens: a plan is ready or failed, a
-deployment ended, an agent went offline or came
-back. It hands every notification to
+The master tells people what happens: a set of images in the registry
+cannot make a release, a plan is ready or failed, a deployment ended, an
+agent went offline or came back. It hands every notification to
 [onenotify](https://github.com/alekzonder/onenotify), the tool of the same
 family that delivers to Telegram, mail or ntfy with its own queue and
 retries, as [onebuilder](https://github.com/alekzonder/onebuilder) does.
@@ -32,7 +32,7 @@ notify:
   config: ""                # onenotify's --config; empty: its default
   channels: []              # empty: every enabled channel of onenotify
   tags: [deploy]
-  on: [plan-ready, plan-failed, apply-succeeded, apply-failed, agent-offline, agent-online]
+  on: [release-failed, plan-ready, plan-failed, apply-succeeded, apply-failed, agent-offline, agent-online]
 ```
 
 | Key | Meaning | Default |
@@ -42,7 +42,7 @@ notify:
 | `notify.config` | onenotify's configuration file, relative to the directory of server.yaml | onenotify's default |
 | `notify.channels` | the channels to send to (`--channel`, repeated) | every enabled channel |
 | `notify.tags` | tags of every message (`--tag`, repeated) | none |
-| `notify.on` | the kinds to send, from the table below; an unknown kind is an error that names it (`release-rejected`, which an earlier version sent, is one) | all six |
+| `notify.on` | the kinds to send, from the table below; an unknown kind is an error that names it (`release-rejected`, which an earlier version sent, is one) | all seven |
 
 When notify is enabled and the command cannot be found, `onedeploy server
 validate` and the start of the master say so as a warning (`notify.command
@@ -53,6 +53,7 @@ installed`); the master starts anyway.
 
 | Kind | Level | Title | When |
 |---|---|---|---|
+| `release-failed` | `error` | `RELEASE FAILED crafter` | the set a product with `release: auto` reads in the registry cannot make a release; once per set and reason (see [release-failed](#release-failed)) |
 | `plan-ready` | `info` | `PLAN crafter/production` | automation built a plan: it applies it now (`deploy: auto`) or it waits for `onedeploy apply` (`deploy: approve`) |
 | `plan-failed` | `error` | `PLAN FAILED crafter/testing` | a plan of automation failed its checks; once per target (see [automation](/automation#when-something-fails)) |
 | `apply-succeeded` | `ok` | `APPLIED crafter/testing` | a deployment applied, of automation or of a person |
@@ -73,6 +74,34 @@ An artifact built from a working tree with uncommitted changes carries the
 mark `modified tree` after its commit, `api: 14 (9f8e7d6) -> 16 (a1b2c3d,
 modified tree)`, or alone when the commit is unknown, `16 (modified tree)`.
 The mark is information for people: it changes nothing in what is deployed.
+
+### release-failed
+
+A product with `release: auto` whose set in the registry cannot make a
+release (see [When a release is made](/release-document#when-a-release-is-made)):
+the reason, the description image and every image its services follow,
+with the version and the short commit read from their labels, `not read`
+for an image whose version was not read. No release number is spent on
+such a set.
+
+```text
+[deploy-01] RELEASE FAILED crafter
+
+reason: description: service "web": artifact is required: the service is in an environment
+description: registry.example.internal/crafter/deploy-config 5 (77aa001)
+registry.example.internal/crafter/api: 15 (a1b2c3d, modified tree)
+registry.example.internal/crafter/web: not read
+look: onedeploy release next crafter
+```
+
+It is sent once per set (the versions read) and reason: the next looks at
+the same set are quiet, another set that cannot make a release is told
+about again. The master remembers what it told in memory only, so after a
+restart the same set may be told about once more. A set that waits for a
+tag that may still come (`waiting`) is not a failure and is not sent. A
+product with `release: approve` gets no `release-failed`: a person sees
+the reason in `onedeploy release next`. At most 30 images are listed, then
+`… and <k> more`.
 
 ### plan-ready
 
@@ -243,7 +272,8 @@ lines), and none of it can pass for a line of the master's own, such as
   characters.
 
 A text is at most 4000 bytes. The master's own lines at the end (`apply:`,
-`applying now`, `retry:`, `rollback:`, `revision:`, `took:`, `by:`) are
+`applying now`, `retry:`, `rollback:`, `revision:`, `took:`, `by:`,
+`look:`) are
 always kept: when the rest is too long, the oldest log lines of a failed
 step are left out first (a line `  …` says so), then the rest is cut and
 ends with `… (cut)`, just before those lines.

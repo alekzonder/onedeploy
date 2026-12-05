@@ -97,7 +97,7 @@ All keys of both configuration files are also on one page,
 | `notify.config` | onenotify's configuration file (`--config`), relative to this file | onenotify's default |
 | `notify.channels` | onenotify's channels to send to | every enabled channel |
 | `notify.tags` | tags of every message | none |
-| `notify.on` | the kinds to send: `plan-ready`, `plan-failed`, `apply-succeeded`, `apply-failed`, `agent-offline`, `agent-online`; an unknown kind is an error (`release-rejected` is no kind any more) | all six |
+| `notify.on` | the kinds to send: `release-failed`, `plan-ready`, `plan-failed`, `apply-succeeded`, `apply-failed`, `agent-offline`, `agent-online`; an unknown kind is an error (`release-rejected` is no kind any more) | all seven |
 | `secrets.provider` | the secrets provider: `openbao`, the only one. Without a `secrets` section there is no provider, and a service with secrets cannot be planned | none |
 | `secrets.interval` | how often the master looks at the latest versions of the secrets of every environment without hold (those of its desired revision and of the plan automation works on); it reconciles an environment when what it sees changed since its last look, or when the secrets provider answers again after it did not and the environment's last plan failed its checks (see [secrets](/secrets#versions) and [what starts a pass](/automation#what-starts-a-pass)) | `60s` |
 | `secrets.params.addr` | the URL of OpenBao, `https://` (an `http://` address of another host is a warning: the token travels in clear) | required |
@@ -106,10 +106,10 @@ All keys of both configuration files are also on one page,
 | `secrets.params.ca_file` | a PEM CA to trust for OpenBao's certificate (https only), relative to this file | the system's CAs |
 | `secrets.params.path` | the template of a secret's path, of `{product}`, `{environment}`, `{service}` and `{name}`; must contain `{name}` | `onedeploy/{product}/{environment}/{service}/{name}` |
 | `products` | the products, see below | none (may be empty) |
-| `products.<p>.release` | `auto` or `approve`: whether the master makes the releases of the sets it reads in the registry by itself or a person makes them; `auto` needs the `registry` section | `approve` |
+| `products.<p>.release` | `auto` or `approve`: whether the master makes the releases of the sets it reads in the registry by itself or a person makes them (see [when a release is made](/release-document#when-a-release-is-made)); `auto` needs the `registry` section | `approve` |
 | `products.<p>.registry.description` | the description image of the product in a docker registry, `host[:port]/path`, without a scheme, a tag or a digest; see [what the master reads in the registry](/release-document#what-the-master-reads-in-the-registry) | none: releases come only by `onedeploy release push` |
 | `products.<p>.registry.interval` | how often the master reads the set of the product; at least `5s` | `30s` |
-| `products.<p>.registry.wait` | how long the master waits for the report of a build of versions no report named; at least `1s` | `10m` |
+| `products.<p>.registry.wait` | how long the master waits for the report of a build of versions no report named, and how long a clean report is in force from its arrival; keep it shorter than the time between two runs of the builder; at least `1s` | `10m` |
 | `products.<p>.registry.username` | the user of the registry of the description; given together with `password_file` | none: no credentials |
 | `products.<p>.registry.password_file` | a file holding that registry's password, relative to this file; one trailing line break is not part of it; keep it `0600` | none |
 | `products.<p>.registry.ca_file` | a PEM CA to trust for that registry's certificate, relative to this file (https only) | the system's CAs |
@@ -198,8 +198,13 @@ Without the section the product takes releases only by `onedeploy release
 push`.
 
 `release` says who makes a release of a set the master read: `approve` (the
-default) a person, `auto` the master by itself. `release: auto` needs the
-`registry` section.
+default) a person, `auto` the master by itself, after a look, by a clean
+report of the builder or when versions nobody reported have not changed
+for `wait`, never while a build is recorded as not done and no clean
+report is in force (see [when a release is made](/release-document#when-a-release-is-made)).
+With `auto` a set that cannot make a release gets no number and is
+notified once (`release-failed`, see [notifications](/notifications#release-failed)).
+`release: auto` needs the `registry` section.
 
 A registry on a loopback host (`localhost`, `127.0.0.1`, `[::1]`) is reached
 by `http`, any other by `https`: credentials never travel in clear to
@@ -381,8 +386,9 @@ The master logs to stderr, and when `log.dir` is set also to
 `<log.dir>/onedeploy-server.log` (created `0640`, appended to; the directory
 is created `0750` when it is missing). `log.format` is `text` (the lines
 above) or `json`; `log.level` is `debug`, `info`, `warn` or `error`. At `info`
-it logs its start and stop, every deployment started and finished, and
-failures; at `debug` also one line per request with the method, path,
+it logs its start and stop, every deployment started and finished, every
+release it made by itself (`release made`), and failures; at `warn` a set
+of the registry that cannot make a release (`a release cannot be made`); at `debug` also one line per request with the method, path,
 status, duration and the name of the token. A token and the
 `Authorization` header are never logged.
 
@@ -479,12 +485,13 @@ deployment's log whose write failed is not written again.
 Every call that changes something is written to the audit log, together
 with the calls the master refused: a release push, a ping
 (`release.check`), a plan made or cancelled, a plan applied, an agent's
-hello, an agent disabled or enabled. A release the master took from the
-registry is written as well, under the name `registry` without a kind, with
-the action `release.push` and a detail that ends with `from
-<ref>@<digest>`; a look at the registry that finds nothing new writes
-nothing. Each entry has the time (UTC), the token's name and kind, the
-action (`release.push`, `release.check`, `plan.create`, `plan.cancel`, `plan.apply`, `agent.hello`, `agent.disable`,
+hello, an agent disabled or enabled. A release the master made by itself
+(`release: auto`) is written as well, under the name `registry` without a
+kind, with the action `release.create` and the detail `release 9 made from
+the report of a1b2c3d` or `release 9 made from the versions in the
+registry`; a look at the registry that makes no release writes nothing.
+Each entry has the time (UTC), the token's name and kind, the
+action (`release.push`, `release.check`, `release.create`, `plan.create`, `plan.cancel`, `plan.apply`, `agent.hello`, `agent.disable`,
 `agent.enable`), the product and environment, `ok` or `refused`, and a
 detail such as `deployment 3 of plan 3 started` or `plan 5 ready (rollback to
 3)`. Reading is not audited, and neither are an agent's polls, log lines,
@@ -510,7 +517,7 @@ TIME                 WHO                         ACTION        ENVIRONMENT      
 (The whole log of one run of the [local demo](/getting-started#the-local-demo).)
 
 The audit log holds the calls of people and tokens (and the releases the
-master took from the registry) only. A deployment that automation started
+master made by itself) only. A deployment that automation started
 is not in it: it is recorded with the name `automation` in the deployment
 and in its plan (`by automation` in `onedeploy deployments`, `plans` and
 `history`). Who can make automation deploy is whoever can give the master a

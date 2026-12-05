@@ -1,0 +1,8 @@
+RELEASE FAILED crafter
+error
+
+reason: description: service "web": artifact is required: the service is in an environment
+description: registry.example.internal/crafter/deploy-config 5 (77aa001)
+registry.example.internal/crafter/api: 15 (a1b2c3d, modified tree)
+registry.example.internal/crafter/web: not read
+look: onedeploy release next crafter
