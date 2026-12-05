@@ -250,7 +250,26 @@ func (w *world) start() {
 	w.cd = &countingDeployer{d: w.dp}
 	w.r = New(w.st, w.cfg, w.pl, w.cd, w.fingerprint, w.notify, log)
 	w.r.after = w.schedule
-	w.r.passed = func(api.Pair) { w.tick <- struct{}{} }
+	// Run queues every pair when it starts, on its own goroutine: start
+	// returns after each pair had that pass, so that no trigger of a test
+	// meets the queueing of the start (it would add a pass of its own).
+	var seenMu sync.Mutex
+	seen := map[api.Pair]bool{}
+	pairs, first := 0, make(chan struct{})
+	for _, product := range w.cfg.Products {
+		pairs += len(product.Environments)
+	}
+	w.r.passed = func(pair api.Pair) {
+		seenMu.Lock()
+		if !seen[pair] {
+			seen[pair] = true
+			if len(seen) == pairs {
+				close(first)
+			}
+		}
+		seenMu.Unlock()
+		w.tick <- struct{}{}
+	}
 	w.dp.OnFinish(func(d *api.Deployment) {
 		w.r.Finished(d)
 		w.mu.Lock()
@@ -274,6 +293,11 @@ func (w *world) start() {
 		w.dp.Wait()
 	}
 	w.t.Cleanup(w.stop)
+	select {
+	case <-first:
+	case <-time.After(20 * time.Second):
+		w.t.Fatalf("the reconciler did not make its first passes")
+	}
 }
 
 // restart stops the reconciler and the deployer and starts new ones on
