@@ -53,7 +53,7 @@ release-assets: ## Cross-build release assets and checksums into dist/release/
 	done
 	@cd dist/release && sha256sum onedeploy* > checksums.txt
 
-e2e: ## Rollout test on a real docker: TestE2ERollout (/rolling, /unhealthy), TestE2EResume, TestE2ERecreate
+e2e: ## Rollout test on a real docker: TestE2ERollout (/rolling, /unhealthy), TestE2EResume, TestE2ERecreate, TestE2ESlots
 	go test -tags e2e -count=1 ./cmd/onedeploy-docker/ -run E2E -v
 
 demo: ## A master, an agent and the docker module on the local docker (objects onedeploy-demo* only)

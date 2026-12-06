@@ -254,10 +254,12 @@ func randomHex(t *testing.T) string {
 	return hex.EncodeToString(b)
 }
 
-// e2eService is one service of a product of its own on a network of its own.
+// e2eService is one service of a product of its own on a network of its own,
+// or one slot of it (see withSlot).
 type e2eService struct {
 	info             *modules.Info
 	product, service string
+	slot             string // "" for the service itself
 	network          string
 	dir, secretsDir  string
 	project          string
@@ -294,26 +296,42 @@ func newE2EService(t *testing.T, service string, params func(network string) map
 			t.Logf("cleanup: %v", err)
 		}
 	})
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		if resp, err := modules.Remove(ctx, s.info, s.request(t, "1", nil), s.call(t, time.Minute)); err != nil {
-			t.Logf("cleanup: remove: %v", err)
-		} else if resp.Error != nil {
-			t.Logf("cleanup: remove: %s", resp.Error.Message)
-		}
-		ids, err := docker(ctx, "ps", "-a", "-q", "--filter", "label=com.docker.compose.project="+s.project)
-		if err != nil {
+	t.Cleanup(func() { s.cleanup(t) })
+	return s
+}
+
+// withSlot is the slot of the service: the same product, network and
+// secrets, a directory and a compose project of its own. Its cleanup runs
+// before the network of the service is removed.
+func (s *e2eService) withSlot(t *testing.T, slot string) *e2eService {
+	c := *s
+	c.slot = slot
+	c.dir = s.dir + "@" + slot
+	c.project = s.project + "_" + slot
+	t.Cleanup(func() { c.cleanup(t) })
+	return &c
+}
+
+// cleanup removes the service with the module, then any container of its
+// project the remove left.
+func (s *e2eService) cleanup(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if resp, err := modules.Remove(ctx, s.info, s.request(t, "1", nil), s.call(t, time.Minute)); err != nil {
+		t.Logf("cleanup: remove: %v", err)
+	} else if resp.Error != nil {
+		t.Logf("cleanup: remove: %s", resp.Error.Message)
+	}
+	ids, err := docker(ctx, "ps", "-a", "-q", "--filter", "label=com.docker.compose.project="+s.project)
+	if err != nil {
+		t.Logf("cleanup: %v", err)
+	}
+	if ids := strings.Fields(ids); len(ids) > 0 {
+		t.Logf("cleanup: %d containers left after remove", len(ids))
+		if _, err := docker(ctx, append([]string{"rm", "-f"}, ids...)...); err != nil {
 			t.Logf("cleanup: %v", err)
 		}
-		if ids := strings.Fields(ids); len(ids) > 0 {
-			t.Logf("cleanup: %d containers left after remove", len(ids))
-			if _, err := docker(ctx, append([]string{"rm", "-f"}, ids...)...); err != nil {
-				t.Logf("cleanup: %v", err)
-			}
-		}
-	})
-	return s
+	}
 }
 
 // request is the request of a version with s.params, overridden by extra.
@@ -333,6 +351,7 @@ func (s *e2eService) request(t *testing.T, version string, extra map[string]any)
 		Product:     s.product,
 		Environment: "test",
 		Service:     s.service,
+		Slot:        s.slot,
 		Artifact:    module.Artifact{Ref: e2eRef, Version: version, Revision: "e2e"},
 		Params:      raw,
 		Dir:         s.dir,
@@ -342,7 +361,15 @@ func (s *e2eService) request(t *testing.T, version string, extra map[string]any)
 }
 
 func (s *e2eService) call(t *testing.T, timeout time.Duration) modules.Call {
-	return modules.Call{Log: &lineLog{t: t, prefix: s.service + ": "}, Timeout: timeout}
+	return modules.Call{Log: &lineLog{t: t, prefix: s.unit() + ": "}, Timeout: timeout}
+}
+
+// unit is the service, or service@slot for a slot.
+func (s *e2eService) unit() string {
+	if s.slot == "" {
+		return s.service
+	}
+	return s.service + "@" + s.slot
 }
 
 // release releases the version and returns the module's error, if any.
@@ -444,7 +471,7 @@ func (s *e2eService) wantStatus(t *testing.T, version string, n int) {
 
 // ctr is one container of the project as docker inspect shows it.
 type ctr struct {
-	ID, Name, Version, State, Health, IP string
+	ID, Name, Version, Slot, State, Health, IP string
 }
 
 func (c ctr) healthy() bool { return c.State == "running" && c.Health == "healthy" }
@@ -490,6 +517,7 @@ func (s *e2eService) snapshot(ctx context.Context) ([]ctr, error) {
 			ID:      r.ID,
 			Name:    strings.TrimPrefix(r.Name, "/"),
 			Version: r.Config.Labels[labelPrefix+"version"],
+			Slot:    r.Config.Labels[labelPrefix+"slot"],
 			State:   r.State.Status,
 			Health:  "none",
 			IP:      r.NetworkSettings.Networks[s.network].IPAddress,
@@ -1067,4 +1095,90 @@ func idsOf(cs []ctr) string {
 	}
 	sort.Strings(ids)
 	return strings.Join(ids, " ")
+}
+
+// TestE2ESlots runs two versions of one service side by side, each in a
+// slot of its own (keep_versions): the release of slot 2 leaves the
+// container of slot 1 as it was, each version answers through its own
+// alias, and the remove of slot 1 leaves slot 2 serving.
+func TestE2ESlots(t *testing.T) {
+	s := newE2EService(t, "static", func(network string) map[string]any {
+		return map[string]any{
+			"replicas":    1,
+			"networks":    []string{network},
+			"stop_grace":  "5s",
+			"rollout":     map[string]any{"timeout": "60s", "settle": "1s"},
+			"keep_images": 10,
+			"extra":       map[string]any{"init": true},
+		}
+	})
+	one, two := s.withSlot(t, "1"), s.withSlot(t, "2")
+
+	one.mustRelease(t, "1")
+	one.wantStatus(t, "1", 1)
+	before := wantSlotContainer(t, one, "1")
+	two.mustRelease(t, "2")
+	two.wantStatus(t, "2", 1)
+	one.wantStatus(t, "1", 1)
+	if after := wantSlotContainer(t, one, "1"); after != before {
+		t.Errorf("the container of slot 1 changed with the release of slot 2: %s, then %s", before, after)
+	}
+	in := wantSlotContainer(t, two, "2")
+	for slot, version := range map[string]string{"1": "1", "2": "2"} {
+		if got := answerOf(t, in, "static-"+slot); got != version {
+			t.Errorf("static-%s answers %q, want %q", slot, got, version)
+		}
+	}
+
+	resp, err := modules.Remove(context.Background(), one.info, one.request(t, "1", nil), one.call(t, time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Error != nil {
+		t.Fatalf("remove slot 1: %s", resp.Error.Message)
+	}
+	if cs := mustSnapshot(t, one); len(cs) > 0 {
+		t.Errorf("containers of slot 1 left after remove:%s", describeCtrs(cs))
+	}
+	if nets := mustDocker(t, "network", "ls", "-q", "--filter", "name=^"+one.project); strings.TrimSpace(nets) != "" {
+		t.Errorf("networks of slot 1 left after remove: %s", nets)
+	}
+	if files, err := os.ReadDir(one.dir); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	} else {
+		// .lock is the lock of pkg/module, held while a command runs; the
+		// agent removes the directory after a remove.
+		var names []string
+		for _, f := range files {
+			if f.Name() != ".lock" {
+				names = append(names, f.Name())
+			}
+		}
+		if len(names) > 0 {
+			t.Errorf("files of slot 1 left after remove: %v", names)
+		}
+	}
+	two.wantStatus(t, "2", 1)
+	if got := answerOf(t, in, "static-2"); got != "2" {
+		t.Errorf("static-2 answers %q after the remove of slot 1, want 2", got)
+	}
+}
+
+// wantSlotContainer asserts that the project of the slot has exactly one
+// healthy container of the version, labelled with the slot, and returns
+// its id.
+func wantSlotContainer(t *testing.T, s *e2eService, version string) string {
+	t.Helper()
+	cs := mustSnapshot(t, s)
+	if len(cs) != 1 || !cs[0].healthy() || cs[0].Version != version || cs[0].Slot != s.slot {
+		t.Fatalf("project %s: want one healthy container of version %s in slot %s:%s", s.project, version, s.slot,
+			describeCtrs(cs))
+	}
+	return cs[0].ID
+}
+
+// answerOf is what http://<alias>:3000/ answers inside the container.
+func answerOf(t *testing.T, id, alias string) string {
+	t.Helper()
+	return strings.TrimSpace(mustDocker(t, "exec", id, "wget", "-qO-", "http://"+alias+":3000/"))
 }

@@ -139,7 +139,15 @@ rotations, with notifications to the fake onenotify, and search every log,
 answer of the API, state, notification and file of the master and the
 agent for the values; the master has a token of its own that the fake
 accepts for metadata only, and every read of a value carried the agent's
-(`TestE2ESecrets`). It waits on
+(`TestE2ESecrets`); and they run a service with `keep_versions: 2` beside a
+plain one on the same image (`TestE2EVersionsSideBySide`): every version
+gets a slot of its own on each agent, the new slot is released on every
+agent before the plain service changes anywhere, a kept slot is left
+alone, the slot beyond `keep_versions` is removed with its files, a
+rollback keeps the version it leaves, a version dropped by hand with
+`kept: []` does not come back, and an agent whose module runs no slots
+(`testmods.BuildFakeNoSlots`) fails the plan of its environment and gets
+nothing. It waits on
 conditions, and on real time only where the master's clock decides: the
 tests of the registry use `registry.wait: 5s`, the least value, and lower
 the 2 s floor between two looks to 200 ms (`intake.SetPingFloor`), about
@@ -160,8 +168,12 @@ httpd (on [the base image](#the-base-image)) and runs the module as a process, a
 the service every half second. It checks that a rolling release never leaves
 the service without a healthy container, that a release to an unhealthy
 version leaves the previous one serving, that a release killed in the middle
-is finished by the next call (`TestE2EResume`), and that `recreate` works
-(`TestE2ERecreate`).
+is finished by the next call (`TestE2EResume`), that `recreate` works
+(`TestE2ERecreate`), and that two versions of one service run side by side
+in slots of their own (`TestE2ESlots`): the release of slot 2 leaves the
+container of slot 1 as it was, each version answers through its own alias
+(`<service>-<slot>`) on the shared network, and the remove of slot 1
+leaves slot 2 serving and nothing of slot 1.
 
 What it needs:
 
@@ -176,7 +188,8 @@ What it needs:
 
 What it creates, all of it named `onedeploy-e2e…` (nothing else on the host is
 touched): a network `onedeploy-e2e-<hex>` per test, the compose projects
-`onedeploy-e2e-<hex>_test_<service>` with their containers, the images
+`onedeploy-e2e-<hex>_test_<service>` (`…_test_<service>_<slot>` for a
+slot) with their containers, the images
 `onedeploy-e2e/app:1` to `:4`, and the base image `onedeploy-e2e-base:local`
 when it built one. The test removes them when it ends. After a crashed run
 (a killed `go test`, a panic) clean up by hand:
@@ -298,7 +311,7 @@ connections.
 installed): a real master with automation, two real agents and the docker
 module against the local docker, as a person would run them. What it does
 is described in [Getting started](/getting-started#the-local-demo). It is
-not run in CI and not by `make check`; it takes three to four minutes, most of
+not run in CI and not by `make check`; it takes four to five minutes, most of
 them the waits of `registry.wait` (10 s in the demo) and of the looks at
 the registry (every 5 s). It runs
 one replica of the service to keep that short: the rolling release of
@@ -331,8 +344,10 @@ the demo's directory.
 Rules the script keeps, and a change to it must keep:
 
 - Every docker object it creates is named `onedeploy-demo*`: the projects
-  `onedeploy-demo_testing_web` and `onedeploy-demo_production_web` with
-  their containers and networks, the images
+  `onedeploy-demo_testing_web` and `onedeploy-demo_production_web`, and
+  `onedeploy-demo_testing_static_<version>` and
+  `onedeploy-demo_production_static_<version>` (a project per version of
+  the service `static`), with their containers and networks, the images
   `127.0.0.1:<port>/onedeploy-demo/app:<n>` and
   `127.0.0.1:<port>/onedeploy-demo/deploy-config:<n>`, each also tagged
   `:latest` (every version has its own tag, so that moving `latest` leaves

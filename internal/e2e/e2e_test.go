@@ -113,6 +113,9 @@ type world struct {
 	// agentExtra ends the agent.yaml of every agent started (top-level
 	// sections; may be empty).
 	agentExtra string
+	// agentModules is the modules directory of an agent, by name, for
+	// the agents that do not use modules.
+	agentModules map[string]string
 }
 
 func newWorld(t *testing.T) *world {
@@ -240,6 +243,10 @@ func (w *world) startAgent(name string, serves ...string) {
 		lines = append(lines, fmt.Sprintf("  - { product: %s, environment: %s }", p, e))
 	}
 	w.write("agents/"+name+"/agent.token", w.token(args...)+"\n")
+	mods := w.modules
+	if m, ok := w.agentModules[name]; ok {
+		mods = m
+	}
 	cfg := w.write("agents/"+name+"/agent.yaml", fmt.Sprintf(`name: %s
 master: %s
 token_file: agent.token
@@ -251,7 +258,7 @@ paths:
   state: state
 status_interval: 1s
 poll_wait: 1s
-%s`, name, w.url, strings.Join(lines, "\n"), w.modules, w.agentExtra))
+%s`, name, w.url, strings.Join(lines, "\n"), mods, w.agentExtra))
 	w.agents[name] = start(w.t, "agent "+name, []string{"agent", "-c", cfg}, nil)
 }
 

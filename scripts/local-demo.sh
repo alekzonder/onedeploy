@@ -7,7 +7,9 @@
 # after: testing) of the product onedeploy-demo; the docker module. The
 # master makes the releases itself from the repo's test registry: the
 # description image onedeploy-demo/deploy-config holds the product file
-# /.onedeploy.yaml, the service follows the image onedeploy-demo/app, and
+# /.onedeploy.yaml, the service web follows the image onedeploy-demo/app
+# (and so does static, which keeps one earlier version running beside the
+# current one: keep_versions: 1, a compose project per version), and
 # the demo plays the builder with "docker build --label", "docker push"
 # and a report posted with curl and a publisher token. The master starts
 # with "release: approve" (a person makes the first release) and is
@@ -34,6 +36,7 @@ set -euo pipefail
 PREFIX=onedeploy-demo
 PRODUCT=onedeploy-demo
 SERVICE=web
+STATIC=static # the same image as web, keep_versions: 1
 SECRET=db_password
 # The registry:2 container and its volume of earlier versions of the demo:
 # removed when an earlier run left them.
@@ -49,8 +52,10 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # The names of the containers and networks the demo makes (and the registry
 # container of earlier versions): other objects whose names merely start
 # with onedeploy-demo are left alone.
-OWN_CONTAINERS="^${PREFIX}(_(testing|production)_${SERVICE}-app-[0-9]+|-openbao|-registry)$"
-OWN_NETWORKS="^${PREFIX}_(testing|production)_${SERVICE}_default$"
+# A version of static has a compose project of its own:
+# <product>_<env>_static_<slot>.
+OWN_CONTAINERS="^${PREFIX}(_(testing|production)_${SERVICE}-app-[0-9]+|_(testing|production)_${STATIC}_[a-z0-9-]+-app-[0-9]+|-openbao|-registry)$"
+OWN_NETWORKS="^${PREFIX}_(testing|production)_(${SERVICE}|${STATIC}_[a-z0-9-]+)_default$"
 
 WORK=""
 MASTER_PID=""
@@ -69,6 +74,9 @@ NOTES=0         # the notifications seen up to the last mark
 # The values of the secret, by environment and version (index 0 unused).
 SECRET_TESTING=("")
 SECRET_PRODUCTION=("")
+# The container of each version of static, by "<env>/<version>", as
+# expect_slots saw it last.
+declare -A SLOT_ID=()
 
 step() { show "" "==> $*"; }
 info() { show "    $*"; }
@@ -451,6 +459,40 @@ expect_serving() {
 	info "ok: $env serves version $version with the secret's value"
 }
 
+# sorted_words prints its words sorted, unique, on one line.
+sorted_words() { tr ' ' '\n' <<<"$*" | sed '/^$/d' | sort -u | tr '\n' ' '; }
+
+# expect_slots checks that the versions of static on env are exactly those
+# given: the compose project ${PRODUCT}_<env>_static_<version> of each has
+# one running container, which answers its version over HTTP, and no other
+# project of static has a container. It notes the containers in SLOT_ID.
+expect_slots() {
+	local env=$1 versions=$2 v c project projects="" want="" answer n
+	for c in $(docker ps -a --filter "name=^${PREFIX}_${env}_${STATIC}_" --format '{{.Names}}'); do
+		projects="$projects $(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$c")"
+	done
+	for v in $versions; do
+		want="$want ${PRODUCT}_${env}_${STATIC}_$v"
+	done
+	projects=$(sorted_words "$projects")
+	want=$(sorted_words "$want")
+	[ "$projects" = "$want" ] || die "the projects of $STATIC on $env are \"$projects\", expected \"$want\""
+	for v in $versions; do
+		project="${PRODUCT}_${env}_${STATIC}_$v"
+		n=0
+		for c in $(docker ps --filter "label=com.docker.compose.project=${project}" --format '{{.Names}}'); do
+			case "$c" in "${PREFIX}"*) ;; *) die "container $c of the project is not named ${PREFIX}*" ;; esac
+			answer=$(docker exec "$c" wget -qO- http://127.0.0.1:3000/ 2>/dev/null || true)
+			info "$c: answers \"$answer\""
+			[ "$answer" = "$v" ] || die "$c answers \"$answer\", expected \"$v\""
+			SLOT_ID["$env/$v"]=$(docker inspect -f '{{.Id}}' "$c")
+			n=$((n + 1))
+		done
+		[ "$n" -eq 1 ] || die "$n containers of $project run, expected 1"
+	done
+	info "ok: $STATIC runs versions $versions on $env, each in its own slot"
+}
+
 # --- the builder, played by docker and curl ---------------------------------
 
 # commit_of is the commit of run n of the builder (40 hex characters);
@@ -458,20 +500,9 @@ expect_serving() {
 commit_of() { printf 'onedeploy demo commit %s' "$1" | sha1sum | cut -c1-40; }
 short_of() { commit_of "$1" | cut -c1-7; }
 
-# product_file writes the product file .onedeploy.yaml; with "broken" the
-# service web has no artifact, which a service in an environment needs.
-product_file() {
-	local artifact="artifact: { ref: ${IMAGE} }"
-	if [ "${1:-}" = broken ]; then
-		artifact="# no artifact"
-	fi
+# service_params are the params of web and of static.
+service_params() {
 	cat <<EOF
-product: ${PRODUCT}
-services:
-  ${SERVICE}:
-    module: docker
-    ${artifact}
-    secrets: [${SECRET}]
     params:
       port: 3000
       replicas: 1
@@ -484,6 +515,34 @@ services:
       stop_grace: 2s
       drain: { wait: 1s }
       rollout: { strategy: rolling, timeout: 60s, settle: 1s }
+EOF
+}
+
+# product_file writes the product file .onedeploy.yaml; with "broken" the
+# service web has no artifact, which a service in an environment needs.
+# static runs the same image with the same params, without the secret, and
+# keeps one earlier version running beside the current one.
+product_file() {
+	local artifact="artifact: { ref: ${IMAGE} }"
+	if [ "${1:-}" = broken ]; then
+		artifact="# no artifact"
+	fi
+	cat <<EOF
+product: ${PRODUCT}
+services:
+  ${SERVICE}:
+    module: docker
+    ${artifact}
+    secrets: [${SECRET}]
+$(service_params)
+    environments:
+      testing: {}
+      production: {}
+  ${STATIC}:
+    module: docker
+    artifact: { ref: ${IMAGE} }
+    keep_versions: 1
+$(service_params)
     environments:
       testing: {}
       production: {}
@@ -1020,7 +1079,7 @@ stage_pin() {
 	id=$(ready_plan production "release 2")
 	run_od plans show "$id"
 	expect_in "$OUT" "pinned to version 1" "the plan says the pin keeps $SERVICE at version 1"
-	grep -Eq "^    ~ ${SERVICE}  2 \([0-9a-f]+\) -> 1 \([0-9a-f]+\)$" <<<"$OUT" ||
+	grep -Eq "^    ~ ${SERVICE} +2 \([0-9a-f]+\) -> 1 \([0-9a-f]+\)$" <<<"$OUT" ||
 		die "the plan does not take $SERVICE from version 2 to version 1"
 	info "ok: the plan takes $SERVICE from version 2 to version 1"
 	notes_since
@@ -1127,6 +1186,11 @@ stage_not_done() {
 	expect_in "$OUT" "automation would not make this release: waiting: docs failed at $(short_of 5)" "release create says what it goes around"
 	expect_in "$OUT" "release 5 of ${PRODUCT} made" "release 5 is made"
 	testing_takes 5 5
+	# Production gets its plan of release 5 a moment after the verification
+	# on testing (its checks ask the agent about every unit); the next stage
+	# counts the plans.
+	wait_for 60 "a ready plan of release 5 on production" has_ready_plan production "release 5"
+	info "ok: production has a ready plan of release 5"
 	notes_since
 }
 
@@ -1257,7 +1321,35 @@ stage_rollback() {
 	expect_in "$OUT" "HOLD (by demo: " "status says who put testing on hold and why"
 	expect_in "$OUT" "automation: off (hold)" "status says automation is off"
 	expect_serving testing 4 "$(sha_of "${SECRET_TESTING[2]}")"
+	step "$STATIC is at version 4 again; version 5, rolled back from, keeps running beside it"
+	expect_slots testing "4 5"
 	notes_since
+}
+
+# stage_slots_first: release 1 runs static in the slot of version 1.
+stage_slots_first() {
+	step "$STATIC (keep_versions: 1): release 1 runs in a slot of its own"
+	expect_slots testing "1"
+}
+
+# stage_slots_second: release 2 runs static in a second slot; the container
+# of version 1 is the one it was.
+stage_slots_second() {
+	step "$STATIC: release 2 runs beside version 1, which is left as it was"
+	local before=${SLOT_ID[testing/1]}
+	expect_slots testing "2 1"
+	[ "${SLOT_ID[testing/1]}" = "$before" ] || die "the container of version 1 of $STATIC was replaced by release 2"
+	info "ok: the container of version 1 is the one it was (${before:0:12})"
+	run_od status "$PRODUCT" testing
+	expect_in "$OUT" "${STATIC}@2" "status shows the slot of version 2"
+	expect_in "$OUT" "${STATIC}@1" "status shows the slot of version 1"
+}
+
+# stage_slots_third: release 3 keeps version 2; the slot of version 1 is
+# removed.
+stage_slots_third() {
+	step "$STATIC: release 3 keeps version 2; the slot of version 1 is removed"
+	expect_slots testing "3 2"
 }
 
 stage_end() {
@@ -1346,12 +1438,15 @@ start_master
 start_agents
 stage_before_releases
 stage_approve
+stage_slots_first
 stage_restart_auto
 release_by_report 2
 release_to_both 2 2
+stage_slots_second
 stage_rotate_secret
 stage_pin
 stage_hold
+stage_slots_third
 stage_modified
 stage_not_done
 stage_refused

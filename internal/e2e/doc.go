@@ -3,6 +3,7 @@
 // real HTTP on loopback, with the fake module of internal/testmods doing the
 // deployments. Further tests run automation, make releases from the images
 // in a fake registry (internal/registry/registrytest) and the builder's
-// reports, and follow secrets from a fake OpenBao. It has no code of its
-// own.
+// reports, follow secrets from a fake OpenBao, and run the versions of a
+// keep_versions service side by side (TestE2EVersionsSideBySide). It has
+// no code of its own.
 package e2e
