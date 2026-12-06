@@ -97,7 +97,7 @@ type Store interface {
 	Desired(product, environment string) (*store.RevisionRow, error)
 	AddRevision(st *state.State, source, by string, deploymentID int64) (store.RevisionRow, error)
 	StalePlans(product, environment string, except int64, revision int) error
-	AppendLog(deploymentID int64, agent, service string, lines []api.LogLine) error
+	AppendLog(deploymentID int64, agent, service, slot string, lines []api.LogLine) error
 }
 
 // Deployer starts and runs deployments. Its work runs under the context it

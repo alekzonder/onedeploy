@@ -135,3 +135,23 @@ func TestDeploymentListing(t *testing.T) {
 		t.Errorf("%d %+v %d", len(all), prod, len(running))
 	}
 }
+
+func TestStepsKeepTheSlot(t *testing.T) {
+	s, _ := openTemp(t)
+	id, _ := s.AddDeployment(newDepl("shop", "prod"))
+	if err := s.SetStep(id, api.Step{Seq: 2, Stage: "release", Agent: "a1", Service: "web", Slot: "7", Kind: "release", Status: "pending"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	check := func(when string) {
+		t.Helper()
+		got, _ := s.Deployment(id)
+		if len(got.Steps) != 2 || got.Steps[0].Slot != "" || got.Steps[1].Slot != "7" {
+			t.Errorf("%s: %+v", when, got.Steps)
+		}
+	}
+	check("added")
+	if err := s.SetStep(id, api.Step{Seq: 2, Stage: "release", Agent: "a1", Service: "web", Slot: "7", Kind: "release", Status: "running"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	check("updated")
+}

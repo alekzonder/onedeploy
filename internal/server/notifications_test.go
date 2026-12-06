@@ -63,7 +63,7 @@ func TestEventsAreNotifiedWithTheirDetails(t *testing.T) {
 	for i := range 25 {
 		lines = append(lines, api.LogLine{Time: at, Text: "health " + strings.Repeat("x", i%3)})
 	}
-	if err := e.st.AppendLog(id, "web1", "dev", lines); err != nil {
+	if err := e.st.AppendLog(id, "web1", "dev", "", lines); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.st.SetStep(id, api.Step{Seq: 1, Stage: "release", Agent: "web1", Service: "dev", Kind: "release", Status: "failed",

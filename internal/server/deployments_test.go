@@ -227,7 +227,7 @@ func TestLogEndpointLongPoll(t *testing.T) {
 		_, l := e.logOf(d.ID, "?after=1&wait=30s")
 		got <- l
 	}()
-	if err := e.st.AppendLog(d.ID, "web1", "dev", []api.LogLine{{Time: e.clock.Now(), Text: "pulling \x1b[2J"}}); err != nil {
+	if err := e.st.AppendLog(d.ID, "web1", "dev", "", []api.LogLine{{Time: e.clock.Now(), Text: "pulling \x1b[2J"}}); err != nil {
 		t.Fatal(err)
 	}
 	select {

@@ -60,7 +60,7 @@ func (r *cliRunner) Add(agent string, t api.Task) (int64, error) {
 	lines := r.logs[t.Kind+" "+agent+"/"+t.Service]
 	r.mu.Unlock()
 	for _, l := range lines {
-		if err := r.st.AppendLog(t.DeploymentID, agent, t.Service, []api.LogLine{{Time: time.Now().UTC(), Text: l}}); err != nil {
+		if err := r.st.AppendLog(t.DeploymentID, agent, t.Service, "", []api.LogLine{{Time: time.Now().UTC(), Text: l}}); err != nil {
 			return 0, err
 		}
 	}

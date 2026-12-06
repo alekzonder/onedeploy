@@ -15,7 +15,7 @@ import (
 
 const deploymentColumns = `id, plan_id, product, environment, status, stage, revision, started, finished, by_name, error`
 
-const stepColumns = `seq, stage, agent, service, kind, status, started, finished, error, serves`
+const stepColumns = `seq, stage, agent, service, slot, kind, status, started, finished, error, serves`
 
 // AddDeployment stores a deployment with its steps, sets d.ID and returns
 // it. It fails with ErrBusy when the pair has a running deployment.
@@ -246,12 +246,12 @@ func insertDeployment(tx *sql.Tx, d *api.Deployment) (int64, error) {
 }
 
 func upsertStep(tx *sql.Tx, deploymentID int64, st api.Step, taskID int64) error {
-	_, err := tx.Exec(`INSERT INTO steps(deployment_id, seq, stage, agent, service, kind, status, task_id, started, finished, error, serves)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(deployment_id, seq) DO UPDATE SET stage = excluded.stage, agent = excluded.agent, service = excluded.service,
+	_, err := tx.Exec(`INSERT INTO steps(deployment_id, seq, stage, agent, service, slot, kind, status, task_id, started, finished, error, serves)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(deployment_id, seq) DO UPDATE SET stage = excluded.stage, agent = excluded.agent, service = excluded.service, slot = excluded.slot,
 		kind = excluded.kind, status = excluded.status, task_id = COALESCE(excluded.task_id, task_id),
 		started = excluded.started, finished = excluded.finished, error = excluded.error, serves = excluded.serves`,
-		deploymentID, st.Seq, st.Stage, st.Agent, st.Service, st.Kind, st.Status, nullInt64(taskID),
+		deploymentID, st.Seq, st.Stage, st.Agent, st.Service, st.Slot, st.Kind, st.Status, nullInt64(taskID),
 		formatTimePtr(st.Started), formatTimePtr(st.Finished), st.Error, nullableText(st.Serves))
 	return err
 }
@@ -324,7 +324,7 @@ func (s *Store) steps(deploymentID int64) ([]api.Step, error) {
 			started, finish sql.NullString
 			serves          sql.NullString
 		)
-		if err := rows.Scan(&st.Seq, &st.Stage, &st.Agent, &st.Service, &st.Kind, &st.Status, &started, &finish, &st.Error, &serves); err != nil {
+		if err := rows.Scan(&st.Seq, &st.Stage, &st.Agent, &st.Service, &st.Slot, &st.Kind, &st.Status, &started, &finish, &st.Error, &serves); err != nil {
 			return nil, err
 		}
 		if st.Started, err = parseTimePtr(started); err != nil {

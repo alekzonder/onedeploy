@@ -73,6 +73,9 @@ type Task struct {
 	Environment string `json:"environment"`
 	// Service is the name of the service.
 	Service string `json:"service"`
+	// Slot is the slot of a version of a keep_versions service; empty for an
+	// ordinary service.
+	Slot string `json:"slot,omitempty"`
 	// Spec is the service to check, prepare, release or ask the status of;
 	// nil for remove.
 	Spec *state.Service `json:"spec,omitempty"`
@@ -135,6 +138,9 @@ type ServiceStatus struct {
 	Environment string `json:"environment"`
 	// Service is the name of the service.
 	Service string `json:"service"`
+	// Slot is the slot of a version of a keep_versions service; empty for an
+	// ordinary service.
+	Slot string `json:"slot,omitempty"`
 	// Module is the module the agent used for this service last.
 	Module string `json:"module"`
 	// Released is what the agent released last with success; nil when no
@@ -178,6 +184,9 @@ type Action struct {
 	Agent string `json:"agent"`
 	// Service is the name of the service.
 	Service string `json:"service"`
+	// Slot is the slot of a version of a keep_versions service; empty for an
+	// ordinary service.
+	Slot string `json:"slot,omitempty"`
 	// Action is create, update, remove or none.
 	Action state.Action `json:"action"`
 	// Fields names the parts of the service that differ (update only).
@@ -253,6 +262,9 @@ type Step struct {
 	Agent string `json:"agent"`
 	// Service is the name of the service.
 	Service string `json:"service"`
+	// Slot is the slot of a version of a keep_versions service; empty for an
+	// ordinary service.
+	Slot string `json:"slot,omitempty"`
 	// Kind is the task kind: prepare, release or remove.
 	Kind string `json:"kind"`
 	// Status is pending, running, done, failed or skipped.
@@ -313,6 +325,9 @@ type DeploymentLogLine struct {
 	// Service is the service the line is about; empty for a line of the
 	// deployment as a whole.
 	Service string `json:"service"`
+	// Slot is the slot of a version of a keep_versions service; empty for an
+	// ordinary service.
+	Slot string `json:"slot,omitempty"`
 	// Text is the line, without the line break.
 	Text string `json:"text"`
 }
@@ -694,6 +709,9 @@ type AgentSync struct {
 type ServiceSync struct {
 	// Service is the name of the service.
 	Service string `json:"service"`
+	// Slot is the slot of a version of a keep_versions service; empty for an
+	// ordinary service.
+	Slot string `json:"slot,omitempty"`
 	// Desired is the artifact of the desired revision; nil when the
 	// desired revision does not place the service on this agent.
 	Desired *state.Artifact `json:"desired,omitempty"`
@@ -723,6 +741,9 @@ type LeftService struct {
 	Agent string `json:"agent"`
 	// Service is the name of the service.
 	Service string `json:"service"`
+	// Slot is the slot of a version of a keep_versions service; empty for an
+	// ordinary service.
+	Slot string `json:"slot,omitempty"`
 	// Actual is the artifact the agent released last; nil when none.
 	Actual *state.Artifact `json:"actual,omitempty"`
 	// Reason is "the agent is disabled" or "the agent no longer serves

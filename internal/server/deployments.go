@@ -199,7 +199,7 @@ func (s *Server) readLog(id int64, lq logQuery) (api.DeploymentLog, error) {
 	}
 	out := api.DeploymentLog{Lines: make([]api.DeploymentLogLine, 0, len(rows)), Finished: complete && d.Status != "running"}
 	for _, r := range rows {
-		out.Lines = append(out.Lines, api.DeploymentLogLine{Seq: r.Seq, Time: r.Time, Agent: r.Agent, Service: r.Service, Text: r.Text})
+		out.Lines = append(out.Lines, api.DeploymentLogLine{Seq: r.Seq, Time: r.Time, Agent: r.Agent, Service: r.Service, Slot: r.Slot, Text: r.Text})
 	}
 	if out.Finished && len(rows) == 0 && lq.after == 0 && s.logRemoved(d) {
 		out.Removed, out.MaxAge = true, config.FormatAge(s.cfg.Log.MaxAge)

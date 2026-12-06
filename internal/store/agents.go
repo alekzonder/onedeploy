@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/alekzonder/onedeploy/internal/api"
+	"github.com/alekzonder/onedeploy/internal/state"
 )
 
 func marshalJSON(v any) (string, error) {
@@ -246,9 +247,9 @@ func (s *Store) ReplaceAgentServices(agent string, st []api.ServiceStatus) error
 		if err != nil {
 			return fmt.Errorf("%s: %w", what, err)
 		}
-		if _, err := tx.Exec(`INSERT INTO agent_services(agent, product, environment, service, module, released, status, status_error, updated)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			agent, x.Product, x.Environment, x.Service, x.Module, released, status, x.StatusError, formatTime(x.At)); err != nil {
+		if _, err := tx.Exec(`INSERT INTO agent_services(agent, product, environment, service, slot, module, released, status, status_error, updated)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			agent, x.Product, x.Environment, x.Service, x.Slot, x.Module, released, status, x.StatusError, formatTime(x.At)); err != nil {
 			return fmt.Errorf("%s: %w", what, err)
 		}
 	}
@@ -257,8 +258,8 @@ func (s *Store) ReplaceAgentServices(agent string, st []api.ServiceStatus) error
 
 // AgentServices returns what the agents report about one pair, by agent name.
 func (s *Store) AgentServices(product, environment string) (map[string][]api.ServiceStatus, error) {
-	rows, err := s.db.Query(`SELECT agent, service, module, released, status, status_error, updated FROM agent_services
-		WHERE product = ? AND environment = ? ORDER BY agent, service`, product, environment)
+	rows, err := s.db.Query(`SELECT agent, service, slot, module, released, status, status_error, updated FROM agent_services
+		WHERE product = ? AND environment = ? ORDER BY agent, service, slot`, product, environment)
 	if err != nil {
 		return nil, fmt.Errorf("read the services of %s/%s: %w", product, environment, err)
 	}
@@ -267,10 +268,10 @@ func (s *Store) AgentServices(product, environment string) (map[string][]api.Ser
 	for rows.Next() {
 		x := api.ServiceStatus{Product: product, Environment: environment}
 		var agent, released, status, updated string
-		if err := rows.Scan(&agent, &x.Service, &x.Module, &released, &status, &x.StatusError, &updated); err != nil {
+		if err := rows.Scan(&agent, &x.Service, &x.Slot, &x.Module, &released, &status, &x.StatusError, &updated); err != nil {
 			return nil, err
 		}
-		what := fmt.Sprintf("service %s of agent %s", x.Service, agent)
+		what := fmt.Sprintf("service %s of agent %s", state.UnitName(x.Service, x.Slot), agent)
 		if err := json.Unmarshal([]byte(released), &x.Released); err != nil {
 			return nil, fmt.Errorf("%s: released: %w", what, err)
 		}

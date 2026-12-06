@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/alekzonder/onedeploy/internal/api"
+	"github.com/alekzonder/onedeploy/internal/state"
 	"github.com/alekzonder/onedeploy/pkg/module"
 )
 
@@ -186,5 +187,32 @@ func TestSessions(t *testing.T) {
 	r, err := s.AgentSession("a1")
 	if err != nil || r.Instance != "i1" || r.Session != "s1" || !r.LastSeen.Equal(t0.Add(time.Minute)) {
 		t.Errorf("%+v %v", r, err)
+	}
+}
+
+func TestAgentServicesKeepSlotsApart(t *testing.T) {
+	s, _ := openTemp(t)
+	if err := s.UpsertAgent(hello("a1"), t0); err != nil {
+		t.Fatal(err)
+	}
+	var in []api.ServiceStatus
+	for _, slot := range []string{"8", "", "7"} {
+		x := svc("shop", "prod", "web", "docker")
+		x.Slot = slot
+		x.Released = &state.Service{Artifact: state.Artifact{Version: "v" + slot}}
+		in = append(in, x)
+	}
+	if err := s.ReplaceAgentServices("a1", in); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.AgentServices("shop", "prod")
+	if err != nil || len(got["a1"]) != 3 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	for i, slot := range []string{"", "7", "8"} {
+		x := got["a1"][i]
+		if x.Slot != slot || x.Released == nil || x.Released.Artifact.Version != "v"+slot {
+			t.Errorf("row %d: %+v", i, x)
+		}
 	}
 }

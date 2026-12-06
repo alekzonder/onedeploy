@@ -10,16 +10,16 @@ import (
 	"github.com/alekzonder/onedeploy/internal/state"
 )
 
-func TestOpenRejectsVersion5(t *testing.T) {
+func TestOpenRejectsVersion6(t *testing.T) {
 	s, path := openTemp(t)
-	if _, err := s.db.Exec(`UPDATE schema_version SET version = 5`); err != nil {
+	if _, err := s.db.Exec(`UPDATE schema_version SET version = 6`); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
 	_, err := Open(path)
-	if err == nil || !strings.Contains(err.Error(), "the schema version is 5, this program knows up to 4: use a newer onedeploy") {
+	if err == nil || !strings.Contains(err.Error(), "the schema version is 6, this program knows up to 5: use a newer onedeploy") {
 		t.Fatalf("err=%v", err)
 	}
 }

@@ -255,11 +255,11 @@ func (f *flakyStore) SetStep(id int64, st api.Step, taskID int64) error {
 	return f.Store.SetStep(id, st, taskID)
 }
 
-func (f *flakyStore) AppendLog(id int64, agent, service string, lines []api.LogLine) error {
+func (f *flakyStore) AppendLog(id int64, agent, service, slot string, lines []api.LogLine) error {
 	if err := f.call("AppendLog"); err != nil {
 		return err
 	}
-	return f.Store.AppendLog(id, agent, service, lines)
+	return f.Store.AppendLog(id, agent, service, slot, lines)
 }
 
 func (f *flakyStore) AddRevision(s *state.State, source, by string, id int64) (store.RevisionRow, error) {

@@ -2455,6 +2455,10 @@
           "service": {
             "type": "string"
           },
+          "slot": {
+            "type": "string",
+            "description": "The slot of a version of a keep_versions service; empty (absent) for an ordinary service."
+          },
           "action": {
             "type": "string",
             "enum": [
@@ -2859,6 +2863,10 @@
             "type": "string",
             "description": "Empty for a line of the deployment as a whole."
           },
+          "slot": {
+            "type": "string",
+            "description": "The slot of a version of a keep_versions service; empty (absent) for an ordinary service."
+          },
           "text": {
             "type": "string"
           }
@@ -3150,6 +3158,10 @@
           },
           "service": {
             "type": "string"
+          },
+          "slot": {
+            "type": "string",
+            "description": "The slot of a version of a keep_versions service; empty (absent) for an ordinary service."
           },
           "actual": {
             "$ref": "#/components/schemas/Artifact"
@@ -3909,6 +3921,10 @@
           "service": {
             "type": "string"
           },
+          "slot": {
+            "type": "string",
+            "description": "The slot of a version of a keep_versions service; empty (absent) for an ordinary service."
+          },
           "module": {
             "type": "string"
           },
@@ -3951,6 +3967,10 @@
         "properties": {
           "service": {
             "type": "string"
+          },
+          "slot": {
+            "type": "string",
+            "description": "The slot of a version of a keep_versions service; empty (absent) for an ordinary service."
           },
           "desired": {
             "$ref": "#/components/schemas/Artifact"
@@ -4119,6 +4139,10 @@
           "service": {
             "type": "string"
           },
+          "slot": {
+            "type": "string",
+            "description": "The slot of a version of a keep_versions service; empty (absent) for an ordinary service."
+          },
           "kind": {
             "type": "string",
             "enum": [
@@ -4190,6 +4214,10 @@
           },
           "service": {
             "type": "string"
+          },
+          "slot": {
+            "type": "string",
+            "description": "The slot of a version of a keep_versions service; empty (absent) for an ordinary service."
           },
           "spec": {
             "$ref": "#/components/schemas/Service",

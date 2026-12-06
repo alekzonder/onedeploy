@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/alekzonder/onedeploy/internal/api"
 )
 
 func openTemp(t *testing.T) (*Store, string) {
@@ -34,7 +36,7 @@ func version(t *testing.T, s *Store) int {
 func TestOpenCreatesSchema(t *testing.T) {
 	s, path := openTemp(t)
 	v := version(t, s)
-	if v != 4 {
+	if v != 5 {
 		t.Fatalf("version %d", v)
 	}
 	for _, table := range []string{"build_outcomes", "build_reports", "tokens", "releases", "environments", "revisions", "plans",
@@ -216,5 +218,61 @@ func TestOpenRefusesADatabaseOf010(t *testing.T) {
 			t.Errorf("version %d: build_outcomes exists (%d, %v)", v, n, err)
 		}
 		_ = db.Close()
+	}
+}
+
+func TestMigrationFrom4KeepsTheRows(t *testing.T) {
+	path := databaseOf010(t, 4)
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO agents(name, version, registered, last_seen) VALUES ('web1', '0.2.0', '2026-12-03T10:00:00Z', '2026-12-03T10:00:00Z')`,
+		`INSERT INTO agent_services(agent, product, environment, service, module, updated) VALUES ('web1', 'crafter', 'testing', 'web', 'docker', '2026-12-03T10:00:00Z')`,
+		`INSERT INTO plans(product, environment, source, status, created, by_name) VALUES ('crafter', 'testing', 'x', 'applying', '2026-12-03T10:00:00Z', 'alice')`,
+		`INSERT INTO deployments(plan_id, product, environment, status, started, by_name) VALUES (1, 'crafter', 'testing', 'running', '2026-12-03T10:00:00Z', 'alice')`,
+		`INSERT INTO steps(deployment_id, seq, agent, service, kind, status) VALUES (1, 1, 'web1', 'web', 'release', 'pending')`,
+		`INSERT INTO logs(deployment_id, seq, time, agent, service, text) VALUES (1, 1, '2026-12-03T10:00:00Z', 'web1', 'web', 'hello')`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatalf("%.60s: %v", q, err)
+		}
+	}
+	_ = db.Close()
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	svcs, err := st.AgentServices("crafter", "testing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := st.Deployment(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := st.Log(1, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(svcs["web1"]) != 1 || svcs["web1"][0].Slot != "" || svcs["web1"][0].Service != "web" {
+		t.Errorf("services: %+v", svcs)
+	}
+	if len(d.Steps) != 1 || d.Steps[0].Slot != "" || len(rows) != 1 || rows[0].Slot != "" {
+		t.Errorf("steps %+v, log %+v", d.Steps, rows)
+	}
+	if v := version(t, st); v != 5 {
+		t.Errorf("version %d", v)
+	}
+	// The new primary key is in force: a plain service and a slot of it live side by side.
+	a, b := svc("crafter", "testing", "web", "docker"), svc("crafter", "testing", "web", "docker")
+	b.Slot = "7"
+	if err := st.ReplaceAgentServices("web1", []api.ServiceStatus{a, b}); err != nil {
+		t.Fatal(err)
+	}
+	if svcs, _ := st.AgentServices("crafter", "testing"); len(svcs["web1"]) != 2 {
+		t.Errorf("services after the second report: %+v", svcs)
 	}
 }

@@ -258,7 +258,7 @@ func (r *run) end(stage string, failed *api.Step) bool {
 		}
 		text = fmt.Sprintf("deployment %d failed in %s: %s", r.dep.ID, stage, failed.Error)
 	}
-	if err := r.d.st.AppendLog(r.dep.ID, "", "", []api.LogLine{{Time: now, Text: text}}); err != nil {
+	if err := r.d.st.AppendLog(r.dep.ID, "", "", "", []api.LogLine{{Time: now, Text: text}}); err != nil {
 		return r.storeFailed(err)
 	}
 	if err := r.d.st.FinishDeployment(r.dep, r.dep.Status); err != nil {
@@ -299,7 +299,7 @@ func (r *run) save(i int, st api.Step, taskID int64) bool {
 // line writes a line of a step to the deployment's log.
 func (r *run) line(st api.Step, what string) bool {
 	text := fmt.Sprintf("step %d %s %s on %s: %s", st.Seq, st.Kind, st.Service, st.Agent, what)
-	if err := r.d.st.AppendLog(r.dep.ID, st.Agent, st.Service, []api.LogLine{{Time: r.d.now().UTC(), Text: text}}); err != nil {
+	if err := r.d.st.AppendLog(r.dep.ID, st.Agent, st.Service, st.Slot, []api.LogLine{{Time: r.d.now().UTC(), Text: text}}); err != nil {
 		return r.storeFailed(err)
 	}
 	return true

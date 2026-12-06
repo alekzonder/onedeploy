@@ -111,7 +111,7 @@ func (s *Server) eventDetails(e *reconciler.Event) notify.Details {
 		if st.Status != "failed" {
 			continue
 		}
-		rows, err := s.st.LogTail(e.Deployment.ID, st.Agent, st.Service, stepLogLines)
+		rows, err := s.st.LogTail(e.Deployment.ID, st.Agent, st.Service, st.Slot, stepLogLines)
 		if err != nil {
 			s.log.Warn("notification: read the log of the failed step", "deployment", e.Deployment.ID, "error", err)
 		}

@@ -14,9 +14,9 @@ func TestLogPaging(t *testing.T) {
 	s, _ := openTemp(t)
 	id, _ := s.AddDeployment(newDepl("shop", "prod"))
 	other, _ := s.AddDeployment(newDepl("shop", "dev"))
-	_ = s.AppendLog(id, "a1", "web", []api.LogLine{{Time: t0, Text: "one"}, {Time: t0, Text: "two"}})
-	_ = s.AppendLog(other, "a1", "web", []api.LogLine{{Time: t0, Text: "elsewhere"}})
-	_ = s.AppendLog(id, "a2", "db", []api.LogLine{{Time: t0, Text: "three"}})
+	_ = s.AppendLog(id, "a1", "web", "", []api.LogLine{{Time: t0, Text: "one"}, {Time: t0, Text: "two"}})
+	_ = s.AppendLog(other, "a1", "web", "", []api.LogLine{{Time: t0, Text: "elsewhere"}})
+	_ = s.AppendLog(id, "a2", "db", "", []api.LogLine{{Time: t0, Text: "three"}})
 	all, err := s.Log(id, 0, 0)
 	if err != nil || len(all) != 3 {
 		t.Fatalf("%+v %v", all, err)
@@ -137,7 +137,7 @@ func TestLogRetention(t *testing.T) {
 	finish(recent, cutoff.Add(time.Second))
 	running, _ := s.AddDeployment(newDepl("shop", "prod"))
 	for _, id := range []int64{old, recent, running} {
-		if err := s.AppendLog(id, "a1", "web", lines(7)); err != nil {
+		if err := s.AppendLog(id, "a1", "web", "", lines(7)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -202,11 +202,11 @@ func TestLogRetention(t *testing.T) {
 func TestLogTail(t *testing.T) {
 	s, _ := openTemp(t)
 	id, _ := s.AddDeployment(newDepl("shop", "prod"))
-	_ = s.AppendLog(id, "a1", "web", []api.LogLine{{Time: t0, Text: "w1"}, {Time: t0, Text: "w2"}, {Time: t0, Text: "w3"}})
-	_ = s.AppendLog(id, "a2", "web", []api.LogLine{{Time: t0, Text: "other agent"}})
-	_ = s.AppendLog(id, "a1", "db", []api.LogLine{{Time: t0, Text: "other service"}})
-	_ = s.AppendLog(id, "a1", "web", []api.LogLine{{Time: t0, Text: "w4"}})
-	rows, err := s.LogTail(id, "a1", "web", 3)
+	_ = s.AppendLog(id, "a1", "web", "", []api.LogLine{{Time: t0, Text: "w1"}, {Time: t0, Text: "w2"}, {Time: t0, Text: "w3"}})
+	_ = s.AppendLog(id, "a2", "web", "", []api.LogLine{{Time: t0, Text: "other agent"}})
+	_ = s.AppendLog(id, "a1", "db", "", []api.LogLine{{Time: t0, Text: "other service"}})
+	_ = s.AppendLog(id, "a1", "web", "", []api.LogLine{{Time: t0, Text: "w4"}})
+	rows, err := s.LogTail(id, "a1", "web", "", 3)
 	var got []string
 	for _, r := range rows {
 		got = append(got, r.Text)
@@ -227,7 +227,7 @@ func TestLogRetentionBoundary(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := s.AppendLog(id, "a1", "web", []api.LogLine{{Time: t0, Text: "x"}}); err != nil {
+		if err := s.AppendLog(id, "a1", "web", "", []api.LogLine{{Time: t0, Text: "x"}}); err != nil {
 			t.Fatal(err)
 		}
 		d, _ := s.Deployment(id)
@@ -264,5 +264,32 @@ func TestLogRetentionBoundary(t *testing.T) {
 	}
 	if _, err := s.Task(beforeTask); !errors.Is(err, ErrNotFound) {
 		t.Errorf("before the cutoff: %v", err)
+	}
+}
+
+func TestLogTailOfASlot(t *testing.T) {
+	s, _ := openTemp(t)
+	id, _ := s.AddDeployment(newDepl("shop", "prod"))
+	_ = s.AppendLog(id, "a", "web", "7", []api.LogLine{{Time: t0, Text: "seven"}})
+	_ = s.AppendLog(id, "a", "web", "8", []api.LogLine{{Time: t0, Text: "eight"}})
+	_ = s.AppendLog(id, "a", "web", "", []api.LogLine{{Time: t0, Text: "plain"}})
+	rows, err := s.LogTail(id, "a", "web", "7", 10)
+	if err != nil || len(rows) != 1 || rows[0].Text != "seven" || rows[0].Slot != "7" {
+		t.Errorf("%+v %v", rows, err)
+	}
+	all, _ := s.Log(id, 0, 0)
+	if len(all) != 3 || all[0].Slot != "7" || all[1].Slot != "8" || all[2].Slot != "" {
+		t.Errorf("%+v", all)
+	}
+	task, err := s.AddTask("a", api.Task{Kind: "release", Service: "web", Slot: "7", DeploymentID: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AppendTaskLog(task, 1, []api.LogLine{{Time: t0, Text: "from the task"}}); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ = s.LogTail(id, "a", "web", "7", 10)
+	if len(rows) != 2 || rows[1].Text != "from the task" || rows[1].Slot != "7" {
+		t.Errorf("%+v", rows)
 	}
 }

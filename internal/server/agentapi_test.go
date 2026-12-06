@@ -559,3 +559,32 @@ func TestRefusedHellosAreAuditedOncePerReason(t *testing.T) {
 		t.Errorf("audit\n%q\nwant\n%q", got, want)
 	}
 }
+
+func TestStatusReportWithSlots(t *testing.T) {
+	e := newEnv(t)
+	tok := e.token(store.KindAgent, "web2", []api.Pair{crafterTesting})
+	if code, body := e.do("POST", "/api/v1/agent/hello", tok, helloOf("web2", crafterTesting)); code != 200 {
+		t.Fatalf("hello: %d %s", code, body)
+	}
+	svc := func(slot string) api.ServiceStatus {
+		return api.ServiceStatus{Product: "crafter", Environment: "testing", Service: "web", Slot: slot, Module: "docker", At: e.clock.Now()}
+	}
+	if code, body := e.do("POST", "/api/v1/agent/status", tok, api.StatusReport{Services: []api.ServiceStatus{svc(""), svc("7")}}); code != 200 {
+		t.Fatalf("%d %s", code, body)
+	}
+	if got, _ := e.st.AgentServices("crafter", "testing"); len(got["web2"]) != 2 || got["web2"][1].Slot != "7" {
+		t.Errorf("stored %+v", got)
+	}
+	for _, c := range []struct {
+		services []api.ServiceStatus
+		want     string
+	}{
+		{[]api.ServiceStatus{svc("7"), svc("7")}, "service crafter/testing/web@7 is in the report twice"},
+		{[]api.ServiceStatus{svc("A_b")}, `slot name "A_b"`},
+	} {
+		code, body := e.do("POST", "/api/v1/agent/status", tok, api.StatusReport{Services: c.services})
+		if got := errorOf(t, body); code != 400 || !strings.Contains(got.Error, c.want) {
+			t.Errorf("%d %q, want 400 %q", code, got.Error, c.want)
+		}
+	}
+}

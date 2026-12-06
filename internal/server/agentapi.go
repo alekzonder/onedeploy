@@ -14,6 +14,7 @@ import (
 
 	"github.com/alekzonder/onedeploy/internal/api"
 	"github.com/alekzonder/onedeploy/internal/names"
+	"github.com/alekzonder/onedeploy/internal/state"
 	"github.com/alekzonder/onedeploy/internal/store"
 )
 
@@ -219,7 +220,7 @@ func (s *Server) agentStatus(c *call) (any, error) {
 	seen := map[string]bool{}
 	for _, x := range rep.Services {
 		p := api.Pair{Product: x.Product, Environment: x.Environment}
-		where := pairText(p) + "/" + x.Service
+		where := pairText(p) + "/" + state.UnitName(x.Service, x.Slot)
 		if err := checkReported(x); err != nil {
 			return nil, err
 		}
@@ -246,6 +247,9 @@ func checkReported(x api.ServiceStatus) error {
 		if err := names.Check(n[0], n[1]); err != nil {
 			return errorf(http.StatusBadRequest, "%s", err)
 		}
+	}
+	if err := names.Check("slot", x.Slot); x.Slot != "" && err != nil {
+		return errorf(http.StatusBadRequest, "service %s/%s/%s: %s", x.Product, x.Environment, x.Service, err)
 	}
 	if err := names.Check("module", x.Module); x.Module != "" && err != nil {
 		return errorf(http.StatusBadRequest, "service %s/%s/%s: %s", x.Product, x.Environment, x.Service, err)

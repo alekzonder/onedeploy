@@ -13,10 +13,10 @@ import (
 
 // LogRow is a stored line of the output of a deployment.
 type LogRow struct {
-	Seq            int // per deployment, from 1
-	Time           time.Time
-	Agent, Service string
-	Text           string
+	Seq                  int // per deployment, from 1
+	Time                 time.Time
+	Agent, Service, Slot string
+	Text                 string
 }
 
 // ErrTaskEnded is returned by AppendTaskLog for a task that has ended
@@ -24,7 +24,7 @@ type LogRow struct {
 var ErrTaskEnded = errors.New("the task has ended")
 
 // AppendLog stores lines of a deployment under the next seq numbers.
-func (s *Store) AppendLog(deploymentID int64, agent, service string, lines []api.LogLine) error {
+func (s *Store) AppendLog(deploymentID int64, agent, service, slot string, lines []api.LogLine) error {
 	if len(lines) == 0 {
 		return nil
 	}
@@ -34,21 +34,21 @@ func (s *Store) AppendLog(deploymentID int64, agent, service string, lines []api
 		return fmt.Errorf("%s: %w", what, err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := appendLogTx(tx, deploymentID, agent, service, lines); err != nil {
+	if err := appendLogTx(tx, deploymentID, agent, service, slot, lines); err != nil {
 		return fmt.Errorf("%s: %w", what, err)
 	}
 	return tx.Commit()
 }
 
-func appendLogTx(tx *sql.Tx, deploymentID int64, agent, service string, lines []api.LogLine) error {
+func appendLogTx(tx *sql.Tx, deploymentID int64, agent, service, slot string, lines []api.LogLine) error {
 	var seq int
 	if err := tx.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM logs WHERE deployment_id = ?`, deploymentID).Scan(&seq); err != nil {
 		return err
 	}
 	for _, l := range lines {
 		seq++
-		if _, err := tx.Exec(`INSERT INTO logs(deployment_id, seq, time, agent, service, text) VALUES (?, ?, ?, ?, ?, ?)`,
-			deploymentID, seq, formatTime(l.Time), agent, service, l.Text); err != nil {
+		if _, err := tx.Exec(`INSERT INTO logs(deployment_id, seq, time, agent, service, slot, text) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			deploymentID, seq, formatTime(l.Time), agent, service, slot, l.Text); err != nil {
 			return err
 		}
 	}
@@ -59,7 +59,7 @@ func appendLogTx(tx *sql.Tx, deploymentID int64, agent, service string, lines []
 // the number first within the task (from 1; 0 is the next line). Lines the
 // master already has (numbers below the next one expected) are ignored, a
 // gap is accepted. The new lines of a task of a deployment are stored in
-// the deployment's log with the task's agent and service; they are
+// the deployment's log with the task's agent, service and slot; they are
 // returned. A task that has ended is ErrTaskEnded, an unknown one
 // ErrNotFound.
 func (s *Store) AppendTaskLog(taskID int64, first int, lines []api.LogLine) ([]api.LogLine, error) {
@@ -100,7 +100,7 @@ func (s *Store) AppendTaskLog(taskID int64, first int, lines []api.LogLine) ([]a
 		if err := json.Unmarshal([]byte(req), &t); err != nil {
 			return nil, fmt.Errorf("task %d: %w", taskID, err)
 		}
-		if err := appendLogTx(tx, dep.Int64, agent, t.Service, fresh); err != nil {
+		if err := appendLogTx(tx, dep.Int64, agent, t.Service, t.Slot, fresh); err != nil {
 			return nil, fmt.Errorf("%s: %w", what, err)
 		}
 	}
@@ -116,7 +116,7 @@ func (s *Store) AppendTaskLog(taskID int64, first int, lines []api.LogLine) ([]a
 // Log returns the lines of a deployment with seq > after, in order. A limit
 // of 0 or less means no limit.
 func (s *Store) Log(deploymentID int64, after int, limit int) ([]LogRow, error) {
-	rows, err := s.db.Query(`SELECT seq, time, agent, service, text FROM logs WHERE deployment_id = ? AND seq > ? ORDER BY seq LIMIT ?`,
+	rows, err := s.db.Query(`SELECT seq, time, agent, service, slot, text FROM logs WHERE deployment_id = ? AND seq > ? ORDER BY seq LIMIT ?`,
 		deploymentID, after, sqlLimit(limit))
 	if err != nil {
 		return nil, fmt.Errorf("read the log of deployment %d: %w", deploymentID, err)
@@ -128,7 +128,7 @@ func (s *Store) Log(deploymentID int64, after int, limit int) ([]LogRow, error) 
 			r  LogRow
 			ts string
 		)
-		if err := rows.Scan(&r.Seq, &ts, &r.Agent, &r.Service, &r.Text); err != nil {
+		if err := rows.Scan(&r.Seq, &ts, &r.Agent, &r.Service, &r.Slot, &r.Text); err != nil {
 			return nil, err
 		}
 		if r.Time, err = time.Parse(timeFormat, ts); err != nil {
@@ -139,11 +139,11 @@ func (s *Store) Log(deploymentID int64, after int, limit int) ([]LogRow, error) 
 	return out, rows.Err()
 }
 
-// LogTail returns the last n lines of a deployment's log about one agent
-// and service, oldest first.
-func (s *Store) LogTail(deploymentID int64, agent, service string, n int) ([]LogRow, error) {
-	rows, err := s.db.Query(`SELECT seq, time, agent, service, text FROM logs WHERE deployment_id = ? AND agent = ? AND service = ?
-		ORDER BY seq DESC LIMIT ?`, deploymentID, agent, service, n)
+// LogTail returns the last n lines of a deployment's log about one agent,
+// service and slot, oldest first.
+func (s *Store) LogTail(deploymentID int64, agent, service, slot string, n int) ([]LogRow, error) {
+	rows, err := s.db.Query(`SELECT seq, time, agent, service, slot, text FROM logs WHERE deployment_id = ? AND agent = ? AND service = ? AND slot = ?
+		ORDER BY seq DESC LIMIT ?`, deploymentID, agent, service, slot, n)
 	if err != nil {
 		return nil, fmt.Errorf("read the log of deployment %d: %w", deploymentID, err)
 	}
@@ -154,7 +154,7 @@ func (s *Store) LogTail(deploymentID int64, agent, service string, n int) ([]Log
 			r  LogRow
 			ts string
 		)
-		if err := rows.Scan(&r.Seq, &ts, &r.Agent, &r.Service, &r.Text); err != nil {
+		if err := rows.Scan(&r.Seq, &ts, &r.Agent, &r.Service, &r.Slot, &r.Text); err != nil {
 			return nil, err
 		}
 		if r.Time, err = time.Parse(timeFormat, ts); err != nil {

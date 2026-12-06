@@ -268,7 +268,7 @@ func TestLogRetentionOfTheMaster(t *testing.T) {
 			t.Fatal(err)
 		}
 		for i := range lines {
-			if err := e.st.AppendLog(id, "web1", "dev", []api.LogLine{{Time: at, Text: fmt.Sprintf("line %d", i)}}); err != nil {
+			if err := e.st.AppendLog(id, "web1", "dev", "", []api.LogLine{{Time: at, Text: fmt.Sprintf("line %d", i)}}); err != nil {
 				t.Fatal(err)
 			}
 		}
