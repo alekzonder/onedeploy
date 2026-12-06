@@ -495,7 +495,10 @@ curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8443/api/v1/audit?pr
 
 The first answers the status of the environment: the desired revision, the
 `sync` (`synced`, `applying`, `empty`, `out of sync`) and, per agent, every
-service with the desired and the actual artifact. The second answers the
+service with the desired and the actual artifact. A service with
+[keep_versions](/state#keep_versions) has a row for each of its slots, which
+carries `slot` next to `service` (absent for an ordinary service), and so
+does an entry of `left`. The second answers the
 desired state as a YAML [state document](/state) (`?revision=N` a past one,
 `?release=N` the draft a release would give, with the pins).
 A draft that took pins says which in two headers, each a query string

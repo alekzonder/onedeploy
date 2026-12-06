@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/alekzonder/onedeploy/internal/api"
+	"github.com/alekzonder/onedeploy/internal/state"
 )
 
 // isTerminal reports whether the input is a terminal (a character
@@ -171,10 +172,10 @@ func (a *app) summary(s *session, id int64) error {
 		outf(a.stdout, "deployment %d %s in %s: %s\n", d.ID, d.Status, d.Stage, d.Error)
 	case failed.Serves != "":
 		outf(a.stdout, "deployment %d failed in %s at step %d (%s %s on %s): %s; serves: %s\n",
-			d.ID, d.Stage, failed.Seq, failed.Kind, failed.Service, failed.Agent, failed.Error, failed.Serves)
+			d.ID, d.Stage, failed.Seq, failed.Kind, state.UnitName(failed.Service, failed.Slot), failed.Agent, failed.Error, failed.Serves)
 	default:
 		outf(a.stdout, "deployment %d failed in %s at step %d (%s %s on %s): %s\n",
-			d.ID, d.Stage, failed.Seq, failed.Kind, failed.Service, failed.Agent, failed.Error)
+			d.ID, d.Stage, failed.Seq, failed.Kind, state.UnitName(failed.Service, failed.Slot), failed.Agent, failed.Error)
 	}
 	return &exitError{code: exitFailed}
 }

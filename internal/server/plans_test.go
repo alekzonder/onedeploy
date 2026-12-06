@@ -10,6 +10,7 @@ import (
 
 	"github.com/alekzonder/onedeploy/internal/api"
 	"github.com/alekzonder/onedeploy/internal/state"
+	"github.com/alekzonder/onedeploy/internal/store"
 	"github.com/alekzonder/onedeploy/pkg/module"
 )
 
@@ -343,5 +344,16 @@ func TestPlanRoutesNeedAUserToken(t *testing.T) {
 	}
 	if code, _ := e.do("POST", plansPath, e.publisher, api.PlanRequest{Source: "latest"}); code != 403 {
 		t.Errorf("plan with a publisher token: %d", code)
+	}
+}
+
+func TestBusyWithNamesTheUnit(t *testing.T) {
+	got := busyWith(&store.TaskRow{Task: api.Task{Kind: "release", Service: "static", Slot: "8", DeploymentID: 12}})
+	if got != "busy with deployment 12: release static@8" {
+		t.Errorf("%q", got)
+	}
+	got = busyWith(&store.TaskRow{Task: api.Task{Kind: "check", Product: "crafter", Environment: "testing", Service: "static", Slot: "8"}})
+	if got != "busy with a plan of crafter/testing: check static@8" {
+		t.Errorf("%q", got)
 	}
 }

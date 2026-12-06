@@ -320,3 +320,36 @@ func TestCLILogRemoved(t *testing.T) {
 		}
 	}
 }
+
+func TestDeploymentAndLogNameTheUnit(t *testing.T) {
+	at := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	steps := []api.Step{
+		{Seq: 1, Stage: "prepare", Agent: "web-1", Service: "dev-static", Slot: "8", Kind: "prepare", Status: "done"},
+		{Seq: 2, Stage: "prepare", Agent: "web-1", Service: "dev", Kind: "prepare", Status: "done"},
+		{Seq: 3, Stage: "release", Agent: "web-1", Service: "dev-static", Slot: "8", Kind: "release", Status: "failed", Error: "health check failed"},
+	}
+	d := api.Deployment{ID: 3, PlanID: 12, Product: "crafter", Environment: "testing", Status: "failed", Stage: "release",
+		Started: at, By: "alice", Steps: steps}
+	log := api.DeploymentLog{Finished: true, Lines: []api.DeploymentLogLine{
+		{Seq: 1, Time: at, Agent: "web-1", Service: "dev-static", Slot: "8", Text: "pulling"},
+	}}
+	fakeMaster(t, map[string]any{
+		"GET /api/v1/plans/12":          unitsPlan(),
+		"POST /api/v1/plans/12/apply":   api.Deployment{ID: 3},
+		"GET /api/v1/deployments/3":     d,
+		"GET /api/v1/deployments/3/log": log,
+	})
+	e := &cliEnv{t: t}
+	code, out, _ := e.exec("", "deployments", "show", "3")
+	if code != 0 || !strings.Contains(strings.Join(strings.Fields(out), " "), "3 release release web-1 dev-static@8 failed - health check failed") {
+		t.Errorf("show: %d\n%s", code, out)
+	}
+	code, out, _ = e.exec("", "logs", "3")
+	if code != 0 || out != "10:00:00  web-1  dev-static@8  pulling\n" {
+		t.Errorf("logs: %d %q", code, out)
+	}
+	code, out, _ = e.exec("", "apply", "12", "--yes")
+	if code != 1 || !strings.HasSuffix(out, "deployment 3 failed in release at step 3 (release dev-static@8 on web-1): health check failed\n") {
+		t.Errorf("apply: %d\n%s", code, out)
+	}
+}

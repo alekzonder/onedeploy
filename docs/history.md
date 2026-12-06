@@ -76,6 +76,15 @@ revision 1  2026-12-03 10:07:42  release 1  by alice  deployment 1 applied
   + worker  1 (rev-1)
 ```
 
+A service with [keep_versions](/state#keep_versions) also says which
+earlier versions run beside the current one: `kept <versions> (was
+<versions>)`, newest first, `none` when there are none, and
+`keep_versions <n> (was <m>)` when that number changed:
+
+```console
+  ~ dev-static  7 (1a2b3c4) -> 8 (9f8e7d6), kept 7, 6 (was 6, 5)
+```
+
 The newest revision is the **desired** one. A revision whose deployment
 failed in release is desired all the same: the environment should be like
 that, and is `out of sync` until a deployment gets it there.
@@ -91,7 +100,9 @@ onedeploy state get shop testing --revision 3     # a past one
 onedeploy state get shop testing --release 3      # what release 3 would give: a draft
 ```
 
-The output is what [`plan -f`](/plan-and-apply#the-manual-mode) takes back.
+The output is what [`plan -f`](/plan-and-apply#the-manual-mode) takes back. A
+service with `keep_versions` has its `keep_versions` and its
+[kept](/state#kept) versions in it, as the master computed them.
 `state get` fails (exit `1`) before the first revision.
 
 ## Status of an environment
@@ -108,7 +119,7 @@ shop     testing      approve  5         rollback to 3  synced  2/2
 
 | Sync | Meaning |
 |---|---|
-| `synced` | every agent the desired revision places a service on has released that service (its record names the same module, artifact, params and secrets; `where` does not count) and reports it converged, and no agent of the environment has a service the revision does not place on it |
+| `synced` | every agent the desired revision places a service on has released that service (its record names the same module, artifact, params and secrets; `where` does not count) and reports it converged, and no agent of the environment has a service the revision does not place on it; for a service with `keep_versions` this holds for every slot: the current version and each kept one, and no other slot of it |
 | `applying` | a deployment runs |
 | `empty` | no revision yet |
 | `out of sync` | anything else |
@@ -144,6 +155,26 @@ no longer serve the environment or are disabled (`left`):
   left
     b  web     2 (rev-2)           the agent is disabled
 ```
+
+A service with [keep_versions](/state#keep_versions) has a row for each
+of its slots, named `<service>@<slot>`: the current version first, then
+the kept ones, newest first:
+
+```console
+$ onedeploy status crafter testing
+crafter/testing  auto  revision 12 (release 9)  SYNCED
+  web-1  online
+    dev           8 (9f8e7d6)  8 (9f8e7d6)  1/1
+    dev-static@8  8 (9f8e7d6)  8 (9f8e7d6)  1/1
+    dev-static@7  7 (1a2b3c4)  7 (1a2b3c4)  1/1
+    dev-static@6  6            6            1/1
+```
+
+A slot the agent reports beyond them (a version that dropped out of
+`kept`, or a slot of a service that no longer has `keep_versions`) follows
+them with `-` as the desired version and `not in the desired state`; so does
+the plain service on a host where it now has `keep_versions`. A pin of the
+service (`pinned 8`) shows on the row of the pinned version only.
 
 The status is what the agents **reported last**. An agent reports right
 after every task it ran and every `status_interval`, so right after an apply
@@ -247,7 +278,9 @@ $ onedeploy logs 2
 10:07:42  deployment 2 applied
 ```
 
-Each line is `<time, UTC>  <agent>  <service>  <text>`. `-f` follows a
+Each line is `<time, UTC>  <agent>  <service>  <text>`; a slot of a
+`keep_versions` service is `<service>@<slot>` there, as in
+`10:07:42  web-1  dev-static@8  step 3 release dev-static@8 on web-1: started`. `-f` follows a
 running deployment to its end, as `apply` does; a lost connection is
 retried from where the log stood.
 

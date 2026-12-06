@@ -193,3 +193,118 @@ func TestStatusWhereOnlyChangeIsSynced(t *testing.T) {
 		t.Errorf("sync %q reason %q", sync, reason)
 	}
 }
+
+// staticState is crafter/testing with static at 8, keep_versions 2 and
+// kept 7, 6.
+func staticState() string {
+	return `format: 1
+product: crafter
+environment: testing
+services:
+  static:
+    module: docker
+    artifact: { ref: registry.example/crafter/static, version: "8" }
+    keep_versions: 2
+    kept: [{version: "7"}, {version: "6"}]
+    where: { role: web }
+`
+}
+
+// slotReport is what an agent reports of static at the slot of the
+// version, converged.
+func slotReport(t *testing.T, slot string) api.ServiceStatus {
+	t.Helper()
+	svc := mustState(t, staticState()).Services["static"]
+	svc.KeepVersions, svc.Kept = 0, nil
+	svc.Artifact.Version = slot
+	return api.ServiceStatus{Service: "static", Slot: slot, Module: "docker", Released: &svc,
+		Status: module.StatusResponse{Present: true, Converged: true, Serving: 1, Wanted: 1}}
+}
+
+// rowsOf is the rows of the first agent, one "service@slot desired: reason"
+// each ("-" for no desired artifact).
+func rowsOf(st api.EnvironmentStatus) string {
+	var rows []string
+	for _, r := range st.Agents[0].Services {
+		desired := "-"
+		if r.Desired != nil {
+			desired = r.Desired.Version
+		}
+		rows = append(rows, r.Service+"@"+r.Slot+" "+desired+": "+r.Reason)
+	}
+	return strings.Join(rows, "; ")
+}
+
+func TestStatusOfSlots(t *testing.T) {
+	e := newEnv(t)
+	e.register("web1", crafterTesting)
+	e.revision(staticState())
+	e.reports("web1", slotReport(t, "8"), slotReport(t, "7"))
+	st := e.detail()
+	if got := rowsOf(st); st.Sync != "out of sync" || got != "static@8 8: ; static@7 7: ; static@6 6: not released" {
+		t.Errorf("6 missing: %s %s", st.Sync, got)
+	}
+
+	e.reports("web1", slotReport(t, "8"), slotReport(t, "7"), slotReport(t, "6"))
+	if st = e.detail(); st.Sync != "synced" {
+		t.Errorf("all three: %+v", st)
+	}
+
+	e.reports("web1", slotReport(t, "8"), slotReport(t, "7"), slotReport(t, "6"), slotReport(t, "5"))
+	st = e.detail()
+	if got := rowsOf(st); st.Sync != "out of sync" ||
+		got != "static@8 8: ; static@7 7: ; static@6 6: ; static@5 -: not in the desired state" {
+		t.Errorf("surplus 5: %s %s", st.Sync, got)
+	}
+
+	plain := slotReport(t, "5")
+	plain.Slot = ""
+	e.reports("web1", slotReport(t, "8"), slotReport(t, "7"), slotReport(t, "6"), plain)
+	st = e.detail()
+	if got := rowsOf(st); st.Sync != "out of sync" ||
+		got != "static@8 8: ; static@7 7: ; static@6 6: ; static@ -: not in the desired state" {
+		t.Errorf("plain static: %s %s", st.Sync, got)
+	}
+
+	e.register("web2", api.Pair{Product: "crafter", Environment: "production"})
+	e.reports("web2", slotReport(t, "7"))
+	st = e.detail()
+	if len(st.Left) != 1 || st.Left[0].Agent != "web2" || st.Left[0].Service != "static" || st.Left[0].Slot != "7" {
+		t.Errorf("left: %+v", st.Left)
+	}
+}
+
+// A service with a slot on an agent where the desired revision has it
+// plain is not in the desired state.
+func TestStatusOfASlotOfAPlainService(t *testing.T) {
+	e := newEnv(t)
+	e.register("web1", crafterTesting)
+	e.revision(devState("12"))
+	ok := module.StatusResponse{Present: true, Converged: true, Serving: 1, Wanted: 1}
+	e.reports("web1", api.ServiceStatus{Service: "dev", Module: "docker", Released: released(t, "12"), Status: ok},
+		api.ServiceStatus{Service: "dev", Slot: "11", Module: "docker", Released: released(t, "11"), Status: ok})
+	st := e.detail()
+	rows := st.Agents[0].Services
+	if st.Sync != "out of sync" || len(rows) != 2 || !rows[0].InSync || rows[0].Slot != "" || rows[1].Slot != "11" ||
+		rows[1].Reason != "not in the desired state" {
+		t.Errorf("%+v", st)
+	}
+}
+
+// A slot on an agent of the environment the service is not placed on.
+func TestStatusOfASlotNotPlacedHere(t *testing.T) {
+	e := newEnv(t)
+	e.register("web1", crafterTesting)
+	db := helloOf("db1", crafterTesting)
+	db.Labels = map[string]string{"role": "db"}
+	if err := e.st.UpsertAgent(db, e.clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	e.revision(staticState())
+	e.reports("db1", slotReport(t, "7"))
+	st := e.detail()
+	if len(st.Agents) != 2 || st.Agents[0].Name != "db1" || len(st.Agents[0].Services) != 1 ||
+		st.Agents[0].Services[0].Slot != "7" || st.Agents[0].Services[0].Reason != "not placed on this agent" {
+		t.Errorf("%+v", st.Agents)
+	}
+}

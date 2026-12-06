@@ -33,7 +33,9 @@ master asks the agents to check the artifacts and the state of the hosts,
 so a plan may take up to check_timeout plus 30 seconds. An agent runs one
 task at a time: a plan waits behind a long release the agent runs for
 another environment, and when an agent does not answer in time the error
-names it and what it runs.
+names it and what it runs. A service with keep_versions has a line for
+each of its slots, "<service>@<slot>": the slot of the current version, those
+of the kept versions, then the slots that drop out.
 
 Without a flag the target is the one automation would bring: the eligible
 release (the latest accepted release of the product, or, for an
@@ -232,7 +234,7 @@ func renderPlanBody(w io.Writer, p *api.Plan) {
 	})
 	width := 0
 	for _, act := range actions {
-		width = max(width, len(safe(act.Service)))
+		width = max(width, len(safe(state.UnitName(act.Service, act.Slot))))
 	}
 	agent := ""
 	for i, act := range actions {
@@ -240,7 +242,7 @@ func renderPlanBody(w io.Writer, p *api.Plan) {
 			agent = act.Agent
 			outf(w, "  %s\n", agent)
 		}
-		outf(w, "    %s %-*s%s\n", actionSign(act.Action), width+2, act.Service, actionLine(act))
+		outf(w, "    %s %-*s%s\n", actionSign(act.Action), width+2, state.UnitName(act.Service, act.Slot), actionLine(act))
 		if changed := changedText(act); changed != "" {
 			outf(w, "      changed: %s\n", changed)
 		}

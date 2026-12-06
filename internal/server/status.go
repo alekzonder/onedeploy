@@ -27,11 +27,11 @@ type syncInput struct {
 }
 
 // environmentSync computes the status of an environment. The environment
-// is synced when every (agent, service) the desired revision places has
-// released the desired service (the same release: where does not count)
+// is synced when every (agent, unit) the desired revision places has
+// released the desired unit (the same release: where does not count)
 // and reports it converged without a status
 // error, every service is placed somewhere, and no agent of the
-// environment has a service the desired revision does not place on it;
+// environment has a unit the desired revision does not place on it;
 // applying while a deployment runs; empty before the first revision; out
 // of sync otherwise. The agents of the environment are those that serve it
 // and are not disabled; the services the others still report are left.
@@ -84,7 +84,7 @@ func environmentSync(in syncInput) api.EnvironmentStatus {
 	return out
 }
 
-// leftServices are the services an agent outside the environment reports
+// leftServices are the units an agent outside the environment reports
 // for it.
 func leftServices(a api.Agent, pair api.Pair, reports []api.ServiceStatus) []api.LeftService {
 	reason := "the agent no longer serves " + pairText(pair)
@@ -93,7 +93,7 @@ func leftServices(a api.Agent, pair api.Pair, reports []api.ServiceStatus) []api
 	}
 	var out []api.LeftService
 	for _, r := range reports {
-		out = append(out, api.LeftService{Agent: a.Name, Service: r.Service, Actual: actualOf(r.Released), Reason: reason})
+		out = append(out, api.LeftService{Agent: a.Name, Service: r.Service, Slot: r.Slot, Actual: actualOf(r.Released), Reason: reason})
 	}
 	return out
 }
@@ -106,13 +106,19 @@ func actualOf(released *state.Service) *state.Artifact {
 	return &a
 }
 
-// agentSync is one agent of the environment: the services the desired
-// revision places on it and those it reports beyond them, by name.
+// agentSync is one agent of the environment, by service name: the units
+// of a service the desired revision places on it (in the order of the
+// service's units), then the units of the service it reports beyond them
+// (by slot).
 func agentSync(a api.Agent, online bool, desired *state.State, placed map[string][]string, reports []api.ServiceStatus) api.AgentSync {
 	out := api.AgentSync{Name: a.Name, Online: online, LastSeen: a.LastSeen, Services: []api.ServiceSync{}}
-	byName := map[string]*api.ServiceStatus{}
+	reported := map[string]map[string]*api.ServiceStatus{} // service -> slot -> report
 	for i := range reports {
-		byName[reports[i].Service] = &reports[i]
+		r := &reports[i]
+		if reported[r.Service] == nil {
+			reported[r.Service] = map[string]*api.ServiceStatus{}
+		}
+		reported[r.Service][r.Slot] = r
 	}
 	names := map[string]bool{}
 	for name, agents := range placed {
@@ -120,24 +126,43 @@ func agentSync(a api.Agent, online bool, desired *state.State, placed map[string
 			names[name] = true
 		}
 	}
-	for name := range byName {
+	for name := range reported {
 		names[name] = true
 	}
 	for _, name := range slices.Sorted(maps.Keys(names)) {
-		var want *state.Service
-		if slices.Contains(placed[name], a.Name) {
-			svc := desired.Services[name]
-			want = &svc
-		}
-		out.Services = append(out.Services, serviceSync(a, online, name, want, desired, byName[name]))
+		out.Services = append(out.Services, unitsSync(a, online, name, desired, placed, reported[name])...)
 	}
 	return out
 }
 
-// serviceSync compares one service on one agent with the desired service
-// (nil when the desired revision does not place it there).
-func serviceSync(a api.Agent, online bool, name string, want *state.Service, desired *state.State, r *api.ServiceStatus) api.ServiceSync {
-	out := api.ServiceSync{Service: name}
+// unitsSync are the rows of one service on one agent: its desired units
+// when the desired revision places it there, then the reported units
+// beyond them.
+func unitsSync(a api.Agent, online bool, name string, desired *state.State, placed map[string][]string, reported map[string]*api.ServiceStatus) []api.ServiceSync {
+	var out []api.ServiceSync
+	wanted := map[string]bool{}
+	if slices.Contains(placed[name], a.Name) {
+		for _, u := range desired.Services[name].Units(name) {
+			spec := u.Spec
+			out = append(out, serviceSync(a, online, u.Service, u.Slot, &spec, false, reported[u.Slot]))
+			wanted[u.Slot] = true
+		}
+	}
+	_, isDesired := desiredService(desired, name)
+	elsewhere := isDesired && !slices.Contains(placed[name], a.Name)
+	for _, slot := range slices.Sorted(maps.Keys(reported)) {
+		if !wanted[slot] {
+			out = append(out, serviceSync(a, online, name, slot, nil, elsewhere, reported[slot]))
+		}
+	}
+	return out
+}
+
+// serviceSync compares one unit on one agent with its desired spec (nil
+// when the desired revision does not have the unit there; elsewhere when
+// the service is desired but placed on other agents).
+func serviceSync(a api.Agent, online bool, name, slot string, want *state.Service, elsewhere bool, r *api.ServiceStatus) api.ServiceSync {
+	out := api.ServiceSync{Service: name, Slot: slot}
 	if want != nil {
 		art := want.Artifact
 		out.Desired = &art
@@ -147,20 +172,19 @@ func serviceSync(a api.Agent, online bool, name string, want *state.Service, des
 		out.Serving, out.Wanted, out.Converged = r.Status.Serving, r.Status.Wanted, r.Status.Converged
 		out.StatusError, out.Reported = r.StatusError, r.At
 	}
-	out.Reason = syncReason(a, online, name, want, desired, r)
+	out.Reason = syncReason(a, online, name, want, elsewhere, r)
 	out.InSync = out.Reason == ""
 	return out
 }
 
-// syncReason says why a service on an agent is not in sync; "" when it is.
-func syncReason(a api.Agent, online bool, name string, want *state.Service, desired *state.State, r *api.ServiceStatus) string {
+// syncReason says why a unit on an agent is not in sync; "" when it is.
+func syncReason(a api.Agent, online bool, name string, want *state.Service, elsewhere bool, r *api.ServiceStatus) string {
 	switch {
 	case !online:
 		return "agent offline, " + lastReport(a, r)
+	case want == nil && elsewhere:
+		return "not placed on this agent"
 	case want == nil:
-		if _, ok := desiredService(desired, name); ok {
-			return "not placed on this agent"
-		}
 		return "not in the desired state"
 	case r == nil || r.Released == nil:
 		return "not released"

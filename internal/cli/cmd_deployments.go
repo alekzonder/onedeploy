@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/alekzonder/onedeploy/internal/api"
+	"github.com/alekzonder/onedeploy/internal/state"
 )
 
 func (a *app) deploymentsCmd() *cobra.Command {
@@ -117,7 +118,8 @@ func (a *app) deploymentsShowCmd() *cobra.Command {
 		Long: `Shows a deployment: the environment, the plan, the status and the stage, the
 revision it recorded, who applied it and when, the error when it failed;
 then its steps in order: the stage, the kind (prepare, release or
-remove), the agent and the service, the status (pending, running, done,
+remove), the agent and the service ("<service>@<slot>" for a slot of a
+service with keep_versions), the status (pending, running, done,
 failed or skipped), what serves after a failed release (previous, target,
 mixed or none, as the module said) and the error.
 
@@ -182,7 +184,7 @@ func (a *app) printDeployment(d *api.Deployment) error {
 	tw := newTable(a.stdout)
 	tw.row("SEQ", "STAGE", "KIND", "AGENT", "SERVICE", "STATUS", "SERVES", "ERROR")
 	for _, st := range d.Steps {
-		tw.row(st.Seq, st.Stage, st.Kind, st.Agent, st.Service, st.Status, orDash(st.Serves), orDash(st.Error))
+		tw.row(st.Seq, st.Stage, st.Kind, st.Agent, state.UnitName(st.Service, st.Slot), st.Status, orDash(st.Serves), orDash(st.Error))
 	}
 	return tw.flush()
 }

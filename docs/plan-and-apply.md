@@ -227,6 +227,24 @@ plan 6  shop/testing  (release 3, from revision 5)  FAILED
     secrets ok
 ```
 
+A service with [keep_versions](#versions-side-by-side) has a line for each
+of its slots, named `<service>@<slot>`, in the order and with the signs of
+[how a plan is made](#how-a-plan-is-made): here version 8 comes beside 7
+and 6, and 5 drops out:
+
+```console
+$ onedeploy plan crafter testing
+plan 12  crafter/testing  (release 9, from revision 11)  READY
+  web-1
+    ~ dev           7 (1a2b3c4) -> 8 (9f8e7d6)
+    + dev-static@8  8 (9f8e7d6)
+    = dev-static@7  7 (1a2b3c4)
+    = dev-static@6  6
+    - dev-static@5  5
+  checks: state ok, placement ok, artifact ok, secrets ok
+apply with: onedeploy apply 12
+```
+
 `onedeploy plan` exits `1` for a failed plan. `onedeploy plans` lists the
 stored plans and `onedeploy plans show <id>` shows one again.
 

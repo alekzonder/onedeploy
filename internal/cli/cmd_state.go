@@ -42,7 +42,8 @@ func (a *app) stateGetCmd() *cobra.Command {
 		Long: `Prints a state document as YAML: by default the desired revision of the
 environment, with --revision a past one, with --release the state the
 release would give the environment, without a revision: a draft to edit and
-plan with "onedeploy plan -f".
+plan with "onedeploy plan -f". A service with keep_versions has its
+keep_versions and its kept versions in it.
 
 The state of a release takes the pins of the environment, as a plan from
 the release does. Each pin it took is said on stderr, never in the
@@ -112,7 +113,8 @@ func (a *app) historyCmd() *cobra.Command {
 recorded, its source, who applied it, the deployment that recorded it and
 how it ended, then one line per service that changed from the previous
 revision (+ created, ~ updated, - removed; a version with the first 7
-characters of its commit).
+characters of its commit; for a service with keep_versions, the kept
+versions when they changed: "kept 7, 6 (was 6, 5)").
 
 With --service only the revisions that changed that service are shown, with
 only its line: which versions and commits of the service were here, and

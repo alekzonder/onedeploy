@@ -296,6 +296,20 @@ func modifiedPlan(p *api.Plan) *api.Plan {
 	return p
 }
 
+// slotsPlan is the plan of the spec on web-1: dev from 7 to 8, the slot of
+// dev-static at 8 created, 7 and 6 kept, 5 removed.
+func slotsPlan() *api.Plan {
+	rev7 := "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d"
+	return &api.Plan{ID: 58, Product: "crafter", Environment: "testing", Source: "release 118", Status: "ready", Auto: true, By: "automation",
+		Actions: []api.Action{
+			{Agent: "web-1", Service: "dev", Action: state.Update, Fields: []string{"version"}, From: svc("7", rev7, nil), To: svc("8", revNew, nil)},
+			{Agent: "web-1", Service: "dev-static", Slot: "8", Action: state.Create, To: svc("8", revNew, nil)},
+			{Agent: "web-1", Service: "dev-static", Slot: "7", Action: state.None, From: svc("7", rev7, nil), To: svc("7", rev7, nil)},
+			{Agent: "web-1", Service: "dev-static", Slot: "6", Action: state.None, From: svc("6", "", nil), To: svc("6", "", nil)},
+			{Agent: "web-1", Service: "dev-static", Slot: "5", Action: state.Remove, From: svc("5", "", nil)},
+		}}
+}
+
 func goldenMessages() map[string]Message {
 	failedPlan := testPlan("testing")
 	failedPlan.Status = "failed"
@@ -317,6 +331,8 @@ func goldenMessages() map[string]Message {
 			Plan: modifiedPlan(testPlan("testing"))}, Details{Release: release}),
 		"plan-ready-auto": Text(reconciler.Event{Kind: reconciler.EventPlanReady, Product: "crafter", Environment: "testing",
 			Plan: testPlan("testing")}, Details{Release: release}),
+		"plan-ready-slots": Text(reconciler.Event{Kind: reconciler.EventPlanReady, Product: "crafter", Environment: "testing",
+			Plan: slotsPlan()}, Details{Release: release}),
 		"plan-failed": Text(reconciler.Event{Kind: reconciler.EventPlanFailed, Product: "crafter", Environment: "testing",
 			Plan: failedPlan}, Details{Release: release}),
 		"apply-succeeded": Text(reconciler.Event{Kind: reconciler.EventApplySucceeded, Product: "crafter", Environment: "testing",
@@ -344,7 +360,8 @@ func TestTexts(t *testing.T) {
 	msgs := goldenMessages()
 	want := map[string]struct{ kind, level string }{
 		"plan-ready-approve": {reconciler.EventPlanReady, LevelInfo}, "plan-ready-modified": {reconciler.EventPlanReady, LevelInfo}, "plan-ready-auto": {reconciler.EventPlanReady, LevelInfo},
-		"plan-failed": {reconciler.EventPlanFailed, LevelError}, "apply-succeeded": {reconciler.EventApplySucceeded, LevelOK},
+		"plan-ready-slots": {reconciler.EventPlanReady, LevelInfo},
+		"plan-failed":      {reconciler.EventPlanFailed, LevelError}, "apply-succeeded": {reconciler.EventApplySucceeded, LevelOK},
 		"apply-failed":  {reconciler.EventApplyFailed, LevelError},
 		"agent-offline": {KindAgentOffline, LevelWarning}, "agent-online": {KindAgentOnline, LevelOK},
 		"release-failed": {KindReleaseFailed, LevelError},
@@ -460,6 +477,18 @@ func TestReleaseFailedListsAtMost30Images(t *testing.T) {
 	}
 	want = append(want, "… and 15 more", "look: onedeploy release next crafter")
 	if !slices.Equal(lines, want) {
+		t.Errorf("text:\n%s", m.Text)
+	}
+}
+
+// TestFailureNamesTheUnit: a failed step of a slot is named service@slot.
+func TestFailureNamesTheUnit(t *testing.T) {
+	d := &api.Deployment{ID: 9, PlanID: 58, Product: "crafter", Environment: "testing", Status: "failed", Stage: "release", By: "automation",
+		Steps: []api.Step{{Seq: 3, Stage: "release", Agent: "web-1", Service: "dev-static", Slot: "8", Kind: "release", Status: "failed",
+			Error: "the new containers did not become healthy"}}}
+	m := Text(reconciler.Event{Kind: reconciler.EventApplyFailed, Product: "crafter", Environment: "testing", Plan: slotsPlan(), Deployment: d},
+		Details{})
+	if !strings.Contains(m.Text, "failed at: release dev-static@8 on web-1\n") || !strings.Contains(m.Text, "not applied: dev-static@8 on web-1\n") {
 		t.Errorf("text:\n%s", m.Text)
 	}
 }

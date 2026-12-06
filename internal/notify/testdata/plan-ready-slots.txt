@@ -1,0 +1,8 @@
+PLAN crafter/testing
+info
+
+dev: 7 (1a2b3c4) -> 8 (9f8e7d6)
+dev-static@8: - -> 8 (9f8e7d6)
+dev-static@5: 5 -> -
+source: release 118 (a1b2c3d fix login redirect)
+applying now

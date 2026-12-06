@@ -11,6 +11,7 @@ import (
 
 	"github.com/alekzonder/onedeploy/internal/api"
 	"github.com/alekzonder/onedeploy/internal/planner"
+	"github.com/alekzonder/onedeploy/internal/state"
 	"github.com/alekzonder/onedeploy/internal/store"
 )
 
@@ -240,12 +241,13 @@ func (s *Server) noAnswer(agents []string, bound time.Duration) error {
 }
 
 // busyWith says what a running task is: "busy with deployment 12: release
-// web", or "busy with a plan of crafter/testing: check web".
+// web", or "busy with a plan of crafter/testing: check web@8".
 func busyWith(t *store.TaskRow) string {
+	unit := state.UnitName(t.Task.Service, t.Task.Slot)
 	if t.Task.DeploymentID != 0 {
-		return fmt.Sprintf("busy with deployment %d: %s %s", t.Task.DeploymentID, t.Task.Kind, t.Task.Service)
+		return fmt.Sprintf("busy with deployment %d: %s %s", t.Task.DeploymentID, t.Task.Kind, unit)
 	}
-	return fmt.Sprintf("busy with a plan of %s/%s: %s %s", t.Task.Product, t.Task.Environment, t.Task.Kind, t.Task.Service)
+	return fmt.Sprintf("busy with a plan of %s/%s: %s %s", t.Task.Product, t.Task.Environment, t.Task.Kind, unit)
 }
 
 // listPlans lists plans, newest first; ?product= and ?environment= filter.

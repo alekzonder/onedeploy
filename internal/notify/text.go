@@ -322,8 +322,8 @@ func (b *text) source(p *api.Plan, rel *Release) {
 	b.line("source: %s", src)
 }
 
-// changes lists the actions of a plan that are not none, one service
-// each (the same change on several agents once).
+// changes lists the actions of a plan that are not none, one unit each
+// (the same change on several agents once).
 func (b *text) changes(p *api.Plan) {
 	if p == nil {
 		return
@@ -354,7 +354,7 @@ func (b *text) changes(p *api.Plan) {
 // change.
 func change(a api.Action) string {
 	var line string
-	svc := value(a.Service)
+	svc := value(state.UnitName(a.Service, a.Slot))
 	switch {
 	case a.Action == state.Create:
 		line = fmt.Sprintf("%s: - -> %s", svc, artifact(a.To))
@@ -490,7 +490,7 @@ func (b *text) failure(d *api.Deployment, stepLog []string) {
 	}
 	errText := d.Error
 	if failed != nil {
-		b.line("failed at: %s %s on %s", failed.Kind, failed.Service, failed.Agent)
+		b.line("failed at: %s %s on %s", failed.Kind, state.UnitName(failed.Service, failed.Slot), failed.Agent)
 		if failed.Error != "" {
 			errText = failed.Error
 		}
@@ -511,7 +511,7 @@ func (b *text) failure(d *api.Deployment, stepLog []string) {
 		if st.Stage != "release" {
 			continue
 		}
-		what := value(st.Service) + " on " + value(st.Agent)
+		what := value(state.UnitName(st.Service, st.Slot)) + " on " + value(st.Agent)
 		if st.Kind == "remove" {
 			what = "remove " + what
 		}

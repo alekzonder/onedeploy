@@ -14,6 +14,7 @@ import (
 
 	"github.com/alekzonder/onedeploy/internal/api"
 	"github.com/alekzonder/onedeploy/internal/client"
+	"github.com/alekzonder/onedeploy/internal/state"
 )
 
 // The retries of a log being followed when the connection to the master
@@ -52,7 +53,8 @@ and the output of the modules the agents ran. Each line is
 
   <time, UTC>  <agent>  <service>  <text>
 
-with the agent and the service only on the lines that have them. The
+with the agent and the service only on the lines that have them; a slot
+of a service with keep_versions is "<service>@<slot>". The
 master keeps the logs for log.max_age (90 days by default) after the
 deployment ended; an older log is answered with "the log of deployment
 <id> was removed after <max_age>".
@@ -146,10 +148,10 @@ func retriable(err error) bool {
 }
 
 // printLogLine prints a line of a deployment's log, escaped: the time in
-// UTC, the agent and the service when set, the text.
+// UTC, the agent and the unit when set, the text.
 func (a *app) printLogLine(l api.DeploymentLogLine) {
 	parts := []string{l.Time.UTC().Format("15:04:05")}
-	for _, p := range []string{l.Agent, l.Service} {
+	for _, p := range []string{l.Agent, state.UnitName(l.Service, l.Slot)} {
 		if p != "" {
 			parts = append(parts, p)
 		}

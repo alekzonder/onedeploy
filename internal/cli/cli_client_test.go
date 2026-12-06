@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -766,5 +767,156 @@ func TestHistoryShowsTheMark(t *testing.T) {
 	code, out, _ := e.exec("", "history", "crafter", "testing")
 	if code != 0 || !strings.HasSuffix(out, "\n  + dev  16 (a1b2c3d, modified tree)\n") {
 		t.Errorf("history: %d %q", code, out)
+	}
+}
+
+// fakeMaster serves fixed JSON answers, by "METHOD path", and points the
+// client at it through the environment.
+func fakeMaster(t *testing.T, answers map[string]any) {
+	t.Helper()
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		answer, ok := answers[r.Method+" "+r.URL.Path]
+		if !ok {
+			http.Error(w, `{"error":"not here"}`, http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(answer)
+	}))
+	t.Cleanup(ts.Close)
+	t.Setenv("ONEDEPLOY_SERVER", ts.URL)
+	t.Setenv("ONEDEPLOY_TOKEN", "test-token")
+	t.Setenv("ONEDEPLOY_CA_FILE", "")
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+}
+
+func artAt(version, revision string) state.Artifact {
+	return state.Artifact{Ref: "registry.example/crafter/dev", Version: version, Revision: revision}
+}
+
+func specAt(version, revision string) *state.Service {
+	return &state.Service{Module: "docker", Artifact: artAt(version, revision)}
+}
+
+// unitsPlan is the plan of the spec: dev from 7 to 8 and the slots of
+// dev-static.
+func unitsPlan() api.Plan {
+	ok := []api.Check{{Name: "state", OK: true}, {Name: "placement", OK: true}, {Name: "artifact", OK: true}, {Name: "secrets", OK: true}}
+	return api.Plan{ID: 12, Product: "crafter", Environment: "testing", Source: "release 9", BaseRevision: 11, Status: "ready",
+		Actions: []api.Action{
+			{Agent: "web-1", Service: "dev", Action: state.Update, Fields: []string{"version"},
+				From: specAt("7", "1a2b3c4d"), To: specAt("8", "9f8e7d6c")},
+			{Agent: "web-1", Service: "dev-static", Slot: "8", Action: state.Create, To: specAt("8", "9f8e7d6c")},
+			{Agent: "web-1", Service: "dev-static", Slot: "7", Action: state.None, From: specAt("7", "1a2b3c4d"), To: specAt("7", "1a2b3c4d")},
+			{Agent: "web-1", Service: "dev-static", Slot: "6", Action: state.None, From: specAt("6", ""), To: specAt("6", "")},
+			{Agent: "web-1", Service: "dev-static", Slot: "5", Action: state.Remove, From: specAt("5", "")},
+		},
+		Checks: ok}
+}
+
+func TestPlanShowsUnits(t *testing.T) {
+	fakeMaster(t, map[string]any{"GET /api/v1/plans/12": unitsPlan()})
+	code, out, errs := (&cliEnv{t: t}).exec("", "plans", "show", "12")
+	want := `plan 12  crafter/testing  (release 9, from revision 11)  READY
+  web-1
+    ~ dev           7 (1a2b3c4) -> 8 (9f8e7d6)
+    + dev-static@8  8 (9f8e7d6)
+    = dev-static@7  7 (1a2b3c4)
+    = dev-static@6  6
+    - dev-static@5  5
+  checks: state ok, placement ok, artifact ok, secrets ok
+apply with: onedeploy apply 12
+`
+	if code != 0 || out != want {
+		t.Errorf("code=%d err=%q\n%s\nwant\n%s", code, errs, out, want)
+	}
+}
+
+// trimLines drops the spaces at the end of every line: a row of a table
+// with an empty last column ends with the padding.
+func trimLines(s string) string {
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		lines[i] = strings.TrimRight(l, " ")
+	}
+	return strings.Join(lines, "\n")
+}
+
+func unitsStatus() api.EnvironmentStatus {
+	row := func(service, slot, version, revision string) api.ServiceSync {
+		a := artAt(version, revision)
+		return api.ServiceSync{Service: service, Slot: slot, Desired: &a, Actual: &a, Serving: 1, Wanted: 1, Converged: true, InSync: true}
+	}
+	return api.EnvironmentStatus{Product: "crafter", Environment: "testing", Deploy: "auto", Revision: 12, Source: "release 9",
+		Sync: api.SyncSynced, AgentsOnline: 1, AgentsTotal: 1,
+		Agents: []api.AgentSync{{Name: "web-1", Online: true, LastSeen: time.Now().UTC(), Services: []api.ServiceSync{
+			row("dev", "", "8", "9f8e7d6c"),
+			row("dev-static", "8", "8", "9f8e7d6c"),
+			row("dev-static", "7", "7", "1a2b3c4d"),
+			row("dev-static", "6", "6", ""),
+		}}}}
+}
+
+func TestStatusShowsUnits(t *testing.T) {
+	st := unitsStatus()
+	answers := map[string]any{"GET /api/v1/products/crafter/environments/testing": st}
+	fakeMaster(t, answers)
+	e := &cliEnv{t: t}
+	code, out, errs := e.exec("", "status", "crafter", "testing")
+	want := `crafter/testing  auto  revision 12 (release 9)  SYNCED
+  web-1  online
+    dev           8 (9f8e7d6)  8 (9f8e7d6)  1/1
+    dev-static@8  8 (9f8e7d6)  8 (9f8e7d6)  1/1
+    dev-static@7  7 (1a2b3c4)  7 (1a2b3c4)  1/1
+    dev-static@6  6            6            1/1
+`
+	if code != 0 || trimLines(out) != want {
+		t.Errorf("code=%d err=%q\n%s\nwant\n%s", code, errs, out, want)
+	}
+
+	st.Pins = map[string]string{"dev-static": "8"}
+	answers["GET /api/v1/products/crafter/environments/testing"] = st
+	_, out, _ = e.exec("", "status", "crafter", "testing")
+	lines := strings.Split(out, "\n")
+	if !strings.HasSuffix(lines[3], "1/1  pinned 8") || strings.Contains(lines[4]+lines[5], "pinned") {
+		t.Errorf("pin:\n%s", out)
+	}
+}
+
+const staticAt7 = `format: 1
+product: crafter
+environment: testing
+services:
+  dev-static:
+    module: docker
+    artifact: { ref: registry.example/crafter/dev-static, version: "7", revision: 1a2b3c4d5e6f }
+    keep_versions: 2
+    kept: [{version: "6"}, {version: "5"}]
+    where: { role: web }
+`
+
+const staticAt8 = `format: 1
+product: crafter
+environment: testing
+services:
+  dev-static:
+    module: docker
+    artifact: { ref: registry.example/crafter/dev-static, version: "8", revision: 9f8e7d6c5b4a }
+    keep_versions: 2
+    kept: [{version: "7", revision: 1a2b3c4d5e6f}, {version: "6"}]
+    where: { role: web }
+`
+
+func TestHistoryAndStateGetShowKept(t *testing.T) {
+	e := newCLIEnv(t)
+	e.revision(staticAt7)
+	e.revision(staticAt8)
+	code, out, _ := e.exec("", "history", "crafter", "testing")
+	if code != 0 || !strings.Contains(out, "\n  ~ dev-static  7 (1a2b3c4) -> 8 (9f8e7d6), kept 7, 6 (was 6, 5)\n") {
+		t.Errorf("history: %d\n%s", code, out)
+	}
+	code, out, _ = e.exec("", "state", "get", "crafter", "testing")
+	if code != 0 || !strings.Contains(out, "keep_versions: 2") || !strings.Contains(out, "kept:") {
+		t.Errorf("state get: %d\n%s", code, out)
 	}
 }

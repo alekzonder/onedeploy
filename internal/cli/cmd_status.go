@@ -45,7 +45,9 @@ wanted, "pinned <version>" for a pinned service and, when the service is
 not in sync, why (not released; released 14, desired 12; not converged: 1
 of 2 serving; status unknown: ...; agent offline, last report ...). Then
 the services no agent matches and the services still reported by agents
-that no longer serve the environment or are disabled (left).
+that no longer serve the environment or are disabled (left). A service
+with keep_versions has a row for each of its slots, "<service>@<slot>", and
+"pinned <version>" only on the row of the pinned version.
 
 After the text output, for every product shown, it says on stderr when the
 registry holds versions newer than the last release ("crafter: the registry
@@ -171,7 +173,7 @@ func printEnvironmentStatus(w io.Writer, st api.EnvironmentStatus) error {
 			tw.line("    no services")
 		}
 		for _, svc := range ag.Services {
-			tw.row("    "+svc.Service, artifactOrDash(svc.Desired), artifactOrDash(svc.Actual),
+			tw.row("    "+state.UnitName(svc.Service, svc.Slot), artifactOrDash(svc.Desired), artifactOrDash(svc.Actual),
 				fmt.Sprintf("%d/%d", svc.Serving, svc.Wanted), serviceNote(svc, st.Pins))
 		}
 	}
@@ -184,7 +186,7 @@ func printEnvironmentStatus(w io.Writer, st api.EnvironmentStatus) error {
 	if len(st.Left) > 0 {
 		tw.line("  left")
 		for _, l := range st.Left {
-			tw.row("    "+l.Agent, l.Service, artifactOrDash(l.Actual), l.Reason)
+			tw.row("    "+l.Agent, state.UnitName(l.Service, l.Slot), artifactOrDash(l.Actual), l.Reason)
 		}
 	}
 	return tw.flush()
@@ -239,10 +241,14 @@ func automationText(a *api.AutomationStatus, st api.EnvironmentStatus) string {
 	return "the last attempt of automation"
 }
 
-// serviceNote is why a service is not in sync, after "pinned <version>"
-// when the service is pinned.
+// serviceNote is why a unit is not in sync, after "pinned <version>"
+// when the service is pinned; a slot shows the pin only when its desired
+// version is the pinned one.
 func serviceNote(svc api.ServiceSync, pins map[string]string) string {
 	v, pinned := pins[svc.Service]
+	if svc.Slot != "" && (svc.Desired == nil || svc.Desired.Version != v) {
+		pinned = false
+	}
 	switch {
 	case !pinned:
 		return svc.Reason
