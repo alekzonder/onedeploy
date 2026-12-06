@@ -357,9 +357,31 @@ A deployment runs on the master, in two **stages**:
 2. The target becomes the **desired revision** of the environment (unless it
    already is, as after a failed release that is retried). Every other
    ready plan of the environment becomes `stale`.
-3. **release**: one agent after another (by name), and on each agent one
-   service after another: first the services it creates or updates, then
-   the ones it removes. Services whose action is `=` get no step.
+3. **release**, in two parts:
+   1. The slots of the current version of the services with
+      [`keep_versions`](#versions-side-by-side) that are created or updated
+      (`+` and `~`), one agent after another (by name), on every agent of
+      the environment. Usually these are only `+`: new containers next to
+      the running ones. A `~` is here too, so that a retry after an
+      interrupted deployment also brings the slot of the new version to
+      every host first.
+   2. The rest: one agent after another (by name), and on each agent one
+      service after another: first the services and slots it creates or
+      updates (the slots of kept versions among them), then the ones it
+      removes (the slots that fell out of `kept` among them).
+
+   Services whose action is `=` get no step. A plan without a
+   `keep_versions` service has only the second part.
+
+The first part is there because a slot only adds: the static files of
+version 8 are on every host before the application of version 8 starts on
+the first one, whichever host a page of version 8 then asks for them. A step of a slot names the unit, `release static@8 on a`, and the
+log line and the step carry the slot.
+
+Once a `release` step succeeds the master notes the release in what it
+knows of the agent's services, before the agent's next report: a plan made
+right after the deployment (automation with the next release waiting) then
+keeps the version just released instead of removing its slot.
 
 The **first failure stops the deployment**: the steps not yet run are
 `skipped`. `onedeploy deployments show <id>` shows the steps:
@@ -419,6 +441,9 @@ start (see [the master](/server#stopping-and-restarting)).
 
   An agent that went offline during a step fails it with `agent <name> went
   offline`.
+
+  Slots already created stay: they are in the recorded revision (as the
+  current version or in `kept`), and the next deployment keeps them.
 
 ## Rollback
 

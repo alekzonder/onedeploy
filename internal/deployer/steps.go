@@ -21,9 +21,12 @@ import (
 const lostTask = "the task was lost in a restart"
 
 // buildSteps lists the steps of a plan, seq from 1: stage prepare, a
-// prepare per agent and service to create or update; then stage release,
-// agent by agent (by name): the releases of the services to create or
-// update, by name, then the removes, by name.
+// prepare per agent and unit to create or update; then stage release. It
+// begins with the releases of the current version of the keep_versions
+// services of the target, agent by agent (by name): they only add slots
+// next to the running ones, so that the new version is everywhere before
+// anything else changes. Then, agent by agent, the releases of the other
+// units to create or update, by service, then the removes, by service.
 func buildSteps(p *api.Plan) []api.Step {
 	acts := slices.Clone(p.Actions)
 	slices.SortStableFunc(acts, func(x, y api.Action) int {
@@ -31,12 +34,19 @@ func buildSteps(p *api.Plan) []api.Step {
 	})
 	var steps []api.Step
 	add := func(stage, kind string, a api.Action) {
-		steps = append(steps, api.Step{Seq: len(steps) + 1, Stage: stage, Agent: a.Agent, Service: a.Service, Kind: kind, Status: stepPending})
+		steps = append(steps, api.Step{Seq: len(steps) + 1, Stage: stage, Agent: a.Agent, Service: a.Service, Slot: a.Slot,
+			Kind: kind, Status: stepPending})
 	}
 	released := func(a api.Action) bool { return a.Action == state.Create || a.Action == state.Update }
+	first := func(a api.Action) bool { return released(a) && currentSlot(p.Target, a) }
 	for _, a := range acts {
 		if released(a) {
 			add(stagePrepare, "prepare", a)
+		}
+	}
+	for _, a := range acts {
+		if first(a) {
+			add(stageRelease, "release", a)
 		}
 	}
 	for i := 0; i < len(acts); {
@@ -45,7 +55,7 @@ func buildSteps(p *api.Plan) []api.Step {
 			j++
 		}
 		for _, a := range acts[i:j] {
-			if released(a) {
+			if released(a) && !first(a) {
 				add(stageRelease, "release", a)
 			}
 		}
@@ -57,6 +67,17 @@ func buildSteps(p *api.Plan) []api.Step {
 		i = j
 	}
 	return steps
+}
+
+// currentSlot reports whether the action is on the slot of the current
+// version of a keep_versions service of the target; false without a
+// target.
+func currentSlot(target *state.State, a api.Action) bool {
+	if target == nil || a.Slot == "" {
+		return false
+	}
+	svc, ok := target.Services[a.Service]
+	return ok && svc.KeepVersions > 0 && a.Slot == state.SlotName(svc.Artifact.Version)
 }
 
 // outcome is how a step ended for the run.
@@ -73,7 +94,7 @@ type run struct {
 	d       *Deployer
 	dep     *api.Deployment
 	plan    *api.Plan
-	actions map[[2]string]api.Action // by agent, service
+	actions map[unitKey]api.Action
 
 	mu       sync.Mutex
 	storeErr error // the failure of the store that interrupted the run
@@ -82,10 +103,13 @@ type run struct {
 	advanced atomic.Bool
 }
 
+// unitKey names a unit on an agent.
+type unitKey struct{ agent, service, slot string }
+
 func newRun(d *Deployer, dep *api.Deployment, p *api.Plan) *run {
-	r := &run{d: d, dep: dep, plan: p, actions: map[[2]string]api.Action{}}
+	r := &run{d: d, dep: dep, plan: p, actions: map[unitKey]api.Action{}}
 	for _, a := range p.Actions {
-		r.actions[[2]string{a.Agent, a.Service}] = a
+		r.actions[unitKey{a.Agent, a.Service, a.Slot}] = a
 	}
 	return r
 }
@@ -298,7 +322,7 @@ func (r *run) save(i int, st api.Step, taskID int64) bool {
 
 // line writes a line of a step to the deployment's log.
 func (r *run) line(st api.Step, what string) bool {
-	text := fmt.Sprintf("step %d %s %s on %s: %s", st.Seq, st.Kind, st.Service, st.Agent, what)
+	text := fmt.Sprintf("step %d %s %s on %s: %s", st.Seq, st.Kind, state.UnitName(st.Service, st.Slot), st.Agent, what)
 	if err := r.d.st.AppendLog(r.dep.ID, st.Agent, st.Service, st.Slot, []api.LogLine{{Time: r.d.now().UTC(), Text: text}}); err != nil {
 		return r.storeFailed(err)
 	}
@@ -307,8 +331,8 @@ func (r *run) line(st api.Step, what string) bool {
 
 // task is the task of a step.
 func (r *run) task(st api.Step) api.Task {
-	a := r.actions[[2]string{st.Agent, st.Service}]
-	t := api.Task{Kind: st.Kind, Product: r.dep.Product, Environment: r.dep.Environment, Service: st.Service,
+	a := r.actions[unitKey{st.Agent, st.Service, st.Slot}]
+	t := api.Task{Kind: st.Kind, Product: r.dep.Product, Environment: r.dep.Environment, Service: st.Service, Slot: st.Slot,
 		Spec: a.To, TimeoutMS: r.d.stepTimeout.Milliseconds(), DeploymentID: r.dep.ID}
 	switch st.Kind {
 	case "remove":
@@ -406,6 +430,14 @@ func (r *run) await(i int, st api.Step, t api.Task, taskID int64) outcome {
 		}
 		return r.fail(i, msg, serves)
 	}
+	if st.Kind == "release" {
+		// Before the step is done: should the store fail here, the step
+		// is still running on the next cycle and its result read again.
+		if err := r.d.st.NoteReleased(st.Agent, r.dep.Product, r.dep.Environment, st.Service, st.Slot, t.Spec); err != nil {
+			r.storeFailed(err)
+			return interrupted
+		}
+	}
 	now := r.d.now().UTC()
 	st = r.dep.Steps[i]
 	st.Status, st.Finished = stepDone, &now
@@ -432,7 +464,7 @@ func (r *run) fail(i int, msg, serves string) outcome {
 // resumedTask finds the task of a step found running after a restart: the
 // one stored with it (lost when the store no longer knows it as queued,
 // sent or finished), else the newest task of the deployment for the same
-// agent, kind and service that no other step holds (the master stopped
+// agent, kind and unit that no other step holds (the master stopped
 // between queuing it and storing its id); 0 when there is none: the task
 // is queued anew.
 func (r *run) resumedTask(st api.Step) (id int64, lost bool, err error) {
@@ -467,7 +499,7 @@ func (r *run) resumedTask(st api.Step) (id int64, lost bool, err error) {
 	}
 	for j := len(tasks) - 1; j >= 0; j-- {
 		t := tasks[j]
-		if t.Agent == st.Agent && t.Task.Kind == st.Kind && t.Task.Service == st.Service && !taken[t.ID] {
+		if t.Agent == st.Agent && t.Task.Kind == st.Kind && t.Task.Service == st.Service && t.Task.Slot == st.Slot && !taken[t.ID] {
 			return t.ID, false, nil
 		}
 	}

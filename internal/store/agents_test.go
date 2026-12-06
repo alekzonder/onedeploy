@@ -216,3 +216,40 @@ func TestAgentServicesKeepSlotsApart(t *testing.T) {
 		}
 	}
 }
+
+func TestNoteReleased(t *testing.T) {
+	s, _ := openTemp(t)
+	if err := s.UpsertAgent(hello("a1"), t0); err != nil {
+		t.Fatal(err)
+	}
+	old := svc("shop", "prod", "static", "docker")
+	old.Slot = "7"
+	old.Released = &state.Service{Module: "docker", Artifact: state.Artifact{Version: "7"}}
+	if err := s.ReplaceAgentServices("a1", []api.ServiceStatus{old}); err != nil {
+		t.Fatal(err)
+	}
+	v8 := &state.Service{Module: "docker", Artifact: state.Artifact{Version: "8"}}
+	if err := s.NoteReleased("a1", "shop", "prod", "static", "8", v8); err != nil {
+		t.Fatal(err)
+	}
+	v7 := &state.Service{Module: "other", Artifact: state.Artifact{Version: "7", Revision: "abc"}}
+	if err := s.NoteReleased("a1", "shop", "prod", "static", "7", v7); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.NoteReleased("nope", "shop", "prod", "static", "8", v8); err != nil {
+		t.Errorf("an unknown agent: %v", err)
+	}
+	got, err := s.AgentServices("shop", "prod")
+	if err != nil || len(got) != 1 || len(got["a1"]) != 2 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	seven, eight := got["a1"][0], got["a1"][1]
+	if seven.Slot != "7" || seven.Module != "other" || seven.Released == nil || seven.Released.Artifact.Revision != "abc" ||
+		!seven.Status.Present || seven.Status.Wanted != 1 {
+		t.Errorf("an existing row keeps its status and gets the new released: %+v", seven)
+	}
+	if eight.Slot != "8" || eight.Service != "static" || eight.Module != "docker" || eight.Released == nil ||
+		eight.Released.Artifact.Version != "8" || eight.Status.Present || eight.Status.Wanted != 0 || eight.StatusError != "" {
+		t.Errorf("a new row: %+v", eight)
+	}
+}

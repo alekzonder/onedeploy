@@ -285,3 +285,27 @@ func (s *Store) AgentServices(product, environment string) (map[string][]api.Ser
 	}
 	return out, rows.Err()
 }
+
+// NoteReleased records in the stored report of the agent that it released
+// the unit: the row's module and released are set, a new row gets an empty
+// status. An unknown agent stores nothing and is no error. The agent's next
+// report replaces the row; until then a plan sees the release.
+func (s *Store) NoteReleased(agent, product, environment, service, slot string, released *state.Service) error {
+	what := fmt.Sprintf("note the release of %s on agent %s", state.UnitName(service, slot), agent)
+	rel, err := marshalJSON(released)
+	if err != nil {
+		return fmt.Errorf("%s: %w", what, err)
+	}
+	module := ""
+	if released != nil {
+		module = released.Module
+	}
+	_, err = s.db.Exec(`INSERT INTO agent_services(agent, product, environment, service, slot, module, released, status, status_error, updated)
+		SELECT name, ?, ?, ?, ?, ?, ?, '{}', '', ? FROM agents WHERE name = ?
+		ON CONFLICT(agent, product, environment, service, slot) DO UPDATE SET module = excluded.module, released = excluded.released`,
+		product, environment, service, slot, module, rel, formatTime(s.now()), agent)
+	if err != nil {
+		return fmt.Errorf("%s: %w", what, err)
+	}
+	return nil
+}

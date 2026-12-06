@@ -1,7 +1,8 @@
 // Package deployer applies plans: it turns a ready plan into a deployment
 // and carries its steps out through the agents, prepare on every agent at
-// once, then the new revision, then release one agent and one service at a
-// time. A deployment left running by a master that stopped is continued by
+// once, then the new revision, then release one step at a time: the slots of
+// the current version of keep_versions services on every agent first, then
+// one agent and one unit at a time. A deployment left running by a master that stopped is continued by
 // Resume.
 package deployer
 
@@ -98,6 +99,7 @@ type Store interface {
 	AddRevision(st *state.State, source, by string, deploymentID int64) (store.RevisionRow, error)
 	StalePlans(product, environment string, except int64, revision int) error
 	AppendLog(deploymentID int64, agent, service, slot string, lines []api.LogLine) error
+	NoteReleased(agent, product, environment, service, slot string, released *state.Service) error
 }
 
 // Deployer starts and runs deployments. Its work runs under the context it

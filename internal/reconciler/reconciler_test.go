@@ -112,10 +112,7 @@ func (d deployRunner) Wait(_ context.Context, id int64, _ func([]api.LogLine)) (
 	if t.Kind == "release" && during != nil {
 		during()
 	}
-	units, err := d.units(row)
-	if err != nil {
-		return api.TaskResult{}, err
-	}
+	unit := state.UnitName(t.Service, t.Slot)
 	d.h.mu.Lock()
 	switch {
 	case t.Kind == "release" && t.Spec.Artifact.Version == d.h.failVersion:
@@ -127,13 +124,9 @@ func (d deployRunner) Wait(_ context.Context, id int64, _ func([]api.LogLine)) (
 		if d.h.run[row.Agent] == nil {
 			d.h.run[row.Agent] = map[string]state.Service{}
 		}
-		for unit, spec := range units {
-			d.h.run[row.Agent][unit] = spec
-		}
+		d.h.run[row.Agent][unit] = *t.Spec
 	case t.Kind == "remove":
-		for unit := range units {
-			delete(d.h.run[row.Agent], unit)
-		}
+		delete(d.h.run[row.Agent], unit)
 	}
 	var report []api.ServiceStatus
 	for name, svc := range d.h.run[row.Agent] {
@@ -149,44 +142,6 @@ func (d deployRunner) Wait(_ context.Context, id int64, _ func([]api.LogLine)) (
 		return api.TaskResult{}, err
 	}
 	return res, nil
-}
-
-// units are the units a release or remove task acts on, with their
-// specs: the task's own unit. A task of a service with keep_versions that
-// names no slot (the deployer does not send the slot yet) stands for every
-// unit of the service its plan releases (or removes) on the agent.
-func (d deployRunner) units(row *store.TaskRow) (map[string]state.Service, error) {
-	t := row.Task
-	var spec state.Service
-	if t.Spec != nil {
-		spec = *t.Spec
-	}
-	own := map[string]state.Service{state.UnitName(t.Service, t.Slot): spec}
-	if t.Slot != "" || (t.Kind != "release" && t.Kind != "remove") {
-		return own, nil
-	}
-	dep, err := d.h.st.Deployment(t.DeploymentID)
-	if err != nil {
-		return nil, err
-	}
-	plan, err := d.h.st.Plan(dep.PlanID)
-	if err != nil {
-		return nil, err
-	}
-	if plan.Target == nil || plan.Target.Services[t.Service].KeepVersions == 0 {
-		return own, nil
-	}
-	out := map[string]state.Service{}
-	for _, a := range plan.Actions {
-		switch {
-		case a.Agent != row.Agent || a.Service != t.Service:
-		case t.Kind == "release" && (a.Action == state.Create || a.Action == state.Update):
-			out[state.UnitName(a.Service, a.Slot)] = *a.To
-		case t.Kind == "remove" && a.Action == state.Remove:
-			out[state.UnitName(a.Service, a.Slot)] = state.Service{}
-		}
-	}
-	return out, nil
 }
 
 // countingDeployer counts the starts of automation.

@@ -1,6 +1,7 @@
 package deployer
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -22,10 +23,10 @@ var t0 = time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
 
 const stepTimeout = 10 * time.Minute
 
-// key names a task: kind, agent and service.
-type key struct{ kind, agent, service string }
+// key names a task: kind, agent, service and slot.
+type key struct{ kind, agent, service, slot string }
 
-func (k key) String() string { return k.kind + " " + k.agent + "/" + k.service }
+func (k key) String() string { return k.kind + " " + k.agent + "/" + state.UnitName(k.service, k.slot) }
 
 type added struct {
 	id    int64
@@ -77,7 +78,7 @@ func (f *fakeRunner) Wait(ctx context.Context, id int64, _ func([]api.LogLine)) 
 	if res, _, err := f.st.TaskResult(id); err != nil || res != nil {
 		return *res, err
 	}
-	k := key{row.Task.Kind, row.Agent, row.Task.Service}
+	k := key{row.Task.Kind, row.Agent, row.Task.Service, row.Task.Slot}
 	f.mu.Lock()
 	res, scripted := f.answers[k]
 	failure := f.errs[k]
@@ -140,7 +141,7 @@ func (f *fakeRunner) added() []added {
 func (f *fakeRunner) keys() []string {
 	var out []string
 	for _, a := range f.added() {
-		out = append(out, key{a.task.Kind, a.agent, a.task.Service}.String())
+		out = append(out, key{a.task.Kind, a.agent, a.task.Service, a.task.Slot}.String())
 	}
 	return out
 }
@@ -260,6 +261,13 @@ func (f *flakyStore) AppendLog(id int64, agent, service, slot string, lines []ap
 		return err
 	}
 	return f.Store.AppendLog(id, agent, service, slot, lines)
+}
+
+func (f *flakyStore) NoteReleased(agent, product, environment, service, slot string, released *state.Service) error {
+	if err := f.call("NoteReleased"); err != nil {
+		return err
+	}
+	return f.Store.NoteReleased(agent, product, environment, service, slot, released)
 }
 
 func (f *flakyStore) AddRevision(s *state.State, source, by string, id int64) (store.RevisionRow, error) {
@@ -405,7 +413,7 @@ func (f *fixture) logText(id int64) []string {
 func stepsText(d *api.Deployment) []string {
 	var out []string
 	for _, s := range d.Steps {
-		line := fmt.Sprintf("%d %s %s %s/%s %s", s.Seq, s.Stage, s.Kind, s.Agent, s.Service, s.Status)
+		line := fmt.Sprintf("%d %s %s %s/%s %s", s.Seq, s.Stage, s.Kind, s.Agent, state.UnitName(s.Service, s.Slot), s.Status)
 		if s.Error != "" {
 			line += ": " + s.Error
 		}
@@ -494,14 +502,14 @@ func (f *fixture) checkApplied(id, plan int64, want *state.State) {
 
 func TestPrepareFailureChangesNothing(t *testing.T) {
 	f := newFixture(t)
-	f.run.answer(key{"prepare", "b", "web"}, api.TaskResult{OK: false, Error: "pull failed"})
-	f.run.block(key{"prepare", "a", "api"})
+	f.run.answer(key{"prepare", "b", "web", ""}, api.TaskResult{OK: false, Error: "pull failed"})
+	f.run.block(key{"prepare", "a", "api", ""})
 	plan := f.plan(0, create("a", "api", "1"), create("a", "web", "1"), create("b", "web", "1"))
 	dep, err := f.d.Start(plan, "alice")
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.run.awaitWaiting(t, key{"prepare", "a", "api"})
+	f.run.awaitWaiting(t, key{"prepare", "a", "api", ""})
 	eventually(t, func() bool {
 		d, _ := f.st.Deployment(dep.ID)
 		return d.Steps[2].Status == "failed"
@@ -509,7 +517,7 @@ func TestPrepareFailureChangesNothing(t *testing.T) {
 	if d, _ := f.st.Deployment(dep.ID); d.Status != "running" {
 		t.Fatalf("the deployment ended while a prepare ran: %+v", d)
 	}
-	f.run.unblock(key{"prepare", "a", "api"})
+	f.run.unblock(key{"prepare", "a", "api", ""})
 	got := f.finish(f.d, dep.ID)
 	if got.Status != "failed" || got.Stage != "prepare" || got.Revision != 0 || got.Error != "pull failed" {
 		t.Errorf("%+v", got)
@@ -552,7 +560,7 @@ func eventually(t *testing.T, cond func() bool) {
 
 func TestReleaseFailureStops(t *testing.T) {
 	f := newFixture(t)
-	f.run.answer(key{"release", "a", "web"}, api.TaskResult{OK: false, Error: "health check failed", Serves: "previous"})
+	f.run.answer(key{"release", "a", "web", ""}, api.TaskResult{OK: false, Error: "health check failed", Serves: "previous"})
 	plan := f.plan(0, create("a", "api", "1"), create("a", "web", "1"), create("b", "web", "1"))
 	dep, err := f.d.Start(plan, "alice")
 	if err != nil {
@@ -580,7 +588,7 @@ func TestReleaseFailureStops(t *testing.T) {
 
 func TestFailedReleaseKeepsServes(t *testing.T) {
 	f := newFixture(t)
-	f.run.answer(key{"release", "a", "api"}, api.TaskResult{OK: false, Error: "2 of 3 replicas started", Serves: "mixed"})
+	f.run.answer(key{"release", "a", "api", ""}, api.TaskResult{OK: false, Error: "2 of 3 replicas started", Serves: "mixed"})
 	dep, err := f.d.Start(f.plan(0, create("a", "api", "1")), "alice")
 	if err != nil {
 		t.Fatal(err)
@@ -603,7 +611,7 @@ func TestRunnerErrorsFailTheStep(t *testing.T) {
 		t.Errorf("%+v", s)
 	}
 	f2 := newFixture(t)
-	f2.run.answer(key{"release", "a", "api"}, api.TaskResult{OK: false, Error: "agent a went offline"})
+	f2.run.answer(key{"release", "a", "api", ""}, api.TaskResult{OK: false, Error: "agent a went offline"})
 	dep, err = f2.d.Start(f2.plan(0, create("a", "api", "1")), "alice")
 	if err != nil {
 		t.Fatal(err)
@@ -619,7 +627,7 @@ func TestRunnerErrorsFailTheStep(t *testing.T) {
 // waited for again and the deployment is applied.
 func TestAStoreErrorOfWaitDoesNotFailTheStep(t *testing.T) {
 	f := newFixture(t)
-	k := key{"release", "a", "api"}
+	k := key{"release", "a", "api", ""}
 	f.run.errs[k], f.run.errOnce[k] = fmt.Errorf("finish task 2: %w", errFlaky), true
 	dep, err := f.d.Start(f.plan(0, create("a", "api", "1")), "alice")
 	if err != nil {
@@ -903,7 +911,7 @@ func TestApplyStale(t *testing.T) {
 
 func TestApplyConcurrentIsRefused(t *testing.T) {
 	f := newFixture(t)
-	f.run.block(key{"prepare", "a", "api"})
+	f.run.block(key{"prepare", "a", "api", ""})
 	p1, p2 := f.plan(0, create("a", "api", "1")), f.plan(0, create("a", "api", "2"))
 	var wg sync.WaitGroup
 	errs := make([]error, 2)
@@ -933,7 +941,7 @@ func TestApplyConcurrentIsRefused(t *testing.T) {
 	if running, _ := f.st.RunningDeployments(); ok != 1 || len(running) != 1 {
 		t.Fatalf("%d started, %d running", ok, len(running))
 	}
-	f.run.unblock(key{"prepare", "a", "api"})
+	f.run.unblock(key{"prepare", "a", "api", ""})
 	for _, d := range deps {
 		if d != nil {
 			f.finish(f.d, d.ID)
@@ -1018,7 +1026,7 @@ func TestStepTimeout(t *testing.T) {
 	f.finish(f.d, dep.ID)
 	want := map[string]int64{"prepare a/api": 600000, "prepare a/web": 600000, "release a/api": 5000, "release a/web": 600000}
 	for _, x := range f.run.added() {
-		k := key{x.task.Kind, x.agent, x.task.Service}.String()
+		k := key{x.task.Kind, x.agent, x.task.Service, x.task.Slot}.String()
 		if x.task.TimeoutMS != want[k] {
 			t.Errorf("%s: timeout %d, want %d", k, x.task.TimeoutMS, want[k])
 		}
@@ -1028,7 +1036,7 @@ func TestStepTimeout(t *testing.T) {
 func TestNoResultWithinTheTimeout(t *testing.T) {
 	f := newFixture(t)
 	f.d.grace = 20 * time.Millisecond
-	f.run.block(key{"release", "a", "api"})
+	f.run.block(key{"release", "a", "api", ""})
 	a := create("a", "api", "1")
 	a.ReleaseTimeoutMS = 1
 	dep, err := f.d.Start(f.plan(0, a), "alice")
@@ -1064,7 +1072,7 @@ func TestPlanOfNoneActionsRecordsTheRevision(t *testing.T) {
 // step 3 is waited for (not queued again), the revision is recorded once.
 func TestDeployerResumesAfterRestart(t *testing.T) {
 	f := newFixture(t)
-	rel := key{"release", "a", "api"}
+	rel := key{"release", "a", "api", ""}
 	f.run.block(rel)
 	plan := f.plan(0, create("a", "api", "1"), create("a", "web", "1"))
 	dep, err := f.d.Start(plan, "alice")
@@ -1106,7 +1114,7 @@ func TestDeployerResumesAfterRestart(t *testing.T) {
 // deployment records the revision once.
 func TestResumeDuringPrepare(t *testing.T) {
 	f := newFixture(t)
-	prep := key{"prepare", "b", "api"}
+	prep := key{"prepare", "b", "api", ""}
 	f.run.block(prep)
 	dep, err := f.d.Start(f.plan(0, create("a", "api", "1"), create("b", "api", "1")), "alice")
 	if err != nil {
@@ -1366,7 +1374,7 @@ func TestOnFinishOncePerDeployment(t *testing.T) {
 	f := newFixture(t)
 	h := newFinished()
 	f.d.OnFinish(h.hook)
-	f.run.answer(key{"release", "a", "api"}, api.TaskResult{Error: "boom"})
+	f.run.answer(key{"release", "a", "api", ""}, api.TaskResult{Error: "boom"})
 	dep, err := f.d.Start(f.plan(0, create("a", "api", "1")), "alice")
 	if err != nil {
 		t.Fatal(err)
@@ -1377,7 +1385,7 @@ func TestOnFinishOncePerDeployment(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 
-	rel := key{"release", "a", "web"}
+	rel := key{"release", "a", "web", ""}
 	f.run.block(rel)
 	dep2, err := f.d.Start(f.plan(1, create("a", "web", "1")), "alice")
 	if err != nil {
@@ -1400,5 +1408,266 @@ func TestOnFinishOncePerDeployment(t *testing.T) {
 	got := h.list()
 	if len(got) != 2 || got[1].ID != dep2.ID || got[1].Status != "applied" {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// slotSpec is the spec of one version of the keep_versions service static,
+// as an action carries it.
+func slotSpec(version string) *state.Service {
+	sp := spec("static", version)
+	sp.Secrets = state.Secrets{"token": 2}
+	return sp
+}
+
+func slotAction(agent string, act state.Action, from, to string) api.Action {
+	a := api.Action{Agent: agent, Service: "static", Slot: state.SlotName(cmp.Or(to, from)), Action: act}
+	if from != "" {
+		a.From = slotSpec(from)
+	}
+	if to != "" {
+		a.To = slotSpec(to)
+	}
+	return a
+}
+
+// slotPlan stores a ready plan of shop/prod for agents a and b (both
+// registered) whose target is static at 8 with keep_versions 2, kept 7,
+// and web; on each agent: static@8 create (on b: update), static@7
+// update, static@5 remove, web update.
+func (f *fixture) slotPlan() int64 {
+	f.t.Helper()
+	var actions []api.Action
+	for _, agent := range []string{"a", "b"} {
+		if err := f.st.UpsertAgent(api.Hello{Name: agent, Version: "0.3.0"}, t0); err != nil {
+			f.t.Fatal(err)
+		}
+		first := slotAction(agent, state.Create, "", "8")
+		if agent == "b" {
+			first = slotAction(agent, state.Update, "8", "8")
+		}
+		actions = append(actions, first, slotAction(agent, state.Update, "7", "7"), slotAction(agent, state.Remove, "5", ""),
+			update(agent, "web", "1", "2"))
+	}
+	static := *slotSpec("8")
+	static.KeepVersions, static.Kept = 2, []state.Kept{{Version: "7"}}
+	tgt := &state.State{Format: 1, Product: "shop", Environment: "prod",
+		Services: map[string]state.Service{"static": static, "web": *spec("web", "2")}}
+	p := &api.Plan{Product: "shop", Environment: "prod", Source: "release 8", Status: "ready", Target: tgt, Actions: actions, By: "alice"}
+	id, err := f.st.AddPlan(p)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return id
+}
+
+// slotReleaseOrder is the release stage of slotPlan.
+var slotReleaseOrder = []string{
+	"release a/static@8", "release b/static@8",
+	"release a/static@7", "release a/web", "remove a/static@5",
+	"release b/static@7", "release b/web", "remove b/static@5",
+}
+
+// unitSteps are the steps of a stage as "kind agent/unit".
+func unitSteps(steps []api.Step, stage string) []string {
+	var out []string
+	for _, s := range steps {
+		if s.Stage == stage {
+			out = append(out, s.Kind+" "+s.Agent+"/"+state.UnitName(s.Service, s.Slot))
+		}
+	}
+	return out
+}
+
+func TestCurrentVersionsOfKeepVersionsServicesGoFirst(t *testing.T) {
+	f := newFixture(t)
+	p, err := f.st.Plan(f.slotPlan())
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := buildSteps(p)
+	sameLines(t, "release stage", unitSteps(steps, "release"), slotReleaseOrder)
+	sameLines(t, "prepare stage", unitSteps(steps, "prepare"), []string{
+		"prepare a/static@8", "prepare a/static@7", "prepare a/web", "prepare b/static@8", "prepare b/static@7", "prepare b/web"})
+	for i, s := range steps {
+		if s.Seq != i+1 || s.Status != "pending" {
+			t.Errorf("step %d: %+v", i, s)
+		}
+	}
+	p.Target = nil
+	sameLines(t, "without a target", unitSteps(buildSteps(p), "release"), []string{
+		"release a/static@8", "release a/static@7", "release a/web", "remove a/static@5",
+		"release b/static@8", "release b/static@7", "release b/web", "remove b/static@5"})
+}
+
+// stepTask is the task queued for a step, by "kind agent/unit".
+func (f *fixture) stepTask(name string) api.Task {
+	f.t.Helper()
+	for _, a := range f.run.added() {
+		if k := (key{a.task.Kind, a.agent, a.task.Service, a.task.Slot}); k.String() == name {
+			return a.task
+		}
+	}
+	f.t.Fatalf("no task of %s in %q", name, f.run.keys())
+	return api.Task{}
+}
+
+func TestStepsTasksAndLogLinesCarryTheSlot(t *testing.T) {
+	f := newFixture(t)
+	f.d.WithSecretsPath("apps/{product}/{environment}/{service}/{name}")
+	dep, err := f.d.Start(f.slotPlan(), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := f.finish(f.d, dep.ID)
+	if got.Status != "applied" {
+		t.Fatalf("%+v", got)
+	}
+	rel := f.stepTask("release a/static@8")
+	if rel.Slot != "8" || rel.Spec == nil || rel.Spec.Artifact.Version != "8" || rel.Spec.KeepVersions != 0 ||
+		!slices.Equal(rel.Secrets, []api.SecretRef{{Name: "token", Path: "apps/shop/prod/static/token", Version: 2}}) {
+		t.Errorf("release a/static@8: %+v", rel)
+	}
+	if rm := f.stepTask("remove a/static@5"); rm.Slot != "5" || rm.Spec == nil || rm.Spec.Artifact.Version != "5" {
+		t.Errorf("remove a/static@5: %+v", rm)
+	}
+	var step *api.Step
+	for i, s := range got.Steps {
+		if s.Kind == "release" && s.Agent == "a" && s.Service == "static" && s.Slot == "8" {
+			step = &got.Steps[i]
+		}
+	}
+	if step == nil || step.Seq != 7 {
+		t.Fatalf("the step of release a/static@8: %+v", step)
+	}
+	rows, err := f.st.Log(dep.ID, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := fmt.Sprintf("step %d release static@8 on a: started", step.Seq)
+	found := false
+	for _, r := range rows {
+		if r.Text == text {
+			found = true
+			if r.Agent != "a" || r.Service != "static" || r.Slot != "8" {
+				t.Errorf("line %+v", r)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("no line %q", text)
+	}
+}
+
+func TestResumeAfterTheFirstPartRunsTheRest(t *testing.T) {
+	f := newFixture(t)
+	k := key{"release", "a", "static", "7"}
+	f.run.block(k)
+	dep, err := f.d.Start(f.slotPlan(), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.run.awaitWaiting(t, k)
+	first := f.d
+	f.cancel()
+	first.Wait()
+	second := f.deployer()
+	if err := second.Resume(); err != nil {
+		t.Fatal(err)
+	}
+	f.run.unblock(k)
+	got := f.finish(second, dep.ID)
+	if got.Status != "applied" {
+		t.Fatalf("%+v", got)
+	}
+	keys := f.run.keys()
+	for _, name := range []string{"release a/static@8", "release b/static@8"} {
+		if n := countOf(keys, name); n != 1 {
+			t.Errorf("%s asked %d times: %q", name, n, keys)
+		}
+	}
+	var released []string
+	for _, k := range keys {
+		if !strings.HasPrefix(k, "prepare ") {
+			released = append(released, k)
+		}
+	}
+	sameLines(t, "release tasks", released, slotReleaseOrder)
+	sameLines(t, "release steps", unitSteps(got.Steps, "release"), slotReleaseOrder)
+	for _, s := range got.Steps {
+		if s.Status != "done" {
+			t.Errorf("step %d %s", s.Seq, s.Status)
+		}
+	}
+}
+
+func countOf(list []string, s string) int {
+	n := 0
+	for _, x := range list {
+		if x == s {
+			n++
+		}
+	}
+	return n
+}
+
+func TestADoneReleaseIsNotedForTheNextPlan(t *testing.T) {
+	f := newFixture(t)
+	dep, err := f.d.Start(f.slotPlan(), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.finish(f.d, dep.ID); got.Status != "applied" {
+		t.Fatalf("%+v", got)
+	}
+	rows, err := f.st.AgentServices("shop", "prod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var row *api.ServiceStatus
+	for i, x := range rows["a"] {
+		if x.Service == "static" && x.Slot == "8" {
+			row = &rows["a"][i]
+		}
+	}
+	if row == nil || row.Released == nil || row.Released.Artifact.Version != "8" || row.Module != "docker" {
+		t.Errorf("a: %+v", rows["a"])
+	}
+
+	g := newFixture(t)
+	g.run.answer(key{"release", "a", "static", "8"}, api.TaskResult{Error: "health check failed"})
+	dep, err = g.d.Start(g.slotPlan(), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := g.finish(g.d, dep.ID); got.Status != "failed" {
+		t.Fatalf("%+v", got)
+	}
+	if rows, err := g.st.AgentServices("shop", "prod"); err != nil || len(rows) != 0 {
+		t.Errorf("a failed release noted %+v %v", rows, err)
+	}
+}
+
+// TestAFailedNoteIsRepeated: the store fails to note a release; the step
+// stays running, its result is read again on the next cycle and the note
+// made then; the task is not queued again.
+func TestAFailedNoteIsRepeated(t *testing.T) {
+	f := newFixture(t)
+	f.flaky.failOn("NoteReleased", 1)
+	dep, err := f.d.Start(f.slotPlan(), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.finish(f.d, dep.ID); got.Status != "applied" {
+		t.Fatalf("%+v", got)
+	}
+	if n := countOf(f.run.keys(), "release a/static@8"); n != 1 {
+		t.Errorf("release a/static@8 asked %d times", n)
+	}
+	if n := f.flaky.count("NoteReleased"); n != 7 {
+		t.Errorf("%d notes, want 7: one per release and the repeated one", n)
+	}
+	rows, _ := f.st.AgentServices("shop", "prod")
+	if len(rows["a"]) != 3 {
+		t.Errorf("a: %+v", rows["a"])
 	}
 }
