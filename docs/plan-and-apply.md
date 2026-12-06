@@ -121,6 +121,28 @@ answer) is never taken as empty: the plan fails its state check. Removals
 come from the agent's last report, which an agent sends right after every
 task it ran and every `status_interval`.
 
+**A service with [`keep_versions`](/state#keep_versions)** runs its current
+version and the versions of its [`kept`](/state#kept) side by side, each in
+its own *slot*. Such a service is placed as one, but checked, asked about
+and acted on **per version**: every agent it is placed on gets a `check` and
+a `status` for every slot, each with the artifact of that version, and every
+slot has its own action, with the same four signs:
+
+| Sign | For a slot |
+|---|---|
+| `+` | the slot of this version is not on the host |
+| `=` | it runs and is the target |
+| `~` | it differs (its `params` or secrets changed): an ordinary release of this slot by its module |
+| `-` | the agent reports a slot the target does not have (a version that left `kept`) |
+
+The actions of an agent are listed by service; within a service, the slot
+of the current version first, then those of `kept` in their order, then the
+slots to remove. A service that gets `keep_versions`, or loses it, is a `-`
+of what ran and a `+` of what comes: the plain service and its slots are
+named differently on the host (`static` and `static@8`). A commit the agents
+find for a kept version is written to its entry of `kept`, as it is to the
+artifact for the current one.
+
 ### The checks
 
 A plan lists four checks; a plan is **ready** only when all four pass, and
@@ -128,13 +150,18 @@ A plan lists four checks; a plan is **ready** only when all four pass, and
 
 | Check | What it checks |
 |---|---|
-| `state` | every placed service's module is installed on its agent and its params pass the module's schema; the status of every placed service could be learned |
+| `state` | every placed service's module is installed on its agent and its params pass the module's schema; the status of every placed service (of every slot of a service with `keep_versions`) could be learned; for a service with `keep_versions`, the module runs several versions of a service on every agent of the service (it says [`slots`](/module-protocol#describe)), else `service static: module fake does not run several versions of a service (keep_versions)`, and no two of its versions share a slot (`service static: versions "1.2" and "1-2-77ac319b" share the slot "1-2-77ac319b"`). The agents are not asked about a service that fails either |
 | `placement` | every service has at least one agent; every agent of the environment is online (`agent b is offline (last seen 2026-12-03T10:05:16Z)`; `service web: no agent matches where {role: web}`) |
 | `artifact` | every agent's module found the artifact (`service web on web-1: the artifact registry.example.org/crafter/web:15 does not exist`); the commit the artifact is built from is the one the target names; all agents agree on its commit and digest |
 | `secrets` | every secret of every service exists in the secrets provider in the version the target takes; the master reads only the metadata of a secret, never its value (`service web: secret db_password does not exist`, `service web: secret db_password version 9 does not exist`, `service web: secret db_password version 3 is deleted or destroyed`, `service web: secret db_password cannot read: <error>`). Without a secrets provider on the master a service with `secrets` cannot be planned: `service web: secrets need a secrets provider, none is configured`. The agents are not asked about a service whose secrets failed |
 
 When the target names no commit for an artifact, the plan fills in the one
 the agents found, so the revision records it.
+
+`keep_versions` needs a master, its agents and their modules of 0.3.0 or
+newer: an older module does not say `slots`, and the plan fails its `state`
+check rather than run the versions as the plain service; an older agent
+does not pass `slots` on to the master either, with the same result.
 
 ### Warnings
 

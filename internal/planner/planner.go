@@ -6,6 +6,7 @@
 package planner
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -192,10 +193,19 @@ func (p *Planner) newBuild(product, environment string, target *state.State) (*b
 	}
 	return &build{
 		product: product, environment: environment, target: target,
-		agents: agents, online: online, placed: Place(target, agents),
-		runnable: map[string][]string{}, timeoutMS: p.cfg.CheckTimeout.Milliseconds(),
+		agents: agents, online: online, placed: Place(target, agents), units: units(target),
+		runnable: map[string][]state.Unit{}, timeoutMS: p.cfg.CheckTimeout.Milliseconds(),
 		details: map[string][]string{}, answers: map[key]*answers{}, unresolved: map[string]bool{},
 	}, nil
+}
+
+// units are the units of every service of the target, by service.
+func units(target *state.State) map[string][]state.Unit {
+	out := make(map[string][]state.Unit, len(target.Services))
+	for name, svc := range target.Services {
+		out[name] = svc.Units(name)
+	}
+	return out
 }
 
 // emptyTargetWarning warns when a target without services removes
@@ -225,55 +235,75 @@ func allNone(actions []api.Action) bool {
 	return true
 }
 
-// actions decides the action of every agent of the pair and service, sorted
-// by agent and service. reports is what the agents last reported for the
-// pair, by agent.
+// actions decides the action of every agent of the pair and unit, sorted
+// by agent; within an agent by service, then the target's units in their
+// order (current, kept), then the units to remove by slot. reports is what
+// the agents last reported for the pair, by agent.
 func (b *build) actions(reports map[string][]api.ServiceStatus) []api.Action {
 	out := []api.Action{}
 	for _, a := range b.agents {
-		released := map[string]*api.ServiceStatus{}
-		for i := range reports[a.Name] {
-			released[reports[a.Name][i].Service] = &reports[a.Name][i]
-		}
-		var mine []api.Action
-		placedHere := map[string]bool{}
-		for _, name := range slices.Sorted(maps.Keys(b.target.Services)) {
-			if !slices.Contains(b.placed[name], a.Name) {
-				continue
-			}
-			placedHere[name] = true
-			var from *state.Service
-			if r := released[name]; r != nil {
-				from = r.Released
-			}
-			if act, ok := b.action(a.Name, name, from); ok {
-				mine = append(mine, act)
-			}
-		}
-		for name, r := range released {
-			if !placedHere[name] {
-				mine = append(mine, api.Action{Agent: a.Name, Service: name, Action: state.Remove, From: r.Released})
-			}
-		}
-		slices.SortFunc(mine, func(x, y api.Action) int { return strings.Compare(x.Service, y.Service) })
-		out = append(out, mine...)
+		out = append(out, b.agentActions(a.Name, reports[a.Name])...)
 	}
 	return out
 }
 
-// action decides from the status answer what the agent does to a service
-// the target places on it; false when the agent could not be asked. The
-// host's answer decides whether anything must be done to the service; a
-// converged service whose agent recorded another release, or none, is
-// still an update, so that the agent records it (for the module it is a
-// release of what already runs, a no-op).
-func (b *build) action(agent, name string, from *state.Service) (api.Action, bool) {
-	got := b.answers[key{agent, name}]
+// agentActions decides the actions of one agent: one for every unit the
+// target places on it, a removal for every unit it reported that the
+// target does not place on it.
+func (b *build) agentActions(agent string, reports []api.ServiceStatus) []api.Action {
+	released := map[key]*api.ServiceStatus{}
+	for i := range reports {
+		released[key{agent, reports[i].Service, reports[i].Slot}] = &reports[i]
+	}
+	var mine []api.Action
+	for _, name := range slices.Sorted(maps.Keys(b.target.Services)) {
+		if !slices.Contains(b.placed[name], agent) {
+			continue
+		}
+		for _, u := range b.units[name] {
+			k := key{agent, u.Service, u.Slot}
+			var from *state.Service
+			if r := released[k]; r != nil {
+				from = r.Released
+			}
+			delete(released, k)
+			if act, ok := b.action(agent, u, from); ok {
+				mine = append(mine, act)
+			}
+		}
+	}
+	mine = append(mine, removals(released)...)
+	slices.SortStableFunc(mine, func(x, y api.Action) int { return strings.Compare(x.Service, y.Service) })
+	return mine
+}
+
+// removals are the removals of the reported units, sorted by service and
+// slot.
+func removals(released map[key]*api.ServiceStatus) []api.Action {
+	keys := slices.SortedFunc(maps.Keys(released), func(x, y key) int {
+		return cmp.Or(strings.Compare(x.service, y.service), strings.Compare(x.slot, y.slot))
+	})
+	out := make([]api.Action, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, api.Action{Agent: k.agent, Service: k.service, Slot: k.slot, Action: state.Remove,
+			From: released[k].Released})
+	}
+	return out
+}
+
+// action decides from the status answer what the agent does to a unit the
+// target places on it; false when the agent could not be asked. The host's
+// answer decides whether anything must be done to the unit; a converged
+// unit whose agent recorded another release, or none, is still an update,
+// so that the agent records it (for the module it is a release of what
+// already runs, a no-op). To is the unit's spec.
+func (b *build) action(agent string, u state.Unit, from *state.Service) (api.Action, bool) {
+	got := b.answers[key{agent, u.Service, u.Slot}]
 	if got == nil || got.status == nil {
 		return api.Action{}, false
 	}
-	to := b.target.Services[name]
-	act := api.Action{Agent: agent, Service: name, To: &to, From: from}
+	to, name := u.Spec, u.Name()
+	act := api.Action{Agent: agent, Service: u.Service, Slot: u.Slot, To: &to, From: from}
 	if got.check != nil {
 		act.Downtime, act.ReleaseTimeoutMS = got.check.Downtime, got.check.ReleaseTimeoutMS
 	}

@@ -1,6 +1,7 @@
 package planner
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -224,5 +225,98 @@ func TestStatusAsksAboutTheRevisionTheCheckFound(t *testing.T) {
 	}
 	if revs["check"] != "" || revs["status"] != "abc" {
 		t.Errorf("revisions asked about: %v", revs)
+	}
+}
+
+func TestActionsPerUnit(t *testing.T) {
+	f := newFixture(t)
+	f.agent(t, "a", nil, slotModule())
+	u := parseState(t, keepState("8", 2, `[{version: "7"}, {version: "6"}]`)).Services["static"].Units("static")
+	old := parseState(t, keepState("5", 2, "")).Services["static"].Units("static")[0].Spec // the unit of version 5
+	f.reports(t, "a", map[string]*state.Service{"static@7": &u[1].Spec, "static@6": &u[2].Spec, "static@5": &old})
+	f.run.set("a", "static@7", "status", converged())
+	f.run.set("a", "static@6", "status", presentNotConverged())
+	p := f.build(t, fileSource(keepState("8", 2, `[{version: "7"}, {version: "6"}]`)))
+	want := "a/static@8:create[] a/static@7:none[] a/static@6:update[health] a/static@5:remove[]"
+	if got := describeActions(p); got != want {
+		t.Fatalf("actions\n got %s\nwant %s", got, want)
+	}
+	if p.Status != "ready" {
+		t.Errorf("status %q, checks %+v", p.Status, p.Checks)
+	}
+	if a := p.Actions[0]; a.Slot != "8" || a.To == nil || a.To.Artifact.Version != "8" || a.To.KeepVersions != 0 || a.To.Kept != nil {
+		t.Errorf("create %+v", a)
+	}
+	if a := p.Actions[3]; a.Slot != "5" || a.From == nil || a.From.Artifact.Version != "5" || a.To != nil {
+		t.Errorf("remove %+v", a)
+	}
+	calls := f.run.callsOf("a")
+	if len(calls) != 6 {
+		t.Errorf("%d tasks, want 6", len(calls))
+	}
+	for _, c := range calls {
+		task := c.task
+		if task.Slot == "" || task.Slot == "5" || task.Spec == nil || task.Spec.KeepVersions != 0 ||
+			task.Spec.Kept != nil || task.Spec.Artifact.Version != task.Slot {
+			t.Errorf("task %+v", task)
+		}
+	}
+}
+
+func TestKeepVersionsNeedsAModuleWithSlots(t *testing.T) {
+	f := newFixture(t)
+	f.agent(t, "a", nil, fakeModule())
+	f.agent(t, "b", nil, fakeModule())
+	p := f.build(t, fileSource(keepState("8", 2, "")))
+	wantCheck(t, p, "state", "service static: module fake does not run several versions of a service (keep_versions)")
+	if p.Status != "failed" {
+		t.Errorf("status %q", p.Status)
+	}
+	if n := len(f.run.callsOf("a")) + len(f.run.callsOf("b")); n != 0 {
+		t.Errorf("%d tasks were run", n)
+	}
+}
+
+func TestPlainToKeepVersionsAndBack(t *testing.T) {
+	f := newFixture(t)
+	f.agent(t, "a", nil, slotModule())
+	plain := parseState(t, keepState("7", 0, "")).Services["static"]
+	f.reports(t, "a", map[string]*state.Service{"static": &plain})
+	f.run.set("a", "static", "status", converged())
+	p := f.build(t, fileSource(keepState("8", 2, "")))
+	if got, want := describeActions(p), "a/static@8:create[] a/static:remove[]"; got != want {
+		t.Errorf("to keep_versions\n got %s\nwant %s", got, want)
+	}
+
+	u := parseState(t, keepState("8", 2, `[{version: "7"}]`)).Services["static"].Units("static")
+	f.reports(t, "a", map[string]*state.Service{"static@8": &u[0].Spec, "static@7": &u[1].Spec})
+	f.run.set("a", "static@8", "status", converged())
+	f.run.set("a", "static@7", "status", converged())
+	f.run.set("a", "static", "status", api.TaskResult{OK: true, Status: &module.StatusResponse{}}) // gone from the host
+	p = f.build(t, fileSource(keepState("9", 0, "")))
+	if got, want := describeActions(p), "a/static:create[] a/static@7:remove[] a/static@8:remove[]"; got != want {
+		t.Errorf("back\n got %s\nwant %s", got, want)
+	}
+}
+
+func TestVersionsThatShareASlotFailTheStateCheck(t *testing.T) {
+	f := newFixture(t)
+	f.agent(t, "a", nil, slotModule())
+	target := parseState(t, keepState("1.2", 1, ""))
+	slot := state.SlotName("1.2")
+	svc := target.Services["static"]
+	svc.Kept = []state.Kept{{Version: slot}}
+	target.Services["static"] = svc
+	failed := &api.Plan{Product: "shop", Environment: "prod", Source: "manual", Target: target,
+		Status: "failed", Created: testNow, By: "alice", Actions: []api.Action{}}
+	if err := f.p.Save(failed); err != nil {
+		t.Fatal(err)
+	}
+	p := f.build(t, Source{Kind: "retry"})
+	wantCheck(t, p, "state", fmt.Sprintf(`service static: versions "1.2" and %q share the slot %q`, slot, slot))
+	for _, c := range f.run.callsOf("a") {
+		if c.task.Service == "static" {
+			t.Errorf("a task was run for static: %+v", c.task)
+		}
 	}
 }

@@ -186,3 +186,24 @@ func TestBuildRespectsTheContext(t *testing.T) {
 		t.Errorf("%d plans stored after the context ended", len(plans))
 	}
 }
+
+func TestRevisionsPerUnit(t *testing.T) {
+	f := newFixture(t)
+	f.agent(t, "a", nil, slotModule())
+	f.run.set("a", "static@7", "check", api.TaskResult{OK: true, Check: &module.CheckResponse{
+		Artifact: &module.Artifact{Ref: "img/web", Version: "7", Revision: "r7"}}})
+	p := f.build(t, fileSource(keepState("8", 2, `[{version: "7"}]`)))
+	wantCheck(t, p, "artifact")
+	svc := p.Target.Services["static"]
+	if svc.Kept[0].Revision != "r7" || svc.Artifact.Revision != "" {
+		t.Errorf("artifact %+v, kept %+v", svc.Artifact, svc.Kept)
+	}
+	for _, a := range p.Actions {
+		if a.Slot == "7" && (a.To == nil || a.To.Artifact.Revision != "r7") {
+			t.Errorf("action %+v", a)
+		}
+	}
+
+	p = f.build(t, fileSource(keepState("8", 2, `[{version: "7", revision: x}]`)))
+	wantCheck(t, p, "artifact", "service static@7 on a: the artifact is built from r7, the state says x")
+}

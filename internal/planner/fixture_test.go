@@ -37,7 +37,8 @@ type call struct {
 	task  api.Task
 }
 
-// fakeRunner answers tasks from a table keyed "agent/service/kind"; tasks
+// fakeRunner answers tasks from a table keyed "agent/unit/kind" (a unit is
+// "service" or "service@slot"); tasks
 // not in the table get a successful check that echoes the artifact and a
 // status of a service that is not present. An agent in block waits until
 // the context ends; an agent in fail gets that error for every task.
@@ -53,16 +54,18 @@ func newRunner() *fakeRunner {
 	return &fakeRunner{answers: map[string]answer{}, block: map[string]bool{}, fail: map[string]error{}}
 }
 
-func (r *fakeRunner) set(agent, service, kind string, res api.TaskResult) {
+// set answers the task of the kind about the unit ("static" or "static@7").
+func (r *fakeRunner) set(agent, unit, kind string, res api.TaskResult) {
+	service, slot, _ := strings.Cut(unit, "@")
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.answers[agent+"/"+service+"/"+kind] = answer{res: res}
+	r.answers[agent+"/"+state.UnitName(service, slot)+"/"+kind] = answer{res: res}
 }
 
 func (r *fakeRunner) Run(ctx context.Context, agent string, t api.Task, _ func([]api.LogLine)) (api.TaskResult, error) {
 	r.mu.Lock()
 	r.calls = append(r.calls, call{agent: agent, task: t})
-	a, ok := r.answers[agent+"/"+t.Service+"/"+t.Kind]
+	a, ok := r.answers[agent+"/"+state.UnitName(t.Service, t.Slot)+"/"+t.Kind]
 	blk, failErr := r.block[agent], r.fail[agent]
 	r.mu.Unlock()
 	if blk {
@@ -145,6 +148,13 @@ func fakeModule() module.Description {
 	return module.Description{Protocol: 1, Name: "fake", Version: "1", ParamsSchema: json.RawMessage(paramsSchema)}
 }
 
+// slotModule is fakeModule that runs several versions of a service.
+func slotModule() module.Description {
+	d := fakeModule()
+	d.Slots = true
+	return d
+}
+
 // agent registers an agent serving shop/prod with the labels and modules.
 func (f *fixture) agent(t *testing.T, name string, labels map[string]string, mods ...module.Description) {
 	t.Helper()
@@ -155,12 +165,14 @@ func (f *fixture) agent(t *testing.T, name string, labels map[string]string, mod
 	}
 }
 
-// reports stores what an agent reports for shop/prod: service -> released.
+// reports stores what an agent reports for shop/prod: unit ("static" or
+// "static@7") -> released.
 func (f *fixture) reports(t *testing.T, agent string, released map[string]*state.Service) {
 	t.Helper()
 	var out []api.ServiceStatus
 	for _, name := range sortedKeys(released) {
-		out = append(out, api.ServiceStatus{Product: "shop", Environment: "prod", Service: name,
+		service, slot, _ := strings.Cut(name, "@")
+		out = append(out, api.ServiceStatus{Product: "shop", Environment: "prod", Service: service, Slot: slot,
 			Module: "fake", Released: released[name], At: testNow})
 	}
 	if err := f.st.ReplaceAgentServices(agent, out); err != nil {
@@ -229,6 +241,27 @@ environment: %s
 `, env, rev, version)
 }
 
+// keepState is a state of shop/prod with the one service static at the
+// version, with keep_versions keep and, unless kept is "", the key kept.
+func keepState(version string, keep int, kept string) string {
+	doc := fmt.Sprintf(`format: 1
+product: shop
+environment: prod
+services:
+  static:
+    module: fake
+    artifact: { ref: img/web, version: "%s" }
+    params: { port: 80 }
+`, version)
+	if keep > 0 {
+		doc += fmt.Sprintf("    keep_versions: %d\n", keep)
+	}
+	if kept != "" {
+		doc += "    kept: " + kept + "\n"
+	}
+	return doc
+}
+
 func parseState(t *testing.T, doc string) *state.State {
 	t.Helper()
 	s, err := state.Parse([]byte(doc))
@@ -293,7 +326,7 @@ func action(t *testing.T, p *api.Plan, agent, service string) api.Action {
 func describeActions(p *api.Plan) string {
 	var parts []string
 	for _, a := range p.Actions {
-		parts = append(parts, fmt.Sprintf("%s/%s:%s%v", a.Agent, a.Service, a.Action, a.Fields))
+		parts = append(parts, fmt.Sprintf("%s/%s:%s%v", a.Agent, state.UnitName(a.Service, a.Slot), a.Action, a.Fields))
 	}
 	return strings.Join(parts, " ")
 }
