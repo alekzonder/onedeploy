@@ -130,6 +130,12 @@ The containers are named by compose: `crafter_production_api-app-1`,
 above the highest of the project. The module sets no `container_name` and
 publishes no ports: old and new containers must run side by side.
 
+A request with a `slot` (a version of a service that runs several versions
+side by side) is a project of its own, **`<product>_<environment>_<service>_<slot>`**,
+for example `crafter_production_api_14`; the slot follows the same name rules,
+so the name stays unambiguous, and a request without a slot has the project
+above, unchanged.
+
 The image is `<artifact.ref>:<artifact.version>`. `ref` must be an image
 name that docker accepts: an optional registry host (letters, digits, `-`
 and `.`) with an optional `:port` and `/`, then one or more lower-case path
@@ -195,6 +201,7 @@ Every container has, besides your `labels`:
 | `io.onedeploy.product` | the product |
 | `io.onedeploy.environment` | the environment |
 | `io.onedeploy.service` | the service |
+| `io.onedeploy.slot` | the slot of the request, only when it has one |
 | `io.onedeploy.version` | the version of the artifact |
 | `io.onedeploy.revision` | the commit of the artifact (`artifact.revision` of the request), empty when unknown |
 | `io.onedeploy.config-hash` | the [config hash](#config-hash) |
@@ -208,7 +215,9 @@ never touches a container it did not start.
 
 Each name in `networks` must be an existing docker network: the module
 declares it `external` and never creates it. The container joins each of
-them with an **alias equal to the name of the service**, so the services of
+them with an **alias equal to the name of the service** (`<service>-<slot>`
+for a request with a slot, so that every version answers to a name of its own),
+so the services of
 one host reach each other by name (`http://api:3000`). Without `networks`
 compose creates a network of its own for the project, `<project>_default`,
 and `remove` deletes it.
@@ -620,7 +629,9 @@ keeps the first `keep_images` and the one just released, and runs `docker
 image rm` on the rest. An image that a container still uses is refused by
 docker; that is logged and does not fail the release. `keep_images: 0` keeps
 only the released image. The list counts all local tags of the `ref`,
-whichever service uses them.
+whichever service uses them. Slots of one service share the local images of
+the `ref`: docker refuses to remove an image that a container of another slot
+still uses, which is logged and does not fail the release, as above.
 
 ## The other commands
 
@@ -680,5 +691,11 @@ it needs.
   the hash of the rendered files, so a module that writes them differently
   changes the hash of every service, and the next release of each replaces
   its containers.
+- **A proxy finds the version of a slot by its label.** The containers of all
+  slots of a service carry the same `io.onedeploy.service`; the version of a
+  slot is `io.onedeploy.version` (and the slot `io.onedeploy.slot`).
+- **`volumes` and the published names in `params` are the same for every
+  slot.** The slots of a service share them, so a volume or a name that two
+  versions must not share is not for a service that runs several versions.
 - The registry login is the one of the host's docker. The module has no
   registry credentials of its own.

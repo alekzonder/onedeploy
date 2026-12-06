@@ -65,9 +65,13 @@ func envFileName(env string) string {
 	return "app." + hex.EncodeToString(sum[:])[:12] + ".env"
 }
 
-// project is the compose project name of the service.
+// project is the compose project name of the service, or of its slot.
 func project(req module.Request) string {
-	return req.Product + "_" + req.Environment + "_" + req.Service
+	name := req.Product + "_" + req.Environment + "_" + req.Service
+	if req.Slot != "" {
+		name += "_" + req.Slot
+	}
+	return name
 }
 
 // secretFile is the file of the version of the secret the request names:
@@ -170,6 +174,9 @@ func composeText(req module.Request, p Params, envFile, revision, hash string) (
 	labels[labelPrefix+"version"] = req.Artifact.Version
 	labels[labelPrefix+"revision"] = revision
 	labels[labelPrefix+"config-hash"] = hash
+	if req.Slot != "" {
+		labels[labelPrefix+"slot"] = req.Slot
+	}
 	if p.Port != 0 {
 		labels[labelPrefix+"port"] = strconv.Itoa(p.Port)
 	}
@@ -198,12 +205,17 @@ func composeText(req module.Request, p Params, envFile, revision, hash string) (
 		app["volumes"] = p.Volumes
 	}
 	doc := map[string]any{}
+	// Every version of a service answers to a name of its own.
+	alias := req.Service
+	if req.Slot != "" {
+		alias += "-" + req.Slot
+	}
 	if len(p.Networks) > 0 {
 		nets := map[string]any{}
 		svcNets := map[string]any{}
 		for _, n := range p.Networks {
 			nets[n] = map[string]any{"external": true}
-			svcNets[n] = map[string]any{"aliases": []any{req.Service}}
+			svcNets[n] = map[string]any{"aliases": []any{alias}}
 		}
 		doc["networks"] = nets
 		app["networks"] = svcNets

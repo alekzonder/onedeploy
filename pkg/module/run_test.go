@@ -318,3 +318,39 @@ func TestRunRemoveWithoutDirectory(t *testing.T) {
 		t.Fatalf("%s: %v", dir, err)
 	}
 }
+
+func TestRunChecksTheSlot(t *testing.T) {
+	ok := func(context.Context, Request, io.Writer) CheckResponse { return CheckResponse{} }
+	m := Module{Description: Description{Name: "t", Slots: true}, Check: ok}
+	if code, _, _ := run(m, `{"protocol":1,"dir":"/d","slot":"7"}`, "check"); code != 0 {
+		t.Fatal(code)
+	}
+	code, stdout, stderr := run(m, `{"protocol":1,"dir":"/d","slot":"A_b"}`, "check")
+	want := "invalid request: \"slot\" must match ^[a-z0-9][a-z0-9-]*$ and be at most 40 characters, got \"A_b\"\n"
+	if code != 2 || stdout != "" || stderr != want {
+		t.Fatalf("code %d stdout %q stderr %q", code, stdout, stderr)
+	}
+	long := strings.Repeat("a", 41)
+	if code, _, _ := run(m, `{"protocol":1,"dir":"/d","slot":"`+long+`"}`, "check"); code != 2 {
+		t.Fatalf("a slot of 41 characters: code %d", code)
+	}
+}
+
+func TestRunRefusesASlotTheModuleDoesNotTake(t *testing.T) {
+	called := false
+	check := func(context.Context, Request, io.Writer) CheckResponse { called = true; return CheckResponse{} }
+	resp := func(context.Context, Request, io.Writer) Response { called = true; return Response{} }
+	status := func(context.Context, Request, io.Writer) StatusResponse { called = true; return StatusResponse{} }
+	m := Module{
+		Description: Description{Name: "t"},
+		Check:       check, Prepare: resp, Release: resp, Remove: resp, Status: status,
+	}
+	for _, cmd := range []string{"check", "prepare", "release", "remove", "status"} {
+		called = false
+		code, stdout, stderr := run(m, `{"protocol":1,"dir":"`+t.TempDir()+`","slot":"7"}`, cmd)
+		want := "invalid request: module t does not run several versions of a service: it takes no \"slot\"\n"
+		if code != 2 || stdout != "" || called || stderr != want {
+			t.Errorf("%s: code %d stdout %q called %v stderr %q", cmd, code, stdout, called, stderr)
+		}
+	}
+}

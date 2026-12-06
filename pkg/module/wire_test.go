@@ -23,7 +23,7 @@ func wireMessages() map[string]any {
 	}
 	return map[string]any{
 		"request": &Request{
-			Protocol: 1, Product: "shop", Environment: "prod", Service: "api",
+			Protocol: 1, Product: "shop", Environment: "prod", Service: "api", Slot: "14",
 			Artifact:   artifact,
 			Params:     json.RawMessage(`{"port":3000,"replicas":2}`),
 			Dir:        "/var/lib/onedeploy/shop/prod/api",
@@ -33,7 +33,7 @@ func wireMessages() map[string]any {
 		},
 		"description": &Description{
 			Protocol: 1, Name: "docker", Version: "0.1.0", Description: "Runs a service",
-			ParamsSchema: json.RawMessage(`{"type":"object"}`),
+			ParamsSchema: json.RawMessage(`{"type":"object"}`), Slots: true,
 		},
 		"check-response": &CheckResponse{
 			Artifact: &artifact, Missing: true, Downtime: true, ReleaseTimeoutMS: 345000,

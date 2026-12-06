@@ -1,1 +1,1 @@
-{"protocol":1,"name":"docker","version":"0.1.0","description":"Runs a service","params_schema":{"type":"object"}}
+{"protocol":1,"name":"docker","version":"0.1.0","description":"Runs a service","params_schema":{"type":"object"},"slots":true}

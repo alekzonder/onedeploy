@@ -22,6 +22,10 @@ type Description struct {
 	Version      string          `json:"version"`
 	Description  string          `json:"description"`
 	ParamsSchema json.RawMessage `json:"params_schema,omitempty"`
+	// Slots is true when the module runs several versions of a service
+	// side by side: it takes a request with a slot. A module that does not
+	// say so is never sent one.
+	Slots bool `json:"slots,omitempty"`
 }
 
 // Artifact names what a service runs.
@@ -45,12 +49,16 @@ func Errorf(format string, a ...any) *Error {
 
 // Request is sent on stdin of check, prepare, release, remove and status.
 type Request struct {
-	Protocol    int             `json:"protocol"`
-	Product     string          `json:"product"`
-	Environment string          `json:"environment"`
-	Service     string          `json:"service"`
-	Artifact    Artifact        `json:"artifact"`
-	Params      json.RawMessage `json:"params"`
+	Protocol    int    `json:"protocol"`
+	Product     string `json:"product"`
+	Environment string `json:"environment"`
+	Service     string `json:"service"`
+	// Slot is the version's slot of a service that runs several versions
+	// side by side; empty for an ordinary service. Everything the module
+	// names by the service on the host it names by the service and the slot.
+	Slot     string          `json:"slot,omitempty"`
+	Artifact Artifact        `json:"artifact"`
+	Params   json.RawMessage `json:"params"`
 	// Dir is the service's own directory, an absolute path; the module
 	// keeps its files here and nowhere else.
 	Dir string `json:"dir"`

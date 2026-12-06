@@ -314,3 +314,34 @@ func TestFakeEngineNumbersLikeCompose(t *testing.T) {
 		t.Fatalf("with none left: %s", got)
 	}
 }
+
+func TestReleaseOfTwoSlotsUsesTwoProjects(t *testing.T) {
+	f := newFakeEngine()
+	one := shopRequest(t, "1", rollingParams)
+	one.Slot = "1"
+	two := shopRequest(t, "2", rollingParams)
+	two.Slot = "2"
+	mustOK(t, first(doRelease(t, f, one)), true)
+	mustOK(t, first(doRelease(t, f, two)), true)
+	if got := serving(f, project1+"_1"); len(got) != 2 || got[0].version() != "1" {
+		t.Fatalf("slot 1: %q", f.names(project1+"_1"))
+	}
+	if got := serving(f, project1+"_2"); len(got) != 2 || got[0].version() != "2" {
+		t.Fatalf("slot 2: %q", f.names(project1+"_2"))
+	}
+	if resp := remove(context.Background(), f, one, io.Discard); resp.Error != nil || !resp.Changed {
+		t.Fatalf("%+v", resp)
+	}
+	if got := f.names(project1 + "_1"); len(got) != 0 {
+		t.Fatalf("slot 1 left %q", got)
+	}
+	if got := serving(f, project1+"_2"); len(got) != 2 {
+		t.Fatalf("slot 2: %q", f.names(project1+"_2"))
+	}
+}
+
+func TestDescribeSaysSlots(t *testing.T) {
+	if !description().Slots {
+		t.Fatal("the docker module does not say slots: true")
+	}
+}

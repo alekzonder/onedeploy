@@ -311,3 +311,40 @@ func TestRenderExtraNumbersAsWritten(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectNameOfASlot(t *testing.T) {
+	req := testRequest()
+	if got := project(req); got != "crafter_testing_dev" {
+		t.Errorf("project %q", got)
+	}
+	req.Slot = "7"
+	if got := project(req); got != "crafter_testing_dev_7" {
+		t.Errorf("project %q", got)
+	}
+}
+
+func TestRenderOfASlot(t *testing.T) {
+	params := mustParams(t, `{"networks": ["crafter"]}`)
+	plain, err := render(testRequest(), params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(plain.Compose, "io.onedeploy.slot") || !strings.Contains(plain.Compose, "- dev\n") {
+		t.Errorf("plain compose:\n%s", plain.Compose)
+	}
+	req := testRequest()
+	req.Slot = "7"
+	r, err := render(req, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.Compose, `io.onedeploy.slot: "7"`) {
+		t.Errorf("no slot label:\n%s", r.Compose)
+	}
+	if !strings.Contains(r.Compose, "- dev-7\n") || strings.Contains(r.Compose, "- dev\n") {
+		t.Errorf("alias:\n%s", r.Compose)
+	}
+	if r.Hash == plain.Hash {
+		t.Errorf("the hash of a slot is the plain one: %s", r.Hash)
+	}
+}

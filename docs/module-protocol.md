@@ -162,6 +162,7 @@ same fields:
 |---|---|---|
 | `protocol` | integer | The protocol version of the call. A module that does not speak it exits with 2. onedeploy sends the version the module itself announced in `describe`. |
 | `product`, `environment`, `service` | string | Which service. They follow the [name rules](/product-file#names). |
+| `slot` | string, may be missing | The version's slot, when the service runs several versions side by side (`keep_versions` in the [product file](/product-file)); omitted for an ordinary service. It follows the name rules and has at most 40 characters. See [The rules a module keeps](#the-rules-a-module-keeps). |
 | `artifact.ref` | string | Where the artifact is: for docker the image name without a tag. |
 | `artifact.version` | string | The version to run. |
 | `artifact.revision` | string, may be missing | The commit the artifact was built from. |
@@ -221,6 +222,7 @@ No stdin. The answer:
 | `version` | The version of the module. |
 | `description` | One line for `onedeploy module list`. |
 | `params_schema` | A JSON Schema for `params`. With none, or `null`, any params are accepted. `validate --modules` uses it. |
+| `slots` | `true` when the module runs several versions of a service side by side, that is, takes a request with a `slot`. Omitted when `false`. A module that does not say it is never sent a `slot`, and a service with `keep_versions` is not released to a host through it. |
 
 The schema is checked by [the schema validator of onedeploy](/getting-started#validate-the-documents);
 the error it reports names the path of the param and the rule (`unknown key`,
@@ -365,6 +367,16 @@ These are what a module is, not tips:
   secret, not its value.
 - **stdout is the answer only.** Everything for people goes to stderr.
 - **Errors are one line**, without line breaks and without secrets.
+- **A slot is a service with another name.** A request with a `slot` is a
+  request for one version of a service that runs several versions side by
+  side. Everything the module names by the service on the host (a project, a
+  container, a label, a network alias) it names by the service and the slot,
+  so two slots never meet; without a slot it names things exactly as before.
+  `dir` and `secrets_dir` are the slot's own: the core gives every slot a
+  directory of its own, so the lock, the files and the state of one slot are
+  not those of another. The SDK refuses a malformed `slot`, and any `slot`
+  when the module's description does not say `slots`, with `invalid request`
+  and exit code 2, before it takes the lock or runs the command.
 - **The files of a service live in `dir`.** A module touches no file outside
   `dir` (it only reads the secret files) and nothing else on the host that it
   did not start itself (the docker module, for example,

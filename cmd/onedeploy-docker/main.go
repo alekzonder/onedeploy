@@ -9,16 +9,22 @@ import (
 	"github.com/alekzonder/onedeploy/pkg/module"
 )
 
+// description is what the module says about itself.
+func description() module.Description {
+	return module.Description{
+		Protocol:     module.ProtocolVersion,
+		Name:         "docker",
+		Version:      version.String(),
+		Description:  "Runs a service as a docker compose project with a rolling update",
+		ParamsSchema: paramsSchema,
+		Slots:        true,
+	}
+}
+
 func main() {
 	docker := dockerCLI{bin: "docker"}
 	module.Main(module.Module{
-		Description: module.Description{
-			Protocol:     module.ProtocolVersion,
-			Name:         "docker",
-			Version:      version.String(),
-			Description:  "Runs a service as a docker compose project with a rolling update",
-			ParamsSchema: paramsSchema,
-		},
+		Description: description(),
 		Check: func(ctx context.Context, req module.Request, log io.Writer) module.CheckResponse {
 			return check(ctx, docker, req, log)
 		},

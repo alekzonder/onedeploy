@@ -308,3 +308,33 @@ func TestCallReportsALockedService(t *testing.T) {
 		t.Fatalf("the module ran: %q", calls)
 	}
 }
+
+func TestFakeWithoutSlots(t *testing.T) {
+	if !loadFake(t).Slots {
+		t.Error("the fake module says no slots")
+	}
+	dir, err := testmods.BuildFakeNoSlots()
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := Load(context.Background(), dir, "fake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Slots {
+		t.Error("BuildFakeNoSlots says slots")
+	}
+}
+
+func TestFakeNamesTheSlotInItsCalls(t *testing.T) {
+	req := request(t, `{}`)
+	req.Slot = "7"
+	info := loadFake(t)
+	if _, err := Check(context.Background(), info, req, Call{}); err != nil {
+		t.Fatal(err)
+	}
+	calls, _ := os.ReadFile(filepath.Join(req.Dir, "calls"))
+	if string(calls) != "check web@7 1.2.3\n" {
+		t.Errorf("calls = %q", calls)
+	}
+}

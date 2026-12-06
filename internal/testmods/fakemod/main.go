@@ -15,7 +15,9 @@
 // image carries the commit the release names.
 //
 // Every call is appended as "<command> <service> <version>" to <dir>/calls,
-// and "fake: <command> <service> <version>" is written to stderr first.
+// and "fake: <command> <service> <version>" is written to stderr first; with
+// a slot the service is written <service>@<slot>. The module says slots:
+// true unless it is built with -ldflags "-X main.slots=false".
 //
 // "prepare" and "release" fail when a secret of the request has no file
 // <secrets_dir>/<name>/<version>, as the docker module does.
@@ -51,6 +53,9 @@ import (
 	paramsmap "github.com/alekzonder/onedeploy/internal/params"
 )
 
+// slots is "false" in a build of BuildFakeNoSlots (-X sets a string).
+var slots = "true"
+
 type params struct {
 	Fail    string `json:"fail"`
 	Crash   string `json:"crash"`
@@ -81,7 +86,11 @@ const schema = `{
 // begin records the call and applies the scripted misbehaviour. It returns
 // the params and a message when the command must answer with an error.
 func begin(cmd string, req module.Request, log io.Writer) (p params, failure *module.Error) {
-	fmt.Fprintf(log, "fake: %s %s %s\n", cmd, req.Service, req.Artifact.Version)
+	unit := req.Service
+	if req.Slot != "" {
+		unit += "@" + req.Slot
+	}
+	fmt.Fprintf(log, "fake: %s %s %s\n", cmd, unit, req.Artifact.Version)
 	if err := module.DecodeParams(req.Params, &p); err != nil {
 		return p, module.Errorf("%v", err)
 	}
@@ -92,7 +101,7 @@ func begin(cmd string, req module.Request, log io.Writer) (p params, failure *mo
 	if err != nil {
 		return p, module.Errorf("%v", err)
 	}
-	fmt.Fprintf(f, "%s %s %s\n", cmd, req.Service, req.Artifact.Version)
+	fmt.Fprintf(f, "%s %s %s\n", cmd, unit, req.Artifact.Version)
 	f.Close()
 	if p.Grandchild {
 		hb := exec.Command(os.Args[0], "heartbeat", filepath.Join(req.Dir, "heartbeat"))
@@ -281,6 +290,7 @@ func main() {
 			Version:      "0.0.1",
 			Description:  "a module for tests",
 			ParamsSchema: []byte(schema),
+			Slots:        slots != "false",
 		},
 		Check:   check,
 		Prepare: prepare,

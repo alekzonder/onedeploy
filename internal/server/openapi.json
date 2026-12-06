@@ -3243,6 +3243,10 @@
           },
           "params_schema": {
             "description": "The JSON Schema of the module's params, when it has one."
+          },
+          "slots": {
+            "type": "boolean",
+            "description": "The module runs several versions of a service side by side: it takes a request with a slot."
           }
         },
         "required": [

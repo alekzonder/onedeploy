@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"syscall"
 	"time"
 )
@@ -47,27 +48,27 @@ func Run(m Module, args []string, stdin io.Reader, stdout, stderr io.Writer) int
 		if m.Check == nil {
 			return unsupported(m, cmd, stderr)
 		}
-		return serve(stdin, stdout, stderr, noLock, m.Check)
+		return serve(m.Description, stdin, stdout, stderr, noLock, m.Check)
 	case "prepare":
 		if m.Prepare == nil {
 			return unsupported(m, cmd, stderr)
 		}
-		return serve(stdin, stdout, stderr, lockCreate, m.Prepare)
+		return serve(m.Description, stdin, stdout, stderr, lockCreate, m.Prepare)
 	case "release":
 		if m.Release == nil {
 			return unsupported(m, cmd, stderr)
 		}
-		return serve(stdin, stdout, stderr, lockCreate, m.Release)
+		return serve(m.Description, stdin, stdout, stderr, lockCreate, m.Release)
 	case "remove":
 		if m.Remove == nil {
 			return unsupported(m, cmd, stderr)
 		}
-		return serve(stdin, stdout, stderr, lockExisting, m.Remove)
+		return serve(m.Description, stdin, stdout, stderr, lockExisting, m.Remove)
 	case "status":
 		if m.Status == nil {
 			return unsupported(m, cmd, stderr)
 		}
-		return serve(stdin, stdout, stderr, noLock, func(ctx context.Context, req Request, log io.Writer) StatusResponse {
+		return serve(m.Description, stdin, stdout, stderr, noLock, func(ctx context.Context, req Request, log io.Writer) StatusResponse {
 			resp := m.Status(ctx, req, log)
 			if resp.Instances == nil {
 				resp.Instances = []Instance{} // "no instances", never null
@@ -104,12 +105,16 @@ const (
 // the answer is written; when it cannot take the lock (another process
 // holds it), the command does not run and the answer is that error, an
 // ordinary module failure with exit code 0.
-func serve[R any](stdin io.Reader, stdout, stderr io.Writer, lock lockMode, fn func(context.Context, Request, io.Writer) R) int {
+func serve[R any](d Description, stdin io.Reader, stdout, stderr io.Writer, lock lockMode, fn func(context.Context, Request, io.Writer) R) int {
 	var req Request
 	if !decode(stdin, stderr, &req) {
 		return 2
 	}
 	if err := checkPaths(req); err != nil {
+		fmt.Fprintf(stderr, "invalid request: %v\n", err)
+		return 2
+	}
+	if err := checkSlot(d, req); err != nil {
 		fmt.Fprintf(stderr, "invalid request: %v\n", err)
 		return 2
 	}
@@ -153,6 +158,26 @@ func checkPaths(req Request) error {
 	}
 	if len(req.Secrets) > 0 && !filepath.IsAbs(req.SecretsDir) {
 		return fmt.Errorf("\"secrets_dir\" must be an absolute path when there are secrets, got %q", req.SecretsDir)
+	}
+	return nil
+}
+
+// slotRe is the pattern of a slot; the SDK keeps its own copy of the rule
+// the core applies, because it imports nothing internal.
+var slotRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+
+// checkSlot refuses a malformed slot, and any slot when the module does not
+// run several versions of a service: it must never serve one as the plain
+// service.
+func checkSlot(d Description, req Request) error {
+	if req.Slot == "" {
+		return nil
+	}
+	if !d.Slots {
+		return fmt.Errorf("module %s does not run several versions of a service: it takes no \"slot\"", d.Name)
+	}
+	if len(req.Slot) > 40 || !slotRe.MatchString(req.Slot) {
+		return fmt.Errorf("\"slot\" must match %s and be at most 40 characters, got %q", slotRe, req.Slot)
 	}
 	return nil
 }

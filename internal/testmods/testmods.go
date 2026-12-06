@@ -18,6 +18,10 @@ var (
 	fakeOnce sync.Once
 	fakeDir  string
 	fakeErr  error
+
+	noSlotsOnce sync.Once
+	noSlotsDir  string
+	noSlotsErr  error
 )
 
 func root() string {
@@ -89,6 +93,33 @@ func BuildFake() (string, error) {
 		fakeDir = dir
 	})
 	return fakeDir, fakeErr
+}
+
+// BuildFakeNoSlots compiles the fake module as onedeploy-fake like
+// BuildFake, but its describe has no slots: it does not run several versions
+// of a service. It builds once per test binary, into a directory of its own.
+func BuildFakeNoSlots() (string, error) {
+	noSlotsOnce.Do(func() {
+		base, err := workDir()
+		if err != nil {
+			noSlotsErr = err
+			return
+		}
+		dir := filepath.Join(base, "fake-no-slots")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			noSlotsErr = err
+			return
+		}
+		cmd := exec.Command("go", "build", "-ldflags", "-X main.slots=false",
+			"-o", filepath.Join(dir, "onedeploy-fake"), "./internal/testmods/fakemod")
+		cmd.Dir = root()
+		if out, err := cmd.CombinedOutput(); err != nil {
+			noSlotsErr = fmt.Errorf("build module fake without slots: %w\n%s", err, out)
+			return
+		}
+		noSlotsDir = dir
+	})
+	return noSlotsDir, noSlotsErr
 }
 
 // RegistryName is the executable of the test registry
