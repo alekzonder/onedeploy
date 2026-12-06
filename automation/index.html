@@ -9,7 +9,12 @@ versions of the secrets; when the target differs from what the environment
 has (its desired revision), it builds a plan, exactly the plan <code>onedeploy plan &lt;product&gt; &lt;environment&gt;</code> (without a source) builds. What happens to
 that plan is the environment’s <code>deploy</code> mode, set in
 <a href="/onedeploy/server#products">server.yaml</a>. Automation acts on a new target only: see
-<a href="#what-automation-does-not-do">what automation does not do</a>.</p>
+<a href="#what-automation-does-not-do">what automation does not do</a>. The
+<a href="/onedeploy/state#kept"><code>kept</code></a> versions of a service with <code>keep_versions</code> are
+computed for automation’s target by the same rule as for any plan (see
+<a href="/onedeploy/plan-and-apply#versions-side-by-side">versions side by side</a>), so a
+target whose release says nothing about them still matches the desired
+revision once the versions run.</p>
 <p>Plans and deployments of automation carry the name <code>automation</code> where a
 person’s carry the name of their token (<code>by automation</code> in <code>plans</code>,
 <code>deployments</code> and <code>history</code>).</p>

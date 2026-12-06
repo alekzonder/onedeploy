@@ -419,6 +419,9 @@ The answer is 201 with the plan (<code>status</code> <code>ready</code> or <code
 <code>actions</code>, the <code>checks</code>, the <code>warnings</code> and the <code>target</code>), or 200 when
 there is nothing to change:</p>
 <pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="json" data-icon="json"><code><span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">{</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"plan"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">null</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"message"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"nothing to change"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"revision"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">1</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">}</span></span></code></pre>
+<p>An action may carry <code>slot</code> next to its <code>service</code>: the slot of a version of a
+service that runs several versions side by side (<code>keep_versions</code>); see
+<a href="#apply-and-follow">apply and follow</a>.</p>
 <p>The request waits while the master asks the agents, at most <code>check_timeout</code>
 plus 30 seconds. When agents did not answer by then, the answer is 503 and
 names them and what each runs, with a <code>reason</code> a program can act on:</p>
@@ -434,6 +437,10 @@ its log with the long poll above, then read the end:</p>
 <pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">curl</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> -s</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> -H</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> "Authorization: Bearer </span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">$TOKEN</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> "http://127.0.0.1:8443/api/v1/deployments/1/log?after=0&amp;wait=30s"</span></span>
 <span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">curl</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> -s</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> -H</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> "Authorization: Bearer </span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">$TOKEN</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> http://127.0.0.1:8443/api/v1/deployments/1</span></span></code></pre>
 <pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="json" data-icon="json"><code><span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">{</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"lines"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:[{</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"seq"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">1</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"time"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"2026-12-03T09:58:14Z"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"agent"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"web-1"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"service"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"web"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"text"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"step 1 prepare web on web-1: started"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">}],</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"finished"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">false</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">}</span></span></code></pre>
+<p>An action of the plan, a step and a line of the log may carry <code>slot</code>: the
+slot of a version of a service that runs several versions side by side
+(<code>keep_versions</code>), next to its <code>service</code>. It is absent for an ordinary
+service, so nothing changes for one.</p>
 <p>The deployment’s <code>status</code> ends as <code>applied</code> or <code>failed</code>; a failed one names
 its <code>stage</code> and <code>error</code>, and its failed step the <code>serves</code> the module
 reported.</p>
@@ -558,7 +565,10 @@ until the first pass of the environment ran.
 <span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">curl</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> -s</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> -H</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> "Authorization: Bearer </span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">$TOKEN</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> "http://127.0.0.1:8443/api/v1/audit?product=crafter&amp;limit=20"</span></span></code></pre>
 <p>The first answers the status of the environment: the desired revision, the
 <code>sync</code> (<code>synced</code>, <code>applying</code>, <code>empty</code>, <code>out of sync</code>) and, per agent, every
-service with the desired and the actual artifact. The second answers the
+service with the desired and the actual artifact. A service with
+<a href="/onedeploy/state#keep_versions">keep_versions</a> has a row for each of its slots, which
+carries <code>slot</code> next to <code>service</code> (absent for an ordinary service), and so
+does an entry of <code>left</code>. The second answers the
 desired state as a YAML <a href="/onedeploy/state">state document</a> (<code>?revision=N</code> a past one,
 <code>?release=N</code> the draft a release would give, with the pins).
 A draft that took pins says which in two headers, each a query string
@@ -578,7 +588,11 @@ a task that has ended are 409 with the reason <code>task_ended</code>), sends th
 result (<code>POST .../tasks/{id}/result</code>) and reports its services (<code>POST /api/v1/agent/status</code>; the report is checked whole and refused with 400, and
 nothing of it stored, when a name breaks the
 <a href="/onedeploy/product-file#names">name rules</a>, a service is in it twice, or a service is of a
-pair the agent’s hello did not declare). Every one of these calls
+pair the agent’s hello did not declare). A task and a reported service may
+carry <code>slot</code> next to <code>service</code>: the slot of a version of a service that runs
+several versions side by side, absent for an ordinary service; a slot name
+breaks the <a href="/onedeploy/product-file#names">name rules</a> as well, and a service is
+in the report twice when its service and slot repeat (<code>service crafter/testing/web@7 is in the report twice</code>). Every one of these calls
 carries the session in a header:</p>
 <pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>X-Onedeploy-Session: 6d1f0c...</span></span></code></pre>
 <p>A call of an agent that has not sent a hello yet, or was deleted, is 409
@@ -614,9 +628,10 @@ agent routes <strong>does not change the number</strong>, because on these route
 sides ignore fields they do not know, and no schema of their bodies in the
 <a href="#the-reference">OpenAPI document</a> forbids them (the user routes refuse
 them: <code>request body: json: unknown field "colour"</code>; the build report ignores
-the keys it does not read, as a contract with the builder). Anything else (a new
-required field, a field whose meaning changes, a new rule) is a new number.
-Upgrade the master first, then the agents.</p>
+the keys it does not read, as a contract with the builder). <code>slot</code> of a
+task, a service and a step is such a field, so the number stays 1. Anything
+else (a new required field, a field whose meaning changes, a new rule) is a
+new number. Upgrade the master first, then the agents.</p>
 <h2 id="the-audit-log"><a class="blume-heading-anchor" href="#the-audit-log">The audit log</a></h2>
 <p>Every call of a route with an audit action is written to the audit log, also
 when the master refuses it: who (the token’s name and kind), the action, the

@@ -142,7 +142,7 @@
       "route": "/plan-and-apply",
       "title": "Plan and apply",
       "url": "https://alekzonder.github.io/onedeploy/plan-and-apply",
-      "description": "How a change reaches the hosts - release, plan, apply; where a target comes from; the checks; how actions are decided; deployments, stages and steps; failures, rollback and retry; the manual mode; pins and hold."
+      "description": "How a change reaches the hosts - release, plan, apply; where a target comes from; the checks; how actions are decided; versions side by side; deployments, stages and steps; failures, rollback and retry; the manual mode; pins and hold."
     },
     {
       "contentType": "doc",

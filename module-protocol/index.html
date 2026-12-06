@@ -181,6 +181,11 @@ same fields:</p>
 <td>Which service. They follow the <a href="/onedeploy/product-file#names">name rules</a>.</td>
 </tr>
 <tr>
+<td><code>slot</code></td>
+<td>string, may be missing</td>
+<td>The version’s slot, when the service runs several versions side by side (<code>keep_versions</code> in the <a href="/onedeploy/product-file">product file</a>); omitted for an ordinary service. It follows the name rules and has at most 40 characters. See <a href="#the-rules-a-module-keeps">The rules a module keeps</a>.</td>
+</tr>
+<tr>
 <td><code>artifact.ref</code></td>
 <td>string</td>
 <td>Where the artifact is: for docker the image name without a tag.</td>
@@ -284,6 +289,10 @@ change the owner of a file-based secret). For example, version 3 of
 <tr>
 <td><code>params_schema</code></td>
 <td>A JSON Schema for <code>params</code>. With none, or <code>null</code>, any params are accepted. <code>validate --modules</code> uses it.</td>
+</tr>
+<tr>
+<td><code>slots</code></td>
+<td><code>true</code> when the module runs several versions of a service side by side, that is, takes a request with a <code>slot</code>. Omitted when <code>false</code>. A module that does not say it is never sent a <code>slot</code>, and a service with <code>keep_versions</code> is not released to a host through it.</td>
 </tr>
 </tbody>
 </table></div>
@@ -500,6 +509,16 @@ put into an error, a rendered document or <code>status</code>. An error names th
 secret, not its value.</li>
 <li><strong>stdout is the answer only.</strong> Everything for people goes to stderr.</li>
 <li><strong>Errors are one line</strong>, without line breaks and without secrets.</li>
+<li><strong>A slot is a service with another name.</strong> A request with a <code>slot</code> is a
+request for one version of a service that runs several versions side by
+side. Everything the module names by the service on the host (a project, a
+container, a label, a network alias) it names by the service and the slot,
+so two slots never meet; without a slot it names things exactly as before.
+<code>dir</code> and <code>secrets_dir</code> are the slot’s own: the core gives every slot a
+directory of its own, so the lock, the files and the state of one slot are
+not those of another. The SDK refuses a malformed <code>slot</code>, and any <code>slot</code>
+when the module’s description does not say <code>slots</code>, with <code>invalid request</code>
+and exit code 2, before it takes the lock or runs the command.</li>
 <li><strong>The files of a service live in <code>dir</code>.</strong> A module touches no file outside
 <code>dir</code> (it only reads the secret files) and nothing else on the host that it
 did not start itself (the docker module, for example,

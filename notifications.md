@@ -152,6 +152,22 @@ warning: service dev: version 14 is not what testing runs now (testing runs 12)
 applying now
 ```
 
+A service with [keep_versions](/state#keep_versions) changes by its
+slots, each named `<service>@<slot>`: here `dev-static@8` is the new
+version beside the running ones and `dev-static@5` drops out of the kept
+versions. The slots that stay as they are (`dev-static@7`, `dev-static@6`)
+are not listed:
+
+```text
+[deploy-01] PLAN crafter/testing
+
+dev: 7 (1a2b3c4) -> 8 (9f8e7d6)
+dev-static@8: - -> 8 (9f8e7d6)
+dev-static@5: 5 -> -
+source: release 118 (a1b2c3d fix login redirect)
+applying now
+```
+
 ### plan-failed
 
 ```text
@@ -220,7 +236,8 @@ rollback: onedeploy rollback crafter testing
 
 `failed at` is the step that failed (its kind, service and host), followed
 by its error and the last 20 lines of its log, then what was applied and
-what was not.
+what was not. A slot of a `keep_versions` service is named
+`<service>@<slot>` there too: `failed at: release dev-static@8 on web-1`.
 
 ### agent-offline and agent-online
 

@@ -42,7 +42,14 @@ the first version leaves out is listed under [Status](#status).
 | Apply, deployment | The execution of exactly one stored plan: prepare everywhere, record the new revision, then release host by host. |
 | Master | `onedeploy server`: keeps everything above, makes plans and runs deployments. See [the master](/server). |
 | Agent | `onedeploy agent` on a host: runs the tasks of the master with the modules of the host. See [the agent](/agent). |
+| Slot | One version of a service that keeps several versions side by side (`keep_versions`), with its own containers on a host; shown as `service@slot`, for example `dev-static@14`. See [versions side by side](/plan-and-apply#versions-side-by-side). |
 | Module | An executable `onedeploy-<name>` that deploys one kind of service. It decides nothing and keeps no history. See [the module protocol](/module-protocol). |
+
+A service with `keep_versions: N` runs its current version and up to `N`
+earlier ones at the same time, each in its own containers (a slot). The
+master keeps the list of the earlier versions in the state, so the plan, the
+history and `status` show it, and a release of a new version leaves the
+containers of the kept ones alone. See [the product file](/product-file#versions-side-by-side).
 
 The path of a change:
 
@@ -62,11 +69,11 @@ git ─► onebuilder ─► registry: the images of the services
 
 | | Works today | Not yet |
 |---|---|---|
-| Documents | The product file, the release and the state document: strict parsing, merging, `validate`, deriving a state from a release, comparing two states. | |
-| Master | `onedeploy server`: the store, the HTTP API with its OpenAPI document, tokens of three kinds, the audit log, releases made from the registry by the master itself or by a person, and pushed ones (see [the release document](/release-document)), the builder's reports, plans with checks (with the versions of secrets in OpenBao), deployments, revisions, rollback and retry. | Retention of old plans and deployments. |
+| Documents | The product file, the release and the state document: strict parsing, merging, `validate`, deriving a state from a release, comparing two states; `keep_versions` and the `kept` versions of a service. | |
+| Master | `onedeploy server`: the store, the HTTP API with its OpenAPI document, tokens of three kinds, the audit log, releases made from the registry by the master itself or by a person, and pushed ones (see [the release document](/release-document)), the builder's reports, plans with checks (with the versions of secrets in OpenBao), deployments, revisions, rollback and retry; services that run several versions side by side (the new version first on every agent). | Retention of old plans and deployments. |
 | Agent | `onedeploy agent`: registration, long polls, tasks, its own state and journal, status reports, [secret files](/secrets) read from OpenBao. | |
 | Commands | The client commands: `release`, `plan`, `apply`, `rollback`, `retry`, `status`, `history`, `state`, `releases`, `plans`, `deployments`, `logs`, `agents`, `audit`, `pin`, `unpin`, `pins`, `hold`, `resume`; and `validate`, `module list`, `version`. See [the command line](/cli). | |
-| Modules | The protocol and the SDK `pkg/module`; the `docker` module with the rolling update. | |
+| Modules | The protocol and the SDK `pkg/module`; the `docker` module with the rolling update and a project per version (`slots`). | |
 | Automation | [Automation](/automation): `deploy: auto` and `approve`, `after` and the verified release, the failure policy, the periodic look at the versions of secrets; [pins and hold](/plan-and-apply#pins-and-hold); [notifications](/notifications) through onenotify. | Healing a drift on the hosts, and acting for a host added to an environment: `status` shows both, a person plans and applies (see [what automation does not do](/automation#what-automation-does-not-do)). |
 | Interface | The [command line](/cli) and the [HTTP API](/api). | A web interface. |
 
@@ -325,6 +332,7 @@ master to know what it released:
 | `services/<product>/<environment>/<service>/` | the module's directory of the service (the `dir` of the protocol): the docker module keeps its compose files, `state.json` and a `.lock` there |
 | `services/<product>/<environment>/<service>.json` | the module the service was set up with and the state that was last released with success: the agent's record, which `onedeploy status` compares with the desired state; `previous_secrets` are the secret versions of the release that completed before it |
 | `services/<product>/<environment>/<service>.secrets/<name>/<version>` | the value of one version of a secret (the `secrets_dir` of the protocol): directories `0700`, files `0444`, written once and never rewritten; see [secrets](/secrets#on-the-host) |
+| `services/<product>/<environment>/<service>@<slot>/`, `<service>@<slot>.json`, `<service>@<slot>.secrets/` | the same three paths for a slot, one version of a service with `keep_versions` that runs beside the plain service of the same name; the module's request carries the service name and the slot in its `slot` field (see [state](/state#kept)) |
 | `tasks/<id>.running` | a task is running (a marker holding the task; a task found with it at a start was interrupted) |
 | `tasks/<id>.json` | the result of a task not yet accepted by the master |
 | `tasks/<id>.log` | log lines of that task the master could not take while it ran; sent before the result |
@@ -361,15 +369,17 @@ appended to `journal.log` in the state directory, one JSON object per line:
 {"time":"2026-12-03T09:58:14.580155222Z","product":"crafter","environment":"testing","service":"web","action":"release","from":null,"to":{"version":"14","revision":"rev-14"},"ok":true,"deployment":1}
 ```
 
-`from` and `to` are the version and commit before and after; `from` is
-`null` for the first release of a service and `to` is `null` for a remove; a
-failed entry has `"ok":false` and the `error`. A `release` or `remove` the
-agent finds interrupted when it starts (the agent died while it ran) is
-written as failed with the error `interrupted: the agent restarted during the
-task`: the module may have finished it, but the agent did not record it, and
-the next plan updates the record (see [how a plan is
-made](/plan-and-apply#how-a-plan-is-made)). When the journal exceeds 10 MB
-it is renamed to `journal.log.1` (one generation is kept). Read it with
+An entry for a slot of a `keep_versions` service has the field `slot`
+(omitted for a plain service): `"service":"web","slot":"7"`. `from` and `to`
+are the version and commit before and after; `from` is `null` for the first
+release of a service and `to` is `null` for a remove; a failed entry has
+`"ok":false` and the `error`. A `release` or `remove` the agent finds
+interrupted when it starts (the agent died while it ran) is written as
+failed with the error `interrupted: the agent restarted during the task`: the
+module may have finished it, but the agent did not record it, and the next
+plan updates the record (see [how a plan is
+made](/plan-and-apply#how-a-plan-is-made)). When the journal exceeds 10 MB it
+is renamed to `journal.log.1` (one generation is kept). Read it with
 `onedeploy agent history`, newest first; it reads the files, so the agent
 does not have to run:
 
@@ -768,6 +778,10 @@ there is nothing to change:
 {"plan":null,"message":"nothing to change","revision":1}
 ```
 
+An action may carry `slot` next to its `service`: the slot of a version of a
+service that runs several versions side by side (`keep_versions`); see
+[apply and follow](#apply-and-follow).
+
 The request waits while the master asks the agents, at most `check_timeout`
 plus 30 seconds. When agents did not answer by then, the answer is 503 and
 names them and what each runs, with a `reason` a program can act on:
@@ -798,6 +812,11 @@ curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8443/api/v1/deploymen
 ```json
 {"lines":[{"seq":1,"time":"2026-12-03T09:58:14Z","agent":"web-1","service":"web","text":"step 1 prepare web on web-1: started"}],"finished":false}
 ```
+
+An action of the plan, a step and a line of the log may carry `slot`: the
+slot of a version of a service that runs several versions side by side
+(`keep_versions`), next to its `service`. It is absent for an ordinary
+service, so nothing changes for one.
 
 The deployment's `status` ends as `applied` or `failed`; a failed one names
 its `stage` and `error`, and its failed step the `serves` the module
@@ -923,7 +942,10 @@ curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8443/api/v1/audit?pr
 
 The first answers the status of the environment: the desired revision, the
 `sync` (`synced`, `applying`, `empty`, `out of sync`) and, per agent, every
-service with the desired and the actual artifact. The second answers the
+service with the desired and the actual artifact. A service with
+[keep_versions](/state#keep_versions) has a row for each of its slots, which
+carries `slot` next to `service` (absent for an ordinary service), and so
+does an entry of `left`. The second answers the
 desired state as a YAML [state document](/state) (`?revision=N` a past one,
 `?release=N` the draft a release would give, with the pins).
 A draft that took pins says which in two headers, each a query string
@@ -952,7 +974,12 @@ result (`POST .../tasks/{id}/result`) and reports its services (`POST
 /api/v1/agent/status`; the report is checked whole and refused with 400, and
 nothing of it stored, when a name breaks the
 [name rules](/product-file#names), a service is in it twice, or a service is of a
-pair the agent's hello did not declare). Every one of these calls
+pair the agent's hello did not declare). A task and a reported service may
+carry `slot` next to `service`: the slot of a version of a service that runs
+several versions side by side, absent for an ordinary service; a slot name
+breaks the [name rules](/product-file#names) as well, and a service is
+in the report twice when its service and slot repeat (`service
+crafter/testing/web@7 is in the report twice`). Every one of these calls
 carries the session in a header:
 
 ```
@@ -1001,9 +1028,10 @@ agent routes **does not change the number**, because on these routes both
 sides ignore fields they do not know, and no schema of their bodies in the
 [OpenAPI document](#the-reference) forbids them (the user routes refuse
 them: `request body: json: unknown field "colour"`; the build report ignores
-the keys it does not read, as a contract with the builder). Anything else (a new
-required field, a field whose meaning changes, a new rule) is a new number.
-Upgrade the master first, then the agents.
+the keys it does not read, as a contract with the builder). `slot` of a
+task, a service and a step is such a field, so the number stays 1. Anything
+else (a new required field, a field whose meaning changes, a new rule) is a
+new number. Upgrade the master first, then the agents.
 
 ## The audit log
 
@@ -1073,7 +1101,12 @@ has (its desired revision), it builds a plan, exactly the plan `onedeploy
 plan <product> <environment>` (without a source) builds. What happens to
 that plan is the environment's `deploy` mode, set in
 [server.yaml](/server#products). Automation acts on a new target only: see
-[what automation does not do](#what-automation-does-not-do).
+[what automation does not do](#what-automation-does-not-do). The
+[`kept`](/state#kept) versions of a service with `keep_versions` are
+computed for automation's target by the same rule as for any plan (see
+[versions side by side](/plan-and-apply#versions-side-by-side)), so a
+target whose release says nothing about them still matches the desired
+revision once the versions run.
 
 Plans and deployments of automation carry the name `automation` where a
 person's carry the name of their token (`by automation` in `plans`,
@@ -1724,6 +1757,8 @@ onedeploy agent history
 Prints the agent's journal, `<paths.state>/journal.log`, newest first: one line
 for every release and remove the agent carried out, successful or not, with
 the version and commit before and after and the deployment it belonged to.
+A slot of a `keep_versions` service is shown as `<service>@<slot>` in the
+SERVICE column (in the JSON output it is the separate field `slot`).
 The journal is read from disk; the agent does not have to be running. When
 the journal exceeds 10 MB it is renamed to journal.log.1 (one generation is
 kept); both files are read.
@@ -2023,7 +2058,9 @@ master asks the agents to check the artifacts and the state of the hosts,
 so a plan may take up to check_timeout plus 30 seconds. An agent runs one
 task at a time: a plan waits behind a long release the agent runs for
 another environment, and when an agent does not answer in time the error
-names it and what it runs.
+names it and what it runs. A service with `keep_versions` has a line for
+each of its slots, `<service>@<slot>`: the slot of the current version, those
+of the kept versions, then the slots that drop out.
 
 Without a flag the target is the one [automation](/automation) would bring:
 the eligible release (the latest accepted release of the product, or, for
@@ -2514,7 +2551,9 @@ wanted, `pinned <version>` for a pinned service and, when the service is
 not in sync, why (not released; released 14, desired 12; not converged: 1
 of 2 serving; status unknown: ...; agent offline, last report ...). Then
 the services no agent matches and the services still reported by agents
-that no longer serve the environment or are disabled (left).
+that no longer serve the environment or are disabled (left). A service
+with `keep_versions` has a row for each of its slots, `<service>@<slot>`, and
+`pinned <version>` only on the row of the pinned version.
 
 After the text output, for every product shown, `status` says on stderr when
 the registry holds versions newer than the last release: `crafter: the
@@ -2573,7 +2612,8 @@ onedeploy state get <product> <environment>
 Prints a state document as YAML: by default the desired revision of the
 environment, with --revision a past one, with --release the state the
 release would give the environment, without a revision: a draft to edit and
-plan with "onedeploy plan -f".
+plan with "onedeploy plan -f". A service with `keep_versions` has its
+`keep_versions` and its [kept](/state#kept) versions in it.
 
 The state of a release takes the [pins](/plan-and-apply#pins-and-hold) of
 the environment, as a plan from the release does. Each pin it took is said
@@ -2613,7 +2653,8 @@ Shows the revisions of an environment, newest first: the number, when it was
 recorded, its source, who applied it, the deployment that recorded it and
 how it ended, then one line per service that changed from the previous
 revision (+ created, ~ updated, - removed; a version with the first 7
-characters of its commit).
+characters of its commit; for a service with `keep_versions`, the kept
+versions when they changed: `kept 7, 6 (was 6, 5)`).
 
 With --service only the revisions that changed that service are shown, with
 only its line: which versions and commits of the service were here, and
@@ -2674,7 +2715,8 @@ onedeploy deployments show <id>
 Shows a deployment: the environment, the plan, the status and the stage, the
 revision it recorded, who applied it and when, the error when it failed;
 then its steps in order: the stage, the kind (prepare, release or
-remove), the agent and the service, the status (pending, running, done,
+remove), the agent and the service (`<service>@<slot>` for a slot of a
+service with `keep_versions`), the status (pending, running, done,
 failed or skipped), what serves after a failed release (previous, target,
 mixed or none, as the module said) and the error.
 
@@ -2703,7 +2745,8 @@ and the output of the modules the agents ran. Each line is
 
   <time, UTC>  `<agent>`  `<service>`  `<text>`
 
-with the agent and the service only on the lines that have them. The
+with the agent and the service only on the lines that have them; a slot
+of a service with `keep_versions` is `<service>@<slot>`. The
 master keeps the logs for `log.max_age` (90 days by default, see [the
 master](/server#keys)) after the deployment ended; an older log is answered
 with
@@ -3150,7 +3193,15 @@ rotations, with notifications to the fake onenotify, and search every log,
 answer of the API, state, notification and file of the master and the
 agent for the values; the master has a token of its own that the fake
 accepts for metadata only, and every read of a value carried the agent's
-(`TestE2ESecrets`). It waits on
+(`TestE2ESecrets`); and they run a service with `keep_versions: 2` beside a
+plain one on the same image (`TestE2EVersionsSideBySide`): every version
+gets a slot of its own on each agent, the new slot is released on every
+agent before the plain service changes anywhere, a kept slot is left
+alone, the slot beyond `keep_versions` is removed with its files, a
+rollback keeps the version it leaves, a version dropped by hand with
+`kept: []` does not come back, and an agent whose module runs no slots
+(`testmods.BuildFakeNoSlots`) fails the plan of its environment and gets
+nothing. It waits on
 conditions, and on real time only where the master's clock decides: the
 tests of the registry use `registry.wait: 5s`, the least value, and lower
 the 2 s floor between two looks to 200 ms (`intake.SetPingFloor`), about
@@ -3171,8 +3222,12 @@ httpd (on [the base image](#the-base-image)) and runs the module as a process, a
 the service every half second. It checks that a rolling release never leaves
 the service without a healthy container, that a release to an unhealthy
 version leaves the previous one serving, that a release killed in the middle
-is finished by the next call (`TestE2EResume`), and that `recreate` works
-(`TestE2ERecreate`).
+is finished by the next call (`TestE2EResume`), that `recreate` works
+(`TestE2ERecreate`), and that two versions of one service run side by side
+in slots of their own (`TestE2ESlots`): the release of slot 2 leaves the
+container of slot 1 as it was, each version answers through its own alias
+(`<service>-<slot>`) on the shared network, and the remove of slot 1
+leaves slot 2 serving and nothing of slot 1.
 
 What it needs:
 
@@ -3187,7 +3242,8 @@ What it needs:
 
 What it creates, all of it named `onedeploy-e2e…` (nothing else on the host is
 touched): a network `onedeploy-e2e-<hex>` per test, the compose projects
-`onedeploy-e2e-<hex>_test_<service>` with their containers, the images
+`onedeploy-e2e-<hex>_test_<service>` (`…_test_<service>_<slot>` for a
+slot) with their containers, the images
 `onedeploy-e2e/app:1` to `:4`, and the base image `onedeploy-e2e-base:local`
 when it built one. The test removes them when it ends. After a crashed run
 (a killed `go test`, a panic) clean up by hand:
@@ -3309,7 +3365,7 @@ connections.
 installed): a real master with automation, two real agents and the docker
 module against the local docker, as a person would run them. What it does
 is described in [Getting started](/getting-started#the-local-demo). It is
-not run in CI and not by `make check`; it takes three to four minutes, most of
+not run in CI and not by `make check`; it takes four to five minutes, most of
 them the waits of `registry.wait` (10 s in the demo) and of the looks at
 the registry (every 5 s). It runs
 one replica of the service to keep that short: the rolling release of
@@ -3342,8 +3398,10 @@ the demo's directory.
 Rules the script keeps, and a change to it must keep:
 
 - Every docker object it creates is named `onedeploy-demo*`: the projects
-  `onedeploy-demo_testing_web` and `onedeploy-demo_production_web` with
-  their containers and networks, the images
+  `onedeploy-demo_testing_web` and `onedeploy-demo_production_web`, and
+  `onedeploy-demo_testing_static_<version>` and
+  `onedeploy-demo_production_static_<version>` (a project per version of
+  the service `static`), with their containers and networks, the images
   `127.0.0.1:<port>/onedeploy-demo/app:<n>` and
   `127.0.0.1:<port>/onedeploy-demo/deploy-config:<n>`, each also tagged
   `:latest` (every version has its own tag, so that moving `latest` leaves
@@ -3403,9 +3461,10 @@ Rules the script keeps, and a change to it must keep:
 - A module decides nothing, keeps no history, sends nothing; a failed
   `release` leaves the previous version serving; every command is idempotent.
 - The schema of the master's database changes only by a new migration (the
-  next `internal/store/schemaN.sql`, added to `migrations`); the migrations
-  already there are frozen. A database made by 0.1.0 (schema versions 1 to 3)
-  is not migrated: `store.Open` refuses it with `store.ErrOldDatabase`.
+  next `internal/store/schemaN.sql`, added to `migrations`; the last one is
+  `schema5.sql`, the slot); the migrations already there are frozen. A
+  database made by 0.1.0 (schema versions 1 to 3) is not migrated:
+  `store.Open` refuses it with `store.ErrOldDatabase`.
 - Everything the program prints, logs or sends is English.
 
 ## Continuous integration
@@ -4599,8 +4658,8 @@ tour-registry tour-openbao`, remove the images the builder built
 ## The local demo
 
 `make demo` in a clone of the repository runs all of the above in one go,
-with a check after every step, against the docker of your machine, in three
-to four minutes:
+with a check after every step, against the docker of your machine, in four
+to five minutes:
 
 ```sh
 make demo
@@ -4615,6 +4674,11 @@ file of mode 0600; starts a master with `release: approve`, the registry
 section (`interval: 5s`, `wait: 10s`), automation, notifications to a
 recording fake onenotify and the secrets provider, and two agents,
 `demo-testing` and `demo-production`, each with its own state directory.
+The product has two services on the same image: `web`, with the secret,
+and `static`, with the same params, no secret and `keep_versions: 1`: it
+runs its current version and the one before it side by side, each version
+in a compose project of its own, `onedeploy-demo_<env>_static_<version>`
+(see [versions side by side](/plan-and-apply#versions-side-by-side)).
 It needs no onebuilder: it plays the builder with `docker build --label`,
 `docker push` (the version tag, then `latest`) and the report posted with
 `curl`, the token sent from its file. Then:
@@ -4627,18 +4691,20 @@ It needs no onebuilder: it plays the builder with `docker build --label`,
    create --yes` makes release 1; testing is planned and applied by
    automation alone, production gets a ready plan that the demo applies;
    both serve the version, with the secret's file in the container
-   (compared by sha256);
+   (compared by sha256); `static` runs version 1 in its slot;
 3. the master is stopped and started again on the same address with
    `release: auto`; the agents reconnect by themselves;
 4. version 2, and a clean report: the master makes release 2 by itself
    (`made by automation from the report of ...`), and it goes the same
-   way;
+   way; `static` runs version 2 beside version 1, whose container is the
+   one it was, and `status` shows `static@2` and `static@1`;
 5. a new version of the secret of testing: the secrets tick deploys it by
    itself; the agent keeps the files of this and the previous release;
 6. a pin of production to version 1 (the plan says so), then unpin: the
    plan of the pin is superseded;
 7. hold on production: release 3 (an image and a report) reaches testing
-   only, and the file of the oldest version of the secret is gone; `resume
+   only, and the file of the oldest version of the secret is gone; `static`
+   runs versions 3 and 2, the slot of version 1 is removed; `resume
    --yes`, and the plan of release 3 appears and is applied;
 8. version 4, built from a modified tree, pushed with no report: `release
    next` says `waiting for the report of the build until ...`; after
@@ -4662,7 +4728,8 @@ It needs no onebuilder: it plays the builder with `docker build --label`,
     release, `release next` says `cannot be made: description: ...`; a good
     description under a new version and a clean report make release 8;
 13. a rollback of testing: the previous version serves, testing is on hold
-    and `status` says why;
+    and `status` says why; `static` is at version 4 again and version 5,
+    the one rolled back from, still runs beside it;
 14. `history`, `deployments` and `status` of both environments, the
     releases, the audit log, the titles of every notification, and a search
     of every log, the notifications, the database and its own output for
@@ -4778,6 +4845,15 @@ revision 1  2026-12-03 10:07:42  release 1  by alice  deployment 1 applied
   + worker  1 (rev-1)
 ```
 
+A service with [keep_versions](/state#keep_versions) also says which
+earlier versions run beside the current one: `kept <versions> (was
+<versions>)`, newest first, `none` when there are none, and
+`keep_versions <n> (was <m>)` when that number changed:
+
+```console
+  ~ dev-static  7 (1a2b3c4) -> 8 (9f8e7d6), kept 7, 6 (was 6, 5)
+```
+
 The newest revision is the **desired** one. A revision whose deployment
 failed in release is desired all the same: the environment should be like
 that, and is `out of sync` until a deployment gets it there.
@@ -4793,7 +4869,9 @@ onedeploy state get shop testing --revision 3     # a past one
 onedeploy state get shop testing --release 3      # what release 3 would give: a draft
 ```
 
-The output is what [`plan -f`](/plan-and-apply#the-manual-mode) takes back.
+The output is what [`plan -f`](/plan-and-apply#the-manual-mode) takes back. A
+service with `keep_versions` has its `keep_versions` and its
+[kept](/state#kept) versions in it, as the master computed them.
 `state get` fails (exit `1`) before the first revision.
 
 ## Status of an environment
@@ -4810,7 +4888,7 @@ shop     testing      approve  5         rollback to 3  synced  2/2
 
 | Sync | Meaning |
 |---|---|
-| `synced` | every agent the desired revision places a service on has released that service (its record names the same module, artifact, params and secrets; `where` does not count) and reports it converged, and no agent of the environment has a service the revision does not place on it |
+| `synced` | every agent the desired revision places a service on has released that service (its record names the same module, artifact, params and secrets; `where` does not count) and reports it converged, and no agent of the environment has a service the revision does not place on it; for a service with `keep_versions` this holds for every slot: the current version and each kept one, and no other slot of it |
 | `applying` | a deployment runs |
 | `empty` | no revision yet |
 | `out of sync` | anything else |
@@ -4846,6 +4924,26 @@ no longer serve the environment or are disabled (`left`):
   left
     b  web     2 (rev-2)           the agent is disabled
 ```
+
+A service with [keep_versions](/state#keep_versions) has a row for each
+of its slots, named `<service>@<slot>`: the current version first, then
+the kept ones, newest first:
+
+```console
+$ onedeploy status crafter testing
+crafter/testing  auto  revision 12 (release 9)  SYNCED
+  web-1  online
+    dev           8 (9f8e7d6)  8 (9f8e7d6)  1/1
+    dev-static@8  8 (9f8e7d6)  8 (9f8e7d6)  1/1
+    dev-static@7  7 (1a2b3c4)  7 (1a2b3c4)  1/1
+    dev-static@6  6            6            1/1
+```
+
+A slot the agent reports beyond them (a version that dropped out of
+`kept`, or a slot of a service that no longer has `keep_versions`) follows
+them with `-` as the desired version and `not in the desired state`; so does
+the plain service on a host where it now has `keep_versions`. A pin of the
+service (`pinned 8`) shows on the row of the pinned version only.
 
 The status is what the agents **reported last**. An agent reports right
 after every task it ran and every `status_interval`, so right after an apply
@@ -4949,9 +5047,11 @@ $ onedeploy logs 2
 10:07:42  deployment 2 applied
 ```
 
-Each line is `<time, UTC>  <agent>  <service>  <text>`. `-f` follows a
-running deployment to its end, as `apply` does; a lost connection is
-retried from where the log stood.
+Each line is `<time, UTC>  <agent>  <service>  <text>`; a slot of a
+`keep_versions` service is `<service>@<slot>` there, as in
+`10:07:42  web-1  dev-static@8  step 3 release dev-static@8 on web-1: started`.
+`-f` follows a running deployment to its end, as `apply` does; a lost
+connection is retried from where the log stood.
 
 ## The audit log
 
@@ -4977,7 +5077,8 @@ Each agent appends every `release` and `remove` it carries out to its
 journal, with the version and commit before and after (the first 12
 characters, then `modified tree` for an artifact built from a tree with
 uncommitted changes, as in `16 (a1b2c3d4e5f6, modified tree)`), the result and
-the deployment. It is the host's own record, read on the host:
+the deployment. A slot of a `keep_versions` service is named
+`<service>@<slot>`. It is the host's own record, read on the host:
 
 ```console
 $ onedeploy agent history -c /etc/onedeploy/agent.yaml
@@ -5153,6 +5254,7 @@ same fields:
 |---|---|---|
 | `protocol` | integer | The protocol version of the call. A module that does not speak it exits with 2. onedeploy sends the version the module itself announced in `describe`. |
 | `product`, `environment`, `service` | string | Which service. They follow the [name rules](/product-file#names). |
+| `slot` | string, may be missing | The version's slot, when the service runs several versions side by side (`keep_versions` in the [product file](/product-file)); omitted for an ordinary service. It follows the name rules and has at most 40 characters. See [The rules a module keeps](#the-rules-a-module-keeps). |
 | `artifact.ref` | string | Where the artifact is: for docker the image name without a tag. |
 | `artifact.version` | string | The version to run. |
 | `artifact.revision` | string, may be missing | The commit the artifact was built from. |
@@ -5212,6 +5314,7 @@ No stdin. The answer:
 | `version` | The version of the module. |
 | `description` | One line for `onedeploy module list`. |
 | `params_schema` | A JSON Schema for `params`. With none, or `null`, any params are accepted. `validate --modules` uses it. |
+| `slots` | `true` when the module runs several versions of a service side by side, that is, takes a request with a `slot`. Omitted when `false`. A module that does not say it is never sent a `slot`, and a service with `keep_versions` is not released to a host through it. |
 
 The schema is checked by [the schema validator of onedeploy](/getting-started#validate-the-documents);
 the error it reports names the path of the param and the rule (`unknown key`,
@@ -5356,6 +5459,16 @@ These are what a module is, not tips:
   secret, not its value.
 - **stdout is the answer only.** Everything for people goes to stderr.
 - **Errors are one line**, without line breaks and without secrets.
+- **A slot is a service with another name.** A request with a `slot` is a
+  request for one version of a service that runs several versions side by
+  side. Everything the module names by the service on the host (a project, a
+  container, a label, a network alias) it names by the service and the slot,
+  so two slots never meet; without a slot it names things exactly as before.
+  `dir` and `secrets_dir` are the slot's own: the core gives every slot a
+  directory of its own, so the lock, the files and the state of one slot are
+  not those of another. The SDK refuses a malformed `slot`, and any `slot`
+  when the module's description does not say `slots`, with `invalid request`
+  and exit code 2, before it takes the lock or runs the command.
 - **The files of a service live in `dir`.** A module touches no file outside
   `dir` (it only reads the secret files) and nothing else on the host that it
   did not start itself (the docker module, for example,
@@ -5594,6 +5707,13 @@ The containers are named by compose: `crafter_production_api-app-1`,
 above the highest of the project. The module sets no `container_name` and
 publishes no ports: old and new containers must run side by side.
 
+A request with a `slot` (a version of a service that runs several versions
+side by side) is a project of its own,
+**`<product>_<environment>_<service>_<slot>`**, for example
+`crafter_production_api_14`; the slot follows the same name rules, so the
+name stays unambiguous, and a request without a slot has the project above,
+unchanged.
+
 The image is `<artifact.ref>:<artifact.version>`. `ref` must be an image
 name that docker accepts: an optional registry host (letters, digits, `-`
 and `.`) with an optional `:port` and `/`, then one or more lower-case path
@@ -5659,6 +5779,7 @@ Every container has, besides your `labels`:
 | `io.onedeploy.product` | the product |
 | `io.onedeploy.environment` | the environment |
 | `io.onedeploy.service` | the service |
+| `io.onedeploy.slot` | the slot of the request, only when it has one |
 | `io.onedeploy.version` | the version of the artifact |
 | `io.onedeploy.revision` | the commit of the artifact (`artifact.revision` of the request), empty when unknown |
 | `io.onedeploy.config-hash` | the [config hash](#config-hash) |
@@ -5672,7 +5793,9 @@ never touches a container it did not start.
 
 Each name in `networks` must be an existing docker network: the module
 declares it `external` and never creates it. The container joins each of
-them with an **alias equal to the name of the service**, so the services of
+them with an **alias equal to the name of the service** (`<service>-<slot>`
+for a request with a slot, so that every version answers to a name of its
+own; see the [known limits](#known-limits) of that name), so the services of
 one host reach each other by name (`http://api:3000`). Without `networks`
 compose creates a network of its own for the project, `<project>_default`,
 and `remove` deletes it.
@@ -6084,7 +6207,15 @@ keeps the first `keep_images` and the one just released, and runs `docker
 image rm` on the rest. An image that a container still uses is refused by
 docker; that is logged and does not fail the release. `keep_images: 0` keeps
 only the released image. The list counts all local tags of the `ref`,
-whichever service uses them.
+whichever service uses them. Slots of one service share the local images of
+the `ref`: docker refuses to remove an image that a container of another slot
+still uses, which is logged and does not fail the release, as above.
+
+With `keep_versions` of 3 or more the default `keep_images: 3` is too low:
+the images of the kept versions may fall outside the first three, the module
+then tries to remove an image a kept version still runs, docker refuses, the
+module logs it and goes on. For such a service set `keep_images` to at least
+`keep_versions + 1`.
 
 ## The other commands
 
@@ -6144,6 +6275,25 @@ it needs.
   the hash of the rendered files, so a module that writes them differently
   changes the hash of every service, and the next release of each replaces
   its containers.
+- **A proxy finds the version of a slot by its label.** The containers of all
+  slots of a service carry the same `io.onedeploy.service`; the version of a
+  slot is `io.onedeploy.version` (and the slot `io.onedeploy.slot`). A
+  version that is not a valid name (with a dot or an upper-case letter, or
+  longer than 40 characters) gets a slot with a hash (`1.2.3` gets
+  `1-2-3-c47f5b18`, see [keep_versions](/state#keep_versions)), so neither
+  the alias nor the project can be derived from the version: read the
+  labels.
+- **The alias of a slot can be the name of another service.** The alias
+  `<service>-<slot>` of slot `2` of `web` is `web-2`, the alias of a service
+  called `web-2`; on a network they share, both answer to it.
+- **The alias of a slot can be longer than a DNS label.** A service name and
+  a slot can be up to 40 characters each, so `<service>-<slot>` can exceed
+  the 63 characters of a DNS label (a commit of 40 characters as the version
+  of a service whose name is longer than 22 characters); keep such names
+  short where the alias is used.
+- **`volumes` and the published names in `params` are the same for every
+  slot.** The slots of a service share them, so a volume or a name that two
+  versions must not share is not for a service that runs several versions.
 - The registry login is the one of the host's docker. The module has no
   registry credentials of its own.
 
@@ -6301,6 +6451,22 @@ warning: service dev: version 14 is not what testing runs now (testing runs 12)
 applying now
 ```
 
+A service with [keep_versions](/state#keep_versions) changes by its
+slots, each named `<service>@<slot>`: here `dev-static@8` is the new
+version beside the running ones and `dev-static@5` drops out of the kept
+versions. The slots that stay as they are (`dev-static@7`, `dev-static@6`)
+are not listed:
+
+```text
+[deploy-01] PLAN crafter/testing
+
+dev: 7 (1a2b3c4) -> 8 (9f8e7d6)
+dev-static@8: - -> 8 (9f8e7d6)
+dev-static@5: 5 -> -
+source: release 118 (a1b2c3d fix login redirect)
+applying now
+```
+
 ### plan-failed
 
 ```text
@@ -6369,7 +6535,8 @@ rollback: onedeploy rollback crafter testing
 
 `failed at` is the step that failed (its kind, service and host), followed
 by its error and the last 20 lines of its log, then what was applied and
-what was not.
+what was not. A slot of a `keep_versions` service is named
+`<service>@<slot>` there too: `failed at: release dev-static@8 on web-1`.
 
 ### agent-offline and agent-online
 
@@ -6587,6 +6754,28 @@ answer) is never taken as empty: the plan fails its state check. Removals
 come from the agent's last report, which an agent sends right after every
 task it ran and every `status_interval`.
 
+**A service with [`keep_versions`](/state#keep_versions)** runs its current
+version and the versions of its [`kept`](/state#kept) side by side, each in
+its own *slot*. Such a service is placed as one, but checked, asked about
+and acted on **per version**: every agent it is placed on gets a `check` and
+a `status` for every slot, each with the artifact of that version, and every
+slot has its own action, with the same four signs:
+
+| Sign | For a slot |
+|---|---|
+| `+` | the slot of this version is not on the host |
+| `=` | it runs and is the target |
+| `~` | it differs or is not healthy (its `params` or secrets changed, or it does not serve as it should): an ordinary release of this slot by its module |
+| `-` | the agent reports a slot the target does not have (a version that left `kept`) |
+
+The actions of an agent are listed by service; within a service, the slot
+of the current version first, then those of `kept` in their order, then the
+slots to remove. A service that gets `keep_versions`, or loses it, is a `-`
+of what ran and a `+` of what comes: the plain service and its slots are
+named differently on the host (`static` and `static@8`). A commit the agents
+find for a kept version is written to its entry of `kept`, as it is to the
+artifact for the current one.
+
 ### The checks
 
 A plan lists four checks; a plan is **ready** only when all four pass, and
@@ -6594,13 +6783,22 @@ A plan lists four checks; a plan is **ready** only when all four pass, and
 
 | Check | What it checks |
 |---|---|
-| `state` | every placed service's module is installed on its agent and its params pass the module's schema; the status of every placed service could be learned |
+| `state` | every placed service's module is installed on its agent and its params pass the module's schema; the status of every placed service (of every slot of a service with `keep_versions`) could be learned; for a service with `keep_versions`, the module runs several versions of a service on every agent of the service (it says [`slots`](/module-protocol#describe)), else `service static: module fake does not run several versions of a service (keep_versions)`, and no two of its versions share a slot (`service static: versions "1.2" and "1-2-77ac319b" share the slot "1-2-77ac319b"`). The agents are not asked about a service that fails either |
 | `placement` | every service has at least one agent; every agent of the environment is online (`agent b is offline (last seen 2026-12-03T10:05:16Z)`; `service web: no agent matches where {role: web}`) |
 | `artifact` | every agent's module found the artifact (`service web on web-1: the artifact registry.example.org/crafter/web:15 does not exist`); the commit the artifact is built from is the one the target names; all agents agree on its commit and digest |
 | `secrets` | every secret of every service exists in the secrets provider in the version the target takes; the master reads only the metadata of a secret, never its value (`service web: secret db_password does not exist`, `service web: secret db_password version 9 does not exist`, `service web: secret db_password version 3 is deleted or destroyed`, `service web: secret db_password cannot read: <error>`). Without a secrets provider on the master a service with `secrets` cannot be planned: `service web: secrets need a secrets provider, none is configured`. The agents are not asked about a service whose secrets failed |
 
 When the target names no commit for an artifact, the plan fills in the one
 the agents found, so the revision records it.
+
+`keep_versions` needs a master, its agents and their modules of 0.3.0 or
+newer: an older module does not say `slots`, and the plan fails its `state`
+check rather than run the versions as the plain service; an older agent
+does not pass `slots` on to the master either, with the same result.
+The detail `module … does not run several versions of a service
+(keep_versions)` does not name the host: `onedeploy agents` shows the
+modules and their versions of every agent, so the agent of the service with
+an older module (or an older onedeploy) is the one to upgrade.
 
 ### Warnings
 
@@ -6622,7 +6820,16 @@ Warnings do not fail a plan; they are shown with it:
   `service web: version 14 is not what testing runs now (testing runs 12)`,
   or `(testing does not run web)`;
 - what a module warns about in its `check`, for the docker module for
-  example a missing healthcheck.
+  example a missing healthcheck;
+- a kept version whose artifact is gone from the registry where its slot
+  would have to be created or updated: `service dev-static: kept version 5
+  is gone from the registry and is not kept`, see [a kept version that is
+  gone](#a-kept-version-that-is-gone).
+- a state file that changes the version of a `keep_versions` service and
+  whose `kept` leaves out the version that runs now (its slot is removed):
+  `service static: version 8 runs now and is not in kept: its slot is
+  removed; delete the key kept to have the list computed`, see [the manual
+  mode](#the-manual-mode).
 
 ### Reading a plan
 
@@ -6662,6 +6869,24 @@ plan 6  shop/testing  (release 3, from revision 5)  FAILED
     secrets ok
 ```
 
+A service with [keep_versions](#versions-side-by-side) has a line for each
+of its slots, named `<service>@<slot>`, in the order and with the signs of
+[how a plan is made](#how-a-plan-is-made): here version 8 comes beside 7
+and 6, and 5 drops out:
+
+```console
+$ onedeploy plan crafter testing
+plan 12  crafter/testing  (release 9, from revision 11)  READY
+  web-1
+    ~ dev           7 (1a2b3c4) -> 8 (9f8e7d6)
+    + dev-static@8  8 (9f8e7d6)
+    = dev-static@7  7 (1a2b3c4)
+    = dev-static@6  6
+    - dev-static@5  5
+  checks: state ok, placement ok, artifact ok, secrets ok
+apply with: onedeploy apply 12
+```
+
 `onedeploy plan` exits `1` for a failed plan. `onedeploy plans` lists the
 stored plans and `onedeploy plans show <id>` shows one again.
 
@@ -6681,6 +6906,111 @@ Only a `ready` plan can be applied (`plan 2 is cancelled: only a ready plan
 can be applied`). A plan made against a revision that is no longer the
 desired one is refused and becomes stale: `the environment changed since
 this plan was built; build a new plan`.
+
+## Versions side by side
+
+A service with [`keep_versions: N`](/state#keep_versions) runs its current
+version and up to `N` earlier ones, the versions of its
+[`kept`](/state#kept). Which versions those are is part of the target, and
+where `kept` comes from depends on the source of the plan:
+
+| Source of the target | `kept` |
+|---|---|
+| a release (also automation's target), a revision (`--revision`), `rollback` | computed by the rule below; the `kept` the source has is not used |
+| a state file (`plan -f`) | as written in the file; without the key `kept`, computed by the rule |
+| `retry` | as stored in the target of the failed plan, like the rest of it |
+
+The list says what ran just before, not what ran once: after a rollback from
+8 to 7 the pages of version 8 are still open, so its slot stays, although
+the revision rolled back to did not have it.
+
+**The rule**, for a service of the target with `keep_versions: N`:
+
+1. The base is the same service in the desired revision of the environment
+   (the one the plan is made against). When there is no desired revision,
+   no such service, or it has another `artifact.ref` or no
+   `keep_versions`, the base is empty.
+2. The candidates are the version of the base, then its `kept`, in that
+   order.
+3. A candidate stays only when **at least one agent recorded a successful
+   release of the slot of that version** (an agent of the environment that
+   is not disabled: the agents the plan is made for). A version whose
+   release failed never enters the list, so it does not fail the next
+   deployments.
+4. `kept` of the target is the first `N` candidates left, without the
+   version of the target and without repeats.
+
+With `N` = 2, for versions whose slots were released successfully:
+
+| Desired revision | Target | `kept` of the target |
+|---|---|---|
+| none | 8 | empty |
+| 7, kept 6, 5 | 8 | 7, 6 |
+| 8, kept 7, 6 | 8 (`params` changed) | 7, 6 |
+| 8, kept 7, 6 | 7 (rollback) | 8, 6 |
+| 8, kept 7, 6 | 9, `keep_versions: 1` | 8 |
+
+The base is the desired revision, not the last one applied: a deployment
+that failed on another service may already have released the slot of the
+new version, and its pages may have reached visitors. A kept entry carries
+the commit (and `modified`) the base has for that version.
+
+A computed `kept` is checked like a written one: a version whose slot is
+that of the target's version fails the `state` check (`service static:
+versions "1-2-77ac319b" and "1.2" share the slot "1-2-77ac319b"`).
+
+### A kept version that is gone
+
+A slot of a kept version that runs and is the target needs no registry: a
+`check` that answers "the artifact does not exist" is ignored for it. When
+the slot would have to be created or updated on some agent (a new host,
+changed `params`) and the `check` there answers that the artifact does not
+exist, the version leaves `kept` of the target with the warning `service
+dev-static: kept version 5 is gone from the registry and is not kept`; the
+plan does not fail, and the slot is removed where it runs. No older version
+takes its place. So the list changes only together with a change that needs
+a deployment anyway, never by itself. The current version is checked as
+always, and a `check` that fails otherwise (the registry does not answer)
+fails the `artifact` check, for a kept version too.
+
+### Removing a kept version by hand
+
+The step of a kept version's slot (created on a new host, updated after
+`params` changed) is an ordinary step: when it fails, the deployment stops.
+Take the version out of `kept` by hand:
+
+```sh
+onedeploy state get crafter testing > state.yaml
+$EDITOR state.yaml          # delete the version from kept; kept: [] keeps none
+onedeploy plan crafter testing -f state.yaml
+onedeploy apply 13
+```
+
+The plan removes the slot of that version. The following targets are
+computed from the new desired revision, so the version does not come back.
+A version written into `kept` brings it back: its slot is created where no
+agent runs it.
+
+A state file keeps `kept` as written, also `kept: []`; `kept:` with no
+value, left when you delete its last entry, keeps none as well. Delete the
+key to have the master compute it.
+
+### What this does not do
+
+- It does not tell a proxy which version is the current one. A service with
+  `keep_versions` fits where the request itself names the version (the
+  address of static files, `/_a/<version>/`); where to send a request
+  without a version, onedeploy does not decide. So a warm rollback of an
+  application and long connections are not covered by it.
+- A version lives by count only: not for a time, not until it is idle.
+- A kept version has no `params` of its own: all versions of a service run
+  with the same `params` and secrets of the state, as written (no
+  `${version}` in `params`; a module reads the version from the label
+  `io.onedeploy.version`).
+- There is no explicit order between services: the order of a deployment is
+  the rule under [Apply: the deployment](#apply-the-deployment).
+- It needs a master, agents and modules of 0.3.0 or newer, see
+  [the checks](#the-checks).
 
 ## Apply: the deployment
 
@@ -6707,9 +7037,32 @@ A deployment runs on the master, in two **stages**:
 2. The target becomes the **desired revision** of the environment (unless it
    already is, as after a failed release that is retried). Every other
    ready plan of the environment becomes `stale`.
-3. **release**: one agent after another (by name), and on each agent one
-   service after another: first the services it creates or updates, then
-   the ones it removes. Services whose action is `=` get no step.
+3. **release**, in two parts:
+   1. The slots of the current version of the services with
+      [`keep_versions`](#versions-side-by-side) that are created or updated
+      (`+` and `~`), one agent after another (by name), on every agent of
+      the environment. Usually these are only `+`: new containers next to
+      the running ones. A `~` is here too, so that a retry after an
+      interrupted deployment also brings the slot of the new version to
+      every host first.
+   2. The rest: one agent after another (by name), and on each agent one
+      service after another: first the services and slots it creates or
+      updates (the slots of kept versions among them), then the ones it
+      removes (the slots that fell out of `kept` among them).
+
+   Services whose action is `=` get no step. A plan without a
+   `keep_versions` service has only the second part.
+
+The first part is there because a slot only adds: the static files of
+version 8 are on every host before the application of version 8 starts on
+the first one, whichever host a page of version 8 then asks for them. A step
+of a slot names the unit, `release static@8 on a`, and the log line and the
+step carry the slot.
+
+Once a `release` step succeeds the master notes the release in what it
+knows of the agent's services, before the agent's next report: a plan made
+right after the deployment (automation with the next release waiting) then
+keeps the version just released instead of removing its slot.
 
 The **first failure stops the deployment**: the steps not yet run are
 `skipped`. `onedeploy deployments show <id>` shows the steps:
@@ -6770,6 +7123,9 @@ start (see [the master](/server#stopping-and-restarting)).
   An agent that went offline during a step fails it with `agent <name> went
   offline`.
 
+  Slots already created stay: they are in the recorded revision (as the
+  current version or in `kept`), and the next deployment keeps them.
+
 ## Rollback
 
 ```sh
@@ -6809,6 +7165,12 @@ the next `rollback` walks on below 6, to 5 (9 = A), not below 3.
 
 `--to N`, with the numbers of `onedeploy history`, goes anywhere: back,
 forward again, or to a revision whose deployment failed.
+
+The [`kept`](/state#kept) of a rollback's target is computed anew (see
+[versions side by side](#versions-side-by-side)): rolling back from 8 to 7
+keeps the slot of 8. For the same reason, choosing a revision without
+`--to` does not compare `kept`: a revision that differs from the desired one
+only in `kept` (a version removed by hand) does not count as different.
 
 ## Retry
 
@@ -6895,6 +7257,13 @@ lists what changed (see [warnings](#warnings)), so an old export does not
 silently undo a newer deployment. `source` is ignored. `onedeploy state get
 --release N` writes the state a release would give, a draft to edit the same
 way.
+
+For a service with `keep_versions`, the file's `kept` is used as written;
+without the key the master computes it (see [removing a kept version by
+hand](#removing-a-kept-version-by-hand)). When you change the version of a
+`keep_versions` service in an exported file, delete the key `kept` so that
+the list is computed: the exported list does not hold the version that runs
+now, and as written it would remove that version's slot (the plan warns).
 
 The next plan from a release goes back to what the release says: a manual
 change lasts until the next release is applied. Applying the file puts the
@@ -7033,6 +7402,15 @@ services:
           replicas: 2
           env: { BASE_URL: "https://crafter.example" }
 
+  dev-static:
+    artifact: { ref: registry.example.internal/crafter/dev }   # the same image as dev
+    keep_versions: 2      # runs the current version and the two before it side by side
+    params:
+      port: 8080
+    environments:
+      testing: {}
+      production: { keep_versions: 3 }   # replaces the service's keep_versions
+
   probe:
     artifact: { ref: registry.example.internal/crafter/probe }
     environments:
@@ -7071,6 +7449,7 @@ The key is the name of the service (see [names](#names)).
 |---|---|---|
 | `module` | string | The module that deploys the service, for example `docker`. Required unless `defaults.module` is set. |
 | `artifact` | mapping `ref`, `version` | The image the service runs. `ref` is required: where the image is, for the docker module the image name without a tag. Without `version` the service [follows the image](#followed-images): its version comes from the release. With `version` (a quoted string) the version is fixed here, for example for a third-party image. Required for a service that is in an environment. |
+| `keep_versions` | integer, 0 to 20 | How many earlier versions of the service run beside its current one, each in its own containers (a *slot*): `2` runs the current version and the two before it. Absent or `0`: only the current version, as for any service. Which earlier versions run is not written here: the master keeps them in the [state](/state#kept). |
 | `params` | mapping | Params of the module, common to all environments. Their content is the business of the module, see [docker](/modules/docker). |
 | `secrets` | list of strings | The names of the secrets the service needs. See [names](#names). |
 | `where` | mapping string to string | Labels a host must have to run the service: the master places the service on the agents whose `labels` contain every entry (see [what an agent serves](/agent#what-an-agent-serves)). The values are strings. |
@@ -7088,6 +7467,7 @@ in an environment only if the environment is listed, even if it is empty
 | `params` | mapping | Params that are merged over those of the service. |
 | `secrets` | list of strings | **Replaces** the `secrets` of the service, also when it is an empty list. |
 | `where` | mapping string to string | **Replaces** the `where` of the service, also when it is empty. |
+| `keep_versions` | integer, 0 to 20 | **Replaces** the `keep_versions` of the service, also when it is `0`. |
 
 ## How environments are merged
 
@@ -7128,15 +7508,45 @@ params:
 secrets: [db_password]         # `where` is not set at all
 ```
 
-`probe` and `redis` exist only in `testing`. `dev` and `probe` follow their
-images; `redis` runs `7.4` of `redis` wherever it is.
+`probe` and `redis` exist only in `testing`. `dev`, `dev-static` and `probe`
+follow their images; `redis` runs `7.4` of `redis` wherever it is.
 
 A list does not merge. If `defaults.params.networks` is `[crafter]` and an
 environment sets `networks: [edge]`, the result is `[edge]`, not both.
 
-The same rule applies to the secrets and `where` of an environment: what
-the environment sets replaces what the service sets, it is not added to it.
-The secrets of a resolved service are sorted.
+The same rule applies to the secrets, `where` and `keep_versions` of an
+environment: what the environment sets replaces what the service sets, it is
+not added to it. The secrets of a resolved service are sorted. In the
+example `dev-static` keeps 2 earlier versions in `testing` and 3 in
+`production`; an environment that sets `keep_versions: 0` runs only the
+current version of the service.
+
+## Versions side by side
+
+A service with `keep_versions: N` runs its current version and up to `N`
+earlier ones at the same time: the first case is the static files of a web
+application, where a page opened before a release still asks for the files
+of its own version. The service is an ordinary one (in the example,
+`dev-static` is the image of `dev` with another command); only the key
+differs. The whole story, in the order it happens:
+
+1. You write `keep_versions` in the product file (here, or per environment).
+2. The master turns it into the [state](/state#keep_versions) and, when it
+   makes a plan, computes [`kept`](/state#kept): the versions that ran just
+   before and are still wanted. You do not write the list.
+3. Each version runs on a host in its own containers, a *slot* shown as
+   `service@slot` (`dev-static@14`); the module sees a slot as a service with
+   another name. See [docker](/modules/docker) for the project and the
+   files of a slot.
+4. A release of the new version creates its slot on every agent of the
+   environment before anything else is updated, and does not touch the
+   slots of the kept versions. A slot of a version that leaves `kept` is
+   removed. What a plan shows, the order of the deployment, a version that
+   is gone from the registry and what this does not do:
+   [versions side by side](/plan-and-apply#versions-side-by-side).
+
+The module must run several versions of a service (the docker module does);
+a master, agents and modules of 0.3.0 or newer are needed.
 
 ## Followed images
 
@@ -7146,7 +7556,8 @@ version it runs is not written in the product file but taken from the
 followed image, keyed by its `ref`. The product follows the `ref` of every
 such service that is in an environment (enabled in at least one); several
 services may follow the same image, and they then run the same version. In
-the example the product follows `registry.example.internal/crafter/dev` and
+the example the product follows `registry.example.internal/crafter/dev`
+(`dev` and `dev-static` both run it) and
 `registry.example.internal/crafter/probe`; `redis` is not followed, its
 version is fixed.
 
@@ -7202,6 +7613,8 @@ Reading the file fails, and the error says why, when:
 | A service has no module | `service "web": module is not set and there is no defaults.module` |
 | A module name breaks the [name rules](#names) | `service "web": module name "x/../tool": must match ^[a-z0-9][a-z0-9-]*$ and be at most 40 characters` (in `defaults`: `defaults: module name ...`) |
 | `artifact.ref` or `artifact.version` has whitespace or a control character, or begins with `-` | `service "web": artifact.ref "--help" must not begin with "-"` |
+| `keep_versions` is below 0 or above 20 | `service "web": keep_versions must be between 0 and 20, got 21` (of an environment: `service "web": environment "testing": keep_versions must be between 0 and 20, got -1`) |
+| `keep_versions` is not an integer | `line 6: wrong kind of value: an integer is expected` |
 | There are no services | `no services` |
 | A name breaks the [name rules](#names) | `product name "Shop": must match ^[a-z0-9][a-z0-9-]*$ and be at most 40 characters` |
 | A secret name breaks the rules | `service "web": secret name "Db_Pass": must match ^[a-z][a-z0-9_]*$` |
@@ -7307,6 +7720,14 @@ spec:                                                # the parsed .onedeploy.yam
           params:
             replicas: 2
             env: { BASE_URL: "https://crafter.example" }
+    dev-static:
+      artifact: { ref: registry.example.internal/crafter/dev }
+      keep_versions: 2
+      params:
+        port: 8080
+      environments:
+        testing: {}
+        production: { keep_versions: 3 }
     probe:
       artifact: { ref: registry.example.internal/crafter/probe }
       environments:
@@ -8409,6 +8830,16 @@ Stop the master, move `onedeploy.db` (and its `-wal` and `-shm` files) away
 and start again. The new database starts empty: create the tokens again, and
 the releases and the history begin anew.
 
+### A database of 0.2.0
+
+The database of onedeploy 0.2.0 (schema version 4) is migrated at the first
+start of this version, without losing a row: the new `slot` columns of the
+steps, the log lines and the services the agents reported read as an empty
+slot, that is, a service as before. Once migrated, the file is at schema
+version 5 and an older program refuses it (`the schema version is 5, this
+program knows up to 4: use a newer onedeploy`): keep a copy of the file before
+the upgrade if you may go back.
+
 ### Stopping and restarting
 
 On SIGINT or SIGTERM the master stops gracefully: it stops taking new
@@ -8567,6 +8998,19 @@ services:
       labels:
         crafter.route.hosts: "test.crafter.example"
         crafter.route.path: /dev
+  dev-static:
+    module: docker
+    artifact:
+      ref: registry.example.internal/crafter/dev
+      version: "14"
+      revision: 9f8e7d6c5b4a39281706f5e4d3c2b1a098765432
+    keep_versions: 2              # the current version and up to two earlier ones run side by side
+    kept:                         # the earlier versions that run, newest first; the master computes it
+      - { version: "13", revision: 1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d }
+      - { version: "12" }
+    params:
+      port: 8080
+      networks: [crafter]
   probe:
     module: docker
     artifact:
@@ -8609,6 +9053,8 @@ services:
 | `artifact.version` | string, quoted | yes | Its version. An unquoted `14` or `7.4` is an error; the rules of `ref` apply. |
 | `artifact.revision` | string | no | The commit the artifact was built from. Informational: it does not count when states are compared. |
 | `artifact.modified` | boolean | no | `true` when the artifact was built from a working tree with uncommitted changes; left out means not. Informational: it does not count when states are compared, and a module never sees it. Anything but `true` or `false` is an error. |
+| `keep_versions` | integer, 0 to 20 | no | How many earlier versions run beside the current one, see [keep_versions](#keep_versions). Absent or `0`: only the current version. |
+| `kept` | list | no | The earlier versions that run beside the current one, newest first, see [kept](#kept). Only with `keep_versions`; an empty list is ignored without it. |
 | `where` | mapping string to string | no | Labels a host must have. |
 | `secrets` | list or mapping | no | The secrets the service needs, see below. |
 | `params` | mapping | no | Params of the module, already merged for this environment. |
@@ -8629,6 +9075,54 @@ checks](/plan-and-apply#the-checks).)
 A state never contains a secret **value**, only names and versions. When
 onedeploy writes a state (`State.YAML`) it prints secrets as a mapping and
 sorts the keys.
+
+### keep_versions
+
+`keep_versions: N` comes from the [product file](/product-file#services)
+(the environment's value when it sets one): the service runs its current
+version, `artifact.version`, and up to N earlier ones at the same time. Each
+version runs in its own containers, a *slot* of the service, shown as
+`service@slot`, for example `dev-static@14`. The slot is named after the
+version: the version itself when it is a valid [name](/product-file#names),
+otherwise the version lower-cased with every other character replaced by
+`-`, leading `-` dropped and cut to 31 characters, followed by `-` and the
+first 8 hex characters of the sha256 of the version (`1.2.3` becomes
+`1-2-3-c47f5b18`). The hash keeps apart versions that differ only in such
+characters, but a version can still get the slot of another one: `1.2` gets
+`1-2-77ac319b`, which is a valid name and so also the slot of the version
+`1-2-77ac319b`. Two versions of a service that share a slot fail the check of the
+state (see [rules and errors](#rules-and-errors)) and the `state` check of
+a plan.
+
+A service without `keep_versions` (or with `0`) has no slots: it runs one
+version, as always.
+
+### kept
+
+`kept` lists the earlier versions that run beside the current one, newest
+first, at most `keep_versions` of them. Each entry is a mapping:
+
+| Key | Type | Required | Meaning |
+|---|---|---|---|
+| `version` | string, quoted | yes | The version of the artifact (the `ref` is that of `artifact`). The rules of `artifact.version` apply. |
+| `revision` | string | no | The commit it was built from. Informational, like `artifact.revision`. |
+| `modified` | boolean | no | Built from a tree with uncommitted changes. Informational, like `artifact.modified`. |
+
+```yaml
+    keep_versions: 2
+    kept:
+      - { version: "13", revision: 1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d }
+      - { version: "12" }
+```
+
+`kept` is written by the master: when it makes a plan, it computes the list
+from what ran just before, by the rule in [versions side by
+side](/plan-and-apply#versions-side-by-side). A person writes it only in a
+state file given to a plan (`plan -f`), to drop a kept version or bring one
+back, see [versions side by side](/plan-and-apply#versions-side-by-side).
+`kept: []` there means "keep none", and so does `kept:` with no value (what
+is left when its last entry is deleted); only without the key the master
+computes the list.
 
 ## How values in params are read
 
@@ -8674,6 +9168,17 @@ again is the same state with the same content hash.
 | `artifact` has a key other than `ref`, `version`, `revision`, `modified` | `state: line 9: artifact: unknown key "digest"` |
 | `artifact.version` is not a quoted string | `state: line 12: artifact version must be a quoted string, got "14"` |
 | A secret name breaks the rules | `state: service "dev": secret name "Db": must match ^[a-z][a-z0-9_]*$` |
+| `keep_versions` is below 0 or above 20 | `state: service "dev-static": keep_versions must be between 0 and 20, got 21` |
+| `kept` lists versions, but there is no `keep_versions` | `state: service "dev-static": kept needs keep_versions` |
+| `kept` lists more versions than `keep_versions` | `state: service "dev-static": kept lists 3 versions, keep_versions is 2` |
+| A version appears twice in `kept` | `state: service "dev-static": kept version "7" is repeated` |
+| A version of `kept` is `artifact.version` | `state: service "dev-static": kept version "8" is the version of the artifact` |
+| A version of `kept` is empty, has whitespace or a control character, or begins with `-` | `state: service "dev-static": kept.version must not be empty` |
+| Two versions of the service have the same [slot](#keep_versions) | `state: service "dev-static": versions "1.2" and "1-2-77ac319b" share the slot "1-2-77ac319b"` |
+| A `kept` version is not a quoted string | `state: line 14: kept version must be a quoted string, got "7"` |
+| `modified` of an entry of `kept` is not `true` or `false` | `state: line 14: kept modified must be true or false, got "yes"` |
+| An entry of `kept` is not a mapping | `state: line 14: an entry of kept must be a mapping` |
+| An entry of `kept` has a key other than `version`, `revision`, `modified` | `state: line 14: kept: unknown key "colour"` |
 | A secret version is not a non-negative integer | `state: line 15: version of secret "db_password" must be a non-negative integer` |
 | `.inf` or `.nan` in params | `state: line 14: params.port: .inf and .nan are not allowed` |
 | A scalar in params would be changed by YAML (`0x10`, `True`, ...) | `state: line 14: params.port: write "0x10" in quotes (only plain decimal numbers are delivered as written)` |
@@ -8699,7 +9204,9 @@ The state of an environment E is derived from a release (`state.Derive`):
    service that is not in E does nothing.
 4. Every secret of the service becomes `name: 0`: the versions are filled in
    when a plan is made.
-5. `source` is `release N`, where N is the number the release has in the
+5. `keep_versions` is that of the merged service; `kept` is left out: the
+   master computes it when it makes a plan.
+6. `source` is `release N`, where N is the number the release has in the
    store; `revision` is left unset.
 
 Deriving fails, naming the service, when the release has no artifact of the
@@ -8737,9 +9244,22 @@ services:
         - crafter
       port: 3000
       replicas: 2
+  dev-static:
+    module: docker
+    artifact:
+      ref: registry.example.internal/crafter/dev
+      version: "14"
+      revision: 9f8e7d6c5b4a39281706f5e4d3c2b1a098765432
+    keep_versions: 3
+    params:
+      networks:
+        - crafter
+      port: 8080
 ```
 
-`probe` and `redis` are not there: they are only in `testing`.
+`probe` and `redis` are not there: they are only in `testing`. The pin is
+for `dev` only: `dev-static`, which follows the same image, keeps the
+release's version, and `keep_versions` is the `3` of `production`.
 
 ## Comparing two states
 
@@ -8751,25 +9271,30 @@ change per service, sorted by name, with an action:
 | `create` | the service is only in `to` | `+ probe  5` |
 | `remove` | the service is only in `from` | `- probe  5` |
 | `update` | the service is in both and differs | `~ dev  14 (9f8e7d6) -> 12, params.env, params.replicas` |
+| `update` | another version, and other versions in `kept` | `~ dev-static  7 (1a2b3c4) -> 8 (9f8e7d6), kept 7, 6 (was 6, 5)` |
 | `none` | the service is in both and is the same | `= dev  14 (9f8e7d6)` |
 
-An `update` lists what changed, sorted: `module`, `version` (the `ref` or the
+An `update` lists what changed, sorted: `keep_versions`, `kept` (the
+versions of `kept` or their order), `module`, `version` (the `ref` or the
 `version` of the artifact), `secrets` (a name added, removed or with another
 version), `where`, and `params.<key>` for every top-level key of `params` that
 differs. In the summary, a version is shown with the first seven characters
-of its commit when the artifact has one, followed by `modified tree` when the
-artifact was built from a tree with uncommitted changes (`16 (a1b2c3d,
-modified tree)`), and a changed secret is spelled
-out (`secrets: db_password 3 -> 4`, `secrets: +api_key`). The mark comes
-only from the release: a pinned or fixed version, whose commit the plan
-takes from what its module reports in the check, shows that commit without
-the mark, also when the image was built from a modified tree.
+of its commit when the artifact has one, followed by `modified tree` when
+the artifact was built from a tree with uncommitted changes (`16 (a1b2c3d,
+modified tree)`), and a changed secret is spelled out (`secrets: db_password
+3 -> 4`, `secrets: +api_key`). A changed `keep_versions` is shown as
+`keep_versions 1 (was 2)` and a changed `kept` as `kept 7, 6 (was 6, 5)`,
+with `none` for an empty list (`kept none (was 7)`). The mark comes only
+from the release: a pinned or fixed version, whose commit the plan takes
+from what its module reports in the check, shows that commit without the
+mark, also when the image was built from a modified tree.
 
-What counts as "the same": module, artifact `ref` and `version`, `where`,
-secrets with their versions and params. It does not count: the `revision` and
-the `modified` mark of
-the artifact, the `revision` and `source` of the state, the order of keys or
-of the services, and nothing else: numbers in params are compared by their text, so `3` and
-`3.0` are different.
+What counts as "the same": module, artifact `ref` and `version`,
+`keep_versions`, the versions of `kept` in their order, `where`, secrets with
+their versions and params. It does not count: the `revision` and the
+`modified` mark of the artifact and of the entries of `kept`, the `revision`
+and `source` of the state, the order of keys or of the services, and nothing
+else: numbers in params are compared by their text, so `3` and `3.0` are
+different.
 `State.ContentHash` is the sha256 of the services under the same rule, so two
 states with equal content have equal hashes.

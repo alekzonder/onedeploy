@@ -331,6 +331,10 @@ there is nothing to change:
 {"plan":null,"message":"nothing to change","revision":1}
 ```
 
+An action may carry `slot` next to its `service`: the slot of a version of a
+service that runs several versions side by side (`keep_versions`); see
+[apply and follow](#apply-and-follow).
+
 The request waits while the master asks the agents, at most `check_timeout`
 plus 30 seconds. When agents did not answer by then, the answer is 503 and
 names them and what each runs, with a `reason` a program can act on:
@@ -361,6 +365,11 @@ curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8443/api/v1/deploymen
 ```json
 {"lines":[{"seq":1,"time":"2026-12-03T09:58:14Z","agent":"web-1","service":"web","text":"step 1 prepare web on web-1: started"}],"finished":false}
 ```
+
+An action of the plan, a step and a line of the log may carry `slot`: the
+slot of a version of a service that runs several versions side by side
+(`keep_versions`), next to its `service`. It is absent for an ordinary
+service, so nothing changes for one.
 
 The deployment's `status` ends as `applied` or `failed`; a failed one names
 its `stage` and `error`, and its failed step the `serves` the module
@@ -486,7 +495,10 @@ curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8443/api/v1/audit?pr
 
 The first answers the status of the environment: the desired revision, the
 `sync` (`synced`, `applying`, `empty`, `out of sync`) and, per agent, every
-service with the desired and the actual artifact. The second answers the
+service with the desired and the actual artifact. A service with
+[keep_versions](/state#keep_versions) has a row for each of its slots, which
+carries `slot` next to `service` (absent for an ordinary service), and so
+does an entry of `left`. The second answers the
 desired state as a YAML [state document](/state) (`?revision=N` a past one,
 `?release=N` the draft a release would give, with the pins).
 A draft that took pins says which in two headers, each a query string
@@ -515,7 +527,12 @@ result (`POST .../tasks/{id}/result`) and reports its services (`POST
 /api/v1/agent/status`; the report is checked whole and refused with 400, and
 nothing of it stored, when a name breaks the
 [name rules](/product-file#names), a service is in it twice, or a service is of a
-pair the agent's hello did not declare). Every one of these calls
+pair the agent's hello did not declare). A task and a reported service may
+carry `slot` next to `service`: the slot of a version of a service that runs
+several versions side by side, absent for an ordinary service; a slot name
+breaks the [name rules](/product-file#names) as well, and a service is
+in the report twice when its service and slot repeat (`service
+crafter/testing/web@7 is in the report twice`). Every one of these calls
 carries the session in a header:
 
 ```
@@ -564,9 +581,10 @@ agent routes **does not change the number**, because on these routes both
 sides ignore fields they do not know, and no schema of their bodies in the
 [OpenAPI document](#the-reference) forbids them (the user routes refuse
 them: `request body: json: unknown field "colour"`; the build report ignores
-the keys it does not read, as a contract with the builder). Anything else (a new
-required field, a field whose meaning changes, a new rule) is a new number.
-Upgrade the master first, then the agents.
+the keys it does not read, as a contract with the builder). `slot` of a
+task, a service and a step is such a field, so the number stays 1. Anything
+else (a new required field, a field whose meaning changes, a new rule) is a
+new number. Upgrade the master first, then the agents.
 
 ## The audit log
 

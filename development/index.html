@@ -303,7 +303,15 @@ rotations, with notifications to the fake onenotify, and search every log,
 answer of the API, state, notification and file of the master and the
 agent for the values; the master has a token of its own that the fake
 accepts for metadata only, and every read of a value carried the agent’s
-(<code>TestE2ESecrets</code>). It waits on
+(<code>TestE2ESecrets</code>); and they run a service with <code>keep_versions: 2</code> beside a
+plain one on the same image (<code>TestE2EVersionsSideBySide</code>): every version
+gets a slot of its own on each agent, the new slot is released on every
+agent before the plain service changes anywhere, a kept slot is left
+alone, the slot beyond <code>keep_versions</code> is removed with its files, a
+rollback keeps the version it leaves, a version dropped by hand with
+<code>kept: []</code> does not come back, and an agent whose module runs no slots
+(<code>testmods.BuildFakeNoSlots</code>) fails the plan of its environment and gets
+nothing. It waits on
 conditions, and on real time only where the master’s clock decides: the
 tests of the registry use <code>registry.wait: 5s</code>, the least value, and lower
 the 2 s floor between two looks to 200 ms (<code>intake.SetPingFloor</code>), about
@@ -318,8 +326,12 @@ httpd (on <a href="#the-base-image">the base image</a>) and runs the module as a
 the service every half second. It checks that a rolling release never leaves
 the service without a healthy container, that a release to an unhealthy
 version leaves the previous one serving, that a release killed in the middle
-is finished by the next call (<code>TestE2EResume</code>), and that <code>recreate</code> works
-(<code>TestE2ERecreate</code>).</p>
+is finished by the next call (<code>TestE2EResume</code>), that <code>recreate</code> works
+(<code>TestE2ERecreate</code>), and that two versions of one service run side by side
+in slots of their own (<code>TestE2ESlots</code>): the release of slot 2 leaves the
+container of slot 1 as it was, each version answers through its own alias
+(<code>&lt;service&gt;-&lt;slot&gt;</code>) on the shared network, and the remove of slot 1
+leaves slot 2 serving and nothing of slot 1.</p>
 <p>What it needs:</p>
 <ul>
 <li>Linux and Docker Engine 25 or newer with the <code>docker compose</code> plugin
@@ -333,7 +345,8 @@ base image that should build and does not is a failure, not a skip.</li>
 </ul>
 <p>What it creates, all of it named <code>onedeploy-e2e…</code> (nothing else on the host is
 touched): a network <code>onedeploy-e2e-&lt;hex&gt;</code> per test, the compose projects
-<code>onedeploy-e2e-&lt;hex&gt;_test_&lt;service&gt;</code> with their containers, the images
+<code>onedeploy-e2e-&lt;hex&gt;_test_&lt;service&gt;</code> (<code>…_test_&lt;service&gt;_&lt;slot&gt;</code> for a
+slot) with their containers, the images
 <code>onedeploy-e2e/app:1</code> to <code>:4</code>, and the base image <code>onedeploy-e2e-base:local</code>
 when it built one. The test removes them when it ends. After a crashed run
 (a killed <code>go test</code>, a panic) clean up by hand:</p>
@@ -432,7 +445,7 @@ connections.</p>
 installed): a real master with automation, two real agents and the docker
 module against the local docker, as a person would run them. What it does
 is described in <a href="/onedeploy/getting-started#the-local-demo">Getting started</a>. It is
-not run in CI and not by <code>make check</code>; it takes three to four minutes, most of
+not run in CI and not by <code>make check</code>; it takes four to five minutes, most of
 them the waits of <code>registry.wait</code> (10 s in the demo) and of the looks at
 the registry (every 5 s). It runs
 one replica of the service to keep that short: the rolling release of
@@ -464,8 +477,10 @@ the demo’s directory.</p>
 <p>Rules the script keeps, and a change to it must keep:</p>
 <ul>
 <li>Every docker object it creates is named <code>onedeploy-demo*</code>: the projects
-<code>onedeploy-demo_testing_web</code> and <code>onedeploy-demo_production_web</code> with
-their containers and networks, the images
+<code>onedeploy-demo_testing_web</code> and <code>onedeploy-demo_production_web</code>, and
+<code>onedeploy-demo_testing_static_&lt;version&gt;</code> and
+<code>onedeploy-demo_production_static_&lt;version&gt;</code> (a project per version of
+the service <code>static</code>), with their containers and networks, the images
 <code>127.0.0.1:&lt;port&gt;/onedeploy-demo/app:&lt;n&gt;</code> and
 <code>127.0.0.1:&lt;port&gt;/onedeploy-demo/deploy-config:&lt;n&gt;</code>, each also tagged
 <code>:latest</code> (every version has its own tag, so that moving <code>latest</code> leaves
@@ -523,9 +538,10 @@ change of the JSON exchanged with modules needs a new protocol version.</li>
 <li>A module decides nothing, keeps no history, sends nothing; a failed
 <code>release</code> leaves the previous version serving; every command is idempotent.</li>
 <li>The schema of the master’s database changes only by a new migration (the
-next <code>internal/store/schemaN.sql</code>, added to <code>migrations</code>); the migrations
-already there are frozen. A database made by 0.1.0 (schema versions 1 to 3)
-is not migrated: <code>store.Open</code> refuses it with <code>store.ErrOldDatabase</code>.</li>
+next <code>internal/store/schemaN.sql</code>, added to <code>migrations</code>; the last one is
+<code>schema5.sql</code>, the slot); the migrations already there are frozen. A
+database made by 0.1.0 (schema versions 1 to 3) is not migrated:
+<code>store.Open</code> refuses it with <code>store.ErrOldDatabase</code>.</li>
 <li>Everything the program prints, logs or sends is English.</li>
 </ul>
 <h2 id="continuous-integration"><a class="blume-heading-anchor" href="#continuous-integration">Continuous integration</a></h2>

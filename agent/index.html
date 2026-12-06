@@ -298,6 +298,10 @@ master to know what it released:</p>
 <td>the value of one version of a secret (the <code>secrets_dir</code> of the protocol): directories <code>0700</code>, files <code>0444</code>, written once and never rewritten; see <a href="/onedeploy/secrets#on-the-host">secrets</a></td>
 </tr>
 <tr>
+<td><code>services/&lt;product&gt;/&lt;environment&gt;/&lt;service&gt;@&lt;slot&gt;/</code>, <code>&lt;service&gt;@&lt;slot&gt;.json</code>, <code>&lt;service&gt;@&lt;slot&gt;.secrets/</code></td>
+<td>the same three paths for a slot, one version of a service with <code>keep_versions</code> that runs beside the plain service of the same name; the module’s request carries the service name and the slot in its <code>slot</code> field (see <a href="/onedeploy/state#kept">state</a>)</td>
+</tr>
+<tr>
 <td><code>tasks/&lt;id&gt;.running</code></td>
 <td>a task is running (a marker holding the task; a task found with it at a start was interrupted)</td>
 </tr>
@@ -343,14 +347,17 @@ result, <code>the module's answer is too large (&lt;n&gt; bytes)</code>.</p>
 <p>Every <code>release</code> and <code>remove</code> the agent carries out, successful or not, is
 appended to <code>journal.log</code> in the state directory, one JSON object per line:</p>
 <pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="json" data-icon="json"><code><span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">{</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"time"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"2026-12-03T09:58:14.580155222Z"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"product"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"crafter"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"environment"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"testing"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"service"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"web"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"action"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"release"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"from"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">null</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"to"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:{</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"version"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"14"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"revision"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF">"rev-14"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">},</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"ok"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">true</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">,</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">"deployment"</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">:</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">1</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">}</span></span></code></pre>
-<p><code>from</code> and <code>to</code> are the version and commit before and after; <code>from</code> is
-<code>null</code> for the first release of a service and <code>to</code> is <code>null</code> for a remove; a
-failed entry has <code>"ok":false</code> and the <code>error</code>. A <code>release</code> or <code>remove</code> the
-agent finds interrupted when it starts (the agent died while it ran) is
-written as failed with the error <code>interrupted: the agent restarted during the task</code>: the module may have finished it, but the agent did not record it, and
-the next plan updates the record (see <a href="/onedeploy/plan-and-apply#how-a-plan-is-made">how a plan is
-made</a>). When the journal exceeds 10 MB
-it is renamed to <code>journal.log.1</code> (one generation is kept). Read it with
+<p>An entry for a slot of a <code>keep_versions</code> service has the field <code>slot</code>
+(omitted for a plain service): <code>"service":"web","slot":"7"</code>. <code>from</code> and <code>to</code>
+are the version and commit before and after; <code>from</code> is <code>null</code> for the first
+release of a service and <code>to</code> is <code>null</code> for a remove; a failed entry has
+<code>"ok":false</code> and the <code>error</code>. A <code>release</code> or <code>remove</code> the agent finds
+interrupted when it starts (the agent died while it ran) is written as
+failed with the error <code>interrupted: the agent restarted during the task</code>: the
+module may have finished it, but the agent did not record it, and the next
+plan updates the record (see <a href="/onedeploy/plan-and-apply#how-a-plan-is-made">how a plan is
+made</a>). When the journal exceeds 10 MB it
+is renamed to <code>journal.log.1</code> (one generation is kept). Read it with
 <code>onedeploy agent history</code>, newest first; it reads the files, so the agent
 does not have to run:</p>
 <pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="console"><code><span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">$ onedeploy agent history -c agents/a/agent.yaml</span></span>

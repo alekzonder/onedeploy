@@ -355,6 +355,8 @@ onedeploy agent history
 Prints the agent's journal, `<paths.state>/journal.log`, newest first: one line
 for every release and remove the agent carried out, successful or not, with
 the version and commit before and after and the deployment it belonged to.
+A slot of a `keep_versions` service is shown as `<service>@<slot>` in the
+SERVICE column (in the JSON output it is the separate field `slot`).
 The journal is read from disk; the agent does not have to be running. When
 the journal exceeds 10 MB it is renamed to journal.log.1 (one generation is
 kept); both files are read.
@@ -654,7 +656,9 @@ master asks the agents to check the artifacts and the state of the hosts,
 so a plan may take up to check_timeout plus 30 seconds. An agent runs one
 task at a time: a plan waits behind a long release the agent runs for
 another environment, and when an agent does not answer in time the error
-names it and what it runs.
+names it and what it runs. A service with `keep_versions` has a line for
+each of its slots, `<service>@<slot>`: the slot of the current version, those
+of the kept versions, then the slots that drop out.
 
 Without a flag the target is the one [automation](/automation) would bring:
 the eligible release (the latest accepted release of the product, or, for
@@ -1145,7 +1149,9 @@ wanted, `pinned <version>` for a pinned service and, when the service is
 not in sync, why (not released; released 14, desired 12; not converged: 1
 of 2 serving; status unknown: ...; agent offline, last report ...). Then
 the services no agent matches and the services still reported by agents
-that no longer serve the environment or are disabled (left).
+that no longer serve the environment or are disabled (left). A service
+with `keep_versions` has a row for each of its slots, `<service>@<slot>`, and
+`pinned <version>` only on the row of the pinned version.
 
 After the text output, for every product shown, `status` says on stderr when
 the registry holds versions newer than the last release: `crafter: the
@@ -1204,7 +1210,8 @@ onedeploy state get <product> <environment>
 Prints a state document as YAML: by default the desired revision of the
 environment, with --revision a past one, with --release the state the
 release would give the environment, without a revision: a draft to edit and
-plan with "onedeploy plan -f".
+plan with "onedeploy plan -f". A service with `keep_versions` has its
+`keep_versions` and its [kept](/state#kept) versions in it.
 
 The state of a release takes the [pins](/plan-and-apply#pins-and-hold) of
 the environment, as a plan from the release does. Each pin it took is said
@@ -1244,7 +1251,8 @@ Shows the revisions of an environment, newest first: the number, when it was
 recorded, its source, who applied it, the deployment that recorded it and
 how it ended, then one line per service that changed from the previous
 revision (+ created, ~ updated, - removed; a version with the first 7
-characters of its commit).
+characters of its commit; for a service with `keep_versions`, the kept
+versions when they changed: `kept 7, 6 (was 6, 5)`).
 
 With --service only the revisions that changed that service are shown, with
 only its line: which versions and commits of the service were here, and
@@ -1305,7 +1313,8 @@ onedeploy deployments show <id>
 Shows a deployment: the environment, the plan, the status and the stage, the
 revision it recorded, who applied it and when, the error when it failed;
 then its steps in order: the stage, the kind (prepare, release or
-remove), the agent and the service, the status (pending, running, done,
+remove), the agent and the service (`<service>@<slot>` for a slot of a
+service with `keep_versions`), the status (pending, running, done,
 failed or skipped), what serves after a failed release (previous, target,
 mixed or none, as the module said) and the error.
 
@@ -1334,7 +1343,8 @@ and the output of the modules the agents ran. Each line is
 
   <time, UTC>  `<agent>`  `<service>`  `<text>`
 
-with the agent and the service only on the lines that have them. The
+with the agent and the service only on the lines that have them; a slot
+of a service with `keep_versions` is `<service>@<slot>`. The
 master keeps the logs for `log.max_age` (90 days by default, see [the
 master](/server#keys)) after the deployment ended; an older log is answered
 with

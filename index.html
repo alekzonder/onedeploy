@@ -77,11 +77,20 @@ the first version leaves out is listed under <a href="#status">Status</a>.</p>
 <td><code>onedeploy agent</code> on a host: runs the tasks of the master with the modules of the host. See <a href="/onedeploy/agent">the agent</a>.</td>
 </tr>
 <tr>
+<td>Slot</td>
+<td>One version of a service that keeps several versions side by side (<code>keep_versions</code>), with its own containers on a host; shown as <code>service@slot</code>, for example <code>dev-static@14</code>. See <a href="/onedeploy/plan-and-apply#versions-side-by-side">versions side by side</a>.</td>
+</tr>
+<tr>
 <td>Module</td>
 <td>An executable <code>onedeploy-&lt;name&gt;</code> that deploys one kind of service. It decides nothing and keeps no history. See <a href="/onedeploy/module-protocol">the module protocol</a>.</td>
 </tr>
 </tbody>
 </table></div>
+<p>A service with <code>keep_versions: N</code> runs its current version and up to <code>N</code>
+earlier ones at the same time, each in its own containers (a slot). The
+master keeps the list of the earlier versions in the state, so the plan, the
+history and <code>status</code> show it, and a release of a new version leaves the
+containers of the kept ones alone. See <a href="/onedeploy/product-file#versions-side-by-side">the product file</a>.</p>
 <p>The path of a change:</p>
 <pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="text"><code><span class="line"><span>git ─► onebuilder ─► registry: the images of the services</span></span>
 <span class="line"><span>            │                  and the image with .onedeploy.yaml</span></span>
@@ -104,12 +113,12 @@ the first version leaves out is listed under <a href="#status">Status</a>.</p>
 <tbody>
 <tr>
 <td>Documents</td>
-<td>The product file, the release and the state document: strict parsing, merging, <code>validate</code>, deriving a state from a release, comparing two states.</td>
+<td>The product file, the release and the state document: strict parsing, merging, <code>validate</code>, deriving a state from a release, comparing two states; <code>keep_versions</code> and the <code>kept</code> versions of a service.</td>
 <td></td>
 </tr>
 <tr>
 <td>Master</td>
-<td><code>onedeploy server</code>: the store, the HTTP API with its OpenAPI document, tokens of three kinds, the audit log, releases made from the registry by the master itself or by a person, and pushed ones (see <a href="/onedeploy/release-document">the release document</a>), the builder’s reports, plans with checks (with the versions of secrets in OpenBao), deployments, revisions, rollback and retry.</td>
+<td><code>onedeploy server</code>: the store, the HTTP API with its OpenAPI document, tokens of three kinds, the audit log, releases made from the registry by the master itself or by a person, and pushed ones (see <a href="/onedeploy/release-document">the release document</a>), the builder’s reports, plans with checks (with the versions of secrets in OpenBao), deployments, revisions, rollback and retry; services that run several versions side by side (the new version first on every agent).</td>
 <td>Retention of old plans and deployments.</td>
 </tr>
 <tr>
@@ -124,7 +133,7 @@ the first version leaves out is listed under <a href="#status">Status</a>.</p>
 </tr>
 <tr>
 <td>Modules</td>
-<td>The protocol and the SDK <code>pkg/module</code>; the <code>docker</code> module with the rolling update.</td>
+<td>The protocol and the SDK <code>pkg/module</code>; the <code>docker</code> module with the rolling update and a project per version (<code>slots</code>).</td>
 <td></td>
 </tr>
 <tr>

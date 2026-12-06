@@ -188,6 +188,18 @@ the reason in <code>onedeploy release next</code>. At most 30 images are listed,
 <span class="line"><span>source: release 118 (a1b2c3d fix login redirect)</span></span>
 <span class="line"><span>warning: service dev: version 14 is not what testing runs now (testing runs 12)</span></span>
 <span class="line"><span>applying now</span></span></code></pre>
+<p>A service with <a href="/onedeploy/state#keep_versions">keep_versions</a> changes by its
+slots, each named <code>&lt;service&gt;@&lt;slot&gt;</code>: here <code>dev-static@8</code> is the new
+version beside the running ones and <code>dev-static@5</code> drops out of the kept
+versions. The slots that stay as they are (<code>dev-static@7</code>, <code>dev-static@6</code>)
+are not listed:</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="text"><code><span class="line"><span>[deploy-01] PLAN crafter/testing</span></span>
+<span class="line"><span></span></span>
+<span class="line"><span>dev: 7 (1a2b3c4) -&gt; 8 (9f8e7d6)</span></span>
+<span class="line"><span>dev-static@8: - -&gt; 8 (9f8e7d6)</span></span>
+<span class="line"><span>dev-static@5: 5 -&gt; -</span></span>
+<span class="line"><span>source: release 118 (a1b2c3d fix login redirect)</span></span>
+<span class="line"><span>applying now</span></span></code></pre>
 <h3 id="plan-failed"><a class="blume-heading-anchor" href="#plan-failed">plan-failed</a></h3>
 <pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="text"><code><span class="line"><span>[deploy-01] PLAN FAILED crafter/testing</span></span>
 <span class="line"><span></span></span>
@@ -243,7 +255,8 @@ token that applied the plan, <code>automation</code> for automation.</p>
 <span class="line"><span>rollback: onedeploy rollback crafter testing</span></span></code></pre>
 <p><code>failed at</code> is the step that failed (its kind, service and host), followed
 by its error and the last 20 lines of its log, then what was applied and
-what was not.</p>
+what was not. A slot of a <code>keep_versions</code> service is named
+<code>&lt;service&gt;@&lt;slot&gt;</code> there too: <code>failed at: release dev-static@8 on web-1</code>.</p>
 <h3 id="agent-offline-and-agent-online"><a class="blume-heading-anchor" href="#agent-offline-and-agent-online">agent-offline and agent-online</a></h3>
 <pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="text"><code><span class="line"><span>[deploy-01] AGENT OFFLINE host-b</span></span>
 <span class="line"><span></span></span>

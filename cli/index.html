@@ -312,6 +312,8 @@ master nor the secrets provider is contacted and no token is ever printed.</p>
 <p>Prints the agent’s journal, <code>&lt;paths.state&gt;/journal.log</code>, newest first: one line
 for every release and remove the agent carried out, successful or not, with
 the version and commit before and after and the deployment it belonged to.
+A slot of a <code>keep_versions</code> service is shown as <code>&lt;service&gt;@&lt;slot&gt;</code> in the
+SERVICE column (in the JSON output it is the separate field <code>slot</code>).
 The journal is read from disk; the agent does not have to be running. When
 the journal exceeds 10 MB it is renamed to journal.log.1 (one generation is
 kept); both files are read.</p>
@@ -583,7 +585,9 @@ master asks the agents to check the artifacts and the state of the hosts,
 so a plan may take up to check_timeout plus 30 seconds. An agent runs one
 task at a time: a plan waits behind a long release the agent runs for
 another environment, and when an agent does not answer in time the error
-names it and what it runs.</p>
+names it and what it runs. A service with <code>keep_versions</code> has a line for
+each of its slots, <code>&lt;service&gt;@&lt;slot&gt;</code>: the slot of the current version, those
+of the kept versions, then the slots that drop out.</p>
 <p>Without a flag the target is the one <a href="/onedeploy/automation">automation</a> would bring:
 the eligible release (the latest accepted release of the product, or, for
 an environment with <code>after</code>, the last release verified on that
@@ -1038,7 +1042,9 @@ wanted, <code>pinned &lt;version&gt;</code> for a pinned service and, when the s
 not in sync, why (not released; released 14, desired 12; not converged: 1
 of 2 serving; status unknown: …; agent offline, last report …). Then
 the services no agent matches and the services still reported by agents
-that no longer serve the environment or are disabled (left).</p>
+that no longer serve the environment or are disabled (left). A service
+with <code>keep_versions</code> has a row for each of its slots, <code>&lt;service&gt;@&lt;slot&gt;</code>, and
+<code>pinned &lt;version&gt;</code> only on the row of the pinned version.</p>
 <p>After the text output, for every product shown, <code>status</code> says on stderr when
 the registry holds versions newer than the last release: <code>crafter: the registry holds versions newer than release 8: onedeploy release next crafter</code> (<code>crafter: the registry holds versions and no release is made yet: onedeploy release next crafter</code> before the first release). The line is built
 of the last look the master remembers: the registry is not asked, and a
@@ -1081,7 +1087,8 @@ apply records one as the next revision of the environment.</p>
 <p>Prints a state document as YAML: by default the desired revision of the
 environment, with –revision a past one, with –release the state the
 release would give the environment, without a revision: a draft to edit and
-plan with “onedeploy plan -f”.</p>
+plan with “onedeploy plan -f”. A service with <code>keep_versions</code> has its
+<code>keep_versions</code> and its <a href="/onedeploy/state#kept">kept</a> versions in it.</p>
 <p>The state of a release takes the <a href="/onedeploy/plan-and-apply#pins-and-hold">pins</a> of
 the environment, as a plan from the release does. Each pin it took is said
 on stderr, never in the document on stdout (so <code>&gt; state.yaml</code> stays a clean
@@ -1119,7 +1126,8 @@ later unpin does not change them.</p>
 recorded, its source, who applied it, the deployment that recorded it and
 how it ended, then one line per service that changed from the previous
 revision (+ created, ~ updated, - removed; a version with the first 7
-characters of its commit).</p>
+characters of its commit; for a service with <code>keep_versions</code>, the kept
+versions when they changed: <code>kept 7, 6 (was 6, 5)</code>).</p>
 <p>With –service only the revisions that changed that service are shown, with
 only its line: which versions and commits of the service were here, and
 when.</p>
@@ -1187,7 +1195,8 @@ it finished.</p>
 <p>Shows a deployment: the environment, the plan, the status and the stage, the
 revision it recorded, who applied it and when, the error when it failed;
 then its steps in order: the stage, the kind (prepare, release or
-remove), the agent and the service, the status (pending, running, done,
+remove), the agent and the service (<code>&lt;service&gt;@&lt;slot&gt;</code> for a slot of a
+service with <code>keep_versions</code>), the status (pending, running, done,
 failed or skipped), what serves after a failed release (previous, target,
 mixed or none, as the module said) and the error.</p>
 <p>A client command: the master and the token come from <a href="#connecting-to-the-master">the usual places</a>.</p>
@@ -1214,7 +1223,8 @@ mixed or none, as the module said) and the error.</p>
 deployer (each step started, done or failed, and how the deployment ended)
 and the output of the modules the agents ran. Each line is</p>
 <p>&lt;time, UTC&gt;  <code>&lt;agent&gt;</code>  <code>&lt;service&gt;</code>  <code>&lt;text&gt;</code></p>
-<p>with the agent and the service only on the lines that have them. The
+<p>with the agent and the service only on the lines that have them; a slot
+of a service with <code>keep_versions</code> is <code>&lt;service&gt;@&lt;slot&gt;</code>. The
 master keeps the logs for <code>log.max_age</code> (90 days by default, see <a href="/onedeploy/server#keys">the
 master</a>) after the deployment ended; an older log is answered
 with</p>

@@ -103,6 +103,10 @@ here and when:</p>
 <span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">  ~ worker  1 (rev-1) -&gt; 1-hotfix (rev-1-h)</span></span>
 <span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">revision 1  2026-12-03 10:07:42  release 1  by alice  deployment 1 applied</span></span>
 <span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">  + worker  1 (rev-1)</span></span></code></pre>
+<p>A service with <a href="/onedeploy/state#keep_versions">keep_versions</a> also says which
+earlier versions run beside the current one: <code>kept &lt;versions&gt; (was &lt;versions&gt;)</code>, newest first, <code>none</code> when there are none, and
+<code>keep_versions &lt;n&gt; (was &lt;m&gt;)</code> when that number changed:</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="console"><code><span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">  ~ dev-static  7 (1a2b3c4) -&gt; 8 (9f8e7d6), kept 7, 6 (was 6, 5)</span></span></code></pre>
 <p>The newest revision is the <strong>desired</strong> one. A revision whose deployment
 failed in release is desired all the same: the environment should be like
 that, and is <code>out of sync</code> until a deployment gets it there.</p>
@@ -112,7 +116,9 @@ document</a>:</p>
 <pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> state</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> get</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> shop</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> testing</span><span style="--shiki-light:#6A737D;--shiki-dark:#6A737D">                  # the desired revision</span></span>
 <span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> state</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> get</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> shop</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> testing</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --revision</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> 3</span><span style="--shiki-light:#6A737D;--shiki-dark:#6A737D">     # a past one</span></span>
 <span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">onedeploy</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> state</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> get</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> shop</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> testing</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --release</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> 3</span><span style="--shiki-light:#6A737D;--shiki-dark:#6A737D">      # what release 3 would give: a draft</span></span></code></pre>
-<p>The output is what <a href="/onedeploy/plan-and-apply#the-manual-mode"><code>plan -f</code></a> takes back.
+<p>The output is what <a href="/onedeploy/plan-and-apply#the-manual-mode"><code>plan -f</code></a> takes back. A
+service with <code>keep_versions</code> has its <code>keep_versions</code> and its
+<a href="/onedeploy/state#kept">kept</a> versions in it, as the master computed them.
 <code>state get</code> fails (exit <code>1</code>) before the first revision.</p>
 <h2 id="status-of-an-environment"><a class="blume-heading-anchor" href="#status-of-an-environment">Status of an environment</a></h2>
 <p><code>onedeploy status</code> compares the desired revision with what the agents
@@ -131,7 +137,7 @@ report:</p>
 <tbody>
 <tr>
 <td><code>synced</code></td>
-<td>every agent the desired revision places a service on has released that service (its record names the same module, artifact, params and secrets; <code>where</code> does not count) and reports it converged, and no agent of the environment has a service the revision does not place on it</td>
+<td>every agent the desired revision places a service on has released that service (its record names the same module, artifact, params and secrets; <code>where</code> does not count) and reports it converged, and no agent of the environment has a service the revision does not place on it; for a service with <code>keep_versions</code> this holds for every slot: the current version and each kept one, and no other slot of it</td>
 </tr>
 <tr>
 <td><code>applying</code></td>
@@ -170,6 +176,21 @@ matches are listed, and so are the services still reported by agents that
 no longer serve the environment or are disabled (<code>left</code>):</p>
 <pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="console"><code><span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">  left</span></span>
 <span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">    b  web     2 (rev-2)           the agent is disabled</span></span></code></pre>
+<p>A service with <a href="/onedeploy/state#keep_versions">keep_versions</a> has a row for each
+of its slots, named <code>&lt;service&gt;@&lt;slot&gt;</code>: the current version first, then
+the kept ones, newest first:</p>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="console"><code><span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">$ onedeploy status crafter testing</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">crafter/testing  auto  revision 12 (release 9)  SYNCED</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">  web-1  online</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">    dev           8 (9f8e7d6)  8 (9f8e7d6)  1/1</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">    dev-static@8  8 (9f8e7d6)  8 (9f8e7d6)  1/1</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">    dev-static@7  7 (1a2b3c4)  7 (1a2b3c4)  1/1</span></span>
+<span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">    dev-static@6  6            6            1/1</span></span></code></pre>
+<p>A slot the agent reports beyond them (a version that dropped out of
+<code>kept</code>, or a slot of a service that no longer has <code>keep_versions</code>) follows
+them with <code>-</code> as the desired version and <code>not in the desired state</code>; so does
+the plain service on a host where it now has <code>keep_versions</code>. A pin of the
+service (<code>pinned 8</code>) shows on the row of the pinned version only.</p>
 <p>The status is what the agents <strong>reported last</strong>. An agent reports right
 after every task it ran and every <code>status_interval</code>, so right after an apply
 the status may show the previous report for a moment (the <a href="/onedeploy/getting-started#the-local-demo">local
@@ -265,9 +286,11 @@ or failed, the end) and every line the modules wrote while they ran:</p>
 <span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">10:07:42  b  web  fake: release web 2</span></span>
 <span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">10:07:42  b  web  step 4 release web on b: done</span></span>
 <span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">10:07:42  deployment 2 applied</span></span></code></pre>
-<p>Each line is <code>&lt;time, UTC&gt;  &lt;agent&gt;  &lt;service&gt;  &lt;text&gt;</code>. <code>-f</code> follows a
-running deployment to its end, as <code>apply</code> does; a lost connection is
-retried from where the log stood.</p>
+<p>Each line is <code>&lt;time, UTC&gt;  &lt;agent&gt;  &lt;service&gt;  &lt;text&gt;</code>; a slot of a
+<code>keep_versions</code> service is <code>&lt;service&gt;@&lt;slot&gt;</code> there, as in
+<code>10:07:42  web-1  dev-static@8  step 3 release dev-static@8 on web-1: started</code>.
+<code>-f</code> follows a running deployment to its end, as <code>apply</code> does; a lost
+connection is retried from where the log stood.</p>
 <h2 id="the-audit-log"><a class="blume-heading-anchor" href="#the-audit-log">The audit log</a></h2>
 <p><code>onedeploy audit [product [environment]]</code> lists every call that changed
 something, newest first, with the token that made it, also the calls the
@@ -286,7 +309,8 @@ master</a>.</p>
 journal, with the version and commit before and after (the first 12
 characters, then <code>modified tree</code> for an artifact built from a tree with
 uncommitted changes, as in <code>16 (a1b2c3d4e5f6, modified tree)</code>), the result and
-the deployment. It is the host’s own record, read on the host:</p>
+the deployment. A slot of a <code>keep_versions</code> service is named
+<code>&lt;service&gt;@&lt;slot&gt;</code>. It is the host’s own record, read on the host:</p>
 <pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="console"><code><span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">$ onedeploy agent history -c /etc/onedeploy/agent.yaml</span></span>
 <span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">TIME                  SERVICE              ACTION   FROM       TO                       RESULT                              DEPLOYMENT</span></span>
 <span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">2026-12-03T09:51:26Z  shop/testing/web     release  2 (rev-2)  3 (rev-3)                failed: release failed as scripted  4</span></span>

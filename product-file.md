@@ -51,6 +51,15 @@ services:
           replicas: 2
           env: { BASE_URL: "https://crafter.example" }
 
+  dev-static:
+    artifact: { ref: registry.example.internal/crafter/dev }   # the same image as dev
+    keep_versions: 2      # runs the current version and the two before it side by side
+    params:
+      port: 8080
+    environments:
+      testing: {}
+      production: { keep_versions: 3 }   # replaces the service's keep_versions
+
   probe:
     artifact: { ref: registry.example.internal/crafter/probe }
     environments:
@@ -89,6 +98,7 @@ The key is the name of the service (see [names](#names)).
 |---|---|---|
 | `module` | string | The module that deploys the service, for example `docker`. Required unless `defaults.module` is set. |
 | `artifact` | mapping `ref`, `version` | The image the service runs. `ref` is required: where the image is, for the docker module the image name without a tag. Without `version` the service [follows the image](#followed-images): its version comes from the release. With `version` (a quoted string) the version is fixed here, for example for a third-party image. Required for a service that is in an environment. |
+| `keep_versions` | integer, 0 to 20 | How many earlier versions of the service run beside its current one, each in its own containers (a *slot*): `2` runs the current version and the two before it. Absent or `0`: only the current version, as for any service. Which earlier versions run is not written here: the master keeps them in the [state](/state#kept). |
 | `params` | mapping | Params of the module, common to all environments. Their content is the business of the module, see [docker](/modules/docker). |
 | `secrets` | list of strings | The names of the secrets the service needs. See [names](#names). |
 | `where` | mapping string to string | Labels a host must have to run the service: the master places the service on the agents whose `labels` contain every entry (see [what an agent serves](/agent#what-an-agent-serves)). The values are strings. |
@@ -106,6 +116,7 @@ in an environment only if the environment is listed, even if it is empty
 | `params` | mapping | Params that are merged over those of the service. |
 | `secrets` | list of strings | **Replaces** the `secrets` of the service, also when it is an empty list. |
 | `where` | mapping string to string | **Replaces** the `where` of the service, also when it is empty. |
+| `keep_versions` | integer, 0 to 20 | **Replaces** the `keep_versions` of the service, also when it is `0`. |
 
 ## How environments are merged
 
@@ -146,15 +157,45 @@ params:
 secrets: [db_password]         # `where` is not set at all
 ```
 
-`probe` and `redis` exist only in `testing`. `dev` and `probe` follow their
-images; `redis` runs `7.4` of `redis` wherever it is.
+`probe` and `redis` exist only in `testing`. `dev`, `dev-static` and `probe`
+follow their images; `redis` runs `7.4` of `redis` wherever it is.
 
 A list does not merge. If `defaults.params.networks` is `[crafter]` and an
 environment sets `networks: [edge]`, the result is `[edge]`, not both.
 
-The same rule applies to the secrets and `where` of an environment: what
-the environment sets replaces what the service sets, it is not added to it.
-The secrets of a resolved service are sorted.
+The same rule applies to the secrets, `where` and `keep_versions` of an
+environment: what the environment sets replaces what the service sets, it is
+not added to it. The secrets of a resolved service are sorted. In the
+example `dev-static` keeps 2 earlier versions in `testing` and 3 in
+`production`; an environment that sets `keep_versions: 0` runs only the
+current version of the service.
+
+## Versions side by side
+
+A service with `keep_versions: N` runs its current version and up to `N`
+earlier ones at the same time: the first case is the static files of a web
+application, where a page opened before a release still asks for the files
+of its own version. The service is an ordinary one (in the example,
+`dev-static` is the image of `dev` with another command); only the key
+differs. The whole story, in the order it happens:
+
+1. You write `keep_versions` in the product file (here, or per environment).
+2. The master turns it into the [state](/state#keep_versions) and, when it
+   makes a plan, computes [`kept`](/state#kept): the versions that ran just
+   before and are still wanted. You do not write the list.
+3. Each version runs on a host in its own containers, a *slot* shown as
+   `service@slot` (`dev-static@14`); the module sees a slot as a service with
+   another name. See [docker](/modules/docker) for the project and the
+   files of a slot.
+4. A release of the new version creates its slot on every agent of the
+   environment before anything else is updated, and does not touch the
+   slots of the kept versions. A slot of a version that leaves `kept` is
+   removed. What a plan shows, the order of the deployment, a version that
+   is gone from the registry and what this does not do:
+   [versions side by side](/plan-and-apply#versions-side-by-side).
+
+The module must run several versions of a service (the docker module does);
+a master, agents and modules of 0.3.0 or newer are needed.
 
 ## Followed images
 
@@ -164,7 +205,8 @@ version it runs is not written in the product file but taken from the
 followed image, keyed by its `ref`. The product follows the `ref` of every
 such service that is in an environment (enabled in at least one); several
 services may follow the same image, and they then run the same version. In
-the example the product follows `registry.example.internal/crafter/dev` and
+the example the product follows `registry.example.internal/crafter/dev`
+(`dev` and `dev-static` both run it) and
 `registry.example.internal/crafter/probe`; `redis` is not followed, its
 version is fixed.
 
@@ -220,6 +262,8 @@ Reading the file fails, and the error says why, when:
 | A service has no module | `service "web": module is not set and there is no defaults.module` |
 | A module name breaks the [name rules](#names) | `service "web": module name "x/../tool": must match ^[a-z0-9][a-z0-9-]*$ and be at most 40 characters` (in `defaults`: `defaults: module name ...`) |
 | `artifact.ref` or `artifact.version` has whitespace or a control character, or begins with `-` | `service "web": artifact.ref "--help" must not begin with "-"` |
+| `keep_versions` is below 0 or above 20 | `service "web": keep_versions must be between 0 and 20, got 21` (of an environment: `service "web": environment "testing": keep_versions must be between 0 and 20, got -1`) |
+| `keep_versions` is not an integer | `line 6: wrong kind of value: an integer is expected` |
 | There are no services | `no services` |
 | A name breaks the [name rules](#names) | `product name "Shop": must match ^[a-z0-9][a-z0-9-]*$ and be at most 40 characters` |
 | A secret name breaks the rules | `service "web": secret name "Db_Pass": must match ^[a-z][a-z0-9_]*$` |

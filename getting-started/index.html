@@ -830,8 +830,8 @@ hold), stop the agent and the master (<code>kill %1 %2</code>), then <code>docke
 <code>deploy-config</code>) and remove <code>$AUTO</code>.</p>
 <h2 id="the-local-demo"><a class="blume-heading-anchor" href="#the-local-demo">The local demo</a></h2>
 <p><code>make demo</code> in a clone of the repository runs all of the above in one go,
-with a check after every step, against the docker of your machine, in three
-to four minutes:</p>
+with a check after every step, against the docker of your machine, in four
+to five minutes:</p>
 <pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="sh" data-icon="gnubash"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">make</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> demo</span></span></code></pre>
 <p>It builds onedeploy, the docker module, the test registry and the OpenBao
 stand-in; starts the registry and the secrets provider (OpenBao’s dev
@@ -842,6 +842,11 @@ file of mode 0600; starts a master with <code>release: approve</code>, the regis
 section (<code>interval: 5s</code>, <code>wait: 10s</code>), automation, notifications to a
 recording fake onenotify and the secrets provider, and two agents,
 <code>demo-testing</code> and <code>demo-production</code>, each with its own state directory.
+The product has two services on the same image: <code>web</code>, with the secret,
+and <code>static</code>, with the same params, no secret and <code>keep_versions: 1</code>: it
+runs its current version and the one before it side by side, each version
+in a compose project of its own, <code>onedeploy-demo_&lt;env&gt;_static_&lt;version&gt;</code>
+(see <a href="/onedeploy/plan-and-apply#versions-side-by-side">versions side by side</a>).
 It needs no onebuilder: it plays the builder with <code>docker build --label</code>,
 <code>docker push</code> (the version tag, then <code>latest</code>) and the report posted with
 <code>curl</code>, the token sent from its file. Then:</p>
@@ -853,18 +858,20 @@ with <code>release: approve</code> the master makes no release; <code>release ne
 shows the new versions and <code>ready: every build of ...</code>, and <code>release create --yes</code> makes release 1; testing is planned and applied by
 automation alone, production gets a ready plan that the demo applies;
 both serve the version, with the secret’s file in the container
-(compared by sha256);</li>
+(compared by sha256); <code>static</code> runs version 1 in its slot;</li>
 <li>the master is stopped and started again on the same address with
 <code>release: auto</code>; the agents reconnect by themselves;</li>
 <li>version 2, and a clean report: the master makes release 2 by itself
 (<code>made by automation from the report of ...</code>), and it goes the same
-way;</li>
+way; <code>static</code> runs version 2 beside version 1, whose container is the
+one it was, and <code>status</code> shows <code>static@2</code> and <code>static@1</code>;</li>
 <li>a new version of the secret of testing: the secrets tick deploys it by
 itself; the agent keeps the files of this and the previous release;</li>
 <li>a pin of production to version 1 (the plan says so), then unpin: the
 plan of the pin is superseded;</li>
 <li>hold on production: release 3 (an image and a report) reaches testing
-only, and the file of the oldest version of the secret is gone; <code>resume --yes</code>, and the plan of release 3 appears and is applied;</li>
+only, and the file of the oldest version of the secret is gone; <code>static</code>
+runs versions 3 and 2, the slot of version 1 is removed; <code>resume --yes</code>, and the plan of release 3 appears and is applied;</li>
 <li>version 4, built from a modified tree, pushed with no report: <code>release next</code> says <code>waiting for the report of the build until ...</code>; after
 <code>registry.wait</code> the master makes release 4 itself (<code>made by automation from the versions in the registry</code>), and the plan, <code>status</code>, <code>history</code>
 and the <code>APPLIED</code> notification of testing say <code>modified tree</code>;</li>
@@ -884,7 +891,8 @@ and testing is in sync again;</li>
 release, <code>release next</code> says <code>cannot be made: description: ...</code>; a good
 description under a new version and a clean report make release 8;</li>
 <li>a rollback of testing: the previous version serves, testing is on hold
-and <code>status</code> says why;</li>
+and <code>status</code> says why; <code>static</code> is at version 4 again and version 5,
+the one rolled back from, still runs beside it;</li>
 <li><code>history</code>, <code>deployments</code> and <code>status</code> of both environments, the
 releases, the audit log, the titles of every notification, and a search
 of every log, the notifications, the database and its own output for

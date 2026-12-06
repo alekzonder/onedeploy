@@ -1099,8 +1099,8 @@ tour-registry tour-openbao`, remove the images the builder built
 ## The local demo
 
 `make demo` in a clone of the repository runs all of the above in one go,
-with a check after every step, against the docker of your machine, in three
-to four minutes:
+with a check after every step, against the docker of your machine, in four
+to five minutes:
 
 ```sh
 make demo
@@ -1115,6 +1115,11 @@ file of mode 0600; starts a master with `release: approve`, the registry
 section (`interval: 5s`, `wait: 10s`), automation, notifications to a
 recording fake onenotify and the secrets provider, and two agents,
 `demo-testing` and `demo-production`, each with its own state directory.
+The product has two services on the same image: `web`, with the secret,
+and `static`, with the same params, no secret and `keep_versions: 1`: it
+runs its current version and the one before it side by side, each version
+in a compose project of its own, `onedeploy-demo_<env>_static_<version>`
+(see [versions side by side](/plan-and-apply#versions-side-by-side)).
 It needs no onebuilder: it plays the builder with `docker build --label`,
 `docker push` (the version tag, then `latest`) and the report posted with
 `curl`, the token sent from its file. Then:
@@ -1127,18 +1132,20 @@ It needs no onebuilder: it plays the builder with `docker build --label`,
    create --yes` makes release 1; testing is planned and applied by
    automation alone, production gets a ready plan that the demo applies;
    both serve the version, with the secret's file in the container
-   (compared by sha256);
+   (compared by sha256); `static` runs version 1 in its slot;
 3. the master is stopped and started again on the same address with
    `release: auto`; the agents reconnect by themselves;
 4. version 2, and a clean report: the master makes release 2 by itself
    (`made by automation from the report of ...`), and it goes the same
-   way;
+   way; `static` runs version 2 beside version 1, whose container is the
+   one it was, and `status` shows `static@2` and `static@1`;
 5. a new version of the secret of testing: the secrets tick deploys it by
    itself; the agent keeps the files of this and the previous release;
 6. a pin of production to version 1 (the plan says so), then unpin: the
    plan of the pin is superseded;
 7. hold on production: release 3 (an image and a report) reaches testing
-   only, and the file of the oldest version of the secret is gone; `resume
+   only, and the file of the oldest version of the secret is gone; `static`
+   runs versions 3 and 2, the slot of version 1 is removed; `resume
    --yes`, and the plan of release 3 appears and is applied;
 8. version 4, built from a modified tree, pushed with no report: `release
    next` says `waiting for the report of the build until ...`; after
@@ -1162,7 +1169,8 @@ It needs no onebuilder: it plays the builder with `docker build --label`,
     release, `release next` says `cannot be made: description: ...`; a good
     description under a new version and a clean report make release 8;
 13. a rollback of testing: the previous version serves, testing is on hold
-    and `status` says why;
+    and `status` says why; `static` is at version 4 again and version 5,
+    the one rolled back from, still runs beside it;
 14. `history`, `deployments` and `status` of both environments, the
     releases, the audit log, the titles of every notification, and a search
     of every log, the notifications, the database and its own output for

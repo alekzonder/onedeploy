@@ -366,6 +366,12 @@ The containers are named by compose: <code>crafter_production_api-app-1</code>,
 <code>crafter_production_api-app-2</code>, and a new container always gets a number
 above the highest of the project. The module sets no <code>container_name</code> and
 publishes no ports: old and new containers must run side by side.</p>
+<p>A request with a <code>slot</code> (a version of a service that runs several versions
+side by side) is a project of its own,
+<strong><code>&lt;product&gt;_&lt;environment&gt;_&lt;service&gt;_&lt;slot&gt;</code></strong>, for example
+<code>crafter_production_api_14</code>; the slot follows the same name rules, so the
+name stays unambiguous, and a request without a slot has the project above,
+unchanged.</p>
 <p>The image is <code>&lt;artifact.ref&gt;:&lt;artifact.version&gt;</code>. <code>ref</code> must be an image
 name that docker accepts: an optional registry host (letters, digits, <code>-</code>
 and <code>.</code>) with an optional <code>:port</code> and <code>/</code>, then one or more lower-case path
@@ -438,6 +444,10 @@ interpolate anything: what you wrote is what the container gets.</p>
 <td>the service</td>
 </tr>
 <tr>
+<td><code>io.onedeploy.slot</code></td>
+<td>the slot of the request, only when it has one</td>
+</tr>
+<tr>
 <td><code>io.onedeploy.version</code></td>
 <td>the version of the artifact</td>
 </tr>
@@ -461,7 +471,9 @@ never touches a container it did not start.</p>
 <h3 id="networks-and-the-alias"><a class="blume-heading-anchor" href="#networks-and-the-alias">Networks and the alias</a></h3>
 <p>Each name in <code>networks</code> must be an existing docker network: the module
 declares it <code>external</code> and never creates it. The container joins each of
-them with an <strong>alias equal to the name of the service</strong>, so the services of
+them with an <strong>alias equal to the name of the service</strong> (<code>&lt;service&gt;-&lt;slot&gt;</code>
+for a request with a slot, so that every version answers to a name of its
+own; see the <a href="#known-limits">known limits</a> of that name), so the services of
 one host reach each other by name (<code>http://api:3000</code>). Without <code>networks</code>
 compose creates a network of its own for the project, <code>&lt;project&gt;_default</code>,
 and <code>remove</code> deletes it.</p>
@@ -883,7 +895,14 @@ artifact’s <code>ref</code> (newest first by creation time, untagged ones left
 keeps the first <code>keep_images</code> and the one just released, and runs <code>docker image rm</code> on the rest. An image that a container still uses is refused by
 docker; that is logged and does not fail the release. <code>keep_images: 0</code> keeps
 only the released image. The list counts all local tags of the <code>ref</code>,
-whichever service uses them.</p>
+whichever service uses them. Slots of one service share the local images of
+the <code>ref</code>: docker refuses to remove an image that a container of another slot
+still uses, which is logged and does not fail the release, as above.</p>
+<p>With <code>keep_versions</code> of 3 or more the default <code>keep_images: 3</code> is too low:
+the images of the kept versions may fall outside the first three, the module
+then tries to remove an image a kept version still runs, docker refuses, the
+module logs it and goes on. For such a service set <code>keep_images</code> to at least
+<code>keep_versions + 1</code>.</p>
 <h2 id="the-other-commands"><a class="blume-heading-anchor" href="#the-other-commands">The other commands</a></h2>
 <p><code>check</code>, <code>prepare</code>, <code>status</code> and <code>remove</code> of the module; their JSON is in
 <a href="/onedeploy/module-protocol">the module protocol</a>.</p>
@@ -957,6 +976,25 @@ as <code>release_timeout_ms</code>; the core gives the call at least that as
 the hash of the rendered files, so a module that writes them differently
 changes the hash of every service, and the next release of each replaces
 its containers.</li>
+<li><strong>A proxy finds the version of a slot by its label.</strong> The containers of all
+slots of a service carry the same <code>io.onedeploy.service</code>; the version of a
+slot is <code>io.onedeploy.version</code> (and the slot <code>io.onedeploy.slot</code>). A
+version that is not a valid name (with a dot or an upper-case letter, or
+longer than 40 characters) gets a slot with a hash (<code>1.2.3</code> gets
+<code>1-2-3-c47f5b18</code>, see <a href="/onedeploy/state#keep_versions">keep_versions</a>), so neither
+the alias nor the project can be derived from the version: read the
+labels.</li>
+<li><strong>The alias of a slot can be the name of another service.</strong> The alias
+<code>&lt;service&gt;-&lt;slot&gt;</code> of slot <code>2</code> of <code>web</code> is <code>web-2</code>, the alias of a service
+called <code>web-2</code>; on a network they share, both answer to it.</li>
+<li><strong>The alias of a slot can be longer than a DNS label.</strong> A service name and
+a slot can be up to 40 characters each, so <code>&lt;service&gt;-&lt;slot&gt;</code> can exceed
+the 63 characters of a DNS label (a commit of 40 characters as the version
+of a service whose name is longer than 22 characters); keep such names
+short where the alias is used.</li>
+<li><strong><code>volumes</code> and the published names in <code>params</code> are the same for every
+slot.</strong> The slots of a service share them, so a volume or a name that two
+versions must not share is not for a service that runs several versions.</li>
 <li>The registry login is the one of the host’s docker. The module has no
 registry credentials of its own.</li>
 </ul>

@@ -42,7 +42,14 @@ the first version leaves out is listed under [Status](#status).
 | Apply, deployment | The execution of exactly one stored plan: prepare everywhere, record the new revision, then release host by host. |
 | Master | `onedeploy server`: keeps everything above, makes plans and runs deployments. See [the master](/server). |
 | Agent | `onedeploy agent` on a host: runs the tasks of the master with the modules of the host. See [the agent](/agent). |
+| Slot | One version of a service that keeps several versions side by side (`keep_versions`), with its own containers on a host; shown as `service@slot`, for example `dev-static@14`. See [versions side by side](/plan-and-apply#versions-side-by-side). |
 | Module | An executable `onedeploy-<name>` that deploys one kind of service. It decides nothing and keeps no history. See [the module protocol](/module-protocol). |
+
+A service with `keep_versions: N` runs its current version and up to `N`
+earlier ones at the same time, each in its own containers (a slot). The
+master keeps the list of the earlier versions in the state, so the plan, the
+history and `status` show it, and a release of a new version leaves the
+containers of the kept ones alone. See [the product file](/product-file#versions-side-by-side).
 
 The path of a change:
 
@@ -62,11 +69,11 @@ git ─► onebuilder ─► registry: the images of the services
 
 | | Works today | Not yet |
 |---|---|---|
-| Documents | The product file, the release and the state document: strict parsing, merging, `validate`, deriving a state from a release, comparing two states. | |
-| Master | `onedeploy server`: the store, the HTTP API with its OpenAPI document, tokens of three kinds, the audit log, releases made from the registry by the master itself or by a person, and pushed ones (see [the release document](/release-document)), the builder's reports, plans with checks (with the versions of secrets in OpenBao), deployments, revisions, rollback and retry. | Retention of old plans and deployments. |
+| Documents | The product file, the release and the state document: strict parsing, merging, `validate`, deriving a state from a release, comparing two states; `keep_versions` and the `kept` versions of a service. | |
+| Master | `onedeploy server`: the store, the HTTP API with its OpenAPI document, tokens of three kinds, the audit log, releases made from the registry by the master itself or by a person, and pushed ones (see [the release document](/release-document)), the builder's reports, plans with checks (with the versions of secrets in OpenBao), deployments, revisions, rollback and retry; services that run several versions side by side (the new version first on every agent). | Retention of old plans and deployments. |
 | Agent | `onedeploy agent`: registration, long polls, tasks, its own state and journal, status reports, [secret files](/secrets) read from OpenBao. | |
 | Commands | The client commands: `release`, `plan`, `apply`, `rollback`, `retry`, `status`, `history`, `state`, `releases`, `plans`, `deployments`, `logs`, `agents`, `audit`, `pin`, `unpin`, `pins`, `hold`, `resume`; and `validate`, `module list`, `version`. See [the command line](/cli). | |
-| Modules | The protocol and the SDK `pkg/module`; the `docker` module with the rolling update. | |
+| Modules | The protocol and the SDK `pkg/module`; the `docker` module with the rolling update and a project per version (`slots`). | |
 | Automation | [Automation](/automation): `deploy: auto` and `approve`, `after` and the verified release, the failure policy, the periodic look at the versions of secrets; [pins and hold](/plan-and-apply#pins-and-hold); [notifications](/notifications) through onenotify. | Healing a drift on the hosts, and acting for a host added to an environment: `status` shows both, a person plans and applies (see [what automation does not do](/automation#what-automation-does-not-do)). |
 | Interface | The [command line](/cli) and the [HTTP API](/api). | A web interface. |
 

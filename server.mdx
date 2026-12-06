@@ -450,6 +450,16 @@ Stop the master, move `onedeploy.db` (and its `-wal` and `-shm` files) away
 and start again. The new database starts empty: create the tokens again, and
 the releases and the history begin anew.
 
+### A database of 0.2.0
+
+The database of onedeploy 0.2.0 (schema version 4) is migrated at the first
+start of this version, without losing a row: the new `slot` columns of the
+steps, the log lines and the services the agents reported read as an empty
+slot, that is, a service as before. Once migrated, the file is at schema
+version 5 and an older program refuses it (`the schema version is 5, this
+program knows up to 4: use a newer onedeploy`): keep a copy of the file before
+the upgrade if you may go back.
+
 ### Stopping and restarting
 
 On SIGINT or SIGTERM the master stops gracefully: it stops taking new

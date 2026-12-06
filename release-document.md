@@ -67,6 +67,14 @@ spec:                                                # the parsed .onedeploy.yam
           params:
             replicas: 2
             env: { BASE_URL: "https://crafter.example" }
+    dev-static:
+      artifact: { ref: registry.example.internal/crafter/dev }
+      keep_versions: 2
+      params:
+        port: 8080
+      environments:
+        testing: {}
+        production: { keep_versions: 3 }
     probe:
       artifact: { ref: registry.example.internal/crafter/probe }
       environments:

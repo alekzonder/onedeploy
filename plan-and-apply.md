@@ -1,6 +1,6 @@
 ---
 title: Plan and apply
-description: How a change reaches the hosts - release, plan, apply; where a target comes from; the checks; how actions are decided; deployments, stages and steps; failures, rollback and retry; the manual mode; pins and hold.
+description: How a change reaches the hosts - release, plan, apply; where a target comes from; the checks; how actions are decided; versions side by side; deployments, stages and steps; failures, rollback and retry; the manual mode; pins and hold.
 ---
 
 Nothing changes on a host until a plan is applied: by a person, or by
@@ -121,6 +121,28 @@ answer) is never taken as empty: the plan fails its state check. Removals
 come from the agent's last report, which an agent sends right after every
 task it ran and every `status_interval`.
 
+**A service with [`keep_versions`](/state#keep_versions)** runs its current
+version and the versions of its [`kept`](/state#kept) side by side, each in
+its own *slot*. Such a service is placed as one, but checked, asked about
+and acted on **per version**: every agent it is placed on gets a `check` and
+a `status` for every slot, each with the artifact of that version, and every
+slot has its own action, with the same four signs:
+
+| Sign | For a slot |
+|---|---|
+| `+` | the slot of this version is not on the host |
+| `=` | it runs and is the target |
+| `~` | it differs or is not healthy (its `params` or secrets changed, or it does not serve as it should): an ordinary release of this slot by its module |
+| `-` | the agent reports a slot the target does not have (a version that left `kept`) |
+
+The actions of an agent are listed by service; within a service, the slot
+of the current version first, then those of `kept` in their order, then the
+slots to remove. A service that gets `keep_versions`, or loses it, is a `-`
+of what ran and a `+` of what comes: the plain service and its slots are
+named differently on the host (`static` and `static@8`). A commit the agents
+find for a kept version is written to its entry of `kept`, as it is to the
+artifact for the current one.
+
 ### The checks
 
 A plan lists four checks; a plan is **ready** only when all four pass, and
@@ -128,13 +150,22 @@ A plan lists four checks; a plan is **ready** only when all four pass, and
 
 | Check | What it checks |
 |---|---|
-| `state` | every placed service's module is installed on its agent and its params pass the module's schema; the status of every placed service could be learned |
+| `state` | every placed service's module is installed on its agent and its params pass the module's schema; the status of every placed service (of every slot of a service with `keep_versions`) could be learned; for a service with `keep_versions`, the module runs several versions of a service on every agent of the service (it says [`slots`](/module-protocol#describe)), else `service static: module fake does not run several versions of a service (keep_versions)`, and no two of its versions share a slot (`service static: versions "1.2" and "1-2-77ac319b" share the slot "1-2-77ac319b"`). The agents are not asked about a service that fails either |
 | `placement` | every service has at least one agent; every agent of the environment is online (`agent b is offline (last seen 2026-12-03T10:05:16Z)`; `service web: no agent matches where {role: web}`) |
 | `artifact` | every agent's module found the artifact (`service web on web-1: the artifact registry.example.org/crafter/web:15 does not exist`); the commit the artifact is built from is the one the target names; all agents agree on its commit and digest |
 | `secrets` | every secret of every service exists in the secrets provider in the version the target takes; the master reads only the metadata of a secret, never its value (`service web: secret db_password does not exist`, `service web: secret db_password version 9 does not exist`, `service web: secret db_password version 3 is deleted or destroyed`, `service web: secret db_password cannot read: <error>`). Without a secrets provider on the master a service with `secrets` cannot be planned: `service web: secrets need a secrets provider, none is configured`. The agents are not asked about a service whose secrets failed |
 
 When the target names no commit for an artifact, the plan fills in the one
 the agents found, so the revision records it.
+
+`keep_versions` needs a master, its agents and their modules of 0.3.0 or
+newer: an older module does not say `slots`, and the plan fails its `state`
+check rather than run the versions as the plain service; an older agent
+does not pass `slots` on to the master either, with the same result.
+The detail `module … does not run several versions of a service
+(keep_versions)` does not name the host: `onedeploy agents` shows the
+modules and their versions of every agent, so the agent of the service with
+an older module (or an older onedeploy) is the one to upgrade.
 
 ### Warnings
 
@@ -156,7 +187,16 @@ Warnings do not fail a plan; they are shown with it:
   `service web: version 14 is not what testing runs now (testing runs 12)`,
   or `(testing does not run web)`;
 - what a module warns about in its `check`, for the docker module for
-  example a missing healthcheck.
+  example a missing healthcheck;
+- a kept version whose artifact is gone from the registry where its slot
+  would have to be created or updated: `service dev-static: kept version 5
+  is gone from the registry and is not kept`, see [a kept version that is
+  gone](#a-kept-version-that-is-gone).
+- a state file that changes the version of a `keep_versions` service and
+  whose `kept` leaves out the version that runs now (its slot is removed):
+  `service static: version 8 runs now and is not in kept: its slot is
+  removed; delete the key kept to have the list computed`, see [the manual
+  mode](#the-manual-mode).
 
 ### Reading a plan
 
@@ -196,6 +236,24 @@ plan 6  shop/testing  (release 3, from revision 5)  FAILED
     secrets ok
 ```
 
+A service with [keep_versions](#versions-side-by-side) has a line for each
+of its slots, named `<service>@<slot>`, in the order and with the signs of
+[how a plan is made](#how-a-plan-is-made): here version 8 comes beside 7
+and 6, and 5 drops out:
+
+```console
+$ onedeploy plan crafter testing
+plan 12  crafter/testing  (release 9, from revision 11)  READY
+  web-1
+    ~ dev           7 (1a2b3c4) -> 8 (9f8e7d6)
+    + dev-static@8  8 (9f8e7d6)
+    = dev-static@7  7 (1a2b3c4)
+    = dev-static@6  6
+    - dev-static@5  5
+  checks: state ok, placement ok, artifact ok, secrets ok
+apply with: onedeploy apply 12
+```
+
 `onedeploy plan` exits `1` for a failed plan. `onedeploy plans` lists the
 stored plans and `onedeploy plans show <id>` shows one again.
 
@@ -215,6 +273,111 @@ Only a `ready` plan can be applied (`plan 2 is cancelled: only a ready plan
 can be applied`). A plan made against a revision that is no longer the
 desired one is refused and becomes stale: `the environment changed since
 this plan was built; build a new plan`.
+
+## Versions side by side
+
+A service with [`keep_versions: N`](/state#keep_versions) runs its current
+version and up to `N` earlier ones, the versions of its
+[`kept`](/state#kept). Which versions those are is part of the target, and
+where `kept` comes from depends on the source of the plan:
+
+| Source of the target | `kept` |
+|---|---|
+| a release (also automation's target), a revision (`--revision`), `rollback` | computed by the rule below; the `kept` the source has is not used |
+| a state file (`plan -f`) | as written in the file; without the key `kept`, computed by the rule |
+| `retry` | as stored in the target of the failed plan, like the rest of it |
+
+The list says what ran just before, not what ran once: after a rollback from
+8 to 7 the pages of version 8 are still open, so its slot stays, although
+the revision rolled back to did not have it.
+
+**The rule**, for a service of the target with `keep_versions: N`:
+
+1. The base is the same service in the desired revision of the environment
+   (the one the plan is made against). When there is no desired revision,
+   no such service, or it has another `artifact.ref` or no
+   `keep_versions`, the base is empty.
+2. The candidates are the version of the base, then its `kept`, in that
+   order.
+3. A candidate stays only when **at least one agent recorded a successful
+   release of the slot of that version** (an agent of the environment that
+   is not disabled: the agents the plan is made for). A version whose
+   release failed never enters the list, so it does not fail the next
+   deployments.
+4. `kept` of the target is the first `N` candidates left, without the
+   version of the target and without repeats.
+
+With `N` = 2, for versions whose slots were released successfully:
+
+| Desired revision | Target | `kept` of the target |
+|---|---|---|
+| none | 8 | empty |
+| 7, kept 6, 5 | 8 | 7, 6 |
+| 8, kept 7, 6 | 8 (`params` changed) | 7, 6 |
+| 8, kept 7, 6 | 7 (rollback) | 8, 6 |
+| 8, kept 7, 6 | 9, `keep_versions: 1` | 8 |
+
+The base is the desired revision, not the last one applied: a deployment
+that failed on another service may already have released the slot of the
+new version, and its pages may have reached visitors. A kept entry carries
+the commit (and `modified`) the base has for that version.
+
+A computed `kept` is checked like a written one: a version whose slot is
+that of the target's version fails the `state` check (`service static:
+versions "1-2-77ac319b" and "1.2" share the slot "1-2-77ac319b"`).
+
+### A kept version that is gone
+
+A slot of a kept version that runs and is the target needs no registry: a
+`check` that answers "the artifact does not exist" is ignored for it. When
+the slot would have to be created or updated on some agent (a new host,
+changed `params`) and the `check` there answers that the artifact does not
+exist, the version leaves `kept` of the target with the warning `service
+dev-static: kept version 5 is gone from the registry and is not kept`; the
+plan does not fail, and the slot is removed where it runs. No older version
+takes its place. So the list changes only together with a change that needs
+a deployment anyway, never by itself. The current version is checked as
+always, and a `check` that fails otherwise (the registry does not answer)
+fails the `artifact` check, for a kept version too.
+
+### Removing a kept version by hand
+
+The step of a kept version's slot (created on a new host, updated after
+`params` changed) is an ordinary step: when it fails, the deployment stops.
+Take the version out of `kept` by hand:
+
+```sh
+onedeploy state get crafter testing > state.yaml
+$EDITOR state.yaml          # delete the version from kept; kept: [] keeps none
+onedeploy plan crafter testing -f state.yaml
+onedeploy apply 13
+```
+
+The plan removes the slot of that version. The following targets are
+computed from the new desired revision, so the version does not come back.
+A version written into `kept` brings it back: its slot is created where no
+agent runs it.
+
+A state file keeps `kept` as written, also `kept: []`; `kept:` with no
+value, left when you delete its last entry, keeps none as well. Delete the
+key to have the master compute it.
+
+### What this does not do
+
+- It does not tell a proxy which version is the current one. A service with
+  `keep_versions` fits where the request itself names the version (the
+  address of static files, `/_a/<version>/`); where to send a request
+  without a version, onedeploy does not decide. So a warm rollback of an
+  application and long connections are not covered by it.
+- A version lives by count only: not for a time, not until it is idle.
+- A kept version has no `params` of its own: all versions of a service run
+  with the same `params` and secrets of the state, as written (no
+  `${version}` in `params`; a module reads the version from the label
+  `io.onedeploy.version`).
+- There is no explicit order between services: the order of a deployment is
+  the rule under [Apply: the deployment](#apply-the-deployment).
+- It needs a master, agents and modules of 0.3.0 or newer, see
+  [the checks](#the-checks).
 
 ## Apply: the deployment
 
@@ -241,9 +404,32 @@ A deployment runs on the master, in two **stages**:
 2. The target becomes the **desired revision** of the environment (unless it
    already is, as after a failed release that is retried). Every other
    ready plan of the environment becomes `stale`.
-3. **release**: one agent after another (by name), and on each agent one
-   service after another: first the services it creates or updates, then
-   the ones it removes. Services whose action is `=` get no step.
+3. **release**, in two parts:
+   1. The slots of the current version of the services with
+      [`keep_versions`](#versions-side-by-side) that are created or updated
+      (`+` and `~`), one agent after another (by name), on every agent of
+      the environment. Usually these are only `+`: new containers next to
+      the running ones. A `~` is here too, so that a retry after an
+      interrupted deployment also brings the slot of the new version to
+      every host first.
+   2. The rest: one agent after another (by name), and on each agent one
+      service after another: first the services and slots it creates or
+      updates (the slots of kept versions among them), then the ones it
+      removes (the slots that fell out of `kept` among them).
+
+   Services whose action is `=` get no step. A plan without a
+   `keep_versions` service has only the second part.
+
+The first part is there because a slot only adds: the static files of
+version 8 are on every host before the application of version 8 starts on
+the first one, whichever host a page of version 8 then asks for them. A step
+of a slot names the unit, `release static@8 on a`, and the log line and the
+step carry the slot.
+
+Once a `release` step succeeds the master notes the release in what it
+knows of the agent's services, before the agent's next report: a plan made
+right after the deployment (automation with the next release waiting) then
+keeps the version just released instead of removing its slot.
 
 The **first failure stops the deployment**: the steps not yet run are
 `skipped`. `onedeploy deployments show <id>` shows the steps:
@@ -304,6 +490,9 @@ start (see [the master](/server#stopping-and-restarting)).
   An agent that went offline during a step fails it with `agent <name> went
   offline`.
 
+  Slots already created stay: they are in the recorded revision (as the
+  current version or in `kept`), and the next deployment keeps them.
+
 ## Rollback
 
 ```sh
@@ -343,6 +532,12 @@ the next `rollback` walks on below 6, to 5 (9 = A), not below 3.
 
 `--to N`, with the numbers of `onedeploy history`, goes anywhere: back,
 forward again, or to a revision whose deployment failed.
+
+The [`kept`](/state#kept) of a rollback's target is computed anew (see
+[versions side by side](#versions-side-by-side)): rolling back from 8 to 7
+keeps the slot of 8. For the same reason, choosing a revision without
+`--to` does not compare `kept`: a revision that differs from the desired one
+only in `kept` (a version removed by hand) does not count as different.
 
 ## Retry
 
@@ -429,6 +624,13 @@ lists what changed (see [warnings](#warnings)), so an old export does not
 silently undo a newer deployment. `source` is ignored. `onedeploy state get
 --release N` writes the state a release would give, a draft to edit the same
 way.
+
+For a service with `keep_versions`, the file's `kept` is used as written;
+without the key the master computes it (see [removing a kept version by
+hand](#removing-a-kept-version-by-hand)). When you change the version of a
+`keep_versions` service in an exported file, delete the key `kept` so that
+the list is computed: the exported list does not hold the version that runs
+now, and as written it would remove that version's slot (the plan warns).
 
 The next plan from a release goes back to what the release says: a manual
 change lasts until the next release is applied. Applying the file puts the
