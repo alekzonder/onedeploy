@@ -101,7 +101,7 @@ func (a *Agent) journal(t api.Task, from *Version, res api.TaskResult) {
 // with the result.
 func journalEntry(t api.Task, from *Version, res api.TaskResult) JournalEntry {
 	e := JournalEntry{
-		Time: time.Now().UTC(), Product: t.Product, Environment: t.Environment, Service: t.Service,
+		Time: time.Now().UTC(), Product: t.Product, Environment: t.Environment, Service: t.Service, Slot: t.Slot,
 		Action: t.Kind, From: from, OK: res.OK, Error: res.Error, Deployment: t.DeploymentID,
 	}
 	if t.Spec != nil && t.Kind == "release" {
@@ -115,6 +115,9 @@ func checkNames(t api.Task) error {
 		if err := names.Check(n[0], n[1]); err != nil {
 			return err
 		}
+	}
+	if t.Slot != "" {
+		return names.Check("slot", t.Slot)
 	}
 	return nil
 }
@@ -147,7 +150,7 @@ func (a *Agent) do(ctx context.Context, t api.Task, logw io.Writer) (api.TaskRes
 
 // withSpec runs check, prepare, release or status with the task's spec.
 func (a *Agent) withSpec(ctx context.Context, t api.Task, pair api.Pair, call modules.Call) (api.TaskResult, error) {
-	f, err := a.local.readService(pair, t.Service)
+	f, err := a.local.readService(pair, t.Service, t.Slot)
 	if err != nil {
 		return api.TaskResult{}, err
 	}
@@ -160,12 +163,16 @@ func (a *Agent) withSpec(ctx context.Context, t api.Task, pair api.Pair, call mo
 	if err != nil {
 		return api.TaskResult{}, err
 	}
-	req, err := a.request(pair, t.Service, t.Spec)
+	if t.Slot != "" && !info.Slots {
+		return api.TaskResult{}, fmt.Errorf("service %s: module %s does not run several versions of a service (keep_versions)",
+			t.Service, t.Spec.Module)
+	}
+	req, err := a.request(pair, t.Service, t.Slot, t.Spec)
 	if err != nil {
 		return api.TaskResult{}, err
 	}
 	if changes {
-		if err := a.deliverSecrets(ctx, t, a.local.secretsDir(pair, t.Service)); err != nil {
+		if err := a.deliverSecrets(ctx, t, a.local.secretsDir(pair, t.Service, t.Slot)); err != nil {
 			return api.TaskResult{}, err
 		}
 	}
@@ -185,7 +192,7 @@ func (a *Agent) withSpec(ctx context.Context, t api.Task, pair api.Pair, call mo
 	}
 	if f == nil {
 		f = &serviceFile{Module: t.Spec.Module}
-		if err := a.local.writeService(pair, t.Service, f); err != nil {
+		if err := a.local.writeService(pair, t.Service, t.Slot, f); err != nil {
 			return api.TaskResult{}, err
 		}
 	}
@@ -223,11 +230,11 @@ func (a *Agent) release(ctx context.Context, t api.Task, pair api.Pair, f *servi
 		f.PreviousSecrets = f.Released.Secrets
 	}
 	f.Released = t.Spec
-	if err := a.local.writeService(pair, t.Service, f); err != nil {
+	if err := a.local.writeService(pair, t.Service, t.Slot, f); err != nil {
 		return res, fmt.Errorf("the release succeeded but the agent could not record it: %w", err)
 	}
-	if err := pruneSecrets(a.local.secretsDir(pair, t.Service), f.Released.Secrets, f.PreviousSecrets); err != nil {
-		a.log.Warn("cannot remove the secret files no release needs", "service", t.Product+"/"+t.Environment+"/"+t.Service, "error", err)
+	if err := pruneSecrets(a.local.secretsDir(pair, t.Service, t.Slot), f.Released.Secrets, f.PreviousSecrets); err != nil {
+		a.log.Warn("cannot remove the secret files no release needs", "service", t.Product+"/"+t.Environment+"/"+state.UnitName(t.Service, t.Slot), "error", err)
 	}
 	return res, nil
 }
@@ -236,8 +243,8 @@ func (a *Agent) release(ctx context.Context, t api.Task, pair api.Pair, f *servi
 // deletes the file, the directory and the secret files. Without the file
 // there is nothing to ask: only the directories are deleted.
 func (a *Agent) remove(ctx context.Context, t api.Task, pair api.Pair, call modules.Call) (api.TaskResult, error) {
-	dir := a.local.serviceDir(pair, t.Service)
-	f, err := a.local.readService(pair, t.Service)
+	dir := a.local.serviceDir(pair, t.Service, t.Slot)
+	f, err := a.local.readService(pair, t.Service, t.Slot)
 	if err != nil {
 		return api.TaskResult{}, err
 	}
@@ -246,7 +253,7 @@ func (a *Agent) remove(ctx context.Context, t api.Task, pair api.Pair, call modu
 		if err := os.RemoveAll(dir); err != nil {
 			return api.TaskResult{}, err
 		}
-		if err := os.RemoveAll(a.local.secretsDir(pair, t.Service)); err != nil {
+		if err := os.RemoveAll(a.local.secretsDir(pair, t.Service, t.Slot)); err != nil {
 			return api.TaskResult{}, err
 		}
 		return api.TaskResult{Changed: statErr == nil}, nil
@@ -259,7 +266,7 @@ func (a *Agent) remove(ctx context.Context, t api.Task, pair api.Pair, call modu
 	if s == nil {
 		s = f.Released
 	}
-	req, err := a.request(pair, t.Service, s)
+	req, err := a.request(pair, t.Service, t.Slot, s)
 	if err != nil {
 		return api.TaskResult{}, err
 	}
@@ -274,10 +281,10 @@ func (a *Agent) remove(ctx context.Context, t api.Task, pair api.Pair, call modu
 	if err := os.RemoveAll(dir); err != nil {
 		return res, err
 	}
-	if err := os.RemoveAll(a.local.secretsDir(pair, t.Service)); err != nil {
+	if err := os.RemoveAll(a.local.secretsDir(pair, t.Service, t.Slot)); err != nil {
 		return res, err
 	}
-	return res, removeIfThere(a.local.servicePath(pair, t.Service))
+	return res, removeIfThere(a.local.servicePath(pair, t.Service, t.Slot))
 }
 
 func moduleError(e *module.Error) error {
@@ -300,10 +307,10 @@ func (a *Agent) loadModule(ctx context.Context, name string) (*modules.Info, err
 // only the names and the directory. A spec with secrets gives every command
 // the same secrets directory and versions, so that a status is converged
 // exactly when the release of the same spec completed.
-func (a *Agent) request(pair api.Pair, service string, s *state.Service) (module.Request, error) {
+func (a *Agent) request(pair api.Pair, service, slot string, s *state.Service) (module.Request, error) {
 	req := module.Request{
-		Product: pair.Product, Environment: pair.Environment, Service: service,
-		Dir: a.local.serviceDir(pair, service),
+		Product: pair.Product, Environment: pair.Environment, Service: service, Slot: slot,
+		Dir: a.local.serviceDir(pair, service, slot),
 	}
 	if s == nil {
 		return req, nil
@@ -312,7 +319,7 @@ func (a *Agent) request(pair api.Pair, service string, s *state.Service) (module
 		if err := checkSecrets(s.Secrets); err != nil {
 			return req, err
 		}
-		req.SecretsDir = a.local.secretsDir(pair, service)
+		req.SecretsDir = a.local.secretsDir(pair, service, slot)
 		req.Secrets = maps.Clone(s.Secrets)
 	}
 	p, err := json.Marshal(s.Params)

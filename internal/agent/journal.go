@@ -31,7 +31,8 @@ type JournalEntry struct {
 	Product     string    `json:"product"`
 	Environment string    `json:"environment"`
 	Service     string    `json:"service"`
-	Action      string    `json:"action"` // release or remove
+	Slot        string    `json:"slot,omitempty"` // of a keep_versions service
+	Action      string    `json:"action"`         // release or remove
 	// From is what was released with success before the task; nil when
 	// nothing was.
 	From *Version `json:"from"`

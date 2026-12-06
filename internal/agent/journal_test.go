@@ -103,7 +103,7 @@ func TestRecoverJournalsAnInterruptedRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	pair := api.Pair{Product: "crafter", Environment: "testing"}
-	if err := l.writeService(pair, "web", &serviceFile{Module: "fake", Released: spec("1", nil)}); err != nil {
+	if err := l.writeService(pair, "web", "", &serviceFile{Module: "fake", Released: spec("1", nil)}); err != nil {
 		t.Fatal(err)
 	}
 	rel := releaseTask("2", nil)

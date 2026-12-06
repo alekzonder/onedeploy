@@ -355,6 +355,8 @@ onedeploy agent history
 Prints the agent's journal, `<paths.state>/journal.log`, newest first: one line
 for every release and remove the agent carried out, successful or not, with
 the version and commit before and after and the deployment it belonged to.
+A slot of a `keep_versions` service is shown as `<service>@<slot>` in the
+SERVICE column (in the JSON output it is the separate field `slot`).
 The journal is read from disk; the agent does not have to be running. When
 the journal exceeds 10 MB it is renamed to journal.log.1 (one generation is
 kept); both files are read.

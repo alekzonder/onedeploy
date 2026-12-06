@@ -260,3 +260,20 @@ func TestAgentHistoryShowsTheMark(t *testing.T) {
 		t.Errorf("code=%d err=%q\n%s", code, errs, out)
 	}
 }
+
+func TestAgentHistoryNamesTheSlot(t *testing.T) {
+	cfg := agentConfig(t, t.TempDir())
+	state := filepath.Join(filepath.Dir(cfg), "state")
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	journal := `{"time":"2026-12-03T10:00:00Z","product":"crafter","environment":"testing","service":"web","slot":"7","action":"release","from":null,"to":{"version":"7"},"ok":true,"deployment":3}
+`
+	if err := os.WriteFile(filepath.Join(state, "journal.log"), []byte(journal), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errs := run("agent", "history", "-c", cfg)
+	if code != 0 || errs != "" || !strings.Contains(out, "crafter/testing/web@7") {
+		t.Errorf("code=%d err=%q\n%s", code, errs, out)
+	}
+}

@@ -16,6 +16,7 @@ import (
 	"github.com/alekzonder/onedeploy/internal/client"
 	"github.com/alekzonder/onedeploy/internal/modules"
 	"github.com/alekzonder/onedeploy/internal/secrets"
+	"github.com/alekzonder/onedeploy/internal/state"
 )
 
 func (a *app) agentCmd() *cobra.Command {
@@ -252,7 +253,7 @@ func (a *app) printJournal(entries []agent.JournalEntry) error {
 		if e.Deployment != 0 {
 			depl = fmt.Sprint(e.Deployment)
 		}
-		tw.row(e.Time.UTC().Format(time.RFC3339), e.Product+"/"+e.Environment+"/"+e.Service, e.Action,
+		tw.row(e.Time.UTC().Format(time.RFC3339), e.Product+"/"+e.Environment+"/"+state.UnitName(e.Service, e.Slot), e.Action,
 			versionText(e.From), versionText(e.To), result, depl)
 	}
 	return tw.flush()

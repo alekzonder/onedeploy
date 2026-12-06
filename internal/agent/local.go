@@ -24,6 +24,9 @@ import (
 //	services/<product>/<environment>/<service>.json   serviceFile
 //	services/<product>/<environment>/<service>.secrets/<name>/<version>
 //	                                                   the value of a secret (0444)
+//
+// A slot (a version of a keep_versions service) has the same three paths
+// under the name <service>@<slot>.
 //	tasks/<id>.running                                 a task runs (the task, JSON)
 //	tasks/<id>.json                                    a result not yet accepted
 //	tasks/<id>.log                                     log lines of it not yet sent
@@ -50,20 +53,20 @@ func (l local) pairDir(p api.Pair) string {
 	return filepath.Join(l.root, "services", p.Product, p.Environment)
 }
 
-// serviceDir is the module's dir of a service; the names must have been
-// checked.
-func (l local) serviceDir(p api.Pair, service string) string {
-	return filepath.Join(l.pairDir(p), service)
+// serviceDir is the module's dir of a unit, a service or a slot of it
+// (slot "" is the plain service); the names must have been checked.
+func (l local) serviceDir(p api.Pair, service, slot string) string {
+	return filepath.Join(l.pairDir(p), state.UnitName(service, slot))
 }
 
-// secretsDir holds the secret files of a service, beside its directory:
+// secretsDir holds the secret files of a unit, beside its directory:
 // <secretsDir>/<name>/<version>.
-func (l local) secretsDir(p api.Pair, service string) string {
-	return l.serviceDir(p, service) + ".secrets"
+func (l local) secretsDir(p api.Pair, service, slot string) string {
+	return l.serviceDir(p, service, slot) + ".secrets"
 }
 
-func (l local) servicePath(p api.Pair, service string) string {
-	return l.serviceDir(p, service) + ".json"
+func (l local) servicePath(p api.Pair, service, slot string) string {
+	return l.serviceDir(p, service, slot) + ".json"
 }
 
 // init creates the directories the agent needs.
@@ -100,9 +103,9 @@ func (l local) instance() (string, error) {
 	return id, nil
 }
 
-// readService reads <service>.json; nil, nil when there is none.
-func (l local) readService(p api.Pair, service string) (*serviceFile, error) {
-	data, err := os.ReadFile(l.servicePath(p, service))
+// readService reads <service>.json (<service>@<slot>.json for a slot); nil, nil when there is none.
+func (l local) readService(p api.Pair, service, slot string) (*serviceFile, error) {
+	data, err := os.ReadFile(l.servicePath(p, service, slot))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -111,12 +114,12 @@ func (l local) readService(p api.Pair, service string) (*serviceFile, error) {
 	}
 	var f serviceFile
 	if err := json.Unmarshal(data, &f); err != nil {
-		return nil, fmt.Errorf("%s: %w", l.servicePath(p, service), err)
+		return nil, fmt.Errorf("%s: %w", l.servicePath(p, service, slot), err)
 	}
 	return &f, nil
 }
 
-func (l local) writeService(p api.Pair, service string, f *serviceFile) error {
+func (l local) writeService(p api.Pair, service, slot string, f *serviceFile) error {
 	if err := os.MkdirAll(l.pairDir(p), 0o700); err != nil {
 		return err
 	}
@@ -124,12 +127,16 @@ func (l local) writeService(p api.Pair, service string, f *serviceFile) error {
 	if err != nil {
 		return err
 	}
-	return fsutil.WriteFileAtomic(l.servicePath(p, service), append(data, '\n'), 0o600)
+	return fsutil.WriteFileAtomic(l.servicePath(p, service, slot), append(data, '\n'), 0o600)
 }
 
-// services lists the services of a pair that have a <service>.json, in
-// name order.
-func (l local) services(p api.Pair) ([]string, error) {
+// unit is a plain service (slot "") or one slot of a keep_versions service.
+type unit struct{ service, slot string }
+
+// units lists the units of a pair that have a json file, every
+// <service>.json and <service>@<slot>.json, by service, then slot. A file
+// whose service or slot part breaks the naming rule is skipped.
+func (l local) units(p api.Pair) ([]unit, error) {
 	entries, err := os.ReadDir(l.pairDir(p))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -137,15 +144,21 @@ func (l local) services(p api.Pair) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out []string
+	var out []unit
 	for _, e := range entries {
 		name, ok := strings.CutSuffix(e.Name(), ".json")
-		if !ok || !e.Type().IsRegular() || names.Check("service", name) != nil {
+		if !ok || !e.Type().IsRegular() {
 			continue
 		}
-		out = append(out, name)
+		service, slot, hasSlot := strings.Cut(name, "@")
+		if names.Check("service", service) != nil || (hasSlot && names.Check("slot", slot) != nil) {
+			continue
+		}
+		out = append(out, unit{service, slot})
 	}
-	sort.Strings(out)
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].service < out[j].service || (out[i].service == out[j].service && out[i].slot < out[j].slot)
+	})
 	return out, nil
 }
 
@@ -321,7 +334,7 @@ func (l local) releasedBefore(t api.Task) *Version {
 	if checkNames(t) != nil {
 		return nil
 	}
-	f, err := l.readService(api.Pair{Product: t.Product, Environment: t.Environment}, t.Service)
+	f, err := l.readService(api.Pair{Product: t.Product, Environment: t.Environment}, t.Service, t.Slot)
 	if err != nil || f == nil || f.Released == nil {
 		return nil
 	}

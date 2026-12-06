@@ -275,7 +275,8 @@ Each agent appends every `release` and `remove` it carries out to its
 journal, with the version and commit before and after (the first 12
 characters, then `modified tree` for an artifact built from a tree with
 uncommitted changes, as in `16 (a1b2c3d4e5f6, modified tree)`), the result and
-the deployment. It is the host's own record, read on the host:
+the deployment. A slot of a `keep_versions` service is named
+`<service>@<slot>`. It is the host's own record, read on the host:
 
 ```console
 $ onedeploy agent history -c /etc/onedeploy/agent.yaml

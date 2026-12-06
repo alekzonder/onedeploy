@@ -19,6 +19,7 @@ import (
 	"github.com/alekzonder/onedeploy/internal/client"
 	"github.com/alekzonder/onedeploy/internal/modules"
 	"github.com/alekzonder/onedeploy/internal/secrets"
+	"github.com/alekzonder/onedeploy/internal/state"
 	"github.com/alekzonder/onedeploy/internal/version"
 )
 
@@ -333,7 +334,7 @@ func (a *Agent) poll(ctx context.Context) (*api.Task, error) {
 // result is delivered if the master answers within stopWait, else at the
 // next start.
 func (a *Agent) runTask(ctx context.Context, t api.Task) {
-	log := a.log.With("task", t.ID, "kind", t.Kind, "service", t.Product+"/"+t.Environment+"/"+t.Service)
+	log := a.log.With("task", t.ID, "kind", t.Kind, "service", t.Product+"/"+t.Environment+"/"+state.UnitName(t.Service, t.Slot))
 	if a.local.hasResult(t.ID) {
 		log.Warn("the task was carried out already; its stored result is delivered instead")
 		return
@@ -502,7 +503,7 @@ func refusedForGood(err error) bool {
 }
 
 // reportStatus asks the modules about every service of the served pairs
-// that has a <service>.json, in name order, and sends the report. The whole
+// that has a json file (a unit: a service or a slot of one), in name order, and sends the report. The whole
 // report takes at most two heartbeats, so that the agent is not silent for
 // too long: a service not asked in time is reported with errNotAsked.
 func (a *Agent) reportStatus(ctx context.Context) error {
@@ -514,13 +515,13 @@ func (a *Agent) reportStatus(ctx context.Context) error {
 	bctx, cancel := context.WithTimeout(ctx, 2*a.heartbeat)
 	defer cancel()
 	for _, p := range pairs {
-		svcs, err := a.local.services(p)
+		svcs, err := a.local.units(p)
 		if err != nil {
 			a.log.Error("cannot list the services", "product", p.Product, "environment", p.Environment, "error", err)
 			continue
 		}
 		for _, s := range svcs {
-			rep.Services = append(rep.Services, a.serviceStatus(bctx, p, s))
+			rep.Services = append(rep.Services, a.serviceStatus(bctx, p, s.service, s.slot))
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -533,12 +534,12 @@ func (a *Agent) reportStatus(ctx context.Context) error {
 
 // serviceStatus asks the module of a service about it, with what was
 // released last as the request, within the time left of ctx.
-func (a *Agent) serviceStatus(ctx context.Context, p api.Pair, service string) api.ServiceStatus {
+func (a *Agent) serviceStatus(ctx context.Context, p api.Pair, service, slot string) api.ServiceStatus {
 	x := api.ServiceStatus{
-		Product: p.Product, Environment: p.Environment, Service: service, At: time.Now().UTC(),
+		Product: p.Product, Environment: p.Environment, Service: service, Slot: slot, At: time.Now().UTC(),
 		Status: module.StatusResponse{Instances: []module.Instance{}},
 	}
-	f, err := a.local.readService(p, service)
+	f, err := a.local.readService(p, service, slot)
 	if err == nil && f == nil {
 		err = errors.New("the file is gone")
 	}
@@ -551,7 +552,7 @@ func (a *Agent) serviceStatus(ctx context.Context, p api.Pair, service string) a
 		x.StatusError = errNotAsked
 		return x
 	}
-	resp, err := a.askStatus(ctx, p, service, f)
+	resp, err := a.askStatus(ctx, p, service, slot, f)
 	switch {
 	case errors.Is(err, errOutOfTime):
 		x.StatusError = errNotAsked
@@ -569,12 +570,12 @@ func (a *Agent) serviceStatus(ctx context.Context, p api.Pair, service string) a
 }
 
 // askStatus asks the module of the service, with the time left of ctx.
-func (a *Agent) askStatus(ctx context.Context, p api.Pair, service string, f *serviceFile) (*module.StatusResponse, error) {
+func (a *Agent) askStatus(ctx context.Context, p api.Pair, service, slot string, f *serviceFile) (*module.StatusResponse, error) {
 	info, err := a.loadModule(ctx, f.Module)
 	if err != nil {
 		return nil, err
 	}
-	req, err := a.request(p, service, f.Released)
+	req, err := a.request(p, service, slot, f.Released)
 	if err != nil {
 		return nil, err
 	}

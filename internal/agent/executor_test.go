@@ -15,6 +15,7 @@ import (
 
 	"github.com/alekzonder/onedeploy/internal/api"
 	"github.com/alekzonder/onedeploy/internal/params"
+	"github.com/alekzonder/onedeploy/internal/testmods"
 )
 
 func removeTask() api.Task {
@@ -320,5 +321,121 @@ func TestModuleRequestCarriesNoModifiedKey(t *testing.T) {
 	entries, err := ReadJournal(ta.cfg.Paths.State, 1)
 	if err != nil || len(entries) != 1 || entries[0].To == nil || !entries[0].To.Modified {
 		t.Errorf("journal: %+v %v", entries, err)
+	}
+}
+
+func slotTask(kind, slot, version string) api.Task {
+	t := releaseTask(version, nil)
+	t.Kind, t.Slot = kind, slot
+	if kind == "remove" {
+		t.Spec = nil
+	}
+	return t
+}
+
+func TestAgentRunsASlotBesideThePlainService(t *testing.T) {
+	m := newMaster(t)
+	ta := startAgent(t, m, testConfig(t, t.TempDir()))
+	m.online()
+	if r := m.run(releaseTask("1", nil), nil); !r.OK {
+		t.Fatalf("plain: %+v", r)
+	}
+	if r := m.run(slotTask("release", "7", "7"), nil); !r.OK {
+		t.Fatalf("slot: %+v", r)
+	}
+	base := filepath.Join(ta.cfg.Paths.State, "services", "crafter", "testing")
+	for _, p := range []string{"web/released", "web.json", "web@7/released", "web@7.json"} {
+		if _, err := os.Stat(filepath.Join(base, p)); err != nil {
+			t.Errorf("%s: %v", p, err)
+		}
+	}
+	calls, err := os.ReadFile(filepath.Join(base, "web@7", "calls"))
+	if err != nil || strings.TrimSpace(string(calls)) != "release web@7 7" {
+		t.Errorf("calls of the slot: %q %v", calls, err)
+	}
+	waitFor(t, "both units are reported", func() bool {
+		got, _ := m.st.AgentServices("crafter", "testing")
+		rows := got["web1"]
+		return len(rows) == 2 && rows[0].Service == "web" && rows[0].Slot == "" && rows[0].Released.Artifact.Version == "1" &&
+			rows[1].Service == "web" && rows[1].Slot == "7" && rows[1].Released.Artifact.Version == "7"
+	})
+	entries, err := ReadJournal(ta.cfg.Paths.State, 0)
+	if err != nil || len(entries) != 2 || entries[0].Slot != "7" || entries[1].Slot != "" {
+		t.Errorf("journal: %+v %v", entries, err)
+	}
+}
+
+func TestAgentRemovesTheThreePathsOfASlot(t *testing.T) {
+	m := newMaster(t)
+	ta := startAgent(t, m, testConfig(t, t.TempDir()))
+	m.online()
+	if r := m.run(releaseTask("1", nil), nil); !r.OK {
+		t.Fatalf("plain: %+v", r)
+	}
+	if r := m.run(slotTask("release", "7", "7"), nil); !r.OK {
+		t.Fatalf("slot: %+v", r)
+	}
+	base := filepath.Join(ta.cfg.Paths.State, "services", "crafter", "testing")
+	if err := os.MkdirAll(filepath.Join(base, "web@7.secrets", "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(base, "web@7.secrets", "x", "1"), []byte("v"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if r := m.run(slotTask("remove", "7", ""), nil); !r.OK {
+		t.Fatalf("remove: %+v", r)
+	}
+	for _, p := range []string{"web@7", "web@7.json", "web@7.secrets"} {
+		if _, err := os.Stat(filepath.Join(base, p)); !os.IsNotExist(err) {
+			t.Errorf("%s is still there: %v", p, err)
+		}
+	}
+	for _, p := range []string{"web", "web.json"} {
+		if _, err := os.Stat(filepath.Join(base, p)); err != nil {
+			t.Errorf("the plain %s: %v", p, err)
+		}
+	}
+	entries, err := ReadJournal(ta.cfg.Paths.State, 1)
+	if err != nil || len(entries) != 1 || entries[0].Action != "remove" || entries[0].Service != "web" ||
+		entries[0].Slot != "7" || !entries[0].OK {
+		t.Errorf("journal: %+v %v", entries, err)
+	}
+}
+
+func TestTaskWithSlotIsRefusedWhenTheModuleHasNoSlots(t *testing.T) {
+	m := newMaster(t)
+	cfg := testConfig(t, t.TempDir())
+	dir, err := testmods.BuildFakeNoSlots()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Paths.Modules = dir
+	startAgent(t, m, cfg)
+	m.online()
+	const want = "service web: module fake does not run several versions of a service (keep_versions)"
+	for _, kind := range []string{"release", "check", "prepare", "status"} {
+		r := m.run(slotTask(kind, "7", "7"), nil)
+		if r.OK || r.Error != want {
+			t.Errorf("%s: %+v", kind, r)
+		}
+	}
+	base := filepath.Join(cfg.Paths.State, "services", "crafter", "testing")
+	for _, p := range []string{"web@7", "web@7.json", "web", "web.json"} {
+		if _, err := os.Stat(filepath.Join(base, p)); !os.IsNotExist(err) {
+			t.Errorf("%s exists: %v", p, err)
+		}
+	}
+}
+
+func TestAgentRefusesABadSlotName(t *testing.T) {
+	m := newMaster(t)
+	ta := startAgent(t, m, testConfig(t, t.TempDir()))
+	m.online()
+	r := m.run(slotTask("release", "../x", "7"), nil)
+	if r.OK || !strings.Contains(r.Error, `slot name "../x"`) {
+		t.Errorf("result: %+v", r)
+	}
+	if _, err := os.Stat(filepath.Join(ta.cfg.Paths.State, "services", "crafter", "x")); !os.IsNotExist(err) {
+		t.Errorf("something was created outside the pair: %v", err)
 	}
 }
