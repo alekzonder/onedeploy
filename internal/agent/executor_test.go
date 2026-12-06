@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -399,6 +400,24 @@ func TestAgentRemovesTheThreePathsOfASlot(t *testing.T) {
 	if err != nil || len(entries) != 1 || entries[0].Action != "remove" || entries[0].Service != "web" ||
 		entries[0].Slot != "7" || !entries[0].OK {
 		t.Errorf("journal: %+v %v", entries, err)
+	}
+}
+
+func TestUnitsSkipsFilesWithBadNames(t *testing.T) {
+	l := local{root: t.TempDir()}
+	pair := api.Pair{Product: "crafter", Environment: "testing"}
+	dir := l.pairDir(pair)
+	if err := os.MkdirAll(filepath.Join(dir, "dir@7.json"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"web.json", "web@7.json", "x@Bad.json", "Bad.json", "x@.json", "@7.json", "web@7", "notes.txt"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := l.units(pair)
+	if want := []unit{{"web", ""}, {"web", "7"}}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("units %+v %v, want %+v", got, err, want)
 	}
 }
 

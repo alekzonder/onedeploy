@@ -118,9 +118,23 @@ type world struct {
 	agentModules map[string]string
 }
 
+// agentTimeout is the master's agent_timeout in the tests: long enough
+// that a slow status report under -race does not turn an agent offline.
+const agentTimeout = "5s"
+
+// offlineAgentTimeout is agent_timeout where a test waits for an agent to
+// go offline.
+const offlineAgentTimeout = "2s"
+
 func newWorld(t *testing.T) *world {
 	t.Helper()
-	w := newMaster(t, "info", "testing: { deploy: approve }")
+	return newWorldTimeout(t, agentTimeout)
+}
+
+// newWorldTimeout is newWorld with the master's agent_timeout.
+func newWorldTimeout(t *testing.T, timeout string) *world {
+	t.Helper()
+	w := newMasterYAML(t, "info", shopBody("testing: { deploy: approve }", ""), "", timeout)
 	// The master runs automation; these tests plan and apply by hand, so
 	// both environments are on hold from the start (automation is covered
 	// by TestE2EAutomation) and the plans name their source (--release
@@ -143,16 +157,21 @@ func newMaster(t *testing.T, logLevel, testing string) *world {
 // empty: none.
 func newMasterWith(t *testing.T, logLevel, testing, lines string) *world {
 	t.Helper()
-	return newMasterYAML(t, logLevel, fmt.Sprintf(`%s    environments:
+	return newMasterYAML(t, logLevel, shopBody(testing, lines), "", agentTimeout)
+}
+
+// shopBody is the body of the product shop of newMasterWith.
+func shopBody(testing, lines string) string {
+	return fmt.Sprintf(`%s    environments:
       %s
       production: { deploy: approve, after: testing }
-`, lines, testing), "")
+`, lines, testing)
 }
 
 // newMasterYAML starts a master whose product shop has the body given
-// (its lines indented by four spaces) and whose server.yaml ends with
-// extra (top-level sections; may be empty).
-func newMasterYAML(t *testing.T, logLevel, shop, extra string) *world {
+// (its lines indented by four spaces), whose server.yaml ends with extra
+// (top-level sections; may be empty) and whose agent_timeout is timeout.
+func newMasterYAML(t *testing.T, logLevel, shop, extra, timeout string) *world {
 	t.Helper()
 	mods, err := testmods.BuildFake()
 	if err != nil {
@@ -168,12 +187,12 @@ paths:
   data: data
 log:
   level: %s
-agent_timeout: 2s
+agent_timeout: %s
 step_timeout: 30s
 check_timeout: 20s
 products:
   shop:
-%s%s`, logLevel, shop, extra))
+%s%s`, logLevel, timeout, shop, extra))
 	w.user = w.token("--kind", "user", "--name", "alice")
 	w.startMaster()
 	t.Setenv("ONEDEPLOY_SERVER", w.url)
@@ -454,7 +473,7 @@ func (w *world) apply(out string) (int, string) {
 }
 
 func TestE2E(t *testing.T) {
-	w := newWorld(t)
+	w := newWorldTimeout(t, offlineAgentTimeout) // it takes agent b offline
 	w.startAgent("a", "shop/testing")
 	w.startAgent("b", "shop/testing")
 	w.startAgent("c", "shop/production")

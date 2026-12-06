@@ -144,11 +144,13 @@ func (p *Planner) Prepare(ctx context.Context, product, environment string, src 
 	if err != nil {
 		return nil, err
 	}
-	p.keep(t, src.Kind, desired, reports)
-	b, err := p.newBuild(product, environment, t.state)
+	agents, err := p.pairAgents(product, environment)
 	if err != nil {
 		return nil, err
 	}
+	keptWarnings := p.keep(t, src.Kind, desired, reports, agents)
+	b := p.newBuild(product, environment, t.state, agents)
+	b.warnings = append(b.warnings, keptWarnings...)
 	var running *state.State
 	if desired != nil {
 		running = desired.State
@@ -187,11 +189,7 @@ func (p *Planner) Prepare(ctx context.Context, product, environment string, src 
 	return plan, nil
 }
 
-func (p *Planner) newBuild(product, environment string, target *state.State) (*build, error) {
-	agents, err := p.pairAgents(product, environment)
-	if err != nil {
-		return nil, err
-	}
+func (p *Planner) newBuild(product, environment string, target *state.State, agents []api.Agent) *build {
 	online := map[string]bool{}
 	for _, a := range agents {
 		online[a.Name] = p.online(a)
@@ -201,7 +199,7 @@ func (p *Planner) newBuild(product, environment string, target *state.State) (*b
 		agents: agents, online: online, placed: Place(target, agents), units: units(target),
 		runnable: map[string][]state.Unit{}, timeoutMS: p.cfg.CheckTimeout.Milliseconds(),
 		details: map[string][]string{}, answers: map[key]*answers{}, unresolved: map[string]bool{},
-	}, nil
+	}
 }
 
 // units are the units of every service of the target, by service.

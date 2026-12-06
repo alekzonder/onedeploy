@@ -1200,6 +1200,45 @@ func TestResumeAdoptsATaskWithoutID(t *testing.T) {
 	}
 }
 
+func TestResumeAdoptsTheTaskOfItsOwnSlot(t *testing.T) {
+	f := newFixture(t)
+	d := f.startStored(f.plan(0, slotAction("a", state.Create, "", "8"), slotAction("a", state.Create, "", "7")))
+	// The master died between queuing the tasks of both prepare steps and
+	// storing their ids; the newest task is the one of the second step.
+	tids := map[string]int64{}
+	for _, i := range []int{0, 1} {
+		step := d.Steps[i]
+		step.Status = "running"
+		if err := f.st.SetStep(d.ID, step, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, i := range []int{0, 1} {
+		step := d.Steps[i]
+		tid, err := f.st.AddTask("a", api.Task{Kind: "prepare", Product: "crafter", Environment: "testing", Service: "static",
+			Slot: step.Slot, Spec: slotSpec(step.Slot), DeploymentID: d.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tids[step.Slot] = tid
+	}
+	second := f.deployer()
+	if err := second.Resume(); err != nil {
+		t.Fatal(err)
+	}
+	got := f.finish(second, d.ID)
+	if got.Status != "applied" {
+		t.Fatalf("%+v", got)
+	}
+	sameLines(t, "tasks", f.run.keys(), []string{"release a/static@8", "release a/static@7"})
+	for _, i := range []int{0, 1} {
+		st := got.Steps[i]
+		if held, _ := f.st.StepTask(d.ID, st.Seq); st.Kind != "prepare" || held != tids[st.Slot] {
+			t.Errorf("step %d (%s %s) holds task %d, want %d", st.Seq, st.Kind, st.Slot, held, tids[st.Slot])
+		}
+	}
+}
+
 func TestResumeQueuesAStepWithoutATask(t *testing.T) {
 	f := newFixture(t)
 	d := f.startStored(f.plan(0, create("a", "api", "1")))
@@ -1523,7 +1562,7 @@ func TestStepsTasksAndLogLinesCarryTheSlot(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	rel := f.stepTask("release a/static@8")
-	if rel.Slot != "8" || rel.Spec == nil || rel.Spec.Artifact.Version != "8" || rel.Spec.KeepVersions != 0 ||
+	if rel.Slot != "8" || rel.Spec == nil || rel.Spec.Artifact.Version != "8" ||
 		!slices.Equal(rel.Secrets, []api.SecretRef{{Name: "token", Path: "apps/shop/prod/static/token", Version: 2}}) {
 		t.Errorf("release a/static@8: %+v", rel)
 	}

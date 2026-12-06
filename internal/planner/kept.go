@@ -43,25 +43,51 @@ func keptOf(target state.Service, base *state.Service, released func(version str
 }
 
 // keep sets Kept of every service of the target: for kinds auto, latest, release and revision always by keptOf
-// (what the source wrote is dropped); for file by keptOf only where Kept is nil; for retry nothing.
-func (p *Planner) keep(t *target, kind string, desired *store.RevisionRow, reports map[string][]api.ServiceStatus) {
+// (what the source wrote is dropped); for file by keptOf only where Kept is nil; for retry nothing. Only
+// the reports of the agents count. It returns the warnings of a file's kept that leaves out the version
+// that runs now.
+func (p *Planner) keep(t *target, kind string, desired *store.RevisionRow, reports map[string][]api.ServiceStatus,
+	agents []api.Agent) []string {
 	if kind == SourceRetry {
-		return
+		return nil
 	}
+	ours := make(map[string][]api.ServiceStatus, len(agents))
+	for _, a := range agents {
+		ours[a.Name] = reports[a.Name]
+	}
+	var warnings []string
 	for _, name := range slices.Sorted(maps.Keys(t.state.Services)) {
 		svc := t.state.Services[name]
-		if kind == SourceFile && svc.Kept != nil {
-			continue
-		}
 		var base *state.Service
 		if desired != nil {
 			if b, ok := desired.State.Services[name]; ok {
 				base = &b
 			}
 		}
-		svc.Kept = keptOf(svc, base, func(version string) bool { return releasedSlot(reports, name, version) })
+		released := func(version string) bool { return releasedSlot(ours, name, version) }
+		if kind == SourceFile && svc.Kept != nil {
+			if runningNotKept(svc, base, released) {
+				warnings = append(warnings, fmt.Sprintf("service %s: version %s runs now and is not in kept: "+
+					"its slot is removed; delete the key kept to have the list computed", name, base.Artifact.Version))
+			}
+			continue
+		}
+		svc.Kept = keptOf(svc, base, released)
 		t.state.Services[name] = svc
 	}
+	return warnings
+}
+
+// runningNotKept reports whether a service of a file, with its kept as
+// written, changes the version and leaves out the version of the desired
+// revision, which had keep_versions and whose slot was released: the slot
+// of the version that runs now would be removed.
+func runningNotKept(svc state.Service, base *state.Service, released func(version string) bool) bool {
+	if svc.KeepVersions == 0 || base == nil || base.KeepVersions == 0 {
+		return false
+	}
+	v := base.Artifact.Version
+	return svc.Artifact.Version != v && !slices.Contains(svc.KeptVersions(), v) && released(v)
 }
 
 // releasedSlot reports whether an agent's stored report has the slot of

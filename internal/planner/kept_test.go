@@ -119,6 +119,18 @@ func TestFileKeptIsUsedAsWritten(t *testing.T) {
 		t.Errorf("kept: []: actions\n got %s\nwant %s", got, want)
 	}
 
+	// kept: with no value is the empty list too, not the absent key.
+	p = f.build(t, fileSource(keepState("8", 2, "")+"    kept:\n"))
+	if p == nil {
+		t.Fatal("kept: with no value: nothing to change")
+	}
+	if got := keptVersions(p.Target.Services["static"].Kept); got != "" {
+		t.Errorf("kept: with no value: kept %q", got)
+	}
+	if got, want := describeActions(p), "a/static@8:none[] a/static@6:remove[] a/static@7:remove[]"; got != want {
+		t.Errorf("kept: with no value: actions\n got %s\nwant %s", got, want)
+	}
+
 	// Without the key kept is computed (the params change so that there
 	// is a plan to look at).
 	p = f.build(t, fileSource(strings.Replace(keepState("8", 2, ""), "port: 80", "port: 81", 1)))
@@ -133,6 +145,86 @@ func TestFileKeptIsUsedAsWritten(t *testing.T) {
 	if got, want := describeActions(p), "a/static@8:none[] a/static@4:create[] a/static@6:remove[] a/static@7:remove[]"; got != want {
 		t.Errorf("kept 4: actions\n got %s\nwant %s", got, want)
 	}
+}
+
+func TestFileKeptWithoutTheRunningVersionWarns(t *testing.T) {
+	f := newFixture(t)
+	f.agent(t, "a", nil, slotModule())
+	desired := keepState("8", 2, `[{version: "7"}, {version: "6"}]`)
+	f.revision(t, desired)
+	f.runs(t, "a", desired)
+
+	// The exported file with the version changed by hand.
+	p := f.build(t, fileSource(keepState("9", 2, `[{version: "7"}, {version: "6"}]`)))
+	want := []string{"service static: version 8 runs now and is not in kept: its slot is removed; delete the key kept to have the list computed"}
+	if !slices.Equal(p.Warnings, want) {
+		t.Errorf("warnings %q, want %q", p.Warnings, want)
+	}
+	if p.Status != StatusReady {
+		t.Errorf("status %q", p.Status)
+	}
+	if got, want := describeActions(p), "a/static@9:create[] a/static@7:none[] a/static@6:none[] a/static@8:remove[]"; got != want {
+		t.Errorf("actions\n got %s\nwant %s", got, want)
+	}
+
+	// Without the key kept is computed: 8 is kept, no warning.
+	p = f.build(t, fileSource(keepState("9", 2, "")))
+	if len(p.Warnings) != 0 {
+		t.Errorf("no key: warnings %q", p.Warnings)
+	}
+	if got := keptVersions(p.Target.Services["static"].Kept); got != "8 7" {
+		t.Errorf("no key: kept %q, want 8 7", got)
+	}
+
+	// The version unchanged: what the file keeps is no surprise.
+	p = f.build(t, fileSource(keepState("8", 2, `[{version: "7"}]`)))
+	if len(p.Warnings) != 0 {
+		t.Errorf("same version: warnings %q", p.Warnings)
+	}
+}
+
+func TestKeptCountsOnlyTheAgentsOfThePlan(t *testing.T) {
+	f := newFixture(t)
+	f.agent(t, "a", nil, slotModule())
+	f.agent(t, "off", nil, slotModule())
+	f.revision(t, keepState("8", 2, `[{version: "7"}]`))
+	f.runs(t, "a", keepState("8", 1, ""))
+	f.runs(t, "off", keepState("8", 2, `[{version: "7"}]`))
+	if err := f.st.SetAgentDisabled("off", true); err != nil {
+		t.Fatal(err)
+	}
+	n := f.keepRelease(t, "9", 2)
+	p := f.build(t, Source{Kind: SourceRelease, Release: n})
+	if got := keptVersions(p.Target.Services["static"].Kept); got != "8" {
+		t.Errorf("kept %q, want 8: only the disabled agent has 7", got)
+	}
+}
+
+func TestKeptWithUnknownStatusIsNotDropped(t *testing.T) {
+	f := newFixture(t)
+	f.agent(t, "a", nil, slotModule())
+	desired := keepState("8", 2, `[{version: "7"}, {version: "6"}]`)
+	f.revision(t, desired)
+	f.runs(t, "a", desired)
+	f.run.set("a", "static@6", "check", missing())
+	f.run.set("a", "static@6", "status", api.TaskResult{Error: "docker is not running"})
+	p := f.build(t, fileSource(strings.Replace(keepState("8", 2, ""), "port: 80", "port: 81", 1)))
+	if got := keptVersions(p.Target.Services["static"].Kept); got != "7 6" {
+		t.Errorf("kept %q, want 7 6", got)
+	}
+	if len(p.Warnings) != 0 {
+		t.Errorf("warnings %q", p.Warnings)
+	}
+	if p.Status != StatusFailed {
+		t.Errorf("status %q, want failed", p.Status)
+	}
+	for _, a := range p.Actions {
+		if a.Slot == "6" && a.Action == state.Remove {
+			t.Errorf("static@6 is removed: %+v", a)
+		}
+	}
+	wantCheck(t, p, "state", "service static@6 on a: status: docker is not running")
+	wantCheck(t, p, "artifact")
 }
 
 func TestTheDesiredRevisionPlannedAgainIsNothingToChange(t *testing.T) {

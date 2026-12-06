@@ -175,6 +175,61 @@ func TestAgentWritesSecretFiles(t *testing.T) {
 	}
 }
 
+// TestTwoSlotsHaveTheirOwnSecrets: each slot of a service has its own
+// secrets directory; removing one leaves the other's.
+func TestTwoSlotsHaveTheirOwnSecrets(t *testing.T) {
+	m := newMaster(t)
+	r := &fakeReader{values: map[string]map[int]string{dbPath: {1: "one", 2: "two"}}}
+	ta := startAgent(t, m, testConfig(t, t.TempDir()), withReader(r))
+	m.online()
+	slotSecretTask := func(kind, version string, secret int) api.Task {
+		task := secretTask(kind, version, state.Secrets{"db_password": secret})
+		task.Slot = version
+		if kind == "remove" {
+			task.Spec, task.Secrets = nil, nil
+		}
+		return task
+	}
+	for _, task := range []api.Task{slotSecretTask("release", "7", 1), slotSecretTask("release", "8", 2)} {
+		if res := m.run(task, nil); !res.OK {
+			t.Fatalf("release web@%s: %+v", task.Slot, res)
+		}
+	}
+	base := filepath.Join(ta.cfg.Paths.State, "services", "crafter", "testing")
+	files := func(unit string) []string {
+		t.Helper()
+		var out []string
+		_ = filepath.WalkDir(filepath.Join(base, unit+".secrets"), func(path string, d os.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				data, _ := os.ReadFile(path)
+				rel, _ := filepath.Rel(base, path)
+				out = append(out, rel+"="+string(data))
+			}
+			return nil
+		})
+		return out
+	}
+	want7, want8 := []string{"web@7.secrets/db_password/1=one"}, []string{"web@8.secrets/db_password/2=two"}
+	if got := files("web@7"); !slices.Equal(got, want7) {
+		t.Errorf("web@7: %q, want %q", got, want7)
+	}
+	if got := files("web@8"); !slices.Equal(got, want8) {
+		t.Errorf("web@8: %q, want %q", got, want8)
+	}
+	if got := files("web"); got != nil {
+		t.Errorf("the plain service has secrets: %q", got)
+	}
+	if res := m.run(slotSecretTask("remove", "7", 0), nil); !res.OK {
+		t.Fatalf("remove web@7: %+v", res)
+	}
+	if got := files("web@7"); got != nil {
+		t.Errorf("web@7 after its remove: %q", got)
+	}
+	if got := files("web@8"); !slices.Equal(got, want8) {
+		t.Errorf("web@8 after the remove of web@7: %q, want %q", got, want8)
+	}
+}
+
 // TestAgentStatusWithSecrets: status and check get the secrets directory
 // and versions and read nothing from the provider; the released versions
 // are converged, in a status task and in the periodic report.

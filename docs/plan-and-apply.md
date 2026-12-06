@@ -188,6 +188,11 @@ Warnings do not fail a plan; they are shown with it:
   would have to be created or updated: `service dev-static: kept version 5
   is gone from the registry and is not kept`, see [a kept version that is
   gone](#a-kept-version-that-is-gone).
+- a state file that changes the version of a `keep_versions` service and
+  whose `kept` leaves out the version that runs now (its slot is removed):
+  `service static: version 8 runs now and is not in kept: its slot is
+  removed; delete the key kept to have the list computed`, see [the manual
+  mode](#the-manual-mode).
 
 ### Reading a plan
 
@@ -291,8 +296,10 @@ the revision rolled back to did not have it.
 2. The candidates are the version of the base, then its `kept`, in that
    order.
 3. A candidate stays only when **at least one agent recorded a successful
-   release of the slot of that version**. A version whose release failed
-   never enters the list, so it does not fail the next deployments.
+   release of the slot of that version** (an agent of the environment that
+   is not disabled: the agents the plan is made for). A version whose
+   release failed never enters the list, so it does not fail the next
+   deployments.
 4. `kept` of the target is the first `N` candidates left, without the
    version of the target and without repeats.
 
@@ -347,8 +354,9 @@ computed from the new desired revision, so the version does not come back.
 A version written into `kept` brings it back: its slot is created where no
 agent runs it.
 
-A state file keeps `kept` as written, also `kept: []`; delete the key to
-have the master compute it.
+A state file keeps `kept` as written, also `kept: []`; `kept:` with no
+value, left when you delete its last entry, keeps none as well. Delete the
+key to have the master compute it.
 
 ### What this does not do
 
@@ -615,7 +623,10 @@ way.
 
 For a service with `keep_versions`, the file's `kept` is used as written;
 without the key the master computes it (see [removing a kept version by
-hand](#removing-a-kept-version-by-hand)).
+hand](#removing-a-kept-version-by-hand)). When you change the version of a
+`keep_versions` service in an exported file, delete the key `kept` so that
+the list is computed: the exported list does not hold the version that runs
+now, and as written it would remove that version's slot (the plan warns).
 
 The next plan from a release goes back to what the release says: a manual
 change lasts until the next release is applied. Applying the file puts the

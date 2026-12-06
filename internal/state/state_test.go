@@ -354,6 +354,7 @@ func TestParseKeptRejects(t *testing.T) {
 	for doc, want := range map[string]string{
 		head + "    keep_versions: 2\n    kept:\n      - { version: 7 }\n":                  `^state: line \d+: kept version must be a quoted string, got "7"$`,
 		head + "    keep_versions: 2\n    kept:\n      - { version: \"7\", colour: red }\n": `^state: line \d+: kept: unknown key "colour"$`,
+		head + "    keep_versions: 2\n    kept:\n      - \"7\"\n":                           `^state: line \d+: an entry of kept must be a mapping$`,
 	} {
 		_, err := Parse([]byte(doc))
 		if err == nil || !regexp.MustCompile(want).MatchString(err.Error()) {
@@ -373,6 +374,36 @@ func TestKeptEmptyIsNotAbsent(t *testing.T) {
 	}
 	if k := without.Services["s"].Kept; k != nil {
 		t.Errorf("no key reads as %#v", k)
+	}
+	// kept: with no value (left behind after its last entry was deleted)
+	// is the empty list too.
+	for _, doc := range []string{head + "    keep_versions: 2\n    kept:\n", head + "    keep_versions: 2\n    kept: ~\n"} {
+		null, err := Parse([]byte(doc))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if k := null.Services["s"].Kept; k == nil || len(k) != 0 {
+			t.Errorf("%q reads as %#v", doc, k)
+		}
+	}
+}
+
+func TestSameReleaseIgnoresKeepVersionsAndKept(t *testing.T) {
+	a := Service{Module: "m", Artifact: Artifact{Ref: "r", Version: "8"}}
+	b := a
+	b.KeepVersions, b.Kept = 2, []Kept{{Version: "7"}}
+	if !a.SameRelease(b) || !b.SameRelease(a) {
+		t.Error("keep_versions and kept count in SameRelease")
+	}
+	if f := ReleaseFields("s", a, b); len(f) != 0 {
+		t.Errorf("release fields %q", f)
+	}
+	if a.Equal(b) {
+		t.Error("keep_versions and kept do not count in Equal")
+	}
+	b.Artifact.Version = "9"
+	if a.SameRelease(b) {
+		t.Error("another version is the same release")
 	}
 }
 

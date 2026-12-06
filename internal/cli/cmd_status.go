@@ -163,6 +163,12 @@ func printEnvironmentStatus(w io.Writer, st api.EnvironmentStatus) error {
 	if st.Automation != nil || st.AutomationWaiting != "" || st.Hold != nil {
 		tw.line("  automation: %s", automationLine(st))
 	}
+	slotted := map[string]bool{}
+	for _, ag := range st.Agents {
+		for _, svc := range ag.Services {
+			slotted[svc.Service] = slotted[svc.Service] || svc.Slot != ""
+		}
+	}
 	for _, ag := range st.Agents {
 		seen := "online"
 		if !ag.Online {
@@ -174,7 +180,7 @@ func printEnvironmentStatus(w io.Writer, st api.EnvironmentStatus) error {
 		}
 		for _, svc := range ag.Services {
 			tw.row("    "+state.UnitName(svc.Service, svc.Slot), artifactOrDash(svc.Desired), artifactOrDash(svc.Actual),
-				fmt.Sprintf("%d/%d", svc.Serving, svc.Wanted), serviceNote(svc, st.Pins))
+				fmt.Sprintf("%d/%d", svc.Serving, svc.Wanted), serviceNote(svc, st.Pins, slotted[svc.Service]))
 		}
 	}
 	if len(st.Agents) == 0 {
@@ -242,11 +248,11 @@ func automationText(a *api.AutomationStatus, st api.EnvironmentStatus) string {
 }
 
 // serviceNote is why a unit is not in sync, after "pinned <version>"
-// when the service is pinned; a slot shows the pin only when its desired
-// version is the pinned one.
-func serviceNote(svc api.ServiceSync, pins map[string]string) string {
+// when the service is pinned; a row of a service with slots (slotted)
+// shows the pin only when its desired version is the pinned one.
+func serviceNote(svc api.ServiceSync, pins map[string]string, slotted bool) string {
 	v, pinned := pins[svc.Service]
-	if svc.Slot != "" && (svc.Desired == nil || svc.Desired.Version != v) {
+	if slotted && (svc.Desired == nil || svc.Desired.Version != v) {
 		pinned = false
 	}
 	switch {

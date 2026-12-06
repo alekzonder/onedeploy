@@ -87,7 +87,7 @@ func TestE2ESecrets(t *testing.T) {
 notify:
   enabled: true
   command: %s
-`, ts.URL, masterTokenFile, filepath.Join(testmods.FakeOnenotify(), "onenotify")))
+`, ts.URL, masterTokenFile, filepath.Join(testmods.FakeOnenotify(), "onenotify")), agentTimeout)
 	w.agentExtra = fmt.Sprintf("secrets:\n  provider: openbao\n  params:\n    addr: %s\n    token_file: %s\n", ts.URL, tokenFile)
 	w.startAgent("t", "shop/testing")
 	w.waitFor("agent t online", func() bool { return w.listAgents()["t"].Online })

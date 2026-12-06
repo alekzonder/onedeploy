@@ -158,8 +158,9 @@ from what ran just before, by the rule in [versions side by
 side](/plan-and-apply#versions-side-by-side). A person writes it only in a
 state file given to a plan (`plan -f`), to drop a kept version or bring one
 back, see [versions side by side](/plan-and-apply#versions-side-by-side).
-`kept: []` there means "keep none"; without the key the master computes the
-list.
+`kept: []` there means "keep none", and so does `kept:` with no value (what
+is left when its last entry is deleted); only without the key the master
+computes the list.
 
 ## How values in params are read
 

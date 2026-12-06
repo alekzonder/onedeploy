@@ -236,6 +236,9 @@ func Parse(data []byte) (*State, error) {
 	if s.Format != Format {
 		return nil, fmt.Errorf("unsupported state format %d", s.Format)
 	}
+	if err := nullKeptIsEmpty(data, &s); err != nil {
+		return nil, err
+	}
 	if err := s.validate(); err != nil {
 		return nil, fmt.Errorf("state: %w", err)
 	}
@@ -252,6 +255,28 @@ func Parse(data []byte) (*State, error) {
 		s.Services[name] = svc
 	}
 	return &s, nil
+}
+
+// nullKeptIsEmpty makes the key kept written without a value (kept: left
+// behind after its last entry was deleted) the empty list, as kept: [];
+// the decoder reads it as nil, which means the key is absent.
+func nullKeptIsEmpty(data []byte, s *State) error {
+	var nodes struct {
+		Services map[string]struct {
+			Kept yaml.Node `yaml:"kept"`
+		} `yaml:"services"`
+	}
+	if err := yaml.Unmarshal(data, &nodes); err != nil {
+		return fmt.Errorf("state: %w", spec.YAMLError(err))
+	}
+	for name, n := range nodes.Services {
+		svc, ok := s.Services[name]
+		if ok && svc.Kept == nil && n.Kept.Kind == yaml.ScalarNode && n.Kept.Tag == "!!null" {
+			svc.Kept = []Kept{}
+			s.Services[name] = svc
+		}
+	}
+	return nil
 }
 
 func (s *State) validate() error {
@@ -378,19 +403,25 @@ func (s Service) Equal(o Service) bool {
 // SameRelease reports whether two services are the same release on a host:
 // the same module, artifact ref and version, secrets and params, which is
 // everything a module is given. Where is placement, not part of a release,
-// and does not count; like Equal, the artifact's revision does not count
-// either. A recorded release is compared with a desired service by
-// SameRelease, while Equal and ContentHash keep covering where (a change of
-// where alone is a new revision of the desired state).
+// and does not count, nor do keep_versions and kept (a module is given one
+// unit); like Equal, the artifact's revision does not count either. A
+// recorded release is compared with a desired service by SameRelease,
+// while Equal and ContentHash keep covering where (a change of where alone
+// is a new revision of the desired state).
 func (s Service) SameRelease(o Service) bool {
 	s.Where, o.Where = nil, nil
+	s.KeepVersions, o.KeepVersions = 0, 0
+	s.Kept, o.Kept = nil, nil
 	return s.Equal(o)
 }
 
 // ReleaseFields names the fields of a release that differ between two
-// services, as Diff names them, without where; empty when SameRelease.
+// services, as Diff names them, without where, keep_versions and kept;
+// empty when SameRelease.
 func ReleaseFields(name string, from, to Service) []string {
 	from.Where, to.Where = nil, nil
+	from.KeepVersions, to.KeepVersions = 0, 0
+	from.Kept, to.Kept = nil, nil
 	return Diff(map[string]Service{name: from}, map[string]Service{name: to})[0].Fields
 }
 

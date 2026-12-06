@@ -881,6 +881,19 @@ func TestStatusShowsUnits(t *testing.T) {
 	if !strings.HasSuffix(lines[3], "1/1  pinned 8") || strings.Contains(lines[4]+lines[5], "pinned") {
 		t.Errorf("pin:\n%s", out)
 	}
+
+	// The plain row the service left when it got keep_versions is not the
+	// pinned version.
+	old := artAt("5", "")
+	ag := &st.Agents[0]
+	ag.Services = append(ag.Services, api.ServiceSync{Service: "dev-static", Actual: &old, Serving: 1, Wanted: 1,
+		Reason: "not in the desired revision"})
+	answers["GET /api/v1/products/crafter/environments/testing"] = st
+	_, out, _ = e.exec("", "status", "crafter", "testing")
+	lines = strings.Split(trimLines(out), "\n")
+	if !strings.HasSuffix(lines[3], "1/1  pinned 8") || !strings.HasSuffix(lines[6], "1/1  not in the desired revision") {
+		t.Errorf("pin with a plain row:\n%s", out)
+	}
 }
 
 const staticAt7 = `format: 1
