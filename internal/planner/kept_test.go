@@ -181,6 +181,14 @@ func TestFileKeptWithoutTheRunningVersionWarns(t *testing.T) {
 	if len(p.Warnings) != 0 {
 		t.Errorf("same version: warnings %q", p.Warnings)
 	}
+
+	// Another image: a computed list would not keep 8 either, so the hint
+	// would be wrong and there is no warning.
+	other := strings.Replace(keepState("9", 2, `[{version: "7"}]`), "ref: img/web", "ref: img/other", 1)
+	p = f.build(t, fileSource(other))
+	if len(p.Warnings) != 0 {
+		t.Errorf("another ref: warnings %q", p.Warnings)
+	}
 }
 
 func TestKeptCountsOnlyTheAgentsOfThePlan(t *testing.T) {

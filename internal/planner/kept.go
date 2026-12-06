@@ -81,9 +81,11 @@ func (p *Planner) keep(t *target, kind string, desired *store.RevisionRow, repor
 // runningNotKept reports whether a service of a file, with its kept as
 // written, changes the version and leaves out the version of the desired
 // revision, which had keep_versions and whose slot was released: the slot
-// of the version that runs now would be removed.
+// of the version that runs now would be removed. A file that changes the
+// image too is not one: a computed list would not keep that version
+// either (see keptOf).
 func runningNotKept(svc state.Service, base *state.Service, released func(version string) bool) bool {
-	if svc.KeepVersions == 0 || base == nil || base.KeepVersions == 0 {
+	if svc.KeepVersions == 0 || base == nil || base.KeepVersions == 0 || base.Artifact.Ref != svc.Artifact.Ref {
 		return false
 	}
 	v := base.Artifact.Version
