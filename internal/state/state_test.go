@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -30,8 +31,13 @@ func TestParseStateExample(t *testing.T) {
 	if dev.Artifact.Version != "14" || dev.Secrets["db_password"] != 3 || dev.Where["role"] != "web" {
 		t.Fatalf("dev: %+v", dev)
 	}
-	if len(s.Services) != 3 {
+	if len(s.Services) != 4 {
 		t.Fatalf("%d services", len(s.Services))
+	}
+	ds := s.Services["dev-static"]
+	if want := []Kept{{Version: "13", Revision: ds.Kept[0].Revision}, {Version: "12"}}; ds.KeepVersions != 2 ||
+		ds.Kept[0].Revision == "" || !reflect.DeepEqual(ds.Kept, want) {
+		t.Fatalf("dev-static: %+v", ds)
 	}
 }
 
@@ -323,5 +329,115 @@ func TestShortCommit(t *testing.T) {
 	}
 	if got := CommitText("жжжжжжжж", true); got != "жжжжжжж, modified tree" {
 		t.Errorf("CommitText %q", got)
+	}
+}
+
+func TestParseKeptRejects(t *testing.T) {
+	const prefix = "state: service \"s\": "
+	cases := []struct{ name, doc, want string }{
+		{"kept without keep_versions", head + "    kept: [{version: \"7\"}]\n", prefix + "kept needs keep_versions"},
+		{"too many", head + "    keep_versions: 2\n    kept: [{version: \"7\"}, {version: \"6\"}, {version: \"5\"}]\n",
+			prefix + "kept lists 3 versions, keep_versions is 2"},
+		{"repeated", head + "    keep_versions: 2\n    kept: [{version: \"7\"}, {version: \"7\"}]\n", prefix + `kept version "7" is repeated`},
+		{"current", head + "    keep_versions: 2\n    kept: [{version: \"1\"}]\n", prefix + `kept version "1" is the version of the artifact`},
+		{"range", head + "    keep_versions: 21\n", prefix + "keep_versions must be between 0 and 20, got 21"},
+		{"empty version", head + "    keep_versions: 2\n    kept: [{revision: abc}]\n", prefix + "kept.version must not be empty"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := Parse([]byte(c.doc))
+			if err == nil || err.Error() != c.want {
+				t.Fatalf("got %v, want %q", err, c.want)
+			}
+		})
+	}
+	for doc, want := range map[string]string{
+		head + "    keep_versions: 2\n    kept:\n      - { version: 7 }\n":                  `^state: line \d+: kept version must be a quoted string, got "7"$`,
+		head + "    keep_versions: 2\n    kept:\n      - { version: \"7\", colour: red }\n": `^state: line \d+: kept: unknown key "colour"$`,
+	} {
+		_, err := Parse([]byte(doc))
+		if err == nil || !regexp.MustCompile(want).MatchString(err.Error()) {
+			t.Errorf("got %v, want %s", err, want)
+		}
+	}
+}
+
+func TestKeptEmptyIsNotAbsent(t *testing.T) {
+	with, err1 := Parse([]byte(head + "    keep_versions: 2\n    kept: []\n"))
+	without, err2 := Parse([]byte(head + "    keep_versions: 2\n"))
+	if err1 != nil || err2 != nil {
+		t.Fatal(err1, err2)
+	}
+	if k := with.Services["s"].Kept; k == nil || len(k) != 0 {
+		t.Errorf("kept: [] reads as %#v", k)
+	}
+	if k := without.Services["s"].Kept; k != nil {
+		t.Errorf("no key reads as %#v", k)
+	}
+}
+
+func TestStateWithKeptRoundTrips(t *testing.T) {
+	s, err := Parse([]byte(head))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := s.Services["s"]
+	svc.KeepVersions = 2
+	svc.Kept = []Kept{{Version: "7", Revision: "1a2b3c4d5e6f"}, {Version: "6"}}
+	s.Services["s"] = svc
+	out, err := s.YAML()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"keep_versions: 2\n", `version: "7"`, `version: "6"`, "revision: 1a2b3c4d5e6f"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	back, err := Parse(out)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if !reflect.DeepEqual(s, back) {
+		t.Fatalf("round trip differs:\n%s", out)
+	}
+}
+
+func TestKeptCountsInEqualAndHash(t *testing.T) {
+	one := func(s Service) *State { return &State{Services: map[string]Service{"s": s}} }
+	base := svc("8")
+	base.KeepVersions = 2
+	base.Kept = []Kept{{Version: "7", Revision: "r7"}, {Version: "6"}}
+	differ := map[string]func(*Service){
+		"keep_versions": func(s *Service) { s.KeepVersions = 3 },
+		"kept versions": func(s *Service) { s.Kept = []Kept{{Version: "7", Revision: "r7"}} },
+		"kept order":    func(s *Service) { s.Kept = []Kept{{Version: "6"}, {Version: "7", Revision: "r7"}} },
+	}
+	for name, change := range differ {
+		c := base
+		change(&c)
+		if base.Equal(c) || one(base).ContentHash() == one(c).ContentHash() {
+			t.Errorf("%s: a change must change equality and the hash", name)
+		}
+	}
+	info := base
+	info.Kept = []Kept{{Version: "7", Revision: "other", Modified: true}, {Version: "6", Revision: "r6"}}
+	if !base.Equal(info) || one(base).ContentHash() != one(info).ContentHash() {
+		t.Error("the revision and the mark of kept must not count")
+	}
+	shorter := base
+	shorter.Kept = []Kept{{Version: "6"}}
+	if one(base).ContentHashWithoutKept() != one(shorter).ContentHashWithoutKept() {
+		t.Error("ContentHashWithoutKept looks at kept")
+	}
+	plain, err := Parse([]byte(head + "    params: {port: 80}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := plain.ContentHash(); got != "2aae6a57a66282112efb3c272b222ef671c3b5305a3ced707f1de80132e2ca4c" {
+		t.Errorf("the hash of a service without keep_versions changed: %s", got)
+	}
+	if plain.ContentHashWithoutKept() != plain.ContentHash() {
+		t.Error("without kept the two hashes differ")
 	}
 }

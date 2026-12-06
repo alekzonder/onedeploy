@@ -129,3 +129,33 @@ func TestSummaryShowsTheMark(t *testing.T) {
 		t.Errorf("got %q want %q", got, want)
 	}
 }
+
+func TestSummaryOfKept(t *testing.T) {
+	kept := func(s Service, keep int, versions ...string) Service {
+		s.KeepVersions, s.Kept = keep, []Kept{}
+		for _, v := range versions {
+			s.Kept = append(s.Kept, Kept{Version: v})
+		}
+		return s
+	}
+	from, to := svc("7"), svc("8")
+	from.Artifact.Revision, to.Artifact.Revision = "1a2b3c4d5e", "9f8e7d6c5b"
+	cases := []struct {
+		from, to Service
+		fields   []string
+		want     string
+	}{
+		{kept(from, 2, "6", "5"), kept(to, 2, "7", "6"), []string{"kept", "version"}, "~ dev-static  7 (1a2b3c4) -> 8 (9f8e7d6), kept 7, 6 (was 6, 5)"},
+		{kept(to, 2, "7"), kept(to, 2), []string{"kept"}, "~ dev-static  kept none (was 7)"},
+		{kept(to, 2, "7", "6"), kept(to, 1, "7"), []string{"keep_versions", "kept"}, "~ dev-static  keep_versions 1 (was 2), kept 7 (was 7, 6)"},
+	}
+	for _, tc := range cases {
+		c := Diff(map[string]Service{"dev-static": tc.from}, map[string]Service{"dev-static": tc.to})[0]
+		if !reflect.DeepEqual(c.Fields, tc.fields) {
+			t.Errorf("fields %v, want %v", c.Fields, tc.fields)
+		}
+		if got := c.Summary(); got != tc.want {
+			t.Errorf("got %q want %q", got, tc.want)
+		}
+	}
+}

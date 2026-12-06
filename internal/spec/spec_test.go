@@ -23,11 +23,14 @@ func example(t *testing.T) *File {
 
 func TestExampleFile(t *testing.T) {
 	f := example(t)
-	if f.Product != "crafter" || len(f.Services) != 3 {
+	if f.Product != "crafter" || len(f.Services) != 4 {
 		t.Fatalf("product %q, %d services", f.Product, len(f.Services))
 	}
 	if a := f.Services["dev"].Artifact; a == nil || *a != (Artifact{Ref: "registry.example.internal/crafter/dev"}) {
 		t.Fatalf("dev artifact: %+v", a)
+	}
+	if s := f.Services["dev-static"]; s.KeepVersions != 2 || *s.Environments["production"].KeepVersions != 3 {
+		t.Fatalf("dev-static: %+v", s)
 	}
 	want := []string{"registry.example.internal/crafter/dev", "registry.example.internal/crafter/probe"}
 	if got := f.Followed(); !reflect.DeepEqual(got, want) {
@@ -154,14 +157,14 @@ func TestResolve(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(testing_) != 3 {
+	if len(testing_) != 4 {
 		t.Fatalf("testing: %v", testing_)
 	}
 	prod, err := f.Resolve("production")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := prod["dev"]; len(prod) != 1 || !ok {
+	if _, ok := prod["dev"]; len(prod) != 2 || !ok || prod["dev-static"].KeepVersions != 3 {
 		t.Fatalf("production: %v", prod)
 	}
 
@@ -271,5 +274,34 @@ func TestParseRejectsSecondDocument(t *testing.T) {
 	_, err := Parse([]byte("product: p\nservices: {s: {module: m}}\n---\nproduct: q\n"))
 	if err == nil || !strings.Contains(err.Error(), "holds more than one YAML document") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+const keepDoc = "product: p\ndefaults: {module: docker}\nservices:\n  web:\n    artifact: {ref: shop/web}\n    keep_versions: 2\n" +
+	"    environments:\n      testing: {}\n      production: {keep_versions: 3}\n      staging: {keep_versions: 0}\n"
+
+func TestKeepVersionsOfAnEnvironmentReplacesTheServices(t *testing.T) {
+	f, err := Parse([]byte(keepDoc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for env, want := range map[string]int{"testing": 2, "production": 3, "staging": 0} {
+		r, _ := f.Resolve(env)
+		if r["web"].KeepVersions != want {
+			t.Errorf("%s: %d, want %d", env, r["web"].KeepVersions, want)
+		}
+	}
+}
+
+func TestKeepVersionsRange(t *testing.T) {
+	cases := map[string]string{
+		strings.Replace(keepDoc, "keep_versions: 2", "keep_versions: 21", 1):       `.onedeploy.yaml: service "web": keep_versions must be between 0 and 20, got 21`,
+		strings.Replace(keepDoc, "testing: {}", "testing: {keep_versions: -1}", 1): `.onedeploy.yaml: service "web": environment "testing": keep_versions must be between 0 and 20, got -1`,
+	}
+	for doc, want := range cases {
+		_, err := Parse([]byte(doc))
+		if err == nil || err.Error() != want {
+			t.Errorf("got %v, want %q", err, want)
+		}
 	}
 }

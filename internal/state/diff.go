@@ -26,7 +26,7 @@ const (
 type Change struct {
 	Service string
 	Action  Action
-	Fields  []string // for Update, sorted: "module", "version", "secrets", "where", "params.<top-level key>"
+	Fields  []string // for Update, sorted: "keep_versions", "kept", "module", "version", "secrets", "where", "params.<top-level key>"
 	From    *Service // nil for Create
 	To      *Service // nil for Remove
 }
@@ -81,6 +81,12 @@ func changedFields(a, b Service) []string {
 	if a.Artifact.Ref != b.Artifact.Ref || a.Artifact.Version != b.Artifact.Version {
 		fields = append(fields, "version")
 	}
+	if a.KeepVersions != b.KeepVersions {
+		fields = append(fields, "keep_versions")
+	}
+	if !slices.Equal(a.KeptVersions(), b.KeptVersions()) {
+		fields = append(fields, "kept")
+	}
 	if len(secretChanges(a.Secrets, b.Secrets)) > 0 {
 		fields = append(fields, "secrets")
 	}
@@ -123,6 +129,10 @@ func (c Change) Summary() string {
 			versionChanged = true
 		case "secrets":
 			parts = append(parts, secretChanges(c.From.Secrets, c.To.Secrets)...)
+		case "keep_versions":
+			parts = append(parts, fmt.Sprintf("keep_versions %d (was %d)", c.To.KeepVersions, c.From.KeepVersions))
+		case "kept":
+			parts = append(parts, "kept "+keptText(c.To)+" (was "+keptText(c.From)+")")
 		default:
 			parts = append(parts, f)
 		}
@@ -137,6 +147,14 @@ func (c Change) Summary() string {
 		return line
 	}
 	return line + rest
+}
+
+// keptText is the versions of kept joined by ", ", or "none".
+func keptText(s *Service) string {
+	if len(s.Kept) == 0 {
+		return "none"
+	}
+	return strings.Join(s.KeptVersions(), ", ")
 }
 
 func secretChanges(from, to Secrets) []string {

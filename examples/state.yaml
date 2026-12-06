@@ -22,6 +22,19 @@ services:
       labels:
         crafter.route.hosts: "test.crafter.example"
         crafter.route.path: /dev
+  dev-static:
+    module: docker
+    artifact:
+      ref: registry.example.internal/crafter/dev
+      version: "14"
+      revision: 9f8e7d6c5b4a39281706f5e4d3c2b1a098765432
+    keep_versions: 2              # the current version and up to two earlier ones run side by side
+    kept:                         # the earlier versions that run, newest first; the master computes it
+      - { version: "13", revision: 1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d }
+      - { version: "12" }
+    params:
+      port: 8080
+      networks: [crafter]
   probe:
     module: docker
     artifact:

@@ -105,6 +105,60 @@ func (a *Artifact) UnmarshalYAML(n *yaml.Node) error {
 	return nil
 }
 
+// Kept is an earlier version of a service with keep_versions that runs
+// beside the current one.
+type Kept struct {
+	Version  string `yaml:"version" json:"version"`
+	Revision string `yaml:"revision,omitempty" json:"revision,omitempty"` // the commit it was built from
+	Modified bool   `yaml:"modified,omitempty" json:"modified,omitempty"` // built from a tree with uncommitted changes
+}
+
+// UnmarshalYAML reads an entry of kept, rejecting unknown keys and a
+// version that is not a quoted string.
+func (k *Kept) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind != yaml.MappingNode {
+		return fmt.Errorf("line %d: an entry of kept must be a mapping", n.Line)
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		key, v := n.Content[i], n.Content[i+1]
+		switch key.Value {
+		case "version":
+			if v.Tag != "!!str" {
+				return fmt.Errorf("line %d: kept version must be a quoted string, got %q", v.Line, v.Value)
+			}
+			k.Version = v.Value
+		case "revision":
+			if err := v.Decode(&k.Revision); err != nil {
+				return err
+			}
+		case "modified":
+			if v.Tag != "!!bool" {
+				return fmt.Errorf("line %d: kept modified must be true or false, got %q", v.Line, v.Value)
+			}
+			if err := v.Decode(&k.Modified); err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("line %d: kept: unknown key %q", key.Line, key.Value)
+		}
+	}
+	return nil
+}
+
+// MarshalYAML writes an entry of kept as one flow mapping, the version
+// quoted.
+func (k Kept) MarshalYAML() (any, error) {
+	n := &yaml.Node{Kind: yaml.MappingNode, Style: yaml.FlowStyle}
+	n.Content = append(n.Content, spec.PlainNode("version"), spec.QuotedNode(k.Version))
+	if k.Revision != "" {
+		n.Content = append(n.Content, spec.PlainNode("revision"), spec.PlainNode(k.Revision))
+	}
+	if k.Modified {
+		n.Content = append(n.Content, spec.PlainNode("modified"), &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"})
+	}
+	return n, nil
+}
+
 // Secrets maps a secret name to its version; 0 means "the latest at plan time".
 type Secrets map[string]int
 
@@ -144,11 +198,15 @@ func (s *Secrets) UnmarshalYAML(n *yaml.Node) error {
 
 // Service is one service in the environment.
 type Service struct {
-	Module   string            `yaml:"module" json:"module"`
-	Artifact Artifact          `yaml:"artifact" json:"artifact"`
-	Where    map[string]string `yaml:"where,omitempty" json:"where,omitempty"`
-	Secrets  Secrets           `yaml:"secrets,omitempty" json:"secrets,omitempty"`
-	Params   params.Map        `yaml:"params" json:"params"`
+	Module   string   `yaml:"module" json:"module"`
+	Artifact Artifact `yaml:"artifact" json:"artifact"`
+
+	KeepVersions int    `yaml:"keep_versions,omitempty" json:"keep_versions,omitempty"`
+	Kept         []Kept `yaml:"kept,omitempty" json:"kept,omitempty"` // newest first; nil: the key is absent
+
+	Where   map[string]string `yaml:"where,omitempty" json:"where,omitempty"`
+	Secrets Secrets           `yaml:"secrets,omitempty" json:"secrets,omitempty"`
+	Params  params.Map        `yaml:"params" json:"params"`
 }
 
 // State is the desired state of one product in one environment.
@@ -214,19 +272,57 @@ func (s *State) validate() error {
 		if svc.Module == "" || svc.Artifact.Ref == "" || svc.Artifact.Version == "" {
 			return fmt.Errorf("service %q needs module, artifact.ref and artifact.version", name)
 		}
-		if err := names.Check("module", svc.Module); err != nil {
+		if err := svc.validate(); err != nil {
 			return fmt.Errorf("service %q: %w", name, err)
-		}
-		if err := spec.CheckArtifact(svc.Artifact.Ref, svc.Artifact.Version); err != nil {
-			return fmt.Errorf("service %q: %w", name, err)
-		}
-		for secret := range svc.Secrets {
-			if err := names.CheckSecret(secret); err != nil {
-				return fmt.Errorf("service %q: %w", name, err)
-			}
 		}
 	}
 	return nil
+}
+
+func (s Service) validate() error {
+	if err := names.Check("module", s.Module); err != nil {
+		return err
+	}
+	if err := spec.CheckArtifact(s.Artifact.Ref, s.Artifact.Version); err != nil {
+		return err
+	}
+	for secret := range s.Secrets {
+		if err := names.CheckSecret(secret); err != nil {
+			return err
+		}
+	}
+	return s.validateKept()
+}
+
+// validateKept checks keep_versions and kept.
+func (s Service) validateKept() error {
+	if err := spec.CheckKeepVersions(s.KeepVersions); err != nil {
+		return err
+	}
+	switch {
+	case len(s.Kept) == 0:
+		return nil
+	case s.KeepVersions == 0:
+		return errors.New("kept needs keep_versions")
+	case len(s.Kept) > s.KeepVersions:
+		return fmt.Errorf("kept lists %d versions, keep_versions is %d", len(s.Kept), s.KeepVersions)
+	}
+	seen := map[string]bool{}
+	for _, k := range s.Kept {
+		if seen[k.Version] {
+			return fmt.Errorf("kept version %q is repeated", k.Version)
+		}
+		seen[k.Version] = true
+	}
+	for _, k := range s.Kept {
+		if k.Version == s.Artifact.Version {
+			return fmt.Errorf("kept version %q is the version of the artifact", k.Version)
+		}
+		if err := names.CheckArtifact("kept.version", k.Version); err != nil {
+			return err
+		}
+	}
+	return s.CheckSlots()
 }
 
 // YAML renders the state deterministically: keys are sorted, secrets are
@@ -247,8 +343,20 @@ func (s *State) YAML() ([]byte, error) {
 // ContentHash is the sha256 (hex) of the canonical JSON of the services only;
 // Revision, Source and the artifact revisions do not count.
 func (s *State) ContentHash() string {
+	return s.hash(false)
+}
+
+// ContentHashWithoutKept is ContentHash with every kept left out.
+func (s *State) ContentHashWithoutKept() string {
+	return s.hash(true)
+}
+
+func (s *State) hash(withoutKept bool) string {
 	m := make(params.Map, len(s.Services))
 	for name, svc := range s.Services {
+		if withoutKept {
+			svc.Kept = nil
+		}
 		m[name] = svc.content()
 	}
 	sum := sha256.Sum256(params.Canonical(m))
@@ -256,11 +364,13 @@ func (s *State) ContentHash() string {
 }
 
 // Equal reports whether two services describe the same desired content:
-// module, artifact ref and version, where, secrets and params. Params are
-// compared by the text of their values, so 3 and 3.0 differ.
+// module, artifact ref and version, keep_versions, the versions of kept,
+// where, secrets and params. Params are compared by the text of their
+// values, so 3 and 3.0 differ.
 func (s Service) Equal(o Service) bool {
 	return s.Module == o.Module &&
 		s.Artifact.Ref == o.Artifact.Ref && s.Artifact.Version == o.Artifact.Version &&
+		s.KeepVersions == o.KeepVersions && slices.Equal(s.KeptVersions(), o.KeptVersions()) &&
 		mapsEqual(s.Where, o.Where) && mapsEqual(s.Secrets, o.Secrets) &&
 		params.Equal(s.Params, o.Params)
 }
@@ -284,6 +394,16 @@ func ReleaseFields(name string, from, to Service) []string {
 	return Diff(map[string]Service{name: from}, map[string]Service{name: to})[0].Fields
 }
 
+// KeptVersions are the versions of kept, in its order; nil when kept is
+// empty.
+func (s Service) KeptVersions() []string {
+	var out []string
+	for _, k := range s.Kept {
+		out = append(out, k.Version)
+	}
+	return out
+}
+
 func mapsEqual[V comparable](a, b map[string]V) bool {
 	return len(a) == 0 && len(b) == 0 || reflect.DeepEqual(a, b)
 }
@@ -294,6 +414,16 @@ func (s Service) content() map[string]any {
 	m := map[string]any{
 		"module":   s.Module,
 		"artifact": map[string]any{"ref": s.Artifact.Ref, "version": s.Artifact.Version},
+	}
+	if s.KeepVersions > 0 {
+		m["keep_versions"] = json.Number(strconv.Itoa(s.KeepVersions))
+	}
+	if len(s.Kept) > 0 {
+		kept := make([]any, len(s.Kept))
+		for i, k := range s.Kept {
+			kept[i] = k.Version
+		}
+		m["kept"] = kept
 	}
 	if len(s.Where) > 0 {
 		w := make(map[string]any, len(s.Where))

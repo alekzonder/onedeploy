@@ -28,6 +28,15 @@ services:
           replicas: 2
           env: { BASE_URL: "https://crafter.example" }
 
+  dev-static:
+    artifact: { ref: registry.example.internal/crafter/dev }   # the same image as dev
+    keep_versions: 2      # runs the current version and the two before it side by side
+    params:
+      port: 8080
+    environments:
+      testing: {}
+      production: { keep_versions: 3 }   # replaces the service's keep_versions
+
   probe:
     artifact: { ref: registry.example.internal/crafter/probe }
     environments:

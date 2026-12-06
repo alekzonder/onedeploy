@@ -26,7 +26,7 @@ func Derive(rel *release.Release, number int, environment string, pins map[strin
 	}
 	for _, name := range slices.Sorted(maps.Keys(resolved)) {
 		r := resolved[name]
-		svc := Service{Module: r.Module, Where: r.Where}
+		svc := Service{Module: r.Module, Where: r.Where, KeepVersions: r.KeepVersions}
 		if len(r.Params) > 0 {
 			svc.Params = r.Params.Clone()
 		}

@@ -87,10 +87,15 @@ func QuotedNode(s string) *yaml.Node {
 	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: s, Style: yaml.DoubleQuotedStyle}
 }
 
+// MaxKeepVersions is the largest keep_versions: the number of earlier
+// versions a service may run beside its current one.
+const MaxKeepVersions = 20
+
 // Service is one service of the product.
 type Service struct {
 	Module       string                 `yaml:"module,omitempty" json:"module,omitempty"`
 	Artifact     *Artifact              `yaml:"artifact,omitempty" json:"artifact,omitempty"`
+	KeepVersions int                    `yaml:"keep_versions,omitempty" json:"keep_versions,omitempty"`
 	Params       params.Map             `yaml:"params,omitempty" json:"params,omitempty"`
 	Secrets      []string               `yaml:"secrets,omitempty" json:"secrets,omitempty"`
 	Where        map[string]string      `yaml:"where,omitempty" json:"where,omitempty"`
@@ -103,6 +108,8 @@ type Environment struct {
 	Params  params.Map         `yaml:"params,omitempty" json:"params,omitempty"`
 	Secrets *[]string          `yaml:"secrets,omitempty" json:"secrets,omitempty"` // present replaces the service's list
 	Where   *map[string]string `yaml:"where,omitempty" json:"where,omitempty"`     // present replaces the service's map
+
+	KeepVersions *int `yaml:"keep_versions,omitempty" json:"keep_versions,omitempty"` // present replaces the service's, 0 included
 }
 
 // Parse reads and validates .onedeploy.yaml; unknown keys are errors.
@@ -230,9 +237,17 @@ func (f *File) validateService(s Service) error {
 	if err := checkSecrets(s.Secrets); err != nil {
 		return err
 	}
+	if err := CheckKeepVersions(s.KeepVersions); err != nil {
+		return err
+	}
 	for _, en := range slices.Sorted(maps.Keys(s.Environments)) {
 		if err := names.Check("environment", en); err != nil {
 			return err
+		}
+		if k := s.Environments[en].KeepVersions; k != nil {
+			if err := CheckKeepVersions(*k); err != nil {
+				return fmt.Errorf("environment %q: %w", en, err)
+			}
 		}
 		if sec := s.Environments[en].Secrets; sec != nil {
 			if err := checkSecrets(*sec); err != nil {
@@ -241,6 +256,15 @@ func (f *File) validateService(s Service) error {
 		}
 	}
 	return checkServiceArtifact(s)
+}
+
+// CheckKeepVersions checks that keep_versions is between 0 and
+// MaxKeepVersions.
+func CheckKeepVersions(n int) error {
+	if n < 0 || n > MaxKeepVersions {
+		return fmt.Errorf("keep_versions must be between 0 and %d, got %d", MaxKeepVersions, n)
+	}
+	return nil
 }
 
 // checkServiceArtifact requires an artifact with a ref of a service that
@@ -312,6 +336,8 @@ type Resolved struct {
 	Params   params.Map
 	Secrets  []string // sorted
 	Where    map[string]string
+
+	KeepVersions int // the environment's when it sets one, else the service's
 }
 
 // Resolve returns the services present and enabled in the environment.
@@ -338,6 +364,10 @@ func (f *File) resolveService(s Service, env Environment) Resolved {
 	}
 	if r.Module == "" {
 		r.Module = f.Defaults.Module
+	}
+	r.KeepVersions = s.KeepVersions
+	if env.KeepVersions != nil {
+		r.KeepVersions = *env.KeepVersions
 	}
 	secrets := s.Secrets
 	if env.Secrets != nil {

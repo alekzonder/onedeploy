@@ -3831,6 +3831,20 @@
           "artifact": {
             "$ref": "#/components/schemas/Artifact"
           },
+          "keep_versions": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 20,
+            "description": "How many earlier versions run beside the current one, each in its own slot; absent or 0: only the current version."
+          },
+          "kept": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Kept"
+            },
+            "maxItems": 20,
+            "description": "The earlier versions that run beside the current one, newest first; at most keep_versions of them. The master computes it."
+          },
           "where": {
             "type": "object",
             "additionalProperties": {
@@ -3855,6 +3869,27 @@
           "module",
           "artifact",
           "params"
+        ]
+      },
+      "Kept": {
+        "type": "object",
+        "description": "An earlier version of a service with keep_versions that runs beside the current one.",
+        "properties": {
+          "version": {
+            "type": "string",
+            "description": "The version of the artifact."
+          },
+          "revision": {
+            "type": "string",
+            "description": "The commit it was built from."
+          },
+          "modified": {
+            "type": "boolean",
+            "description": "True when it was built from a working tree with uncommitted changes. Information for people; it does not take part in comparing states."
+          }
+        },
+        "required": [
+          "version"
         ]
       },
       "ServiceStatus": {

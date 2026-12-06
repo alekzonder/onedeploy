@@ -42,7 +42,7 @@ func TestStateGet(t *testing.T) {
 	}
 	code, body = e.do("GET", statePath+"?release=1", e.user, nil)
 	draft, err := state.Parse(body)
-	if code != 200 || err != nil || draft.Revision != 0 || draft.Source != "release 1" || len(draft.Services) != 3 {
+	if code != 200 || err != nil || draft.Revision != 0 || draft.Source != "release 1" || len(draft.Services) != 4 {
 		t.Errorf("draft: %d %v\n%s", code, err, body)
 	}
 

@@ -34,7 +34,7 @@ func TestDeriveFromExample(t *testing.T) {
 	if s.Format != Format || s.Product != "crafter" || s.Revision != 0 || s.Source != "release 118" || s.Environment != "testing" {
 		t.Fatalf("header: %+v", s)
 	}
-	if len(s.Services) != 3 {
+	if len(s.Services) != 4 {
 		t.Fatalf("services: %v", slices.Sorted(maps.Keys(s.Services)))
 	}
 	dev := s.Services["dev"]
@@ -55,7 +55,7 @@ func TestDeriveFromExample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(prod.Services) != 1 || prod.Services["dev"].Params["replicas"] != json.Number("2") {
+	if len(prod.Services) != 2 || prod.Services["dev"].Params["replicas"] != json.Number("2") {
 		t.Fatalf("production: %+v", prod.Services)
 	}
 }
@@ -131,5 +131,23 @@ func TestDeriveUnknownEnvironmentIsEmpty(t *testing.T) {
 	}
 	if !strings.Contains(s.Source, "1") {
 		t.Fatal(s.Source)
+	}
+}
+
+func TestDeriveCopiesKeepVersions(t *testing.T) {
+	rel := exampleRelease(t)
+	for env, want := range map[string]int{"testing": 2, "production": 3} {
+		s, err := Derive(rel, 1, env, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ds := s.Services["dev-static"]
+		if ds.KeepVersions != want || ds.Kept != nil || ds.Artifact.Version != "14" {
+			t.Errorf("%s: %+v", env, ds)
+		}
+	}
+	s, _ := Derive(rel, 1, "testing", nil)
+	if s.Services["dev"].KeepVersions != 0 {
+		t.Errorf("dev: %+v", s.Services["dev"])
 	}
 }

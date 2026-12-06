@@ -78,11 +78,11 @@ func TestParseErrors(t *testing.T) {
 	descLine := `description: { ref: registry.example.internal/crafter/deploy-config, version: "4", revision: 77aa0015c0ffee0077aa0015c0ffee0077aa0015 }`
 	cases := []struct{ name, doc, want string }{
 		{"module", strings.Replace(ex, devLine, devRef+`: { module: docker, version: "14" }`, 1),
-			`release: line 47: artifact: unknown key "module"`},
+			`release: line 55: artifact: unknown key "module"`},
 		{"no version", strings.Replace(ex, devLine, devRef+`: { revision: abc }`, 1),
 			`release: artifact "registry.example.internal/crafter/dev" needs version`},
 		{"modified not a boolean", strings.Replace(ex, "modified: true", "modified: yes", 1),
-			`release: line 48: artifact modified must be true or false, got "yes"`},
+			`release: line 56: artifact modified must be true or false, got "yes"`},
 		{"key not a ref", strings.Replace(ex, devLine, `--help: { version: "14" }`, 1),
 			`release: artifact --help: artifact.ref "--help"`},
 		{"artifact version", strings.Replace(ex, `version: "14"`, `version: "1 4"`, 1),

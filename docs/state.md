@@ -41,6 +41,19 @@ services:
       labels:
         crafter.route.hosts: "test.crafter.example"
         crafter.route.path: /dev
+  dev-static:
+    module: docker
+    artifact:
+      ref: registry.example.internal/crafter/dev
+      version: "14"
+      revision: 9f8e7d6c5b4a39281706f5e4d3c2b1a098765432
+    keep_versions: 2              # the current version and up to two earlier ones run side by side
+    kept:                         # the earlier versions that run, newest first; the master computes it
+      - { version: "13", revision: 1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d }
+      - { version: "12" }
+    params:
+      port: 8080
+      networks: [crafter]
   probe:
     module: docker
     artifact:
@@ -83,6 +96,8 @@ services:
 | `artifact.version` | string, quoted | yes | Its version. An unquoted `14` or `7.4` is an error; the rules of `ref` apply. |
 | `artifact.revision` | string | no | The commit the artifact was built from. Informational: it does not count when states are compared. |
 | `artifact.modified` | boolean | no | `true` when the artifact was built from a working tree with uncommitted changes; left out means not. Informational: it does not count when states are compared, and a module never sees it. Anything but `true` or `false` is an error. |
+| `keep_versions` | integer, 0 to 20 | no | How many earlier versions run beside the current one, see [keep_versions](#keep_versions). Absent or `0`: only the current version. |
+| `kept` | list | no | The earlier versions that run beside the current one, newest first, see [kept](#kept). Only with `keep_versions`. |
 | `where` | mapping string to string | no | Labels a host must have. |
 | `secrets` | list or mapping | no | The secrets the service needs, see below. |
 | `params` | mapping | no | Params of the module, already merged for this environment. |
@@ -103,6 +118,46 @@ checks](/plan-and-apply#the-checks).)
 A state never contains a secret **value**, only names and versions. When
 onedeploy writes a state (`State.YAML`) it prints secrets as a mapping and
 sorts the keys.
+
+### keep_versions
+
+`keep_versions: N` comes from the [product file](/product-file#services)
+(the environment's value when it sets one): the service runs its current
+version, `artifact.version`, and up to N earlier ones at the same time. Each
+version runs in its own containers, a *slot* of the service, shown as
+`service@slot`, for example `dev-static@14`. The slot is named after the
+version: the version itself when it is a valid [name](/product-file#names),
+otherwise the version lower-cased with every other character replaced by
+`-`, followed by `-` and the first 8 hex characters of the sha256 of the
+version (`1.2.3` becomes `1-2-3-` and 8 characters), so two versions never
+share a slot.
+
+A service without `keep_versions` (or with `0`) has no slots: it runs one
+version, as always.
+
+### kept
+
+`kept` lists the earlier versions that run beside the current one, newest
+first, at most `keep_versions` of them. Each entry is a mapping:
+
+| Key | Type | Required | Meaning |
+|---|---|---|---|
+| `version` | string, quoted | yes | The version of the artifact (the `ref` is that of `artifact`). The rules of `artifact.version` apply. |
+| `revision` | string | no | The commit it was built from. Informational, like `artifact.revision`. |
+| `modified` | boolean | no | Built from a tree with uncommitted changes. Informational, like `artifact.modified`. |
+
+```yaml
+    keep_versions: 2
+    kept:
+      - { version: "13", revision: 1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d }
+      - { version: "12" }
+```
+
+`kept` is written by the master: when it makes a plan, it computes the list
+from what ran just before. A person writes it only in a state file given to
+a plan (`plan -f`), to drop a kept version or bring one back, see [versions
+side by side](/plan-and-apply#versions-side-by-side). `kept: []` there means
+"keep none"; without the key the master computes the list.
 
 ## How values in params are read
 
@@ -148,6 +203,15 @@ again is the same state with the same content hash.
 | `artifact` has a key other than `ref`, `version`, `revision`, `modified` | `state: line 9: artifact: unknown key "digest"` |
 | `artifact.version` is not a quoted string | `state: line 12: artifact version must be a quoted string, got "14"` |
 | A secret name breaks the rules | `state: service "dev": secret name "Db": must match ^[a-z][a-z0-9_]*$` |
+| `keep_versions` is below 0 or above 20 | `state: service "dev-static": keep_versions must be between 0 and 20, got 21` |
+| `kept` lists versions, but there is no `keep_versions` | `state: service "dev-static": kept needs keep_versions` |
+| `kept` lists more versions than `keep_versions` | `state: service "dev-static": kept lists 3 versions, keep_versions is 2` |
+| A version appears twice in `kept` | `state: service "dev-static": kept version "7" is repeated` |
+| A version of `kept` is `artifact.version` | `state: service "dev-static": kept version "8" is the version of the artifact` |
+| A version of `kept` is empty, has whitespace or a control character, or begins with `-` | `state: service "dev-static": kept.version must not be empty` |
+| Two versions of the service have the same [slot](#keep_versions) | `state: service "dev-static": versions "1.2" and "1-2-77ac319b" share the slot "1-2-77ac319b"` |
+| A `kept` version is not a quoted string | `state: line 14: kept version must be a quoted string, got "7"` |
+| An entry of `kept` has a key other than `version`, `revision`, `modified` | `state: line 14: kept: unknown key "colour"` |
 | A secret version is not a non-negative integer | `state: line 15: version of secret "db_password" must be a non-negative integer` |
 | `.inf` or `.nan` in params | `state: line 14: params.port: .inf and .nan are not allowed` |
 | A scalar in params would be changed by YAML (`0x10`, `True`, ...) | `state: line 14: params.port: write "0x10" in quotes (only plain decimal numbers are delivered as written)` |
@@ -173,7 +237,9 @@ The state of an environment E is derived from a release (`state.Derive`):
    service that is not in E does nothing.
 4. Every secret of the service becomes `name: 0`: the versions are filled in
    when a plan is made.
-5. `source` is `release N`, where N is the number the release has in the
+5. `keep_versions` is that of the merged service; `kept` is left out: the
+   master computes it when it makes a plan.
+6. `source` is `release N`, where N is the number the release has in the
    store; `revision` is left unset.
 
 Deriving fails, naming the service, when the release has no artifact of the
@@ -211,9 +277,22 @@ services:
         - crafter
       port: 3000
       replicas: 2
+  dev-static:
+    module: docker
+    artifact:
+      ref: registry.example.internal/crafter/dev
+      version: "14"
+      revision: 9f8e7d6c5b4a39281706f5e4d3c2b1a098765432
+    keep_versions: 3
+    params:
+      networks:
+        - crafter
+      port: 8080
 ```
 
-`probe` and `redis` are not there: they are only in `testing`.
+`probe` and `redis` are not there: they are only in `testing`. The pin is
+for `dev` only: `dev-static`, which follows the same image, keeps the
+release's version, and `keep_versions` is the `3` of `production`.
 
 ## Comparing two states
 
@@ -225,24 +304,29 @@ change per service, sorted by name, with an action:
 | `create` | the service is only in `to` | `+ probe  5` |
 | `remove` | the service is only in `from` | `- probe  5` |
 | `update` | the service is in both and differs | `~ dev  14 (9f8e7d6) -> 12, params.env, params.replicas` |
+| `update` | another version, and other versions in `kept` | `~ dev-static  7 (1a2b3c4) -> 8 (9f8e7d6), kept 7, 6 (was 6, 5)` |
 | `none` | the service is in both and is the same | `= dev  14 (9f8e7d6)` |
 
-An `update` lists what changed, sorted: `module`, `version` (the `ref` or the
+An `update` lists what changed, sorted: `keep_versions`, `kept` (the
+versions of `kept` or their order), `module`, `version` (the `ref` or the
 `version` of the artifact), `secrets` (a name added, removed or with another
 version), `where`, and `params.<key>` for every top-level key of `params` that
 differs. In the summary, a version is shown with the first seven characters
 of its commit when the artifact has one, followed by `modified tree` when the
 artifact was built from a tree with uncommitted changes (`16 (a1b2c3d,
 modified tree)`), and a changed secret is spelled
-out (`secrets: db_password 3 -> 4`, `secrets: +api_key`). The mark comes
+out (`secrets: db_password 3 -> 4`, `secrets: +api_key`). A changed
+`keep_versions` is shown as `keep_versions 1 (was 2)` and a changed `kept`
+as `kept 7, 6 (was 6, 5)`, with `none` for an empty list (`kept none (was
+7)`). The mark comes
 only from the release: a pinned or fixed version, whose commit the plan
 takes from what its module reports in the check, shows that commit without
 the mark, also when the image was built from a modified tree.
 
-What counts as "the same": module, artifact `ref` and `version`, `where`,
-secrets with their versions and params. It does not count: the `revision` and
-the `modified` mark of
-the artifact, the `revision` and `source` of the state, the order of keys or
+What counts as "the same": module, artifact `ref` and `version`,
+`keep_versions`, the versions of `kept` in their order, `where`, secrets with
+their versions and params. It does not count: the `revision` and the
+`modified` mark of the artifact and of the entries of `kept`, the `revision` and `source` of the state, the order of keys or
 of the services, and nothing else: numbers in params are compared by their text, so `3` and
 `3.0` are different.
 `State.ContentHash` is the sha256 of the services under the same rule, so two
