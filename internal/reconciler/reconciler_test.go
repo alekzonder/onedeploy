@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -28,12 +29,12 @@ import (
 
 var t0 = time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
 
-// hosts is what the fake agents run: by agent, by service, the spec
-// released last.
+// hosts is what the fake agents run: by agent, by unit (state.UnitName),
+// the spec released last.
 type hosts struct {
 	st *store.Store
 	mu sync.Mutex
-	// run is by agent, by service.
+	// run is by agent, by unit.
 	run map[string]map[string]state.Service
 	// busy agents do not answer the tasks of plans until their context ends.
 	busy map[string]bool
@@ -77,7 +78,7 @@ func (h *hosts) version(agent, service string) string {
 func (h *hosts) Run(ctx context.Context, agent string, t api.Task, _ func([]api.LogLine)) (api.TaskResult, error) {
 	h.mu.Lock()
 	busy := h.busy[agent]
-	svc, present := h.run[agent][t.Service]
+	svc, present := h.run[agent][state.UnitName(t.Service, t.Slot)]
 	h.mu.Unlock()
 	if busy {
 		<-ctx.Done()
@@ -111,6 +112,10 @@ func (d deployRunner) Wait(_ context.Context, id int64, _ func([]api.LogLine)) (
 	if t.Kind == "release" && during != nil {
 		during()
 	}
+	units, err := d.units(row)
+	if err != nil {
+		return api.TaskResult{}, err
+	}
 	d.h.mu.Lock()
 	switch {
 	case t.Kind == "release" && t.Spec.Artifact.Version == d.h.failVersion:
@@ -122,15 +127,19 @@ func (d deployRunner) Wait(_ context.Context, id int64, _ func([]api.LogLine)) (
 		if d.h.run[row.Agent] == nil {
 			d.h.run[row.Agent] = map[string]state.Service{}
 		}
-		d.h.run[row.Agent][t.Service] = *t.Spec
+		for unit, spec := range units {
+			d.h.run[row.Agent][unit] = spec
+		}
 	case t.Kind == "remove":
-		delete(d.h.run[row.Agent], t.Service)
+		for unit := range units {
+			delete(d.h.run[row.Agent], unit)
+		}
 	}
 	var report []api.ServiceStatus
 	for name, svc := range d.h.run[row.Agent] {
-		svc := svc
-		report = append(report, api.ServiceStatus{Product: t.Product, Environment: t.Environment, Service: name,
-			Module: svc.Module, Released: &svc, At: t0})
+		service, slot, _ := strings.Cut(name, "@")
+		report = append(report, api.ServiceStatus{Product: t.Product, Environment: t.Environment, Service: service,
+			Slot: slot, Module: svc.Module, Released: &svc, At: t0})
 	}
 	d.h.mu.Unlock()
 	if err := d.h.st.ReplaceAgentServices(row.Agent, report); err != nil {
@@ -140,6 +149,44 @@ func (d deployRunner) Wait(_ context.Context, id int64, _ func([]api.LogLine)) (
 		return api.TaskResult{}, err
 	}
 	return res, nil
+}
+
+// units are the units a release or remove task acts on, with their
+// specs: the task's own unit. A task of a service with keep_versions that
+// names no slot (the deployer does not send the slot yet) stands for every
+// unit of the service its plan releases (or removes) on the agent.
+func (d deployRunner) units(row *store.TaskRow) (map[string]state.Service, error) {
+	t := row.Task
+	var spec state.Service
+	if t.Spec != nil {
+		spec = *t.Spec
+	}
+	own := map[string]state.Service{state.UnitName(t.Service, t.Slot): spec}
+	if t.Slot != "" || (t.Kind != "release" && t.Kind != "remove") {
+		return own, nil
+	}
+	dep, err := d.h.st.Deployment(t.DeploymentID)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := d.h.st.Plan(dep.PlanID)
+	if err != nil {
+		return nil, err
+	}
+	if plan.Target == nil || plan.Target.Services[t.Service].KeepVersions == 0 {
+		return own, nil
+	}
+	out := map[string]state.Service{}
+	for _, a := range plan.Actions {
+		switch {
+		case a.Agent != row.Agent || a.Service != t.Service:
+		case t.Kind == "release" && (a.Action == state.Create || a.Action == state.Update):
+			out[state.UnitName(a.Service, a.Slot)] = *a.To
+		case t.Kind == "remove" && a.Action == state.Remove:
+			out[state.UnitName(a.Service, a.Slot)] = state.Service{}
+		}
+	}
+	return out, nil
 }
 
 // countingDeployer counts the starts of automation.
@@ -359,7 +406,7 @@ func (w *world) schedule(d time.Duration, f func()) func() {
 // agent registers an agent serving shop/<env>.
 func (w *world) agent(name, env string, online bool) {
 	w.t.Helper()
-	mod := module.Description{Protocol: 1, Name: "fake", Version: "1", ParamsSchema: json.RawMessage(`{"type":"object"}`)}
+	mod := module.Description{Protocol: 1, Name: "fake", Version: "1", ParamsSchema: json.RawMessage(`{"type":"object"}`), Slots: true}
 	h := api.Hello{Name: name, Version: "test", Modules: []module.Description{mod}, Serves: []api.Pair{{Product: "shop", Environment: env}}}
 	if err := w.st.UpsertAgent(h, t0); err != nil {
 		w.t.Fatal(err)
@@ -1384,5 +1431,79 @@ func TestRepairPlanAtTargetIsKept(t *testing.T) {
 	}
 	if v := w.hosts.version("t", "web"); v != "1" {
 		t.Errorf("web on t: %q", v)
+	}
+}
+
+const keepReleaseDoc = `format: 1
+product: shop
+revision: 1111111111111111111111111111111111111111
+created: 2026-12-03T09:00:00Z
+spec:
+  product: shop
+  services:
+    static:
+      module: fake
+      artifact: { ref: img/web }
+      keep_versions: 2
+      environments:
+        testing: {}
+artifacts:
+  img/web: { version: "%s", revision: 1111111111111111111111111111111111111111 }
+`
+
+// A target derived from a release has no kept of its own; the planner
+// computes it, so that once the units run, automation sees nothing to
+// change instead of a change on every pass.
+func TestAutomationSettlesOnAKeepVersionsService(t *testing.T) {
+	w := newWorld(t, map[string]config.Environment{"testing": {Deploy: config.DeployAuto}})
+	desired, err := state.Parse([]byte(`format: 1
+product: shop
+environment: testing
+services:
+  static:
+    module: fake
+    artifact: { ref: img/web, version: "7" }
+    keep_versions: 2
+    kept: [{version: "6"}]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.st.AddRevision(desired, "manual", "alice", 0); err != nil {
+		t.Fatal(err)
+	}
+	var report []api.ServiceStatus
+	w.hosts.mu.Lock()
+	w.hosts.run["t"] = map[string]state.Service{}
+	for _, u := range desired.Services["static"].Units("static") {
+		w.hosts.run["t"][u.Name()] = u.Spec
+		report = append(report, api.ServiceStatus{Product: "shop", Environment: "testing", Service: u.Service, Slot: u.Slot,
+			Module: "fake", Released: &u.Spec, At: t0})
+	}
+	w.hosts.mu.Unlock()
+	if err := w.st.ReplaceAgentServices("t", report); err != nil {
+		t.Fatal(err)
+	}
+
+	w.releaseDoc(fmt.Sprintf(keepReleaseDoc, "8"))
+	w.settle()
+	same(t, "plans", w.plansText("testing"), []string{"1 release 1 applied auto=true by=automation"})
+	if got := w.desired("testing").State.Services["static"]; got.Artifact.Version != "8" ||
+		!slices.Equal(got.KeptVersions(), []string{"7", "6"}) {
+		t.Errorf("desired static %s, kept %v; want 8, kept 7 6", got.Artifact.Version, got.KeptVersions())
+	}
+	w.hosts.mu.Lock()
+	units := slices.Sorted(maps.Keys(w.hosts.run["t"]))
+	w.hosts.mu.Unlock()
+	if want := []string{"static@6", "static@7", "static@8"}; !slices.Equal(units, want) {
+		t.Errorf("t runs %q, want %q", units, want)
+	}
+
+	for range 3 {
+		w.trigger("testing")
+	}
+	same(t, "plans", w.plansText("testing"), []string{"1 release 1 applied auto=true by=automation"})
+	if n := w.cd.count(); n != 1 {
+		t.Errorf("%d deployments started, want 1", n)
 	}
 }

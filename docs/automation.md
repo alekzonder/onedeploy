@@ -11,7 +11,12 @@ has (its desired revision), it builds a plan, exactly the plan `onedeploy
 plan <product> <environment>` (without a source) builds. What happens to
 that plan is the environment's `deploy` mode, set in
 [server.yaml](/server#products). Automation acts on a new target only: see
-[what automation does not do](#what-automation-does-not-do).
+[what automation does not do](#what-automation-does-not-do). The
+[`kept`](/state#kept) versions of a service with `keep_versions` are
+computed for automation's target by the same rule as for any plan (see
+[versions side by side](/plan-and-apply#versions-side-by-side)), so a
+target whose release says nothing about them still matches the desired
+revision once the versions run.
 
 Plans and deployments of automation carry the name `automation` where a
 person's carry the name of their token (`by automation` in `plans`,

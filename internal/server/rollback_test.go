@@ -295,3 +295,33 @@ func TestRollbackWalkStartsAgainAfterAnApply(t *testing.T) {
 	// Below 3: B (2) and A (1) differ from C and were applied.
 	e.rollbackApplied(run, "rollback to 2", "B", 10)
 }
+
+// keepDevState is devState with keep_versions 1 and, unless kept is "",
+// the key kept.
+func keepDevState(version, kept string) string {
+	doc := devState(version) + "    keep_versions: 1\n"
+	if kept != "" {
+		doc += "    kept: " + kept + "\n"
+	}
+	return doc
+}
+
+func TestRollbackPicksWithoutComparingKept(t *testing.T) {
+	e := newEnv(t)
+	e.withRunner()
+	run := e.withDeployRunner()
+	hello := helloOf("web1", crafterTesting)
+	hello.Modules[0].Slots = true
+	if err := e.st.UpsertAgent(hello, e.clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	e.applyRequest(run, api.PlanRequest{Source: "file", State: keepDevState("7", "")}, false)
+	e.applyRequest(run, api.PlanRequest{Source: "file", State: keepDevState("8", `[{version: "7"}]`)}, false)
+	// Version 7 removed by hand: revision 3 differs from 2 only in kept.
+	e.applyRequest(run, api.PlanRequest{Source: "file", State: keepDevState("8", "[]")}, false)
+
+	p := e.rollbackPlan(0)
+	if p.Source != "rollback to 1" || devVersion(p) != "7" {
+		t.Fatalf("plan: source %q, version %q", p.Source, devVersion(p))
+	}
+}

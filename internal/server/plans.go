@@ -139,7 +139,8 @@ func (s *Server) createPlan(c *call) (any, error) {
 
 // rollbackTarget is the revision a rollback without a number goes to: the
 // newest revision below a starting point that a deployment recorded and
-// applied, and whose content differs from the desired one. The starting
+// applied, and whose content differs from the desired one, kept left out
+// (the planner computes kept of the target anew). The starting
 // point is the desired revision, except when the desired revision was
 // itself recorded from another one (its source is "rollback to N"): then
 // it is N, so repeated rollbacks walk back through the applied states one
@@ -166,8 +167,9 @@ func (s *Server) rollbackTarget(pair api.Pair) (int, error) {
 	if n, ok := planner.RollbackOf(desired.Source); ok && n < below {
 		below = n
 	}
+	want := desired.State.ContentHashWithoutKept()
 	for _, r := range revs {
-		if r.Number >= below || r.DeploymentID == 0 || r.ContentHash == desired.ContentHash {
+		if r.Number >= below || r.DeploymentID == 0 || r.State.ContentHashWithoutKept() == want {
 			continue
 		}
 		d, err := s.st.Deployment(r.DeploymentID)

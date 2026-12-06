@@ -154,7 +154,8 @@ first, at most `keep_versions` of them. Each entry is a mapping:
 ```
 
 `kept` is written by the master: when it makes a plan, it computes the list
-from what ran just before. A person writes it only in a state file given to
+from what ran just before, by the rule in [versions side by
+side](/plan-and-apply#versions-side-by-side). A person writes it only in a state file given to
 a plan (`plan -f`), to drop a kept version or bring one back, see [versions
 side by side](/plan-and-apply#versions-side-by-side). `kept: []` there means
 "keep none"; without the key the master computes the list.

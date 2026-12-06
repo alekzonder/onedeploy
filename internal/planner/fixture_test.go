@@ -223,6 +223,54 @@ func (f *fixture) release(t *testing.T, version string) int {
 	return row.Number
 }
 
+const keepReleaseDoc = `format: 1
+product: shop
+revision: 1111111111111111111111111111111111111111
+created: 2026-12-03T09:00:00Z
+spec:
+  product: shop
+  services:
+    static:
+      module: fake
+      artifact: { ref: img/web }
+      keep_versions: %d
+      environments:
+        prod: { params: { port: 80 } }
+artifacts:
+  img/web: { version: "%s", revision: 1111111111111111111111111111111111111111 }
+`
+
+// keepRelease stores an accepted release whose product file has the one
+// service static (as keepState has it) with keep_versions keep, in prod,
+// with img/web at the version; it returns its number.
+func (f *fixture) keepRelease(t *testing.T, version string, keep int) int {
+	t.Helper()
+	doc := []byte(fmt.Sprintf(keepReleaseDoc, keep, version))
+	rel, err := release.Parse(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, _, err := f.st.AddRelease(rel, doc, store.MadeByPush, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return row.Number
+}
+
+// runs makes the agent run every unit of the state converged: it reports
+// each as released (and nothing else) and answers its status converged.
+func (f *fixture) runs(t *testing.T, agent string, doc string) {
+	t.Helper()
+	released := map[string]*state.Service{}
+	for name, svc := range parseState(t, doc).Services {
+		for _, u := range svc.Units(name) {
+			released[u.Name()] = &u.Spec
+			f.run.set(agent, u.Name(), "status", converged())
+		}
+	}
+	f.reports(t, agent, released)
+}
+
 // stateDoc is a state of shop/<env> with web at the version, placed on role web.
 func stateDoc(env, version string, revision int) string {
 	rev := ""

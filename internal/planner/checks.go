@@ -39,8 +39,9 @@ type key struct{ agent, service, slot string }
 
 // answers is what one agent said about one unit.
 type answers struct {
-	check  *module.CheckResponse  // nil when the check failed or did not run
-	status *module.StatusResponse // nil when the status failed or did not run
+	check   *module.CheckResponse  // nil when the check failed or did not run
+	status  *module.StatusResponse // nil when the status failed or did not run
+	missing bool                   // the check of a kept version found no artifact (see dropGone)
 }
 
 // build is the work of one Build: the target, the agents and what was found.
@@ -205,7 +206,7 @@ func (b *build) askOne(ctx context.Context, run TaskRunner, agent string, u stat
 	}
 	got := &answers{}
 	res, err := run.Run(ctx, agent, task(taskCheck), nil)
-	got.check = b.checkAnswer(agent, name, svc, res, err)
+	got.check, got.missing = b.checkAnswer(agent, u, svc, res, err)
 	// The status is asked about what the plan would release: a target
 	// without a revision gets the one the check found (checkRevisions
 	// fills the target the same way).
@@ -221,11 +222,14 @@ func (b *build) askOne(ctx context.Context, run TaskRunner, agent string, u stat
 
 // checkAnswer turns the result of a check task into the module's answer,
 // or into a detail of the artifact check (nil answer). Warnings of the
-// module become plan warnings. name is the unit's (Unit.Name).
-func (b *build) checkAnswer(agent, name string, svc state.Service, res api.TaskResult, err error) *module.CheckResponse {
+// module become plan warnings. An artifact that does not exist is no
+// detail for a unit of a kept version: missing is true instead, and
+// dropGone decides.
+func (b *build) checkAnswer(agent string, u state.Unit, svc state.Service, res api.TaskResult, err error) (_ *module.CheckResponse, missing bool) {
+	name := u.Name()
 	if err != nil {
 		b.detail(CheckArtifact, "service %s on %s: %v", name, agent, err)
-		return nil
+		return nil, false
 	}
 	if res.Check != nil {
 		b.mu.Lock()
@@ -235,6 +239,8 @@ func (b *build) checkAnswer(agent, name string, svc state.Service, res api.TaskR
 		b.mu.Unlock()
 	}
 	switch {
+	case res.Check != nil && res.Check.Missing && !u.Current:
+		return nil, true
 	case res.Check != nil && res.Check.Missing:
 		msg := fmt.Sprintf("the artifact %s:%s does not exist", svc.Artifact.Ref, svc.Artifact.Version)
 		if res.Check.Error != nil && res.Check.Error.Message != "" {
@@ -243,15 +249,15 @@ func (b *build) checkAnswer(agent, name string, svc state.Service, res api.TaskR
 			msg = res.Error
 		}
 		b.detail(CheckArtifact, "service %s on %s: %s", name, agent, msg)
-		return nil
+		return nil, false
 	case !res.OK:
 		b.detail(CheckArtifact, "service %s on %s: %s", name, agent, failure(res, "check"))
-		return nil
+		return nil, false
 	case res.Check == nil:
 		b.detail(CheckArtifact, "service %s on %s: the agent sent no answer", name, agent)
-		return nil
+		return nil, false
 	}
-	return res.Check
+	return res.Check, false
 }
 
 // statusAnswer turns the result of a status task into the module's answer,

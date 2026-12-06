@@ -140,6 +140,11 @@ func (p *Planner) Prepare(ctx context.Context, product, environment string, src 
 	if err != nil {
 		return nil, err
 	}
+	reports, err := p.st.AgentServices(product, environment)
+	if err != nil {
+		return nil, err
+	}
+	p.keep(t, src.Kind, desired, reports)
 	b, err := p.newBuild(product, environment, t.state)
 	if err != nil {
 		return nil, err
@@ -155,9 +160,9 @@ func (p *Planner) Prepare(ctx context.Context, product, environment string, src 
 	if err := ctx.Err(); err != nil {
 		return nil, &NoAnswerError{Agents: silent, err: fmt.Errorf("build the plan of %s/%s: %w", product, environment, err)}
 	}
+	b.dropGone(reports)
 	b.checkRevisions()
-	reports, err := p.st.AgentServices(product, environment)
-	if err != nil {
+	if reports, err = p.st.AgentServices(product, environment); err != nil {
 		return nil, err
 	}
 	plan := &api.Plan{

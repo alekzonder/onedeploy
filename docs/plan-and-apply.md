@@ -1,6 +1,6 @@
 ---
 title: Plan and apply
-description: How a change reaches the hosts - release, plan, apply; where a target comes from; the checks; how actions are decided; deployments, stages and steps; failures, rollback and retry; the manual mode; pins and hold.
+description: How a change reaches the hosts - release, plan, apply; where a target comes from; the checks; how actions are decided; versions side by side; deployments, stages and steps; failures, rollback and retry; the manual mode; pins and hold.
 ---
 
 Nothing changes on a host until a plan is applied: by a person, or by
@@ -183,7 +183,11 @@ Warnings do not fail a plan; they are shown with it:
   `service web: version 14 is not what testing runs now (testing runs 12)`,
   or `(testing does not run web)`;
 - what a module warns about in its `check`, for the docker module for
-  example a missing healthcheck.
+  example a missing healthcheck;
+- a kept version whose artifact is gone from the registry where its slot
+  would have to be created or updated: `service dev-static: kept version 5
+  is gone from the registry and is not kept`, see [a kept version that is
+  gone](#a-kept-version-that-is-gone).
 
 ### Reading a plan
 
@@ -242,6 +246,91 @@ Only a `ready` plan can be applied (`plan 2 is cancelled: only a ready plan
 can be applied`). A plan made against a revision that is no longer the
 desired one is refused and becomes stale: `the environment changed since
 this plan was built; build a new plan`.
+
+## Versions side by side
+
+A service with [`keep_versions: N`](/state#keep_versions) runs its current
+version and up to `N` earlier ones, the versions of its
+[`kept`](/state#kept). Which versions those are is part of the target, and
+where `kept` comes from depends on the source of the plan:
+
+| Source of the target | `kept` |
+|---|---|
+| a release (also automation's target), a revision (`--revision`), `rollback` | computed by the rule below; the `kept` the source has is not used |
+| a state file (`plan -f`) | as written in the file; without the key `kept`, computed by the rule |
+| `retry` | as stored in the target of the failed plan, like the rest of it |
+
+The list says what ran just before, not what ran once: after a rollback from
+8 to 7 the pages of version 8 are still open, so its slot stays, although
+the revision rolled back to did not have it.
+
+**The rule**, for a service of the target with `keep_versions: N`:
+
+1. The base is the same service in the desired revision of the environment
+   (the one the plan is made against). When there is no desired revision,
+   no such service, or it has another `artifact.ref` or no
+   `keep_versions`, the base is empty.
+2. The candidates are the version of the base, then its `kept`, in that
+   order.
+3. A candidate stays only when **at least one agent recorded a successful
+   release of the slot of that version**. A version whose release failed
+   never enters the list, so it does not fail the next deployments.
+4. `kept` of the target is the first `N` candidates left, without the
+   version of the target and without repeats.
+
+With `N` = 2, for versions whose slots were released successfully:
+
+| Desired revision | Target | `kept` of the target |
+|---|---|---|
+| none | 8 | empty |
+| 7, kept 6, 5 | 8 | 7, 6 |
+| 8, kept 7, 6 | 8 (`params` changed) | 7, 6 |
+| 8, kept 7, 6 | 7 (rollback) | 8, 6 |
+| 8, kept 7, 6 | 9, `keep_versions: 1` | 8 |
+
+The base is the desired revision, not the last one applied: a deployment
+that failed on another service may already have released the slot of the
+new version, and its pages may have reached visitors. A kept entry carries
+the commit (and `modified`) the base has for that version.
+
+A computed `kept` is checked like a written one: a version whose slot is
+that of the target's version fails the `state` check (`service static:
+versions "1-2-77ac319b" and "1.2" share the slot "1-2-77ac319b"`).
+
+### A kept version that is gone
+
+A slot of a kept version that runs and is the target needs no registry: a
+`check` that answers "the artifact does not exist" is ignored for it. When
+the slot would have to be created or updated on some agent (a new host,
+changed `params`) and the `check` there answers that the artifact does not
+exist, the version leaves `kept` of the target with the warning `service
+dev-static: kept version 5 is gone from the registry and is not kept`; the
+plan does not fail, and the slot is removed where it runs. No older version
+takes its place. So the list changes only together with a change that needs
+a deployment anyway, never by itself. The current version is checked as
+always, and a `check` that fails otherwise (the registry does not answer)
+fails the `artifact` check, for a kept version too.
+
+### Removing a kept version by hand
+
+The step of a kept version's slot (created on a new host, updated after
+`params` changed) is an ordinary step: when it fails, the deployment stops.
+Take the version out of `kept` by hand:
+
+```sh
+onedeploy state get crafter testing > state.yaml
+$EDITOR state.yaml          # delete the version from kept; kept: [] keeps none
+onedeploy plan crafter testing -f state.yaml
+onedeploy apply 13
+```
+
+The plan removes the slot of that version. The following targets are
+computed from the new desired revision, so the version does not come back.
+A version written into `kept` brings it back: its slot is created where no
+agent runs it.
+
+A state file keeps `kept` as written, also `kept: []`; delete the key to
+have the master compute it.
 
 ## Apply: the deployment
 
@@ -371,6 +460,12 @@ the next `rollback` walks on below 6, to 5 (9 = A), not below 3.
 `--to N`, with the numbers of `onedeploy history`, goes anywhere: back,
 forward again, or to a revision whose deployment failed.
 
+The [`kept`](/state#kept) of a rollback's target is computed anew (see
+[versions side by side](#versions-side-by-side)): rolling back from 8 to 7
+keeps the slot of 8. For the same reason, choosing a revision without
+`--to` does not compare `kept`: a revision that differs from the desired one
+only in `kept` (a version removed by hand) does not count as different.
+
 ## Retry
 
 ```sh
@@ -456,6 +551,10 @@ lists what changed (see [warnings](#warnings)), so an old export does not
 silently undo a newer deployment. `source` is ignored. `onedeploy state get
 --release N` writes the state a release would give, a draft to edit the same
 way.
+
+For a service with `keep_versions`, the file's `kept` is used as written;
+without the key the master computes it (see [removing a kept version by
+hand](#removing-a-kept-version-by-hand)).
 
 The next plan from a release goes back to what the release says: a manual
 change lasts until the next release is applied. Applying the file puts the
