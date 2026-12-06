@@ -24,15 +24,15 @@ import (
 //	services/<product>/<environment>/<service>.json   serviceFile
 //	services/<product>/<environment>/<service>.secrets/<name>/<version>
 //	                                                   the value of a secret (0444)
-//
-// A slot (a version of a keep_versions service) has the same three paths
-// under the name <service>@<slot>.
 //	tasks/<id>.running                                 a task runs (the task, JSON)
 //	tasks/<id>.json                                    a result not yet accepted
 //	tasks/<id>.log                                     log lines of it not yet sent
 //	tasks/<id>.refused                                 a result the master refused for good
 //	journal.log, journal.log.1                         the journal
 //	instance                                           the agent's instance id
+//
+// A slot (a version of a keep_versions service) has the same three paths
+// under the name <service>@<slot>.
 
 // serviceFile is <service>.json: which module the service was set up with
 // and what was released with success last. PreviousSecrets are the secrets

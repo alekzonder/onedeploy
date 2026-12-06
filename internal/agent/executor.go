@@ -163,9 +163,8 @@ func (a *Agent) withSpec(ctx context.Context, t api.Task, pair api.Pair, call mo
 	if err != nil {
 		return api.TaskResult{}, err
 	}
-	if t.Slot != "" && !info.Slots {
-		return api.TaskResult{}, fmt.Errorf("service %s: module %s does not run several versions of a service (keep_versions)",
-			t.Service, t.Spec.Module)
+	if err := refuseSlot(info, t.Service, t.Slot, t.Spec.Module); err != nil {
+		return api.TaskResult{}, err
 	}
 	req, err := a.request(pair, t.Service, t.Slot, t.Spec)
 	if err != nil {
@@ -262,6 +261,9 @@ func (a *Agent) remove(ctx context.Context, t api.Task, pair api.Pair, call modu
 	if err != nil {
 		return api.TaskResult{}, err
 	}
+	if err := refuseSlot(info, t.Service, t.Slot, f.Module); err != nil {
+		return api.TaskResult{}, err
+	}
 	s := t.Spec
 	if s == nil {
 		s = f.Released
@@ -285,6 +287,15 @@ func (a *Agent) remove(ctx context.Context, t api.Task, pair api.Pair, call modu
 		return res, err
 	}
 	return res, removeIfThere(a.local.servicePath(pair, t.Service, t.Slot))
+}
+
+// refuseSlot refuses a task for a slot when the module does not run slots: it
+// would see the slot's service as the plain one.
+func refuseSlot(info *modules.Info, service, slot, module string) error {
+	if slot != "" && !info.Slots {
+		return fmt.Errorf("service %s: module %s does not run several versions of a service (keep_versions)", service, module)
+	}
+	return nil
 }
 
 func moduleError(e *module.Error) error {

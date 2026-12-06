@@ -503,9 +503,10 @@ func refusedForGood(err error) bool {
 }
 
 // reportStatus asks the modules about every service of the served pairs
-// that has a json file (a unit: a service or a slot of one), in name order, and sends the report. The whole
-// report takes at most two heartbeats, so that the agent is not silent for
-// too long: a service not asked in time is reported with errNotAsked.
+// that has a json file (a unit: a service or a slot of one), in name order,
+// and sends the report. The whole report takes at most two heartbeats, so
+// that the agent is not silent for too long: a unit not asked in time is
+// reported with errNotAsked.
 func (a *Agent) reportStatus(ctx context.Context) error {
 	pairs := slices.Clone(a.cfg.Serves)
 	slices.SortFunc(pairs, func(x, y api.Pair) int {

@@ -431,11 +431,48 @@ func TestAgentRefusesABadSlotName(t *testing.T) {
 	m := newMaster(t)
 	ta := startAgent(t, m, testConfig(t, t.TempDir()))
 	m.online()
-	r := m.run(slotTask("release", "../x", "7"), nil)
-	if r.OK || !strings.Contains(r.Error, `slot name "../x"`) {
-		t.Errorf("result: %+v", r)
+	for _, slot := range []string{"../x", strings.Repeat("a", 41), "Seven"} {
+		for _, kind := range []string{"release", "remove"} {
+			r := m.run(slotTask(kind, slot, "7"), nil)
+			if r.OK || !strings.Contains(r.Error, fmt.Sprintf("slot name %q", slot)) {
+				t.Errorf("%s %q: %+v", kind, slot, r)
+			}
+		}
 	}
 	if _, err := os.Stat(filepath.Join(ta.cfg.Paths.State, "services", "crafter", "x")); !os.IsNotExist(err) {
 		t.Errorf("something was created outside the pair: %v", err)
+	}
+}
+
+func TestRemoveOfASlotIsRefusedWhenTheModuleHasNoSlots(t *testing.T) {
+	m := newMaster(t)
+	cfg := testConfig(t, t.TempDir())
+	dir, err := testmods.BuildFakeNoSlots()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Paths.Modules = dir
+	base := filepath.Join(cfg.Paths.State, "services", "crafter", "testing")
+	if err := os.MkdirAll(filepath.Join(base, "web@7"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rec := []byte(`{"module":"fake","released":null}`)
+	if err := os.WriteFile(filepath.Join(base, "web@7.json"), rec, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	startAgent(t, m, cfg)
+	m.online()
+	r := m.run(slotTask("remove", "7", ""), nil)
+	const want = "service web: module fake does not run several versions of a service (keep_versions)"
+	if r.OK || r.Error != want {
+		t.Errorf("result: %+v", r)
+	}
+	for _, p := range []string{"web@7", "web@7.json"} {
+		if _, err := os.Stat(filepath.Join(base, p)); err != nil {
+			t.Errorf("%s was deleted: %v", p, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(base, "web@7", "calls")); !os.IsNotExist(err) {
+		t.Errorf("the module was called: %v", err)
 	}
 }

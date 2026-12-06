@@ -236,7 +236,7 @@ master to know what it released:
 | `services/<product>/<environment>/<service>/` | the module's directory of the service (the `dir` of the protocol): the docker module keeps its compose files, `state.json` and a `.lock` there |
 | `services/<product>/<environment>/<service>.json` | the module the service was set up with and the state that was last released with success: the agent's record, which `onedeploy status` compares with the desired state; `previous_secrets` are the secret versions of the release that completed before it |
 | `services/<product>/<environment>/<service>.secrets/<name>/<version>` | the value of one version of a secret (the `secrets_dir` of the protocol): directories `0700`, files `0444`, written once and never rewritten; see [secrets](/secrets#on-the-host) |
-| `services/<product>/<environment>/<service>@<slot>/`, `<service>@<slot>.json`, `<service>@<slot>.secrets/` | the same three paths for a slot, one version of a service with `keep_versions` that runs beside the plain service of the same name; the module sees the slot as a service named `<service>@<slot>` (see [state](/state#kept)) |
+| `services/<product>/<environment>/<service>@<slot>/`, `<service>@<slot>.json`, `<service>@<slot>.secrets/` | the same three paths for a slot, one version of a service with `keep_versions` that runs beside the plain service of the same name; the module's request carries the service name and the slot in its `slot` field (see [state](/state#kept)) |
 | `tasks/<id>.running` | a task is running (a marker holding the task; a task found with it at a start was interrupted) |
 | `tasks/<id>.json` | the result of a task not yet accepted by the master |
 | `tasks/<id>.log` | log lines of that task the master could not take while it ran; sent before the result |
@@ -273,9 +273,9 @@ appended to `journal.log` in the state directory, one JSON object per line:
 {"time":"2026-12-03T09:58:14.580155222Z","product":"crafter","environment":"testing","service":"web","action":"release","from":null,"to":{"version":"14","revision":"rev-14"},"ok":true,"deployment":1}
 ```
 
-A task for a slot of a `keep_versions` service has the field `slot` (omitted
-for a plain service): `"service":"web","slot":"7"`. `from` and `to` are the version and commit before and after; `from` is
-`null` for the first release of a service and `to` is `null` for a remove; a
+An entry for a slot of a `keep_versions` service has the field `slot`
+(omitted for a plain service): `"service":"web","slot":"7"`. `from` and `to`
+are the version and commit before and after; `from` is `null` for the first release of a service and `to` is `null` for a remove; a
 failed entry has `"ok":false` and the `error`. A `release` or `remove` the
 agent finds interrupted when it starts (the agent died while it ran) is
 written as failed with the error `interrupted: the agent restarted during the
