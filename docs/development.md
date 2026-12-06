@@ -409,7 +409,8 @@ Rules the script keeps, and a change to it must keep:
 - The schema of the master's database changes only by a new migration (the
   next `internal/store/schemaN.sql`, added to `migrations`; the last one is
   `schema5.sql`, the slot); the migrations already there are frozen. A
-  database made by 0.1.0 (schema versions 1 to 3) is not migrated: `store.Open` refuses it with `store.ErrOldDatabase`.
+  database made by 0.1.0 (schema versions 1 to 3) is not migrated:
+  `store.Open` refuses it with `store.ErrOldDatabase`.
 - Everything the program prints, logs or sends is English.
 
 ## Continuous integration

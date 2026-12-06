@@ -162,6 +162,10 @@ the agents found, so the revision records it.
 newer: an older module does not say `slots`, and the plan fails its `state`
 check rather than run the versions as the plain service; an older agent
 does not pass `slots` on to the master either, with the same result.
+The detail `module … does not run several versions of a service
+(keep_versions)` does not name the host: `onedeploy agents` shows the
+modules and their versions of every agent, so the agent of the service with
+an older module (or an older onedeploy) is the one to upgrade.
 
 ### Warnings
 
@@ -418,9 +422,9 @@ A deployment runs on the master, in two **stages**:
 
 The first part is there because a slot only adds: the static files of
 version 8 are on every host before the application of version 8 starts on
-the first one, whichever host a page of version 8 then asks for them. A step of a slot names
-the unit, `release static@8 on a`, and the log line and the step carry the
-slot.
+the first one, whichever host a page of version 8 then asks for them. A step
+of a slot names the unit, `release static@8 on a`, and the log line and the
+step carry the slot.
 
 Once a `release` step succeeds the master notes the release in what it
 knows of the agent's services, before the agent's next report: a plan made

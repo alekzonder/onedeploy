@@ -584,8 +584,7 @@ them: `request body: json: unknown field "colour"`; the build report ignores
 the keys it does not read, as a contract with the builder). `slot` of a
 task, a service and a step is such a field, so the number stays 1. Anything
 else (a new required field, a field whose meaning changes, a new rule) is a
-new number.
-Upgrade the master first, then the agents.
+new number. Upgrade the master first, then the agents.
 
 ## The audit log
 

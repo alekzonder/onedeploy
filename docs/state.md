@@ -128,9 +128,14 @@ version runs in its own containers, a *slot* of the service, shown as
 `service@slot`, for example `dev-static@14`. The slot is named after the
 version: the version itself when it is a valid [name](/product-file#names),
 otherwise the version lower-cased with every other character replaced by
-`-`, followed by `-` and the first 8 hex characters of the sha256 of the
-version (`1.2.3` becomes `1-2-3-` and 8 characters), so two versions never
-share a slot.
+`-`, leading `-` dropped and cut to 31 characters, followed by `-` and the
+first 8 hex characters of the sha256 of the version (`1.2.3` becomes
+`1-2-3-c47f5b18`). The hash keeps apart versions that differ only in such
+characters, but a version can still get the slot of another one: `1.2` gets
+`1-2-77ac319b`, which is a valid name and so also the slot of the version
+`1-2-77ac319b`. Two versions of a service that share a slot fail the check of the
+state (see [rules and errors](#rules-and-errors)) and the `state` check of
+a plan.
 
 A service without `keep_versions` (or with `0`) has no slots: it runs one
 version, as always.
@@ -317,16 +322,15 @@ versions of `kept` or their order), `module`, `version` (the `ref` or the
 `version` of the artifact), `secrets` (a name added, removed or with another
 version), `where`, and `params.<key>` for every top-level key of `params` that
 differs. In the summary, a version is shown with the first seven characters
-of its commit when the artifact has one, followed by `modified tree` when the
-artifact was built from a tree with uncommitted changes (`16 (a1b2c3d,
-modified tree)`), and a changed secret is spelled
-out (`secrets: db_password 3 -> 4`, `secrets: +api_key`). A changed
-`keep_versions` is shown as `keep_versions 1 (was 2)` and a changed `kept`
-as `kept 7, 6 (was 6, 5)`, with `none` for an empty list (`kept none (was
-7)`). The mark comes
-only from the release: a pinned or fixed version, whose commit the plan
-takes from what its module reports in the check, shows that commit without
-the mark, also when the image was built from a modified tree.
+of its commit when the artifact has one, followed by `modified tree` when
+the artifact was built from a tree with uncommitted changes (`16 (a1b2c3d,
+modified tree)`), and a changed secret is spelled out (`secrets: db_password
+3 -> 4`, `secrets: +api_key`). A changed `keep_versions` is shown as
+`keep_versions 1 (was 2)` and a changed `kept` as `kept 7, 6 (was 6, 5)`,
+with `none` for an empty list (`kept none (was 7)`). The mark comes only
+from the release: a pinned or fixed version, whose commit the plan takes
+from what its module reports in the check, shows that commit without the
+mark, also when the image was built from a modified tree.
 
 What counts as "the same": module, artifact `ref` and `version`,
 `keep_versions`, the versions of `kept` in their order, `where`, secrets with

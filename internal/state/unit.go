@@ -40,7 +40,9 @@ const slotNameMax = 31
 // name; otherwise the version lower-cased, every character outside
 // [a-z0-9-] replaced by "-", leading "-" trimmed, cut to 31 characters ("v"
 // when nothing is left), then "-" and the first 8 hex characters of the
-// sha256 of the version, so that two versions never share a slot.
+// sha256 of the version, so that versions that differ only in such
+// characters get different slots. A version can still get the slot of
+// another one ("1.2" and "1-2-77ac319b"): CheckSlots refuses that.
 func SlotName(version string) string {
 	if names.Check("slot", version) == nil {
 		return version

@@ -132,9 +132,10 @@ publishes no ports: old and new containers must run side by side.
 
 A request with a `slot` (a version of a service that runs several versions
 side by side) is a project of its own,
-**`<product>_<environment>_<service>_<slot>`**, for example `crafter_production_api_14`; the slot follows the same name rules,
-so the name stays unambiguous, and a request without a slot has the project
-above, unchanged.
+**`<product>_<environment>_<service>_<slot>`**, for example
+`crafter_production_api_14`; the slot follows the same name rules, so the
+name stays unambiguous, and a request without a slot has the project above,
+unchanged.
 
 The image is `<artifact.ref>:<artifact.version>`. `ref` must be an image
 name that docker accepts: an optional registry host (letters, digits, `-`
@@ -216,8 +217,8 @@ never touches a container it did not start.
 Each name in `networks` must be an existing docker network: the module
 declares it `external` and never creates it. The container joins each of
 them with an **alias equal to the name of the service** (`<service>-<slot>`
-for a request with a slot, so that every version answers to a name of its own),
-so the services of
+for a request with a slot, so that every version answers to a name of its
+own; see the [known limits](#known-limits) of that name), so the services of
 one host reach each other by name (`http://api:3000`). Without `networks`
 compose creates a network of its own for the project, `<project>_default`,
 and `remove` deletes it.
@@ -699,7 +700,20 @@ it needs.
   its containers.
 - **A proxy finds the version of a slot by its label.** The containers of all
   slots of a service carry the same `io.onedeploy.service`; the version of a
-  slot is `io.onedeploy.version` (and the slot `io.onedeploy.slot`).
+  slot is `io.onedeploy.version` (and the slot `io.onedeploy.slot`). A
+  version that is not a valid name (with a dot or an upper-case letter, or
+  longer than 40 characters) gets a slot with a hash (`1.2.3` gets
+  `1-2-3-c47f5b18`, see [keep_versions](/state#keep_versions)), so neither
+  the alias nor the project can be derived from the version: read the
+  labels.
+- **The alias of a slot can be the name of another service.** The alias
+  `<service>-<slot>` of slot `2` of `web` is `web-2`, the alias of a service
+  called `web-2`; on a network they share, both answer to it.
+- **The alias of a slot can be longer than a DNS label.** A service name and
+  a slot can be up to 40 characters each, so `<service>-<slot>` can exceed
+  the 63 characters of a DNS label (a commit of 40 characters as the version
+  of a service whose name is longer than 22 characters); keep such names
+  short where the alias is used.
 - **`volumes` and the published names in `params` are the same for every
   slot.** The slots of a service share them, so a volume or a name that two
   versions must not share is not for a service that runs several versions.
