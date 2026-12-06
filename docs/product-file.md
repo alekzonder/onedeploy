@@ -170,6 +170,33 @@ example `dev-static` keeps 2 earlier versions in `testing` and 3 in
 `production`; an environment that sets `keep_versions: 0` runs only the
 current version of the service.
 
+## Versions side by side
+
+A service with `keep_versions: N` runs its current version and up to `N`
+earlier ones at the same time: the first case is the static files of a web
+application, where a page opened before a release still asks for the files
+of its own version. The service is an ordinary one (in the example,
+`dev-static` is the image of `dev` with another command); only the key
+differs. The whole story, in the order it happens:
+
+1. You write `keep_versions` in the product file (here, or per environment).
+2. The master turns it into the [state](/state#keep_versions) and, when it
+   makes a plan, computes [`kept`](/state#kept): the versions that ran just
+   before and are still wanted. You do not write the list.
+3. Each version runs on a host in its own containers, a *slot* shown as
+   `service@slot` (`dev-static@14`); the module sees a slot as a service with
+   another name. See [docker](/modules/docker) for the project and the
+   files of a slot.
+4. A release of the new version creates its slot on every agent of the
+   environment before anything else is updated, and does not touch the
+   slots of the kept versions. A slot of a version that leaves `kept` is
+   removed. What a plan shows, the order of the deployment, a version that
+   is gone from the registry and what this does not do:
+   [versions side by side](/plan-and-apply#versions-side-by-side).
+
+The module must run several versions of a service (the docker module does);
+a master, agents and modules of 0.3.0 or newer are needed.
+
 ## Followed images
 
 A service whose `artifact` has no `version` follows its image: which

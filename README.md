@@ -34,6 +34,10 @@ itself in a `.onedeploy.yaml` file in its repository.
   (params, placement, the artifact, the secrets) before anything is
   touched; deployments are recorded as revisions, with `history`,
   `rollback` and `retry`.
+- **Versions side by side.** A service with `keep_versions: N` runs its
+  current version and up to `N` earlier ones at once, each in its own
+  containers (`service@slot`); the new version is released on every agent
+  first and the kept ones are left alone.
 - **Secrets from OpenBao.** The master reads only which versions exist; the
   agent reads exactly the version of its task and writes it to a file the
   service mounts. A new version is deployed by automation like a release.

@@ -275,14 +275,15 @@ appended to `journal.log` in the state directory, one JSON object per line:
 
 An entry for a slot of a `keep_versions` service has the field `slot`
 (omitted for a plain service): `"service":"web","slot":"7"`. `from` and `to`
-are the version and commit before and after; `from` is `null` for the first release of a service and `to` is `null` for a remove; a
-failed entry has `"ok":false` and the `error`. A `release` or `remove` the
-agent finds interrupted when it starts (the agent died while it ran) is
-written as failed with the error `interrupted: the agent restarted during the
-task`: the module may have finished it, but the agent did not record it, and
-the next plan updates the record (see [how a plan is
-made](/plan-and-apply#how-a-plan-is-made)). When the journal exceeds 10 MB
-it is renamed to `journal.log.1` (one generation is kept). Read it with
+are the version and commit before and after; `from` is `null` for the first
+release of a service and `to` is `null` for a remove; a failed entry has
+`"ok":false` and the `error`. A `release` or `remove` the agent finds
+interrupted when it starts (the agent died while it ran) is written as
+failed with the error `interrupted: the agent restarted during the task`: the
+module may have finished it, but the agent did not record it, and the next
+plan updates the record (see [how a plan is
+made](/plan-and-apply#how-a-plan-is-made)). When the journal exceeds 10 MB it
+is renamed to `journal.log.1` (one generation is kept). Read it with
 `onedeploy agent history`, newest first; it reads the files, so the agent
 does not have to run:
 

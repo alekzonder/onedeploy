@@ -45,10 +45,10 @@ Rules for anyone (human or AI agent) changing this repository.
 | `internal/release` | the release document: parsing, the digest, the images it names and how it was made |
 | `internal/registry` | minimal client of a docker registry: the digest of a tag, the labels of an image, one file from an image's layers; `registrytest`: a fake registry for tests (labelled images, tags, held requests) |
 | `internal/intake` | release intake: `Accept` of pushed documents; the reader of a product's set in the registry (the description image and the followed images); the builder's report; the decision on a set; the watcher that looks at the registry, answers `release next`/`create` and makes the releases of `release: auto` |
-| `internal/state` | the state document, deriving and diffing |
+| `internal/state` | the state document, deriving and diffing; units and slot names (`service@slot`: `Units`, `SlotName`) |
 | `internal/schema` | JSON Schema validation |
 | `internal/modules` | module discovery and process execution |
-| `internal/testmods` | module executables for tests, including a fake one; `registry`: the test registry `onedeploy-test-registry` of `make demo` and `make e2e`; `openbao`: the KV v2 stand-in `onedeploy-test-openbao` of `make demo`; `fakeonenotify`: an onenotify that records its calls (none of them a release asset) |
+| `internal/testmods` | module executables for tests, including a fake one (with and without slots); `registry`: the test registry `onedeploy-test-registry` of `make demo` and `make e2e`; `openbao`: the KV v2 stand-in `onedeploy-test-openbao` of `make demo`; `fakeonenotify`: an onenotify that records its calls (none of them a release asset) |
 | `internal/configfile` | what the config files of the master and the agent share: strict decoding, durations, paths |
 | `internal/api` | JSON types of the HTTP API, shared by the master, the agent and the client |
 | `internal/store` | the master's SQLite database: schema, migrations, queries (releases and who made them, the builder's reports and the outcomes of builds) |
@@ -58,17 +58,17 @@ Rules for anyone (human or AI agent) changing this repository.
 | `internal/secrets` | the secrets provider (OpenBao KV v2): metadata for the master, values for the agent; `baotest`: a KV v2 mount in memory for tests and the stand-in |
 | `internal/reconciler` | automation: the eligible release, the plans and deployments of automation, the failure policy, the events |
 | `internal/notify` | notifications: their texts and the sender through `onenotify send` |
-| `internal/planner` | builds plans: source to target state, checks through the agents, actions |
-| `internal/deployer` | applies plans: deployments, their steps, resuming after a restart |
+| `internal/planner` | builds plans: source to target state, the kept versions of a `keep_versions` service, checks through the agents, actions |
+| `internal/deployer` | applies plans: deployments, their steps, the order of the release stage (the slots of `keep_versions` services first, on every agent), resuming after a restart |
 | `internal/client` | the HTTP client of the master's API |
 | `internal/agent` | the agent: registration, long poll, running tasks with modules, its state |
-| `internal/e2e` | end-to-end test: master, agents and commands in one process, fake module; automation, releases from a fake registry with the builder's reports (`auto` and `approve`, the publisher token), and secrets with fakes |
+| `internal/e2e` | end-to-end test: master, agents and commands in one process, fake module; automation, releases from a fake registry with the builder's reports (`auto` and `approve`, the publisher token), and secrets with fakes; versions of a service side by side (`TestE2EVersionsSideBySide`) |
 | `internal/cli` | cobra commands |
 | `internal/installsh` | tests of `install.sh` |
 | `docs/` | user documentation (Blume site); `docs/superpowers/`: the design and the plans |
 | `install.sh`, `scripts/`, `.github/workflows/` | installer, helper scripts, CI |
-| `scripts/local-demo.sh` | `make demo`: master with automation, two agents and the docker module on the local docker; releases the master makes from the images in the test registry (`onedeploy-demo/app`, `onedeploy-demo/deploy-config`), the builder played by `docker build --label`, `docker push` and `curl` with a publisher token; `release: approve` then `auto`, secrets, notifications; creates and removes only `onedeploy-demo*` objects, by exact name, never prune |
-| `examples/` | one document of each kind (the product file, a release, a state) and the config files of the master (with `release` and `registry`) and the agent, loaded by the tests; `examples/systemd/`: systemd units of the master and the agent |
+| `scripts/local-demo.sh` | `make demo`: master with automation, two agents and the docker module on the local docker; releases the master makes from the images in the test registry (`onedeploy-demo/app`, `onedeploy-demo/deploy-config`), the builder played by `docker build --label`, `docker push` and `curl` with a publisher token; `release: approve` then `auto`, secrets, notifications, the `static` service with `keep_versions`; creates and removes only `onedeploy-demo*` objects, by exact name, never prune |
+| `examples/` | one document of each kind (the product file, a release, a state) and the config files of the master (with `release` and `registry`) and the agent, loaded by the tests (the product file and the state have a `keep_versions` service with `kept`); `examples/systemd/`: systemd units of the master and the agent |
 
 ## Design rules that must hold
 

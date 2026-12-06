@@ -132,7 +132,7 @@ slot has its own action, with the same four signs:
 |---|---|
 | `+` | the slot of this version is not on the host |
 | `=` | it runs and is the target |
-| `~` | it differs (its `params` or secrets changed): an ordinary release of this slot by its module |
+| `~` | it differs or is not healthy (its `params` or secrets changed, or it does not serve as it should): an ordinary release of this slot by its module |
 | `-` | the agent reports a slot the target does not have (a version that left `kept`) |
 
 The actions of an agent are listed by service; within a service, the slot
@@ -350,6 +350,23 @@ agent runs it.
 A state file keeps `kept` as written, also `kept: []`; delete the key to
 have the master compute it.
 
+### What this does not do
+
+- It does not tell a proxy which version is the current one. A service with
+  `keep_versions` fits where the request itself names the version (the
+  address of static files, `/_a/<version>/`); where to send a request
+  without a version, onedeploy does not decide. So a warm rollback of an
+  application and long connections are not covered by it.
+- A version lives by count only: not for a time, not until it is idle.
+- A kept version has no `params` of its own: all versions of a service run
+  with the same `params` and secrets of the state, as written (no
+  `${version}` in `params`; a module reads the version from the label
+  `io.onedeploy.version`).
+- There is no explicit order between services: the order of a deployment is
+  the rule under [Apply: the deployment](#apply-the-deployment).
+- It needs a master, agents and modules of 0.3.0 or newer, see
+  [the checks](#the-checks).
+
 ## Apply: the deployment
 
 ```console
@@ -393,8 +410,9 @@ A deployment runs on the master, in two **stages**:
 
 The first part is there because a slot only adds: the static files of
 version 8 are on every host before the application of version 8 starts on
-the first one, whichever host a page of version 8 then asks for them. A step of a slot names the unit, `release static@8 on a`, and the
-log line and the step carry the slot.
+the first one, whichever host a page of version 8 then asks for them. A step of a slot names
+the unit, `release static@8 on a`, and the log line and the step carry the
+slot.
 
 Once a `release` step succeeds the master notes the release in what it
 knows of the agent's services, before the agent's next report: a plan made

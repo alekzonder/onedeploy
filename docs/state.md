@@ -97,7 +97,7 @@ services:
 | `artifact.revision` | string | no | The commit the artifact was built from. Informational: it does not count when states are compared. |
 | `artifact.modified` | boolean | no | `true` when the artifact was built from a working tree with uncommitted changes; left out means not. Informational: it does not count when states are compared, and a module never sees it. Anything but `true` or `false` is an error. |
 | `keep_versions` | integer, 0 to 20 | no | How many earlier versions run beside the current one, see [keep_versions](#keep_versions). Absent or `0`: only the current version. |
-| `kept` | list | no | The earlier versions that run beside the current one, newest first, see [kept](#kept). Only with `keep_versions`. |
+| `kept` | list | no | The earlier versions that run beside the current one, newest first, see [kept](#kept). Only with `keep_versions`; an empty list is ignored without it. |
 | `where` | mapping string to string | no | Labels a host must have. |
 | `secrets` | list or mapping | no | The secrets the service needs, see below. |
 | `params` | mapping | no | Params of the module, already merged for this environment. |
@@ -155,10 +155,11 @@ first, at most `keep_versions` of them. Each entry is a mapping:
 
 `kept` is written by the master: when it makes a plan, it computes the list
 from what ran just before, by the rule in [versions side by
-side](/plan-and-apply#versions-side-by-side). A person writes it only in a state file given to
-a plan (`plan -f`), to drop a kept version or bring one back, see [versions
-side by side](/plan-and-apply#versions-side-by-side). `kept: []` there means
-"keep none"; without the key the master computes the list.
+side](/plan-and-apply#versions-side-by-side). A person writes it only in a
+state file given to a plan (`plan -f`), to drop a kept version or bring one
+back, see [versions side by side](/plan-and-apply#versions-side-by-side).
+`kept: []` there means "keep none"; without the key the master computes the
+list.
 
 ## How values in params are read
 
@@ -212,6 +213,8 @@ again is the same state with the same content hash.
 | A version of `kept` is empty, has whitespace or a control character, or begins with `-` | `state: service "dev-static": kept.version must not be empty` |
 | Two versions of the service have the same [slot](#keep_versions) | `state: service "dev-static": versions "1.2" and "1-2-77ac319b" share the slot "1-2-77ac319b"` |
 | A `kept` version is not a quoted string | `state: line 14: kept version must be a quoted string, got "7"` |
+| `modified` of an entry of `kept` is not `true` or `false` | `state: line 14: kept modified must be true or false, got "yes"` |
+| An entry of `kept` is not a mapping | `state: line 14: an entry of kept must be a mapping` |
 | An entry of `kept` has a key other than `version`, `revision`, `modified` | `state: line 14: kept: unknown key "colour"` |
 | A secret version is not a non-negative integer | `state: line 15: version of secret "db_password" must be a non-negative integer` |
 | `.inf` or `.nan` in params | `state: line 14: params.port: .inf and .nan are not allowed` |
@@ -327,8 +330,9 @@ the mark, also when the image was built from a modified tree.
 What counts as "the same": module, artifact `ref` and `version`,
 `keep_versions`, the versions of `kept` in their order, `where`, secrets with
 their versions and params. It does not count: the `revision` and the
-`modified` mark of the artifact and of the entries of `kept`, the `revision` and `source` of the state, the order of keys or
-of the services, and nothing else: numbers in params are compared by their text, so `3` and
-`3.0` are different.
+`modified` mark of the artifact and of the entries of `kept`, the `revision`
+and `source` of the state, the order of keys or of the services, and nothing
+else: numbers in params are compared by their text, so `3` and `3.0` are
+different.
 `State.ContentHash` is the sha256 of the services under the same rule, so two
 states with equal content have equal hashes.

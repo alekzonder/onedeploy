@@ -131,8 +131,8 @@ above the highest of the project. The module sets no `container_name` and
 publishes no ports: old and new containers must run side by side.
 
 A request with a `slot` (a version of a service that runs several versions
-side by side) is a project of its own, **`<product>_<environment>_<service>_<slot>`**,
-for example `crafter_production_api_14`; the slot follows the same name rules,
+side by side) is a project of its own,
+**`<product>_<environment>_<service>_<slot>`**, for example `crafter_production_api_14`; the slot follows the same name rules,
 so the name stays unambiguous, and a request without a slot has the project
 above, unchanged.
 
@@ -632,6 +632,12 @@ only the released image. The list counts all local tags of the `ref`,
 whichever service uses them. Slots of one service share the local images of
 the `ref`: docker refuses to remove an image that a container of another slot
 still uses, which is logged and does not fail the release, as above.
+
+With `keep_versions` of 3 or more the default `keep_images: 3` is too low:
+the images of the kept versions may fall outside the first three, the module
+then tries to remove an image a kept version still runs, docker refuses, the
+module logs it and goes on. For such a service set `keep_images` to at least
+`keep_versions + 1`.
 
 ## The other commands
 

@@ -280,9 +280,9 @@ $ onedeploy logs 2
 
 Each line is `<time, UTC>  <agent>  <service>  <text>`; a slot of a
 `keep_versions` service is `<service>@<slot>` there, as in
-`10:07:42  web-1  dev-static@8  step 3 release dev-static@8 on web-1: started`. `-f` follows a
-running deployment to its end, as `apply` does; a lost connection is
-retried from where the log stood.
+`10:07:42  web-1  dev-static@8  step 3 release dev-static@8 on web-1: started`.
+`-f` follows a running deployment to its end, as `apply` does; a lost
+connection is retried from where the log stood.
 
 ## The audit log
 
