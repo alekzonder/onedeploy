@@ -892,17 +892,22 @@ module: what runs is what docker says.</p>
 <h2 id="keep_images"><a class="blume-heading-anchor" href="#keep_images">keep_images</a></h2>
 <p>After a release completes, the module lists the local images of the
 artifact’s <code>ref</code> (newest first by creation time, untagged ones left out),
-keeps the first <code>keep_images</code> and the one just released, and runs <code>docker image rm</code> on the rest. An image that a container still uses is refused by
-docker; that is logged and does not fail the release. <code>keep_images: 0</code> keeps
-only the released image. The list counts all local tags of the <code>ref</code>,
-whichever service uses them. Slots of one service share the local images of
-the <code>ref</code>: docker refuses to remove an image that a container of another slot
-still uses, which is logged and does not fail the release, as above.</p>
-<p>With <code>keep_versions</code> of 3 or more the default <code>keep_images: 3</code> is too low:
-the images of the kept versions may fall outside the first three, the module
-then tries to remove an image a kept version still runs, docker refuses, the
-module logs it and goes on. For such a service set <code>keep_images</code> to at least
-<code>keep_versions + 1</code>.</p>
+keeps the first <code>keep_images</code>, the one just released and every image a
+container of the host still uses, and runs <code>docker image rm</code> on the rest.
+<code>keep_images: 0</code> keeps only the released image and the ones in use.</p>
+<p>The list counts all local tags of the <code>ref</code>, whichever service uses them and
+whatever the tag is: a tag such as <code>latest</code> that something else pulled takes
+one of the <code>keep_images</code> places. Services and slots of one <code>ref</code> share its
+local images. That is why an image in use is never touched: the kept versions
+of a <code>keep_versions</code> service and another service of the same <code>ref</code> keep
+theirs, however low <code>keep_images</code> is, and nothing about them is logged. An
+image is in use while any container names it, a stopped one too
+(<code>docker ps -a</code>); once the last such container is gone, the next release of
+a service of the <code>ref</code> removes the image if it is beyond the first
+<code>keep_images</code>.</p>
+<p>When the containers of the host cannot be listed, the module removes nothing
+and says <code>old images are kept: &lt;error&gt;</code>. A <code>docker image rm</code> that fails is
+logged. Neither fails the release.</p>
 <h2 id="the-other-commands"><a class="blume-heading-anchor" href="#the-other-commands">The other commands</a></h2>
 <p><code>check</code>, <code>prepare</code>, <code>status</code> and <code>remove</code> of the module; their JSON is in
 <a href="/onedeploy/module-protocol">the module protocol</a>.</p>

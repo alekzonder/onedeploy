@@ -6203,19 +6203,24 @@ module: what runs is what docker says.
 
 After a release completes, the module lists the local images of the
 artifact's `ref` (newest first by creation time, untagged ones left out),
-keeps the first `keep_images` and the one just released, and runs `docker
-image rm` on the rest. An image that a container still uses is refused by
-docker; that is logged and does not fail the release. `keep_images: 0` keeps
-only the released image. The list counts all local tags of the `ref`,
-whichever service uses them. Slots of one service share the local images of
-the `ref`: docker refuses to remove an image that a container of another slot
-still uses, which is logged and does not fail the release, as above.
+keeps the first `keep_images`, the one just released and every image a
+container of the host still uses, and runs `docker image rm` on the rest.
+`keep_images: 0` keeps only the released image and the ones in use.
 
-With `keep_versions` of 3 or more the default `keep_images: 3` is too low:
-the images of the kept versions may fall outside the first three, the module
-then tries to remove an image a kept version still runs, docker refuses, the
-module logs it and goes on. For such a service set `keep_images` to at least
-`keep_versions + 1`.
+The list counts all local tags of the `ref`, whichever service uses them and
+whatever the tag is: a tag such as `latest` that something else pulled takes
+one of the `keep_images` places. Services and slots of one `ref` share its
+local images. That is why an image in use is never touched: the kept versions
+of a `keep_versions` service and another service of the same `ref` keep
+theirs, however low `keep_images` is, and nothing about them is logged. An
+image is in use while any container names it, a stopped one too
+(`docker ps -a`); once the last such container is gone, the next release of
+a service of the `ref` removes the image if it is beyond the first
+`keep_images`.
+
+When the containers of the host cannot be listed, the module removes nothing
+and says `old images are kept: <error>`. A `docker image rm` that fails is
+logged. Neither fails the release.
 
 ## The other commands
 
