@@ -195,7 +195,9 @@ differs. The whole story, in the order it happens:
    [versions side by side](/plan-and-apply#versions-side-by-side).
 
 The module must run several versions of a service (the docker module does);
-a master, agents and modules of 0.3.0 or newer are needed.
+a master, agents and modules of 0.3.0 or newer are needed. With the docker
+module such a service cannot publish ports of the host: its versions would
+need the same port ([published ports](/modules/docker#published-ports)).
 
 ## Followed images
 

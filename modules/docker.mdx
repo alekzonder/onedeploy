@@ -39,13 +39,14 @@ the protocol it speaks is in [the module protocol](/module-protocol).
 Unknown params are errors. `onedeploy validate --modules <dir>` checks the
 params of a product file against the schema the module publishes (`describe`):
 types, ranges, the form of durations, `env` names and values, the forbidden
-keys of `extra`. The module checks the same and the little the schema cannot
-express, see [errors in params](#errors-in-params).
+keys of `extra`, what `ports` needs. The module checks the same and the
+little the schema cannot express, see [errors in params](#errors-in-params).
 
 | Param | Type | Default | Meaning |
 |---|---|---|---|
-| `port` | integer 0..65535 | `0` | The port the service listens on inside the container. It is not published; it becomes the label `io.onedeploy.port` for a proxy. `0`: no label. |
+| `port` | integer 0..65535 | `0` | The port the service listens on inside the container. It is not published (that is `ports`); it becomes the label `io.onedeploy.port` for a proxy. `0`: no label. |
 | `replicas` | integer, at least 1 | `1` | How many containers run. |
+| `ports` | list of strings, none empty | none | Ports published on the host, compose's short syntax, as they are: `"0.0.0.0:443:443"`, `"127.0.0.1:8080:80"`. Only for a service that is never run in two copies: `rollout.strategy: recreate`, `replicas: 1`, no `keep_versions`. See [published ports](#published-ports). |
 | `env` | mapping name to string, number or boolean | none | Environment variables, see [environment](#environment-variables). |
 | `volumes` | list of strings | none | Compose `volumes` of the service, as they are: `"/host:/container:ro"`. |
 | `networks` | list of strings | none | Existing docker networks to connect the containers to, see [networks](#networks-and-the-alias). |
@@ -94,7 +95,11 @@ either, a container counts as healthy after it has run for `rollout.settle`;
 Each row is a rule with an example of params that break it and the error the
 module gives. `onedeploy validate --modules` refuses every example too, by
 the schema, except where the last column says it cannot: the schema of the
-module does not tell `2` from `2.0`, and knows nothing of secrets.
+module does not tell `2` from `2.0`, and knows nothing of the secrets and
+the slot of a request. What `ports` needs, the schema words by the param to
+change: `/: missing rollout` or `/rollout: missing strategy` (there is no
+`rollout.strategy`), `/rollout/strategy: violates const` (it is not
+`recreate`), `/replicas: violates const` (it is not `1`).
 
 | Rule | Example | Error | `validate` |
 |---|---|---|---|
@@ -112,7 +117,13 @@ module does not tell `2` from `2.0`, and knows nothing of secrets.
 | A duration does not parse | `{stop_grace: 10 seconds}` | `invalid params: stop_grace: invalid duration "10 seconds"` | refuses |
 | A duration is not a string | `{drain: {wait: 5}}` | `invalid params: drain.wait: must be a duration string such as "10s"` | refuses |
 | A duration is negative | `{stop_grace: -1s}` | `invalid params: stop_grace: duration "-1s" must not be negative` | refuses |
+| `ports` without `rollout.strategy: recreate` | `{ports: ["8080:80"]}` | `invalid params: ports needs rollout.strategy recreate` | refuses |
+| `ports` with more than one replica | `{ports: ["8080:80"], rollout: {strategy: recreate}, replicas: 2}` | `invalid params: ports needs replicas 1` | refuses |
+| `ports` in a request with a slot (a service with `keep_versions`) | `{ports: ["8080:80"], rollout: {strategy: recreate}}` in the slot `14` | `invalid params: ports needs a request without a slot: the versions of a keep_versions service run side by side` | cannot see it |
+| An empty string in `ports` | `{ports: [""], rollout: {strategy: recreate}}` | `invalid params: ports must not contain an empty string` | refuses |
+| An entry of `ports` is not a string | `{ports: [8080], rollout: {strategy: recreate}}` | `invalid params: ports must be a string` | refuses |
 | A forbidden key in `extra` | `{extra: {image: x}}` | `invalid params: extra.image: the module sets this key itself` | refuses |
+| `ports` in `extra` | `{extra: {ports: ["8080:80"]}}` | `invalid params: extra.ports: the module sets this key itself; for ports use the ports param` | refuses |
 | `extra` is not a mapping | `{extra: [1]}` | `invalid params: extra must be a mapping` | refuses |
 | An `env` name is not a variable name | `{env: {A-B: x}}` | `env.A-B: invalid variable name` | refuses |
 | An `env` value is not a string, number or boolean | `{env: {X: [1]}}` | `env.X: must be a string, number or boolean` | refuses |
@@ -127,8 +138,10 @@ example `crafter_production_api`. Names of products, environments and
 services may not contain an underscore, so the project name is unambiguous.
 The containers are named by compose: `crafter_production_api-app-1`,
 `crafter_production_api-app-2`, and a new container always gets a number
-above the highest of the project. The module sets no `container_name` and
-publishes no ports: old and new containers must run side by side.
+above the highest of the project. The module sets no `container_name`, and
+it publishes ports only for a service it never runs in two copies
+([published ports](#published-ports)): old and new containers must run side
+by side.
 
 A request with a `slot` (a version of a service that runs several versions
 side by side) is a project of its own,
@@ -228,6 +241,61 @@ by side, both answer to the alias. Traffic that must not fail during a
 rollout goes through a proxy that follows health, see
 [how a proxy follows health](#how-a-proxy-follows-health).
 
+### Published ports
+
+`ports` publishes ports of the container on the host. Each entry is a string
+in compose's short syntax,
+`[<host address>:][<host port>:]<container port>[/<protocol>]`, and becomes
+an entry of `ports` of the `app` service as it is written:
+
+```yaml
+params:
+  ports: ["0.0.0.0:443:443", "127.0.0.1:8080:80"]
+  rollout: { strategy: recreate }
+```
+
+A port of the host belongs to one container at a time: a second container
+that publishes it does not start. So only a service that the module never
+runs in two copies may have `ports`:
+
+- `rollout.strategy` is `recreate`: the old container is gone before the new
+  one starts, and the service is down in between ([recreate](#recreate));
+- `replicas` is `1` (or absent);
+- the service has no `keep_versions`: its versions run side by side, each in
+  a slot, with the same params.
+
+Anything else is an [error in params](#errors-in-params), and a plan with
+such a service is refused before anything runs: by the schema of the module
+and by its `check`, which is the one that knows of a slot. `prepare`,
+`release` and `status` refuse the same params. An empty list is no ports and
+needs nothing.
+
+What happens to the port, case by case:
+
+| Case | What the module does |
+|---|---|
+| The first release | The container starts on the port. |
+| A new version, a changed port or any other change of the [config hash](#config-hash) | The old container is drained, stopped and removed; then the new one starts. |
+| The new version does not start or does not become healthy | Its container is removed, and only then is the previous version started again, on its port. If the container cannot be removed, nothing is started and the error says so ([when something fails](#when-something-fails), case 5). |
+| The same request again when the container is `unhealthy` (a repair) | The container is removed, then a new one starts. |
+| A request with `replicas: 2` | Refused in params; the container that runs is not touched. |
+| `remove` | The container is stopped and removed, the port is free. |
+
+The module does not read the entries, and nobody knows before the container
+starts whether the port of the host is free. A malformed entry, or a port
+that something else on the host holds, fails `docker compose up` of the
+release, after the old container was stopped (`... Bind for 0.0.0.0:443
+failed: port is already allocated`); the previous version is then started
+again as after any failed release.
+
+An entry without a host address (`"443:443"`) is published on every address
+of the host, and docker's own firewall rules let traffic to it in even where
+the firewall of the host (`ufw`, for example) would not: name the address
+(`"127.0.0.1:8080:80"`) for what must not be reachable from outside. An
+entry with only the container port (`"8080"`) gets a port of the host that
+docker picks, another one after every release. In a product file write such
+an entry in quotes: a bare `8080` is a number, not a string.
+
 ### Secrets
 
 For every secret in the request's `secrets` (name to version) the module
@@ -285,7 +353,9 @@ params:
 ```
 
 Five keys belong to the module, and setting them is an error that names
-them: `container_name`, `env_file`, `image`, `labels`, `ports`. For any other
+them: `container_name`, `env_file`, `image`, `labels`, `ports`. Ports are
+published with the param [`ports`](#published-ports), which the error of
+`extra.ports` points to. For any other
 key `extra` wins, also over the keys the module sets for itself (`restart`,
 `healthcheck`, `networks`, `volumes`, `secrets`, `stop_grace_period`): you can
 replace them, and you are responsible for the result. Do not set `scale` or
@@ -422,7 +492,7 @@ The config hash is the first 16 hex digits of the sha256 of the compose file
 versions of the secrets. A different hash is a different version of the
 service and is rolled out; the files are named by the beginning of the hash.
 It changes with: the artifact `ref` and `version`, `env`, `volumes`,
-`networks`, `labels`, `port`, `healthcheck`, `stop_grace`, `extra`, the
+`networks`, `labels`, `port`, `ports`, `healthcheck`, `stop_grace`, `extra`, the
 names and versions of secrets (and, for a service with secrets, the path of `secrets_dir`). It does **not**
 change with `replicas`, `drain`, `rollout`, `keep_images` or the commit
 (`artifact.revision`); to the module they are not a new version.
@@ -430,12 +500,21 @@ change with `replicas`, `drain`, `rollout`, `keep_images` or the commit
 ### Recreate
 
 `rollout.strategy: recreate` is for a service that must never run twice (a
-database, a queue, something with a writable volume). With old containers
+database, a queue, something with a writable volume) and the only strategy
+of a service with [published ports](#published-ports). With old containers
 present the module does steps 7 and 8 **first** (there are no new containers yet to look at): drain and stop the old
 ones. Then it starts `replicas` new containers and waits until they are
 healthy. The service is down between the two. If the new containers do not
-become healthy, the previous version is started again (see below). When there
-are no old containers, `recreate` is the same as `rolling`.
+become healthy, the previous version is started again (see below), and only
+after every container of the failed version is removed: when one cannot be
+removed, nothing is started.
+
+A container never starts beside the one it replaces. That also holds for a
+container of the wanted version that is replaced because it is `unhealthy`
+or was drained by an earlier call: with `recreate` it is drained, stopped
+and removed first, then its replacement starts, while `rolling` starts the
+replacement first. The first release of a service has nothing to remove:
+steps 4 and 5, then 9.
 
 ### Scaling
 
@@ -450,7 +529,8 @@ A request with the same config hash as the completed version and another
 
 The same request again also repairs a service: a container that is
 `unhealthy` or `exited`, or that was drained by an earlier call, is not
-counted; it is replaced by a new one and removed.
+counted; it is replaced by a new one and removed (with `recreate`: removed,
+then replaced).
 
 ### When something fails
 
@@ -458,8 +538,12 @@ The rule behind every case: **a failed release removes a container that
 serves only when the completed version serves with all its `replicas`.**
 Otherwise the containers that serve stay, whatever version they are, and
 the error says what serves. "Serves" means: running, not drained, and
-`healthy` (or without a healthcheck). The completed version is the one in
-`completed` of `state.json`.
+`healthy` (or without a healthcheck). A container that the call saw stop or
+restart while it waited for it does not serve for the rest of the call,
+whatever docker says a moment later: docker starts it again
+(`restart: unless-stopped`), and a container that exits at once runs between
+two restarts, which without a healthcheck would look like serving. The
+completed version is the one in `completed` of `state.json`.
 
 A failure before anything started (a secret file is missing, the params or
 `env` are invalid, docker cannot be reached) changes nothing. After that,
@@ -467,8 +551,9 @@ what the module does depends on what serves when the release fails:
 
 1. **The request is for the version that completed** (a re-release, a
    rescale or a repair). Only the containers this call started that do not
-   serve are removed; nothing else is touched, and another version is never
-   started in its place. The error ends with what serves, for example
+   serve are removed; nothing else is touched (with `recreate` the
+   containers the call was replacing are already gone), and another version
+   is never started in its place. The error ends with what serves, for example
    `; the service is degraded: 1 instance of version 14 serves`, or with
    nothing when all `replicas` serve.
 2. **The completed version serves with all its replicas.** Every other
@@ -513,6 +598,10 @@ what the module does depends on what serves when the release fails:
    fails, the module stops there with that error and starts nothing. For
    the first release of a service (no completed version) the new
    containers are removed: `; the service is degraded: no instance serves`.
+   A container that crashes at once and is restarted by docker over and
+   over is such a container, also at the moment it runs:
+   `container crafter_production_api-app-1 restarted: its state is running;
+   the service is degraded: no instance serves`.
 6. **The call is cancelled** (`timeout_ms` is over, or the module gets
    `SIGTERM` or `SIGINT`): no cleanup, there is no time for it. The error
    says what was interrupted (`stopped while waiting for ... to become
@@ -525,7 +614,7 @@ The answer says the same in `serves` (see
 [the module protocol](/module-protocol#prepare-release-and-remove)), so the
 core does not have to read the English. It is computed from one look at the
 containers at the end of the failed call, the same look the end of the error
-comes from:
+comes from wherever the error ends with what serves:
 
 | `serves` | Meaning | When |
 |---|---|---|
@@ -662,7 +751,8 @@ logged. Neither fails the release.
 Whoever writes the product file controls the host, just as they choose the
 image. `volumes` mounts any host path into the container, and `extra` sets any
 compose key the module does not own: `privileged: true`, `pid: host`,
-`network_mode: host`, `cap_add`, `devices`, a `user` of `0`. The module does
+`network_mode: host`, `cap_add`, `devices`, a `user` of `0`; `ports` opens
+any port of the host. The module does
 not limit them; it only keeps the keys it needs for itself (`container_name`,
 `env_file`, `image`, `labels`, `ports`). Review a product file as you review
 code that runs as the agent's user, and give that user only the docker access
@@ -677,8 +767,17 @@ it needs.
   container an init process that forwards signals: `extra: {init: true}`.
 - **One compose service per onedeploy service.** The module runs a single
   `app` service; a web server and a worker are two services of the product.
-- **No published ports and no `container_name`**, because old and new
-  containers run together. Reach a service through a network and a proxy.
+- **No `container_name`, and published ports only for a single copy.** Old
+  and new containers of a rolling rollout run together, and so do replicas
+  and the versions of a `keep_versions` service, and a port of the host
+  belongs to one container. `ports` therefore needs `rollout.strategy:
+  recreate`, `replicas: 1` and no `keep_versions`, and every new version of
+  such a service is a downtime ([published ports](#published-ports)). Reach
+  any other service through a network and a proxy.
+- **A published port is not checked ahead.** `check` does not know whether
+  the port of the host is free or whether compose can read the entry; the
+  release finds out when it starts the container, after the old one was
+  stopped, and then starts the previous version again.
 - **Both versions run at once.** A service that cannot (a single writer) uses
   `recreate` and accepts the downtime.
 - **Docker's DNS ignores health.** Direct calls between services by alias can
@@ -691,6 +790,12 @@ it needs.
   release; the next `status` shows it (`serving` below `wanted`,
   `converged: false`), and docker restarts the container by
   `restart: unless-stopped`.
+- **A crash loop without a healthcheck can look like serving to `status`.**
+  A release notices a container that restarts while it waits for it, by its
+  restart count. `status` has one look: a container without a healthcheck
+  that docker restarts over and over is `running` at some of them and is
+  then reported as serving; its `restarts` grow from call to call. Give the
+  service a healthcheck.
 - **Capacity.** A rolling release needs room for `replicas` extra containers
   for a while.
 - **The time of a call is the sum of its waits.** The wait for health is up to

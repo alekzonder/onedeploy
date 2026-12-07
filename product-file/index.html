@@ -270,7 +270,9 @@ is gone from the registry and what this does not do:
 <a href="/onedeploy/plan-and-apply#versions-side-by-side">versions side by side</a>.</li>
 </ol>
 <p>The module must run several versions of a service (the docker module does);
-a master, agents and modules of 0.3.0 or newer are needed.</p>
+a master, agents and modules of 0.3.0 or newer are needed. With the docker
+module such a service cannot publish ports of the host: its versions would
+need the same port (<a href="/onedeploy/modules/docker#published-ports">published ports</a>).</p>
 <h2 id="followed-images"><a class="blume-heading-anchor" href="#followed-images">Followed images</a></h2>
 <p>A service whose <code>artifact</code> has no <code>version</code> follows its image: which
 version it runs is not written in the product file but taken from the

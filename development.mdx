@@ -169,7 +169,12 @@ the service every half second. It checks that a rolling release never leaves
 the service without a healthy container, that a release to an unhealthy
 version leaves the previous one serving, that a release killed in the middle
 is finished by the next call (`TestE2EResume`), that `recreate` works
-(`TestE2ERecreate`), and that two versions of one service run side by side
+(`TestE2ERecreate`), that a service with `ports` answers on its port of the
+host after a release, gets the port back when the next version never
+becomes healthy, and frees it on remove (`TestE2EPorts`, on a free port of
+`127.0.0.1`), that a first release whose container crashes and is restarted
+by docker fails, says that nothing serves and leaves no container
+(`TestE2ECrashLoop`), and that two versions of one service run side by side
 in slots of their own (`TestE2ESlots`): the release of slot 2 leaves the
 container of slot 1 as it was, each version answers through its own alias
 (`<service>-<slot>`) on the shared network, and the remove of slot 1
