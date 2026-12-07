@@ -1579,3 +1579,101 @@ func TestReleaseDrainsAgainWhereTheCommandMayNotHaveRun(t *testing.T) {
 	}
 	wantCompleted(t, v2)
 }
+
+// crashLoopParams is a service without a healthcheck and without a drain.
+func crashLoopParams(strategy string) string {
+	return `{"rollout": {"strategy": "` + strategy + `", "timeout": "60s", "settle": "3s"}, "drain": {"command": "", "wait": "0s"}, "stop_grace": "10s"}`
+}
+
+// A first release whose container exits at once and is restarted by docker:
+// the container runs for a moment between two restarts, and it does not
+// serve. It is removed, and the error and serves say the same.
+func TestReleaseFirstCrashLoopIsRemoved(t *testing.T) {
+	for _, strategy := range []string{"rolling", "recreate"} {
+		t.Run(strategy, func(t *testing.T) {
+			f := newFakeEngine()
+			f.crashLoops[apiRef+":1"] = true
+			req := shopRequest(t, "1", crashLoopParams(strategy))
+			resp, _ := doRelease(t, f, req)
+			if resp.Error == nil || !strings.HasPrefix(resp.Error.Message, "container "+project1+"-app-1 restarted: its state is ") ||
+				!strings.HasSuffix(resp.Error.Message, "; the service is degraded: no instance serves") {
+				t.Fatalf("%+v", resp.Error)
+			}
+			wantServes(t, resp, module.ServesNone) // rule 5, a first release
+			if !resp.Changed || len(f.containers) != 0 {
+				t.Fatalf("changed %v, containers %q", resp.Changed, f.names(project1))
+			}
+			if st, _ := readState(req.Dir); st.Target != nil || st.Completed != nil {
+				t.Fatalf("state %+v %+v", st.Completed, st.Target)
+			}
+
+			// The next call starts from nothing.
+			delete(f.crashLoops, apiRef+":1")
+			mustOK(t, first(doRelease(t, f, req)), true)
+			wantCompleted(t, req)
+		})
+	}
+}
+
+// A new version that crash-loops: with rolling the previous version keeps
+// serving, with recreate it is started again; the container that runs
+// between two restarts is never taken for a new version that serves.
+func TestReleaseCrashLoopOfANewVersion(t *testing.T) {
+	for strategy, want := range map[string]string{
+		"rolling":  keepsServing,
+		"recreate": "; the previous version was started again",
+	} {
+		t.Run(strategy, func(t *testing.T) {
+			f := newFakeEngine()
+			v1 := shopRequest(t, "1", crashLoopParams(strategy))
+			mustOK(t, first(doRelease(t, f, v1)), true)
+			f.crashLoops[apiRef+":2"] = true
+			resp, _ := doRelease(t, f, withVersion(v1, "2"))
+			if resp.Error == nil || !strings.Contains(resp.Error.Message, " restarted: its state is ") || !strings.HasSuffix(resp.Error.Message, want) {
+				t.Fatalf("%+v", resp.Error)
+			}
+			wantServes(t, resp, module.ServesPrevious)
+			if strings.Join(versions(f), ",") != "1" || f.containers[0].State != "running" {
+				t.Fatalf("versions %q", versions(f))
+			}
+			wantCompleted(t, v1)
+		})
+	}
+}
+
+// The fake's crash loop: every look finds the container in the other
+// state, and counts the restarts.
+func TestFakeEngineCrashLoop(t *testing.T) {
+	f := newFakeEngine()
+	f.crashLoops[apiRef+":1"] = true
+	seed(t, f, shopRequest(t, "1", `{}`), 1)
+	ctx := context.Background()
+	var seen []string
+	for i := 0; i < 4; i++ {
+		cs, _ := f.Containers(ctx, project1)
+		seen = append(seen, fmt.Sprintf("%s %d", cs[0].State, cs[0].Restarts))
+	}
+	if got := strings.Join(seen, ", "); got != "restarting 1, running 1, restarting 2, running 2" {
+		t.Fatalf("%s", got)
+	}
+}
+
+// Rule 4 with the target in full touches nothing: the look it decides on
+// is the one the error and serves come from, there is no later one that
+// could find something else.
+func TestReleaseRule4TargetAnswersFromOneLook(t *testing.T) {
+	f := newFakeEngine()
+	v1 := shopRequest(t, "1", rollingParams)
+	mustOK(t, first(doRelease(t, f, v1)), true)
+	f.stopErr[project1+"-app-1"] = errors.New("docker stop failed: in the fake")
+	readsAtLastChange := 0
+	on(f, func() { readsAtLastChange = f.reads }) // under the lock of the fake
+	resp, _ := doRelease(t, f, withVersion(v1, "2"))
+	if resp.Error == nil || !strings.HasSuffix(resp.Error.Message, "; the new version serves with all 2 instances, the next release call removes the rest") {
+		t.Fatalf("%+v", resp.Error)
+	}
+	wantServes(t, resp, module.ServesTarget)
+	if got := f.reads - readsAtLastChange; got != 1 {
+		t.Fatalf("%d looks at the containers after the failure, want 1", got)
+	}
+}

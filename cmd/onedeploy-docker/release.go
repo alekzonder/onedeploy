@@ -62,6 +62,9 @@ type releaser struct {
 	// re-release, a rescale or a repair.
 	same    bool
 	created map[string]bool // containers this call created
+	// failed is the containers this call saw stop or restart while it
+	// waited for them: they do not serve for the rest of the call (serves).
+	failed map[string]bool
 	// looked is set once the call read state.json and the containers.
 	looked bool
 	// after is what serves after a failure, read once (whatServes).
@@ -79,7 +82,7 @@ type afterFailure struct{ serves, text string }
 func release(ctx context.Context, e engine, req module.Request, p Params, log io.Writer, clk clock) module.Response {
 	rel := &releaser{
 		ctx: ctx, e: e, req: req, p: p, log: &lockedWriter{w: log}, clock: clk,
-		name: project(req), created: map[string]bool{},
+		name: project(req), created: map[string]bool{}, failed: map[string]bool{},
 	}
 	if err := rel.run(); err != nil {
 		var serves string
@@ -216,8 +219,11 @@ func (rel *releaser) complete() error {
 }
 
 // serves reports whether a proxy sends the container traffic: it runs, is
-// not drained and is healthy or has no healthcheck.
-func (rel *releaser) serves(c container) bool { return servesBy(rel.st, c) }
+// not drained and is healthy or has no healthcheck. A container the call
+// saw stop or restart does not serve, whatever a later look finds: docker
+// starts it again (restart: unless-stopped), and one that exits at once
+// runs for a moment between two restarts, healthy if it has no healthcheck.
+func (rel *releaser) serves(c container) bool { return !rel.failed[c.ID] && servesBy(rel.st, c) }
 
 // servesBy is serves by the drained containers of st.
 func servesBy(st modState, c container) bool {
@@ -295,6 +301,7 @@ func (rel *releaser) waitHealthy(want []container) error {
 }
 
 // pending is the names of the containers of want that are not ready yet.
+// One that stopped or restarted fails the wait and is recorded in failed.
 func (rel *releaser) pending(want, cs []container) ([]string, error) {
 	byID := map[string]container{}
 	for _, c := range cs {
@@ -307,8 +314,10 @@ func (rel *releaser) pending(want, cs []container) ([]string, error) {
 		case !ok:
 			return nil, fmt.Errorf("container %s is gone", w.Name)
 		case c.State == "exited" || c.State == "dead":
+			rel.failed[c.ID] = true
 			return nil, fmt.Errorf("container %s stopped: its state is %s", c.Name, c.State)
 		case c.State == "restarting" || c.Restarts > w.Restarts:
+			rel.failed[c.ID] = true
 			return nil, fmt.Errorf("container %s restarted: its state is %s", c.Name, c.State)
 		case !rel.ready(c):
 			pending = append(pending, c.Name)
@@ -568,6 +577,10 @@ func (rel *releaser) recreate(other, target []container) error {
 //     first release removes its target.
 //  6. The call is cancelled: nothing is cleaned up, the next call goes on.
 //
+// A container the call saw stop or restart serves in none of the cases
+// (serves): a crash loop that runs at the moment of the look is not a
+// version that serves.
+//
 // The answer then says what serves (whatServes): previous when the
 // completed version serves in full (2, a failed rescale of 1, and 4 and 5
 // when the completed version started again); target when the target serves
@@ -593,12 +606,15 @@ func (rel *releaser) recover(err error) error {
 	case completed != nil && v.completedServing >= completed.Replicas: // 2
 		rel.discard(v.others)
 		rel.dropTarget()
-		return fmt.Errorf("%w%s", err, keepsServing)
 	case v.completedServing > 0: // 3
 		rel.discard(v.idleOthers)
 		rel.dropTarget()
 	case v.serving > 0 && v.targetServing >= rel.p.Replicas: // 4, the target serves in full
-		return fmt.Errorf("%w; the new version serves with all %d instances, the next release call removes the rest", err, v.targetServing)
+		// Nothing is touched, so this look is the last one: the answer's
+		// serves comes from it, as the end of the error does.
+		serves, _ := rel.servesOf(cs)
+		rel.after = &afterFailure{serves: serves, text: fmt.Sprintf(
+			"; the new version serves with all %d instances, the next release call removes the rest", v.targetServing)}
 	case v.serving > 0 && completed != nil && rel.p.Rollout.Strategy == "recreate": // 4
 		return rel.startCompleted(err, cs)
 	case v.serving > 0 && completed != nil: // 4

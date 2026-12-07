@@ -49,6 +49,11 @@ type fakeEngine struct {
 	neverHealthy map[string]bool
 	// exits makes new containers of the image exit at once.
 	exits map[string]bool
+	// crashLoops makes the containers of the image exit at once and docker
+	// start them again (restart: unless-stopped): one look at the
+	// containers finds such a container "restarting", the next finds it
+	// "running" for a moment, with one restart more.
+	crashLoops map[string]bool
 	// inspect is the registry; an image missing here is errNotFound.
 	inspect map[string]remoteImage
 	// local is the local images of a ref, newest first, as LocalImages returns them.
@@ -105,6 +110,7 @@ func newFakeEngine() *fakeEngine {
 		healthyAfter:   map[string]int{},
 		neverHealthy:   map[string]bool{},
 		exits:          map[string]bool{},
+		crashLoops:     map[string]bool{},
 		inspect:        map[string]remoteImage{},
 		local:          map[string][]string{},
 		stopErr:        map[string]error{},
@@ -173,6 +179,15 @@ func (f *fakeEngine) Containers(ctx context.Context, project string) ([]containe
 	f.reads++
 	var out []container
 	for _, c := range f.containers {
+		if c.project == project && f.crashLoops[c.Image] {
+			switch c.State {
+			case "running":
+				c.State = "restarting"
+				c.Restarts++
+			case "restarting":
+				c.State, c.StartedAt = "running", f.now
+			}
+		}
 		if c.project == project {
 			cc := c.container
 			cc.Labels = copyLabels(c.Labels)

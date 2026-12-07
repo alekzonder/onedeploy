@@ -1198,6 +1198,45 @@ func TestE2EPorts(t *testing.T) {
 	})
 }
 
+// TestE2ECrashLoop releases, as the first release of a service without a
+// healthcheck, a container that exits a second after its start and that
+// docker restarts over and over: the release fails, says that nothing
+// serves and leaves no container behind.
+func TestE2ECrashLoop(t *testing.T) {
+	for _, strategy := range []string{"rolling", "recreate"} {
+		t.Run(strategy, func(t *testing.T) {
+			s := newE2EService(t, "crashloop", func(network string) map[string]any {
+				return map[string]any{
+					"networks":    []string{network},
+					"healthcheck": map[string]any{"test": []string{"NONE"}},
+					"drain":       map[string]any{"command": "", "wait": "0s"},
+					"stop_grace":  "10s",
+					"rollout":     map[string]any{"strategy": strategy, "timeout": "60s", "settle": "3s"},
+					"keep_images": 10,
+					"extra":       map[string]any{"init": true, "command": []string{"sh", "-c", "sleep 1; exit 1"}},
+				}
+			})
+			resp, err := modules.Release(context.Background(), s.info, s.request(t, "1", nil), s.call(t, e2eCall))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if resp.Error == nil {
+				t.Fatal("the release of a container that crashes succeeded")
+			}
+			t.Logf("release 1: serves %q: %s", resp.Serves, resp.Error.Message)
+			if !strings.HasSuffix(resp.Error.Message, "; the service is degraded: no instance serves") || resp.Serves != module.ServesNone {
+				t.Errorf("serves %q, error %q; want none and no instance serves", resp.Serves, resp.Error.Message)
+			}
+			if cs := mustSnapshot(t, s); len(cs) > 0 {
+				t.Errorf("containers left by the failed first release:%s", describeCtrs(cs))
+			}
+			if st := s.status(t); st.Present || st.InProgress {
+				t.Errorf("status after the failed first release: present %v, in progress %v", st.Present, st.InProgress)
+			}
+		})
+	}
+}
+
 // idsOf is the sorted ids of the containers.
 func idsOf(cs []ctr) string {
 	ids := make([]string, 0, len(cs))

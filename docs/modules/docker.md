@@ -538,8 +538,12 @@ The rule behind every case: **a failed release removes a container that
 serves only when the completed version serves with all its `replicas`.**
 Otherwise the containers that serve stay, whatever version they are, and
 the error says what serves. "Serves" means: running, not drained, and
-`healthy` (or without a healthcheck). The completed version is the one in
-`completed` of `state.json`.
+`healthy` (or without a healthcheck). A container that the call saw stop or
+restart while it waited for it does not serve for the rest of the call,
+whatever docker says a moment later: docker starts it again
+(`restart: unless-stopped`), and a container that exits at once runs between
+two restarts, which without a healthcheck would look like serving. The
+completed version is the one in `completed` of `state.json`.
 
 A failure before anything started (a secret file is missing, the params or
 `env` are invalid, docker cannot be reached) changes nothing. After that,
@@ -594,6 +598,10 @@ what the module does depends on what serves when the release fails:
    fails, the module stops there with that error and starts nothing. For
    the first release of a service (no completed version) the new
    containers are removed: `; the service is degraded: no instance serves`.
+   A container that crashes at once and is restarted by docker over and
+   over is such a container, also at the moment it runs:
+   `container crafter_production_api-app-1 restarted: its state is running;
+   the service is degraded: no instance serves`.
 6. **The call is cancelled** (`timeout_ms` is over, or the module gets
    `SIGTERM` or `SIGINT`): no cleanup, there is no time for it. The error
    says what was interrupted (`stopped while waiting for ... to become
@@ -606,7 +614,7 @@ The answer says the same in `serves` (see
 [the module protocol](/module-protocol#prepare-release-and-remove)), so the
 core does not have to read the English. It is computed from one look at the
 containers at the end of the failed call, the same look the end of the error
-comes from:
+comes from wherever the error ends with what serves:
 
 | `serves` | Meaning | When |
 |---|---|---|
@@ -782,6 +790,12 @@ it needs.
   release; the next `status` shows it (`serving` below `wanted`,
   `converged: false`), and docker restarts the container by
   `restart: unless-stopped`.
+- **A crash loop without a healthcheck can look like serving to `status`.**
+  A release notices a container that restarts while it waits for it, by its
+  restart count. `status` has one look: a container without a healthcheck
+  that docker restarts over and over is `running` at some of them and is
+  then reported as serving; its `restarts` grow from call to call. Give the
+  service a healthcheck.
 - **Capacity.** A rolling release needs room for `replicas` extra containers
   for a while.
 - **The time of a call is the sum of its waits.** The wait for health is up to
