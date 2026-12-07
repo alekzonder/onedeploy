@@ -223,6 +223,32 @@ func TestDockerCLIPull(t *testing.T) {
 	}
 }
 
+func TestDockerCLIUsedImages(t *testing.T) {
+	world := fakeDocker(t)
+	d := dockerCLI{bin: "docker"}
+	got, err := d.UsedImages(context.Background())
+	if err != nil || len(got) != 0 {
+		t.Fatalf("%v %v", got, err)
+	}
+	// Two containers of one image, one of another, one whose tag is gone (docker prints the id).
+	touch(t, filepath.Join(world, "used-images"), apiRef+":14\n"+apiRef+":14\n"+apiRef+":12\n539eeeb89479\n")
+	got, err = d.UsedImages(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || !got[apiRef+":14"] || !got[apiRef+":12"] || !got["539eeeb89479"] {
+		t.Fatalf("got %v", got)
+	}
+	calls := dockerCalls(t, world)
+	if c := calls[len(calls)-1]; c != "ps -a --format {{.Image}}" {
+		t.Fatalf("call %q", c)
+	}
+	touch(t, filepath.Join(world, "fail-ps"), "")
+	if _, err := d.UsedImages(context.Background()); err == nil || err.Error() != "docker ps failed: Error response from daemon: ps failed in the fake" {
+		t.Fatalf("%v", err)
+	}
+}
+
 func TestDockerCLILocalImages(t *testing.T) {
 	world := fakeDocker(t)
 	touch(t, filepath.Join(world, "images"), "12 2026-11-02 10:00:00 +0000 UTC\n"+

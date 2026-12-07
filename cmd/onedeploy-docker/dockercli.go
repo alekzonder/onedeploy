@@ -339,6 +339,19 @@ func (d dockerCLI) LocalImages(ctx context.Context, ref string) ([]string, error
 	return names, nil
 }
 
+// UsedImages lists the image of every container of the host.
+func (d dockerCLI) UsedImages(ctx context.Context) (map[string]bool, error) {
+	out, stderr, err := d.run(ctx, "", nil, "ps", "-a", "--format", "{{.Image}}")
+	if err != nil {
+		return nil, failure("docker ps", stderr, err)
+	}
+	used := map[string]bool{}
+	for _, image := range strings.Fields(out) {
+		used[image] = true
+	}
+	return used, nil
+}
+
 func (d dockerCLI) RemoveImage(ctx context.Context, image string) error {
 	_, stderr, err := d.run(ctx, "", nil, "image", "rm", "--", image)
 	if err != nil {

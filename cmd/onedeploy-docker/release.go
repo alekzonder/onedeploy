@@ -843,7 +843,9 @@ func servingText(byVersion map[string]int, total int) string {
 }
 
 // pruneImages removes the local images of the ref beyond the keep_images
-// newest, never the one released. It never fails the release.
+// newest, never the one released and never one a container uses: the kept
+// versions of a keep_versions service and other services of the ref share
+// these images. It never fails the release.
 func (rel *releaser) pruneImages() {
 	ref := rel.req.Artifact.Ref
 	running := ref + ":" + rel.req.Artifact.Version
@@ -852,8 +854,16 @@ func (rel *releaser) pruneImages() {
 		fmt.Fprintf(rel.log, "list the images of %s: %v\n", ref, err)
 		return
 	}
+	if len(images) <= rel.p.KeepImages {
+		return
+	}
+	used, err := rel.e.UsedImages(rel.ctx)
+	if err != nil {
+		fmt.Fprintf(rel.log, "old images are kept: %v\n", err)
+		return
+	}
 	for i, image := range images {
-		if i < rel.p.KeepImages || image == running {
+		if i < rel.p.KeepImages || image == running || used[image] {
 			continue
 		}
 		fmt.Fprintf(rel.log, "remove image %s\n", image)

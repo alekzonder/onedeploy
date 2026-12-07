@@ -494,6 +494,49 @@ func TestReleaseKeepsImages(t *testing.T) {
 	}
 }
 
+// An image a container still runs is not touched: the kept versions of a
+// keep_versions service and other services of the same ref share the local
+// images, and docker would refuse to remove theirs.
+func TestReleaseKeepsImagesInUse(t *testing.T) {
+	f := newFakeEngine()
+	f.local[apiRef] = []string{apiRef + ":16", apiRef + ":15", apiRef + ":14", apiRef + ":13", apiRef + ":12", apiRef + ":11"}
+	// The container of another compose project: the slot of version 12.
+	f.containers = append(f.containers, &fakeContainer{
+		container: container{ID: "slot12", Name: "shop_prod_api-static_12-app-1", Image: apiRef + ":12", State: "running"},
+		project:   "shop_prod_api-static_12",
+	})
+	req := shopRequest(t, "14", rollingParams)
+	resp, log := doRelease(t, f, req)
+	mustOK(t, resp, true)
+	var rmi []string
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, "rmi ") {
+			rmi = append(rmi, c)
+		}
+	}
+	if strings.Join(rmi, ",") != "rmi "+apiRef+":13,rmi "+apiRef+":11" {
+		t.Fatalf("calls %q", f.calls)
+	}
+	if strings.Contains(log, apiRef+":12") {
+		t.Fatalf("the image in use is named in the log:\n%s", log)
+	}
+
+	// The list of containers cannot be read: nothing is removed, the release stands.
+	f.local[apiRef] = []string{apiRef + ":16", apiRef + ":15", apiRef + ":14", apiRef + ":13", apiRef + ":12", apiRef + ":11"}
+	f.calls = nil
+	f.usedImagesErr = errors.New("docker ps failed: the daemon is busy")
+	resp, log = doRelease(t, f, withVersion(req, "15"))
+	mustOK(t, resp, true)
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, "rmi ") {
+			t.Fatalf("calls %q", f.calls)
+		}
+	}
+	if !strings.Contains(log, "old images are kept: docker ps failed: the daemon is busy") {
+		t.Fatalf("log:\n%s", log)
+	}
+}
+
 func TestReleaseConfigOnlyChange(t *testing.T) {
 	f := newFakeEngine()
 	a := shopRequest(t, "1", rollingParams)

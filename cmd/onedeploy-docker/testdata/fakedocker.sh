@@ -5,6 +5,7 @@
 #   remote/<ref>        the tag exists in the registry ("/" and ":" as "_")
 #   containers          the compose project shop_prod_api has two containers
 #   images              the output of "docker image ls"
+#   used-images         the output of "docker ps -a --format {{.Image}}"
 # and knobs, files whose presence changes its behaviour:
 #   no-buildx           "docker buildx" is not installed
 #   registry-denied     the registry refuses to answer: the login expired
@@ -47,7 +48,11 @@ fail() {
 
 case "$1" in
 ps)
-  if [ -e "$D/containers" ]; then printf '6aa378993c87\n2aa43c6948e2\n'; fi
+  fail ps
+  case "$*" in
+  *"--format {{.Image}}"*) if [ -e "$D/used-images" ]; then cat "$D/used-images"; fi ;;
+  *) if [ -e "$D/containers" ]; then printf '6aa378993c87\n2aa43c6948e2\n'; fi ;;
+  esac
   ;;
 inspect)
   cat <<'EOF'

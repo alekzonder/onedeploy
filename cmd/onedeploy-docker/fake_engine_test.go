@@ -47,7 +47,7 @@ type fakeEngine struct {
 	// local is the local images of a ref, newest first, as LocalImages returns them.
 	local map[string][]string
 
-	pullErr, inspectErr, composeUpErr, composeDownErr, execErr error
+	pullErr, inspectErr, composeUpErr, composeDownErr, execErr, usedImagesErr error
 	// unhealthyNames are containers that stay starting, then turn
 	// unhealthy, whatever their image.
 	unhealthyNames map[string]bool
@@ -404,10 +404,30 @@ func (f *fakeEngine) LocalImages(_ context.Context, ref string) ([]string, error
 	return append([]string(nil), f.local[ref]...), nil
 }
 
+func (f *fakeEngine) UsedImages(_ context.Context) (map[string]bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("used images")
+	if f.usedImagesErr != nil {
+		return nil, f.usedImagesErr
+	}
+	used := map[string]bool{}
+	for _, c := range f.containers {
+		used[c.Image] = true
+	}
+	return used, nil
+}
+
+// RemoveImage refuses an image a container uses, as docker does.
 func (f *fakeEngine) RemoveImage(_ context.Context, image string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record("rmi %s", image)
+	for _, c := range f.containers {
+		if c.Image == image {
+			return fmt.Errorf("docker image rm %s failed: Error response from daemon: conflict: unable to delete %s (must be forced) - container %s is using its referenced image", image, image, c.ID)
+		}
+	}
 	ref := repository(image)
 	kept := f.local[ref][:0]
 	for _, im := range f.local[ref] {
