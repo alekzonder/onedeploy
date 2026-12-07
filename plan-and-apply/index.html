@@ -256,7 +256,8 @@ gone</a>.</li>
 <li>a state file that changes the version of a <code>keep_versions</code> service and
 whose <code>kept</code> leaves out the version that runs now (its slot is removed):
 <code>service static: version 8 runs now and is not in kept: its slot is removed; delete the key kept to have the list computed</code>, see <a href="#the-manual-mode">the manual
-mode</a>.</li>
+mode</a>. A file that changes the image (<code>artifact.ref</code>) too
+gets no such warning: a computed list would not keep that version either.</li>
 </ul>
 <h3 id="reading-a-plan"><a class="blume-heading-anchor" href="#reading-a-plan">Reading a plan</a></h3>
 <pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="console"><code><span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">$ onedeploy plan shop testing</span></span>

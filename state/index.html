@@ -219,9 +219,9 @@ first 8 hex characters of the sha256 of the version (<code>1.2.3</code> becomes
 <code>1-2-3-c47f5b18</code>). The hash keeps apart versions that differ only in such
 characters, but a version can still get the slot of another one: <code>1.2</code> gets
 <code>1-2-77ac319b</code>, which is a valid name and so also the slot of the version
-<code>1-2-77ac319b</code>. Two versions of a service that share a slot fail the check of the
-state (see <a href="#rules-and-errors">rules and errors</a>) and the <code>state</code> check of
-a plan.</p>
+<code>1-2-77ac319b</code>. Two versions of a service that share a slot fail the check
+of the state (see <a href="#rules-and-errors">rules and errors</a>) and the <code>state</code>
+check of a plan.</p>
 <p>A service without <code>keep_versions</code> (or with <code>0</code>) has no slots: it runs one
 version, as always.</p>
 <h3 id="kept"><a class="blume-heading-anchor" href="#kept">kept</a></h3>

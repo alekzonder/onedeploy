@@ -196,7 +196,8 @@ Warnings do not fail a plan; they are shown with it:
   whose `kept` leaves out the version that runs now (its slot is removed):
   `service static: version 8 runs now and is not in kept: its slot is
   removed; delete the key kept to have the list computed`, see [the manual
-  mode](#the-manual-mode).
+  mode](#the-manual-mode). A file that changes the image (`artifact.ref`) too
+  gets no such warning: a computed list would not keep that version either.
 
 ### Reading a plan
 

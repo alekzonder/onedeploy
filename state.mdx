@@ -133,9 +133,9 @@ first 8 hex characters of the sha256 of the version (`1.2.3` becomes
 `1-2-3-c47f5b18`). The hash keeps apart versions that differ only in such
 characters, but a version can still get the slot of another one: `1.2` gets
 `1-2-77ac319b`, which is a valid name and so also the slot of the version
-`1-2-77ac319b`. Two versions of a service that share a slot fail the check of the
-state (see [rules and errors](#rules-and-errors)) and the `state` check of
-a plan.
+`1-2-77ac319b`. Two versions of a service that share a slot fail the check
+of the state (see [rules and errors](#rules-and-errors)) and the `state`
+check of a plan.
 
 A service without `keep_versions` (or with `0`) has no slots: it runs one
 version, as always.
