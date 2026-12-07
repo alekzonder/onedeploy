@@ -335,7 +335,9 @@ func TestPingChecksNow(t *testing.T) {
 		h.w.Check("flat683")
 		h.w.Check("nosuch")
 	}
-	h.heads(1)
+	// Counted from before the pings: their look may be over by now, and
+	// then no further look comes.
+	waitFor(t, "the look of the pings", func() bool { return h.reads() > before })
 	if n := h.settledHeads() - before; n < 1 || n > 2 {
 		t.Errorf("%d looks for 20 pings", n)
 	}
