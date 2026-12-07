@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -30,6 +31,12 @@ const unhealthyAfter = 3
 // missing ones and removes the newest surplus ones when N is lower than
 // what exists.
 //
+// A running container holds the ports of the host its compose file
+// publishes. A container that needs a port another one holds, of any
+// project, or one of busyPorts, is not started: it stays "created" and
+// ComposeUp fails with docker's "port is already allocated", recorded as
+// "bind failed <name> <host port>".
+//
 // The fake is safe for concurrent use; a call with a done context fails
 // before it does anything, as the docker CLI would.
 type fakeEngine struct {
@@ -53,6 +60,9 @@ type fakeEngine struct {
 	unhealthyNames map[string]bool
 	// sleeps is every sleep of the fake clock.
 	sleeps []time.Duration
+	// busyPorts are ports of the host that something outside docker holds,
+	// as hostPort names them.
+	busyPorts map[string]bool
 	// networks are the docker networks that exist.
 	networks map[string]bool
 	// composeVersion is the version of the compose plugin; 5.6.1 when unset.
@@ -87,6 +97,7 @@ type fakeContainer struct {
 	age         int // ticks since creation
 	drained     bool
 	healthcheck bool
+	ports       []string // as the compose file publishes them
 }
 
 func newFakeEngine() *fakeEngine {
@@ -100,6 +111,7 @@ func newFakeEngine() *fakeEngine {
 		removeErr:      map[string]error{},
 		unhealthyNames: map[string]bool{},
 		networks:       map[string]bool{},
+		busyPorts:      map[string]bool{},
 		now:            time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC),
 	}
 }
@@ -175,6 +187,7 @@ type composeApp struct {
 	Services struct {
 		App struct {
 			Image       string            `yaml:"image"`
+			Ports       []string          `yaml:"ports"`
 			Labels      map[string]string `yaml:"labels"`
 			Healthcheck map[string]any    `yaml:"healthcheck"`
 		} `yaml:"app"`
@@ -218,9 +231,14 @@ func (f *fakeEngine) ComposeUp(ctx context.Context, dir, project, file string, s
 		f.record("up removes %s", have[i].Name)
 		f.drop(have[i])
 	}
+	var bindErr error
 	for _, c := range have[:min(scale, len(have))] {
 		if c.State != "running" {
 			f.record("up starts %s", c.Name)
+			if err := f.bind(c); err != nil {
+				bindErr = err
+				continue
+			}
 			f.start(c)
 		}
 	}
@@ -248,8 +266,46 @@ func (f *fakeEngine) ComposeUp(ctx context.Context, dir, project, file string, s
 			Number:    number,
 		}}
 		c.healthcheck = app.Healthcheck != nil
-		f.start(c)
+		c.ports = app.Ports
 		f.containers = append(f.containers, c)
+		if err := f.bind(c); err != nil {
+			c.State, bindErr = "created", err
+			continue
+		}
+		f.start(c)
+	}
+	return bindErr
+}
+
+// hostPort is the part of a compose port that names the port of the host:
+// "127.0.0.1:8080" of "127.0.0.1:8080:80"; "" when only the port of the
+// container is given and docker picks a free one.
+func hostPort(port string) string {
+	i := strings.LastIndex(port, ":")
+	if i < 0 {
+		return ""
+	}
+	return port[:i]
+}
+
+// bind fails when a port of the host that c publishes is held by a running
+// container or by something outside docker.
+func (f *fakeEngine) bind(c *fakeContainer) error {
+	held := maps.Clone(f.busyPorts)
+	for _, x := range f.containers {
+		if x == c || x.State != "running" {
+			continue
+		}
+		for _, p := range x.ports {
+			held[hostPort(p)] = true
+		}
+	}
+	for _, p := range c.ports {
+		if h := hostPort(p); h != "" && held[h] {
+			f.record("bind failed %s %s", c.Name, h)
+			return fmt.Errorf("docker compose up failed: Error response from daemon: failed to set up container networking: "+
+				"driver failed programming external connectivity on endpoint %s: Bind for %s failed: port is already allocated", c.Name, h)
+		}
 	}
 	return nil
 }

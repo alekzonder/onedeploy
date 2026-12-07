@@ -28,7 +28,7 @@ func prepare(ctx context.Context, e engine, req module.Request, log io.Writer) m
 	if err := checkSecretFiles(req); err != nil {
 		return module.Response{Error: module.Errorf("%v", err)}
 	}
-	p, err := decodeParams(req.Params)
+	p, err := requestParams(req)
 	if err == nil {
 		_, err = render(req, p)
 	}

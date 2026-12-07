@@ -22,7 +22,7 @@ const minCompose = "2.30.0"
 
 // check finds the image of the request in the registry.
 func check(ctx context.Context, e engine, req module.Request, log io.Writer) module.CheckResponse {
-	p, err := decodeParams(req.Params)
+	p, err := requestParams(req)
 	if err == nil {
 		_, err = render(req, p)
 	}

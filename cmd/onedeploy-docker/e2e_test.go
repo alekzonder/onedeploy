@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -1085,6 +1086,116 @@ func TestE2ERecreate(t *testing.T) {
 		t.Errorf("%d containers of the project at a time, want at most 1", most)
 	}
 	s.wantStatus(t, "2", 1)
+}
+
+// freeLoopbackPort is a port of 127.0.0.1 that nothing listens on, as
+// "127.0.0.1:<port>".
+func freeLoopbackPort(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return addr
+}
+
+// TestE2EPorts publishes a port of the host (ports, with recreate and one
+// replica): a new version takes the port over, a version that never becomes
+// healthy gives it back to the previous one, a second replica is refused
+// and remove frees the port.
+func TestE2EPorts(t *testing.T) {
+	addr := freeLoopbackPort(t)
+	recreate := func(timeout string) map[string]any {
+		return map[string]any{"strategy": "recreate", "timeout": timeout, "settle": "1s"}
+	}
+	s := newE2EService(t, "published", func(network string) map[string]any {
+		return map[string]any{
+			"ports":       []string{addr + ":3000"},
+			"networks":    []string{network},
+			"drain":       map[string]any{"command": "touch /tmp/drain", "wait": "1s"},
+			"stop_grace":  "5s",
+			"rollout":     recreate("60s"),
+			"keep_images": 10,
+			"extra":       map[string]any{"init": true},
+		}
+	})
+	// Every request is a connection of its own: a kept one would belong to
+	// a container that is gone.
+	hc := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	wantAnswer := func(version string) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+			got, err := get(hc, addr)
+			if err == nil && got == version {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s answers %q (%v), want version %s", addr, got, err, version)
+			}
+		}
+	}
+
+	s.mustRelease(t, "1")
+	s.wantStatus(t, "1", 1)
+	wantAnswer("1")
+
+	s.mustRelease(t, "2")
+	s.wantStatus(t, "2", 1)
+	wantAnswer("2")
+
+	t.Run("unhealthy", func(t *testing.T) {
+		err := s.release(t, "3", map[string]any{"rollout": recreate("15s")})
+		if err == nil {
+			t.Fatal("release of an unhealthy version succeeded")
+		}
+		t.Logf("release 3: %v", err)
+		if !strings.Contains(err.Error(), "the previous version was started again") {
+			t.Errorf("the error does not say the previous version was started again: %v", err)
+		}
+		s.wantStatus(t, "2", 1)
+		wantAnswer("2")
+		st, err := readState(s.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.Completed == nil || st.Completed.Version != "2" || st.Target != nil {
+			t.Errorf("state.json: completed %+v, target %+v; want version 2 completed and no target", st.Completed, st.Target)
+		}
+	})
+
+	t.Run("a second replica is refused", func(t *testing.T) {
+		before := idsOf(mustSnapshot(t, s))
+		err := s.release(t, "2", map[string]any{"replicas": 2})
+		if err == nil || !strings.Contains(err.Error(), "invalid params: ports needs replicas 1") {
+			t.Fatalf("release with 2 replicas: %v", err)
+		}
+		if after := idsOf(mustSnapshot(t, s)); after != before {
+			t.Errorf("the container was touched: %s, was %s", after, before)
+		}
+		wantAnswer("2")
+	})
+
+	t.Run("remove", func(t *testing.T) {
+		resp, err := modules.Remove(context.Background(), s.info, s.request(t, "2", nil), s.call(t, time.Minute))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.Error != nil {
+			t.Fatalf("remove: %s", resp.Error.Message)
+		}
+		if cs := mustSnapshot(t, s); len(cs) > 0 {
+			t.Fatalf("containers left after remove:%s", describeCtrs(cs))
+		}
+		l, err := net.Listen("tcp", addr)
+		if err != nil {
+			t.Fatalf("the port is not free after remove: %v", err)
+		}
+		_ = l.Close()
+	})
 }
 
 // idsOf is the sorted ids of the containers.

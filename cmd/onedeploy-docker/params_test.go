@@ -67,6 +67,34 @@ func TestDecodeRejects(t *testing.T) {
 	}
 }
 
+func TestDecodePorts(t *testing.T) {
+	p, err := decodeParams(json.RawMessage(`{"ports": ["0.0.0.0:443:443", "127.0.0.1:8080:80"], "rollout": {"strategy": "recreate"}}`))
+	if err != nil || strings.Join(p.Ports, " ") != "0.0.0.0:443:443 127.0.0.1:8080:80" {
+		t.Fatalf("%q %v", p.Ports, err)
+	}
+	// No ports are no ports, whatever the rollout.
+	for _, raw := range []string{`{}`, `{"ports": []}`, `{"ports": null}`, `{"ports": [], "replicas": 3}`} {
+		if p, err := decodeParams(json.RawMessage(raw)); err != nil || len(p.Ports) != 0 {
+			t.Errorf("%s: %q %v", raw, p.Ports, err)
+		}
+	}
+	for raw, want := range map[string]string{
+		`{"ports": ["8080:80"]}`: "invalid params: ports needs rollout.strategy recreate",
+		`{"ports": ["8080:80"], "rollout": {"strategy": "recreate"}, "replicas": 2}`:       "invalid params: ports needs replicas 1",
+		`{"ports": ["8080:80"], "replicas": 2}`:                                            "invalid params: ports needs rollout.strategy recreate",
+		`{"ports": [""], "rollout": {"strategy": "recreate"}}`:                             "invalid params: ports must not contain an empty string",
+		`{"ports": "8080:80", "rollout": {"strategy": "recreate"}}`:                        "invalid params: ports must be a list",
+		`{"ports": [8080], "rollout": {"strategy": "recreate"}}`:                           "invalid params: ports must be a string",
+		`{"extra": {"ports": ["8080:80"]}}`:                                                "invalid params: extra.ports: the module sets this key itself; for ports use the ports param",
+		`{"extra": {"ports": ["8080:80"], "image": "x"}}`:                                  "invalid params: extra.image, extra.ports: the module sets this key itself; for ports use the ports param",
+		`{"extra": {"image": "x"}, "ports": ["1:1"], "rollout": {"strategy": "recreate"}}`: "invalid params: extra.image: the module sets this key itself",
+	} {
+		if _, err := decodeParams(json.RawMessage(raw)); err == nil || err.Error() != want {
+			t.Errorf("%s: %v, want %q", raw, err, want)
+		}
+	}
+}
+
 func TestSchemaAcceptsExample(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "examples", "onedeploy.yaml"))
 	if err != nil {

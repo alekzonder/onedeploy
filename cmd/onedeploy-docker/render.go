@@ -87,6 +87,11 @@ func render(req module.Request, p Params) (rendered, error) {
 	if err := p.validateExtra(); err != nil {
 		return rendered{}, fmt.Errorf("invalid params: %w", err)
 	}
+	// The slot is checked by requestParams too; render is the last gate
+	// before a file is written, whoever decoded the params.
+	if err := p.validateSlot(req.Slot); err != nil {
+		return rendered{}, fmt.Errorf("invalid params: %w", err)
+	}
 	env, err := renderEnv(p.Env, req.Secrets)
 	if err != nil {
 		return rendered{}, err
@@ -203,6 +208,9 @@ func composeText(req module.Request, p Params, envFile, revision, hash string) (
 	}
 	if len(p.Volumes) > 0 {
 		app["volumes"] = p.Volumes
+	}
+	if len(p.Ports) > 0 {
+		app["ports"] = p.Ports
 	}
 	doc := map[string]any{}
 	// Every version of a service answers to a name of its own.

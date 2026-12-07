@@ -32,7 +32,7 @@ func main() {
 			return prepare(ctx, docker, req, log)
 		},
 		Release: func(ctx context.Context, req module.Request, log io.Writer) module.Response {
-			p, err := decodeParams(req.Params)
+			p, err := requestParams(req)
 			if err != nil {
 				return module.Response{Error: module.Errorf("%v", err)}
 			}

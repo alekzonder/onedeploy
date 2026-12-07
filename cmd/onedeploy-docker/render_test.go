@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/alekzonder/onedeploy/internal/schema"
 	"github.com/alekzonder/onedeploy/internal/spec"
 	"github.com/alekzonder/onedeploy/pkg/module"
@@ -309,6 +311,69 @@ func TestRenderExtraNumbersAsWritten(t *testing.T) {
 		if !strings.Contains(r.Compose, want) {
 			t.Errorf("missing %q in\n%s", want, r.Compose)
 		}
+	}
+}
+
+// The ports reach the app service as they were written, and they are a
+// part of the config hash.
+func TestRenderPorts(t *testing.T) {
+	const recreate = `, "rollout": {"strategy": "recreate"}}`
+	ports := []string{"0.0.0.0:443:443", "127.0.0.1:8080:80", "53:53/udp", "22:22", "9090"}
+	raw, err := json.Marshal(map[string]any{"ports": ports})
+	if err != nil {
+		t.Fatal(err)
+	}
+	withPorts := strings.TrimSuffix(string(raw), "}") + recreate
+	r, err := render(testRequest(), mustParams(t, withPorts))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Services struct {
+			App struct {
+				Ports []string `yaml:"ports"`
+			} `yaml:"app"`
+		} `yaml:"services"`
+	}
+	if err := yaml.Unmarshal([]byte(r.Compose), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(doc.Services.App.Ports, " ") != strings.Join(ports, " ") {
+		t.Errorf("ports %q in\n%s", doc.Services.App.Ports, r.Compose)
+	}
+	if !strings.Contains(r.Compose, "        ports:\n            - 0.0.0.0:443:443\n            - 127.0.0.1:8080:80\n") {
+		t.Errorf("compose:\n%s", r.Compose)
+	}
+
+	hash := func(params string) string {
+		t.Helper()
+		r, err := render(testRequest(), mustParams(t, params))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.Hash
+	}
+	none := hash(`{"rollout": {"strategy": "recreate"}}`)
+	one := hash(`{"ports": ["127.0.0.1:8080:80"]` + recreate)
+	if one == none {
+		t.Error("ports did not change the hash")
+	}
+	if hash(`{"ports": ["127.0.0.1:8081:80"]`+recreate) == one {
+		t.Error("another port did not change the hash")
+	}
+	if hash(`{"ports": []`+recreate) != none || hash(`{"ports": []}`) != none {
+		t.Error("an empty list of ports changed the hash")
+	}
+
+	// A slot is refused where the request is known: here.
+	req := testRequest()
+	req.Slot = "7"
+	_, err = render(req, mustParams(t, `{"ports": ["127.0.0.1:8080:80"]`+recreate))
+	if want := "invalid params: ports needs a request without a slot: the versions of a keep_versions service run side by side"; err == nil || err.Error() != want {
+		t.Errorf("slot: %v", err)
+	}
+	if _, err := render(req, mustParams(t, `{"ports": []}`)); err != nil {
+		t.Errorf("a slot without ports: %v", err)
 	}
 }
 

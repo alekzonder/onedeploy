@@ -36,7 +36,7 @@ func status(ctx context.Context, e engine, req module.Request, _ io.Writer) modu
 	// params are the defaults. One without asks only what is there.
 	var p Params
 	if req.Artifact.Ref != "" {
-		if p, err = decodeParams(req.Params); err != nil {
+		if p, err = requestParams(req); err != nil {
 			return fail(err)
 		}
 		resp.Wanted = p.Replicas

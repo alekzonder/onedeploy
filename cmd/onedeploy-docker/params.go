@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -52,10 +53,13 @@ type Healthcheck struct {
 	Retries     int      `json:"retries"`
 }
 
-// Params are the params of the docker module.
+// Params are the params of the docker module. Ports are published on the
+// host, in compose's short syntax; only a service that is never run in two
+// copies may have them (validatePorts, validateSlot).
 type Params struct {
 	Port        int                        `json:"port"`
 	Replicas    int                        `json:"replicas"`
+	Ports       []string                   `json:"ports"`
 	Env         map[string]json.RawMessage `json:"env"`
 	Volumes     []string                   `json:"volumes"`
 	Networks    []string                   `json:"networks"`
@@ -96,6 +100,19 @@ func (m *extraMap) UnmarshalJSON(b []byte) error {
 
 // forbiddenExtra are compose keys the module owns; extra may not set them.
 var forbiddenExtra = []string{"container_name", "env_file", "image", "labels", "ports"}
+
+// requestParams is the params of a request: decodeParams, and what only
+// the request says of them, its slot.
+func requestParams(req module.Request) (Params, error) {
+	p, err := decodeParams(req.Params)
+	if err != nil {
+		return Params{}, err
+	}
+	if err := p.validateSlot(req.Slot); err != nil {
+		return Params{}, fmt.Errorf("invalid params: %w", err)
+	}
+	return p, nil
+}
 
 func decodeParams(raw json.RawMessage) (Params, error) {
 	var p Params
@@ -172,7 +189,41 @@ func (p Params) validate() error {
 			return fmt.Errorf("healthcheck.retries must not be negative")
 		}
 	}
+	if err := p.validatePorts(); err != nil {
+		return err
+	}
 	return p.validateExtra()
+}
+
+// validatePorts lets only a service that is never run in two copies publish
+// ports: a second container cannot bind a port of the host that the first
+// one holds. A rolling rollout starts the new container beside the old one,
+// and several replicas run side by side. So do the versions of a service
+// with slots, which validateSlot refuses: only the request says it.
+func (p Params) validatePorts() error {
+	if len(p.Ports) == 0 {
+		return nil
+	}
+	if slices.Contains(p.Ports, "") {
+		return fmt.Errorf("ports must not contain an empty string")
+	}
+	if p.Rollout.Strategy != "recreate" {
+		return fmt.Errorf("ports needs rollout.strategy recreate")
+	}
+	if p.Replicas != 1 {
+		return fmt.Errorf("ports needs replicas 1")
+	}
+	return nil
+}
+
+// validateSlot refuses ports in a request with a slot: every version of a
+// service with keep_versions is a project of its own with the same params,
+// and they run side by side.
+func (p Params) validateSlot(slot string) error {
+	if len(p.Ports) > 0 && slot != "" {
+		return fmt.Errorf("ports needs a request without a slot: the versions of a keep_versions service run side by side")
+	}
+	return nil
 }
 
 func (p Params) validateExtra() error {
@@ -183,10 +234,14 @@ func (p Params) validateExtra() error {
 		}
 	}
 	sort.Strings(bad)
-	if len(bad) > 0 {
-		return fmt.Errorf("%s: the module sets this key itself", strings.Join(bad, ", "))
+	if len(bad) == 0 {
+		return nil
 	}
-	return nil
+	hint := ""
+	if _, ok := p.Extra["ports"]; ok {
+		hint = "; for ports use the ports param"
+	}
+	return fmt.Errorf("%s: the module sets this key itself%s", strings.Join(bad, ", "), hint)
 }
 
 // durationSchema is a non-negative Go duration string ("10s", "1h30m", "0").
@@ -196,14 +251,16 @@ const durationSchema = `{"type": "string", "pattern": "^(0|(([0-9]+(\\.[0-9]*)?|
 const positiveDurationSchema = `{"allOf": [` + durationSchema + `, {"pattern": "[1-9]"}]}`
 
 // paramsSchema is the JSON Schema of Params. What it cannot express is
-// checked by decodeParams and render only: an integer written as 2.0 or 3e3
-// and an env name that collides with the variable of a secret.
+// checked by decodeParams and render only: an integer written as 2.0 or 3e3,
+// an env name that collides with the variable of a secret and ports in a
+// request with a slot.
 var paramsSchema = json.RawMessage(`{
   "type": "object",
   "additionalProperties": false,
   "properties": {
     "port": {"type": "integer", "minimum": 0, "maximum": 65535},
     "replicas": {"type": "integer", "minimum": 1},
+    "ports": {"type": "array", "items": {"type": "string", "minLength": 1}},
     "env": {
       "type": "object",
       "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
@@ -245,6 +302,14 @@ var paramsSchema = json.RawMessage(`{
     "extra": {
       "type": "object",
       "properties": {"container_name": false, "env_file": false, "image": false, "labels": false, "ports": false}
+    }
+  },
+  "if": {"required": ["ports"], "properties": {"ports": {"type": "array", "minItems": 1}}},
+  "then": {
+    "required": ["rollout"],
+    "properties": {
+      "rollout": {"required": ["strategy"], "properties": {"strategy": {"const": "recreate"}}},
+      "replicas": {"const": 1}
     }
   }
 }`)
