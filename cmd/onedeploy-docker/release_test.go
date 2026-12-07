@@ -429,6 +429,38 @@ func TestReleaseRecreateFailureRestoresPrevious(t *testing.T) {
 	wantCompleted(t, v1)
 }
 
+// A repair with recreate: the container that is replaced goes before its
+// replacement starts, so never more than the replicas run.
+func TestReleaseRecreateRepairRemovesTheBrokenFirst(t *testing.T) {
+	f := newFakeEngine()
+	req := shopRequest(t, "1", recreateParams)
+	mustOK(t, first(doRelease(t, f, req)), true)
+	f.containers[1].Health = "unhealthy"
+	most := 0
+	on(f, func() {
+		running := 0
+		for _, c := range f.containers {
+			if c.State == "running" {
+				running++
+			}
+		}
+		most = max(most, running)
+	})
+	f.calls = nil
+
+	mustOK(t, first(doRelease(t, f, req)), true)
+	if most > 2 {
+		t.Errorf("%d containers ran at once, want at most the 2 replicas: %q", most, f.calls)
+	}
+	if rm, up := callIndex(t, f.calls, "rm "+project1+"-app-2"), callIndex(t, f.calls, "up "+project1+" 2"); rm > up {
+		t.Fatalf("calls %q", f.calls)
+	}
+	if got := f.names(project1); len(serving(f, project1)) != 2 || strings.Join(got, ",") != project1+"-app-1,"+project1+"-app-2" {
+		t.Fatalf("containers %q", got)
+	}
+	wantCompleted(t, req)
+}
+
 func TestReleaseFailsOnMissingSecretFileBeforeTouching(t *testing.T) {
 	f := newFakeEngine()
 	req := shopRequest(t, "1", rollingParams)

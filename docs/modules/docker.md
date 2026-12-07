@@ -434,8 +434,16 @@ database, a queue, something with a writable volume). With old containers
 present the module does steps 7 and 8 **first** (there are no new containers yet to look at): drain and stop the old
 ones. Then it starts `replicas` new containers and waits until they are
 healthy. The service is down between the two. If the new containers do not
-become healthy, the previous version is started again (see below). When there
-are no old containers, `recreate` is the same as `rolling`.
+become healthy, the previous version is started again (see below), and only
+after every container of the failed version is removed: when one cannot be
+removed, nothing is started.
+
+A container never starts beside the one it replaces. That also holds for a
+container of the wanted version that is replaced because it is `unhealthy`
+or was drained by an earlier call: with `recreate` it is drained, stopped
+and removed first, then its replacement starts, while `rolling` starts the
+replacement first. The first release of a service has nothing to remove:
+steps 4 and 5, then 9.
 
 ### Scaling
 
@@ -450,7 +458,8 @@ A request with the same config hash as the completed version and another
 
 The same request again also repairs a service: a container that is
 `unhealthy` or `exited`, or that was drained by an earlier call, is not
-counted; it is replaced by a new one and removed.
+counted; it is replaced by a new one and removed (with `recreate`: removed,
+then replaced).
 
 ### When something fails
 
@@ -467,8 +476,9 @@ what the module does depends on what serves when the release fails:
 
 1. **The request is for the version that completed** (a re-release, a
    rescale or a repair). Only the containers this call started that do not
-   serve are removed; nothing else is touched, and another version is never
-   started in its place. The error ends with what serves, for example
+   serve are removed; nothing else is touched (with `recreate` the
+   containers the call was replacing are already gone), and another version
+   is never started in its place. The error ends with what serves, for example
    `; the service is degraded: 1 instance of version 14 serves`, or with
    nothing when all `replicas` serve.
 2. **The completed version serves with all its replicas.** Every other

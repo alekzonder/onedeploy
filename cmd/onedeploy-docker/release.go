@@ -125,7 +125,7 @@ func (rel *releaser) run() error {
 	if err := rel.markTarget(); err != nil {
 		return err
 	}
-	if len(other) > 0 && rel.p.Rollout.Strategy == "recreate" {
+	if rel.p.Rollout.Strategy == "recreate" {
 		err = rel.recreate(other, target)
 	} else {
 		err = rel.converge(other, target)
@@ -444,12 +444,9 @@ func (rel *releaser) splitKeep(cs []container, n int) (keep, surplus []container
 	return sorted[:n], sorted[n:]
 }
 
-// converge makes replicas healthy containers of the target, then drains
-// and removes the other ones and the surplus. A container of the target
-// that is unhealthy or drained is not counted: it is replaced and removed.
-func (rel *releaser) converge(other, target []container) error {
-	replicas := rel.p.Replicas
-	var candidates, broken []container
+// splitBroken parts the containers of the target into those that count and
+// the broken ones, which are replaced: unhealthy or drained.
+func (rel *releaser) splitBroken(target []container) (candidates, broken []container) {
 	for _, c := range target {
 		if c.Health == "unhealthy" || rel.st.drained(c.ID) {
 			broken = append(broken, c)
@@ -457,6 +454,15 @@ func (rel *releaser) converge(other, target []container) error {
 			candidates = append(candidates, c)
 		}
 	}
+	return candidates, broken
+}
+
+// converge makes replicas healthy containers of the target, then drains
+// and removes the other ones and the surplus. A container of the target
+// that is unhealthy or drained is not counted: it is replaced and removed.
+func (rel *releaser) converge(other, target []container) error {
+	replicas := rel.p.Replicas
+	candidates, broken := rel.splitBroken(target)
 	pool := candidates
 	if need := replicas - len(candidates); need > 0 {
 		created, err := rel.up(rel.r.ComposeFile, len(other)+len(target)+need)
@@ -532,12 +538,16 @@ func fresh(list, cs []container) []container {
 	return out
 }
 
-// recreate removes the other containers before it starts the target.
+// recreate removes what does not stay before it starts anything: the other
+// containers and those of the target that are replaced (unhealthy or
+// drained). A new container never runs beside the one it replaces, which
+// holds what only one can have: a published port, a writable volume.
 func (rel *releaser) recreate(other, target []container) error {
-	if err := rel.drainAndRemove(other); err != nil {
+	candidates, broken := rel.splitBroken(target)
+	if err := rel.drainAndRemove(append(append([]container(nil), other...), broken...)); err != nil {
 		return err
 	}
-	return rel.converge(nil, target)
+	return rel.converge(nil, candidates)
 }
 
 // recover leaves the service in the best state it can after err. A
