@@ -63,6 +63,9 @@ type Hello struct {
 
 // Task is one piece of work the master hands to an agent.
 type Task struct {
+	Instance string         `json:"instance,omitempty"`
+	Module   string         `json:"module,omitempty"`
+	From     *state.Service `json:"from,omitempty"`
 	// ID is the number of the task, assigned by the master.
 	ID int64 `json:"id"`
 	// Kind is the module command: check, prepare, release, remove or status.
@@ -104,6 +107,8 @@ type SecretRef struct {
 
 // TaskResult is what an agent reports for a task.
 type TaskResult struct {
+	Released *state.Service `json:"released,omitempty"`
+	Recorded bool           `json:"recorded,omitempty"`
 	// OK is true when the module command succeeded.
 	OK bool `json:"ok"`
 	// Error says why the task failed; empty when it succeeded.
@@ -180,6 +185,8 @@ type Agent struct {
 
 // Action is one planned change of one service.
 type Action struct {
+	Instance string `json:"instance,omitempty"`
+	Module   string `json:"module,omitempty"`
 	// Agent is the agent that carries the action out.
 	Agent string `json:"agent"`
 	// Service is the name of the service.
@@ -215,6 +222,8 @@ type Check struct {
 
 // Plan is what an apply would do, computed and stored by the master.
 type Plan struct {
+	RetryOf  int64 `json:"retry_of,omitempty"`
+	Replaces int64 `json:"replaces,omitempty"`
 	// ID is the number of the plan.
 	ID int64 `json:"id"`
 	// Product is the product the plan is for.
@@ -254,6 +263,7 @@ type Plan struct {
 
 // Step is one task of a deployment.
 type Step struct {
+	TaskID int64 `json:"task_id,omitempty"`
 	// Seq is the position of the step in the deployment, from 1.
 	Seq int `json:"seq"`
 	// Stage is prepare or release.
@@ -281,6 +291,10 @@ type Step struct {
 
 // Deployment is the application of a plan.
 type Deployment struct {
+	Recovery   *Recovery `json:"recovery,omitempty"`
+	RetryOf    int64     `json:"retry_of,omitempty"`
+	Replaces   int64     `json:"replaces,omitempty"`
+	ReplacedBy int64     `json:"replaced_by,omitempty"`
 	// ID is the number of the deployment.
 	ID int64 `json:"id"`
 	// PlanID is the plan it applies.
@@ -289,7 +303,7 @@ type Deployment struct {
 	Product string `json:"product"`
 	// Environment is the environment deployed.
 	Environment string `json:"environment"`
-	// Status is running, applied or failed.
+	// Status is running, applied, failed or superseded.
 	Status string `json:"status"`
 	// Stage is prepare or release: the stage the deployment is in, or
 	// failed in.
@@ -569,6 +583,7 @@ type StatusReport struct {
 
 // PlanRequest asks the master for a plan of one product and environment.
 type PlanRequest struct {
+	Deployment int64 `json:"deployment,omitempty"`
 	// Source is where the target comes from: auto (also when empty: the
 	// target of automation, the eligible release with the pins), latest
 	// (the latest accepted release), release, revision, file, retry or
@@ -629,6 +644,7 @@ const (
 
 // EnvironmentStatus is the state of one environment of one product.
 type EnvironmentStatus struct {
+	Recovery *Recovery `json:"recovery,omitempty"`
 	// Product is the product.
 	Product string `json:"product"`
 	// Environment is the environment.
@@ -796,6 +812,7 @@ type HoldRequest struct {
 
 // HoldResult answers a hold: who holds the environment and why.
 type HoldResult struct {
+	DeploymentID int64 `json:"deployment_id,omitempty"`
 	// By is the name of the token that put the environment on hold.
 	By string `json:"by"`
 	// Reason is the reason it gave.
@@ -813,6 +830,7 @@ type ResumeRequest struct {
 
 // ResumeResult answers a resume.
 type ResumeResult struct {
+	DeploymentID int64 `json:"deployment_id,omitempty"`
 	// Plan is, when Confirm was false, the plan automation would act on
 	// after the resume (see Automation); null when there is none to show,
 	// when Confirm was true, or when the master runs no automation.

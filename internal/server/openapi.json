@@ -1157,7 +1157,7 @@
     "/api/v1/plans/{id}/apply": {
       "post": {
         "summary": "Apply a ready plan",
-        "description": "A plan that is not automation's (auto false) puts the environment on hold in the same transaction; one of source auto does not. 409 when the plan is not ready, the environment changed since the plan was built, or a deployment of the environment runs.",
+        "description": "A plan that is not automation's (auto false) puts the environment on hold in the same transaction; one of source auto does not. 409 when the plan is not ready, the environment changed since the plan was built, or a running deployment cannot safely be replaced. A replacement needs explicit confirmation and a fresh check of the approved actions.",
         "parameters": [
           {
             "name": "id",
@@ -1169,6 +1169,16 @@
             },
             "description": "The plan.",
             "required": true
+          },
+          {
+            "name": "replace",
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            },
+            "description": "Confirm the active deployment ID shown in replaces. Required for a replacement.",
+            "in": "query"
           }
         ],
         "responses": {
@@ -1195,7 +1205,23 @@
             "$ref": "#/components/responses/E404"
           },
           "409": {
-            "$ref": "#/components/responses/E409"
+            "description": "The resource is not in a state that allows the call.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Location": {
+                "description": "When the actions changed, the path to the fresh plan for review.",
+                "schema": {
+                  "type": "string",
+                  "format": "uri-reference"
+                }
+              }
+            }
           },
           "500": {
             "$ref": "#/components/responses/E500"
@@ -2188,7 +2214,7 @@
     "/api/v1/products/{product}/environments/{environment}/hold": {
       "post": {
         "summary": "Put an environment on hold",
-        "description": "Automation does not act on an environment on hold; manual plans and applies still work. The holder is the name of the token. An environment on hold already keeps its first holder and reason: the answer gives them, with already true.",
+        "description": "Automation does not act on an environment on hold; manual plans and applies still work. The holder is the name of the token. An environment on hold already keeps its first holder and reason: the answer gives them, with already true. With retries enabled, also pause an active deployment at the next step boundary and freeze its retry and reminder clocks.",
         "parameters": [
           {
             "name": "product",
@@ -2264,7 +2290,7 @@
     "/api/v1/products/{product}/environments/{environment}/resume": {
       "post": {
         "summary": "Give an environment on hold back to automation",
-        "description": "With confirm false nothing changes and the call is not audited (also when it is refused, for example 404): the answer carries the plan automation would build now (null when it would change nothing, when the environment is not on hold, or when the master runs no automation). With confirm true hold is cleared and automation is triggered; resumed is false when the environment was not on hold.",
+        "description": "With confirm false nothing changes and the call is not audited (also when it is refused, for example 404): the answer carries the plan automation would build now (null when it would change nothing, when the environment is not on hold, or when the master runs no automation). With confirm true hold is cleared and automation is triggered; resumed is false when the environment was not on hold. A paused deployment resumes first. A separate automation hold stays in place until another resume.",
         "parameters": [
           {
             "name": "product",
@@ -2489,6 +2515,12 @@
           "release_timeout_ms": {
             "type": "integer",
             "format": "int64"
+          },
+          "instance": {
+            "type": "string"
+          },
+          "module": {
+            "type": "string"
           }
         },
         "additionalProperties": false,
@@ -2766,7 +2798,8 @@
             "enum": [
               "running",
               "applied",
-              "failed"
+              "failed",
+              "superseded"
             ]
           },
           "stage": {
@@ -2804,6 +2837,24 @@
           "hold_set": {
             "$ref": "#/components/schemas/Hold",
             "description": "Only in the answer to apply: the hold this apply put on the environment (a plan that is not automation's, auto false, does); absent when the environment was on hold already or the plan is automation's (built by automation or from the source auto)."
+          },
+          "retry_of": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "replaces": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "replaced_by": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "recovery": {
+            "$ref": "#/components/schemas/Recovery"
           }
         },
         "additionalProperties": false,
@@ -2970,6 +3021,9 @@
           "automation_waiting": {
             "type": "string",
             "description": "What keeps automation from building a plan for the environment now, in one line: no release is eligible there yet, the eligible release cannot be found, the agents did not answer (named), or the planner cannot build the target (its message). Absent when its last pass got a target, while a deployment of the environment runs, when the environment is on hold, and right after a master start until the first pass of the environment ran."
+          },
+          "recovery": {
+            "$ref": "#/components/schemas/Recovery"
           }
         },
         "additionalProperties": false,
@@ -3267,6 +3321,9 @@
           "slots": {
             "type": "boolean",
             "description": "The module runs several versions of a service side by side: it takes a request with a slot."
+          },
+          "guarded": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -3401,6 +3458,16 @@
           "auto": {
             "type": "boolean",
             "description": "true for a plan built by automation or from the source \"auto\"."
+          },
+          "retry_of": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "replaces": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
           }
         },
         "additionalProperties": false,
@@ -3452,6 +3519,12 @@
           "latest_secrets": {
             "type": "boolean",
             "description": "Take the latest versions of the secrets."
+          },
+          "deployment": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "description": "With source retry only, select a failed deployment of this environment."
           }
         },
         "additionalProperties": false
@@ -4131,6 +4204,10 @@
                 "type": "null"
               }
             ]
+          },
+          "target_serving": {
+            "type": "integer",
+            "description": "Healthy instances matching the target, including any pinned digest."
           }
         },
         "required": [
@@ -4199,6 +4276,11 @@
           "finished": {
             "type": "string",
             "format": "date-time"
+          },
+          "task_id": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
           }
         },
         "additionalProperties": false,
@@ -4231,9 +4313,19 @@
               "digest-prepare",
               "digest-release",
               "digest-remove",
-              "digest-status"
+              "digest-status",
+              "guarded-check",
+              "guarded-prepare",
+              "guarded-release",
+              "guarded-remove",
+              "guarded-status",
+              "guarded-digest-check",
+              "guarded-digest-prepare",
+              "guarded-digest-release",
+              "guarded-digest-remove",
+              "guarded-digest-status"
             ],
-            "description": "The module command, prefixed with digest- when the task requires image verification."
+            "description": "The module command, prefixed with digest- when the task requires image verification. The guarded- prefix requires an instance check before execution."
           },
           "product": {
             "type": "string"
@@ -4268,6 +4360,15 @@
               "$ref": "#/components/schemas/SecretRef"
             },
             "description": "For prepare and release of a service with secrets: where the agent reads each secret of the spec from, one reference per secret. Absent otherwise. Never a value."
+          },
+          "instance": {
+            "type": "string"
+          },
+          "module": {
+            "type": "string"
+          },
+          "from": {
+            "$ref": "#/components/schemas/Service"
           }
         },
         "required": [
@@ -4334,6 +4435,12 @@
           },
           "status": {
             "$ref": "#/components/schemas/StatusResponse"
+          },
+          "recorded": {
+            "type": "boolean"
+          },
+          "released": {
+            "$ref": "#/components/schemas/Service"
           }
         },
         "required": [
@@ -4444,6 +4551,12 @@
           "already": {
             "type": "boolean",
             "description": "True when the environment was on hold before the call: by and reason are those of the first hold, unchanged."
+          },
+          "deployment_id": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "description": "The deployment paused or to be resumed."
           }
         },
         "additionalProperties": false,
@@ -4484,11 +4597,17 @@
           },
           "resumed": {
             "type": "boolean",
-            "description": "True when this call cleared hold."
+            "description": "True when this call resumed the deployment or cleared the hold."
           },
           "hold": {
             "type": "boolean",
             "description": "True when the environment is on hold after the call."
+          },
+          "deployment_id": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "description": "The deployment paused or to be resumed."
           }
         },
         "additionalProperties": false,
@@ -4525,6 +4644,208 @@
         "required": [
           "action",
           "text"
+        ]
+      },
+      "RetryPolicy": {
+        "type": "object",
+        "description": "The settings frozen when this deployment started. Durations are nanoseconds. The last interval repeats.",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "timeout": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "intervals": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          },
+          "notify_after": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "remind_every": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "enabled",
+          "timeout",
+          "intervals",
+          "notify_after",
+          "remind_every"
+        ]
+      },
+      "UnitProgress": {
+        "type": "object",
+        "description": "Progress toward the approved target on one agent. Changed requires confirmed progress on an approved change.",
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "service": {
+            "type": "string"
+          },
+          "slot": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "failed",
+              "pending",
+              "unknown"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "serving": {
+            "type": "integer"
+          },
+          "wanted": {
+            "type": "integer"
+          },
+          "changed": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "agent",
+          "service",
+          "status",
+          "serving",
+          "wanted",
+          "changed"
+        ]
+      },
+      "Attempt": {
+        "type": "object",
+        "description": "An earlier attempt of this deployment. Step numbers start again for each attempt.",
+        "properties": {
+          "number": {
+            "type": "integer"
+          },
+          "started": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finished": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "error": {
+            "type": "string"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Step"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "number",
+          "started",
+          "finished"
+        ]
+      },
+      "Recovery": {
+        "type": "object",
+        "description": "The current attempt. The deployment stays running during a retry wait or a pause. Subtract paused_at instead of the current time from deadline and next_attempt while paused. Full history is available on the individual deployment.",
+        "properties": {
+          "policy": {
+            "$ref": "#/components/schemas/RetryPolicy"
+          },
+          "attempt": {
+            "type": "integer"
+          },
+          "started": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "first_failure": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "deadline": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "next_attempt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "paused_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_notified": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "next_notice": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "notified_key": {
+            "type": "string"
+          },
+          "keep_hold": {
+            "type": "boolean"
+          },
+          "last_error": {
+            "type": "string"
+          },
+          "pause_by": {
+            "type": "string"
+          },
+          "pause_reason": {
+            "type": "string"
+          },
+          "units": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UnitProgress"
+            }
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Attempt"
+            }
+          },
+          "attempt_finished": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the latest attempt ended, preserved through pauses."
+          },
+          "checking": {
+            "type": "boolean",
+            "description": "True during the live checks before retrying."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "policy",
+          "attempt",
+          "started"
         ]
       }
     },

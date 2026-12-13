@@ -27,5 +27,9 @@ log of the step:
 applied: dev on host-a
 not applied: dev on host-b, remove old on host-a
 source: release 118 (a1b2c3d fix login redirect)
+deployment: 9
+revision: 42
+took: 1m 12s
+by: alice
 retry: onedeploy retry crafter testing
 rollback: onedeploy rollback crafter testing

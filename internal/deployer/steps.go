@@ -91,6 +91,9 @@ const (
 
 // run is one deployment being carried out.
 type run struct {
+	control *control
+	again   bool
+	restart bool
 	d       *Deployer
 	dep     *api.Deployment
 	plan    *api.Plan
@@ -107,7 +110,7 @@ type run struct {
 type unitKey struct{ agent, service, slot string }
 
 func newRun(d *Deployer, dep *api.Deployment, p *api.Plan) *run {
-	r := &run{d: d, dep: dep, plan: p, actions: map[unitKey]api.Action{}}
+	r := &run{control: d.controller(dep.ID), d: d, dep: dep, plan: p, actions: map[unitKey]api.Action{}}
 	for _, a := range p.Actions {
 		r.actions[unitKey{a.Agent, a.Service, a.Slot}] = a
 	}
@@ -119,6 +122,9 @@ func newRun(d *Deployer, dep *api.Deployment, p *api.Plan) *run {
 // storeErr says why when the store failed). A plan without a target ends
 // the deployment failed in prepare.
 func (r *run) execute() bool {
+	if r.dep.Recovery != nil && !r.begin() {
+		return false
+	}
 	if r.plan.Target == nil {
 		r.d.log.Error("the plan has no target", "deployment", r.dep.ID, "plan", r.plan.ID)
 		return r.end(stagePrepare, &api.Step{Error: "the plan has no target"})
@@ -225,6 +231,11 @@ func (r *run) firstFailed(stage string) *api.Step {
 // (a retry, or a deployment resumed after it recorded it), and moves the
 // deployment to the release stage.
 func (r *run) record() bool {
+	if !r.enter() {
+		return false
+	}
+	defer r.control.boundary.RUnlock()
+	defer r.control.mu.Unlock()
 	p := r.plan
 	desired, err := r.d.st.Desired(p.Product, p.Environment)
 	if err != nil {
@@ -271,22 +282,34 @@ func (r *run) end(stage string, failed *api.Step) bool {
 			}
 		}
 	}
+	if r.dep.Recovery != nil {
+		return r.verify(stage, failed)
+	}
+	return r.finish(stage, failed)
+}
+
+func (r *run) finish(stage string, failed *api.Step) bool {
 	now := r.d.now().UTC()
 	r.dep.Stage, r.dep.Finished = stage, &now
 	r.dep.Status, r.dep.Error = statusApplied, ""
 	text := fmt.Sprintf("deployment %d applied", r.dep.ID)
 	if failed != nil {
 		r.dep.Status, r.dep.Error = statusFailed, failed.Error
-		if stage == stagePrepare {
+		if stage == stagePrepare && r.dep.Recovery == nil {
 			r.dep.Revision = 0
 		}
 		text = fmt.Sprintf("deployment %d failed in %s: %s", r.dep.ID, stage, failed.Error)
 	}
-	if err := r.d.st.AppendLog(r.dep.ID, "", "", "", []api.LogLine{{Time: now, Text: text}}); err != nil {
-		return r.storeFailed(err)
+	if r.dep.Recovery == nil {
+		if err := r.d.st.AppendLog(r.dep.ID, "", "", "", []api.LogLine{{Time: now, Text: text}}); err != nil {
+			return r.storeFailed(err)
+		}
 	}
 	if err := r.d.st.FinishDeployment(r.dep, r.dep.Status); err != nil {
 		return r.storeFailed(err)
+	}
+	if r.dep.Recovery != nil {
+		r.d.logRecovery(r.dep.ID, text)
 	}
 	r.d.log.Info("deployment finished", "deployment", r.dep.ID, "status", r.dep.Status, "stage", stage, "error", r.dep.Error)
 	return true
@@ -316,6 +339,9 @@ func (r *run) save(i int, st api.Step, taskID int64) bool {
 	if st.Status != r.dep.Steps[i].Status {
 		r.advanced.Store(true)
 	}
+	if taskID != 0 {
+		st.TaskID = taskID
+	}
 	r.dep.Steps[i] = st
 	return true
 }
@@ -332,11 +358,12 @@ func (r *run) line(st api.Step, what string) bool {
 // task is the task of a step.
 func (r *run) task(st api.Step) api.Task {
 	a := r.actions[unitKey{st.Agent, st.Service, st.Slot}]
-	t := api.Task{Kind: st.Kind, Product: r.dep.Product, Environment: r.dep.Environment, Service: st.Service, Slot: st.Slot,
+	t := api.Task{Kind: st.Kind, Instance: a.Instance, From: a.From, Product: r.dep.Product, Environment: r.dep.Environment, Service: st.Service, Slot: st.Slot,
 		Spec: a.To, TimeoutMS: r.d.stepTimeout.Milliseconds(), DeploymentID: r.dep.ID}
 	switch st.Kind {
 	case "remove":
 		t.Spec = a.From
+		t.Module = a.Module
 	case "release":
 		if a.ReleaseTimeoutMS > 0 {
 			t.TimeoutMS = a.ReleaseTimeoutMS
@@ -362,9 +389,16 @@ func (r *run) secretRefs(service string, sec state.Secrets) []api.SecretRef {
 // task queued; a running one (after a restart) waits for its task. Then
 // the result is stored.
 func (r *run) runStep(i int) outcome {
-	if r.d.ctx.Err() != nil {
+	if !r.enter() {
 		return interrupted
 	}
+	defer r.control.boundary.RUnlock()
+	locked := true
+	defer func() {
+		if locked {
+			r.control.mu.Unlock()
+		}
+	}()
 	st := r.dep.Steps[i]
 	var taskID int64
 	if st.Status == stepRunning {
@@ -374,7 +408,17 @@ func (r *run) runStep(i int) outcome {
 			r.storeFailed(err)
 			return interrupted
 		case lost:
+			locked = false
+			r.control.mu.Unlock()
 			return r.fail(i, lostTask, "")
+		}
+		if id == 0 && r.restart {
+			// The previous master stopped before dispatch. Admission must run first.
+			st.Status, st.Started = stepPending, nil
+			if !r.save(i, st, 0) {
+				return interrupted
+			}
+			return stepOK
 		}
 		taskID = id
 		if taskID != 0 && !r.save(i, st, taskID) {
@@ -391,6 +435,8 @@ func (r *run) runStep(i int) outcome {
 	if taskID == 0 {
 		id, err := r.d.run.Add(st.Agent, t)
 		if err != nil {
+			locked = false
+			r.control.mu.Unlock()
 			return r.fail(i, err.Error(), "")
 		}
 		taskID = id
@@ -398,17 +444,19 @@ func (r *run) runStep(i int) outcome {
 			return interrupted
 		}
 	}
+	locked = false
+	r.control.mu.Unlock()
 	return r.await(i, st, t, taskID)
 }
 
 // await waits for the result of the step's task and stores it.
 func (r *run) await(i int, st api.Step, t api.Task, taskID int64) outcome {
 	limit := time.Duration(t.TimeoutMS)*time.Millisecond + r.d.grace
-	ctx, cancel := context.WithTimeout(r.d.ctx, limit)
+	ctx, cancel := context.WithTimeout(r.control.ctx, limit)
 	res, err := r.d.run.Wait(ctx, taskID, nil)
 	cancel()
 	switch {
-	case err != nil && r.d.ctx.Err() != nil:
+	case r.control.ctx.Err() != nil:
 		return interrupted
 	case errors.Is(err, context.DeadlineExceeded):
 		return r.fail(i, fmt.Sprintf("no result from agent %s within %s", st.Agent, limit), "")
@@ -458,6 +506,9 @@ func (r *run) fail(i int, msg, serves string) outcome {
 	if !r.save(i, st, 0) || !r.line(st, "failed: "+msg) {
 		return interrupted
 	}
+	if r.dep.Recovery != nil && !r.openWindow(now, msg) {
+		return interrupted
+	}
 	return stepFail
 }
 
@@ -494,6 +545,13 @@ func (r *run) resumedTask(st api.Step) (id int64, lost bool, err error) {
 		return 0, false, err
 	}
 	taken := map[int64]bool{}
+	if r.dep.Recovery != nil {
+		for _, a := range r.dep.Recovery.History {
+			for _, prev := range a.Steps {
+				taken[prev.TaskID] = true
+			}
+		}
+	}
 	for _, t := range held {
 		taken[t] = true
 	}

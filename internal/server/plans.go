@@ -64,12 +64,16 @@ const statusApplied = "applied"
 // planSource checks a plan request: each number or document goes with its
 // source only.
 func planSource(req api.PlanRequest) (planner.Source, error) {
-	src := planner.Source{Kind: req.Source, Release: req.Release, Revision: req.Revision,
+	src := planner.Source{Kind: req.Source, Deployment: req.Deployment, Release: req.Release, Revision: req.Revision,
 		State: []byte(req.State), LatestSecrets: req.LatestSecrets}
 	if src.Kind == "" {
 		src.Kind = planner.SourceAuto
 	}
 	switch {
+	case req.Deployment < 0 || req.Deployment != 0 && src.Kind != planner.SourceRetry:
+		return src, errorf(http.StatusBadRequest, "deployment must be positive and is only for source retry")
+	case src.Kind == planner.SourceRetry && req.LatestSecrets:
+		return src, errorf(http.StatusBadRequest, "retry keeps the planned secret versions")
 	case req.Release < 0 || req.Revision < 0:
 		return src, errorf(http.StatusBadRequest, "release and revision must be numbers from 1")
 	case src.Kind == planner.SourceRelease && req.Release == 0:
@@ -103,6 +107,12 @@ func (s *Server) createPlan(c *call) (any, error) {
 	src, err := planSource(req)
 	if err != nil {
 		return nil, err
+	}
+	if src.Kind != planner.SourceRetry {
+		src.Replaces, err = s.runningID(pair)
+		if err != nil {
+			return nil, err
+		}
 	}
 	rollback := ""
 	if src.Kind == sourceRollback {
@@ -283,7 +293,27 @@ func (s *Server) plan(c *call) (*api.Plan, error) {
 }
 
 func (s *Server) getPlan(c *call) (any, error) {
-	return s.plan(c)
+	p, err := s.plan(c)
+	if err != nil {
+		return nil, err
+	}
+	if p.Status == planner.StatusReady && p.RetryOf == 0 && p.Replaces == 0 {
+		p.Replaces, err = s.runningID(api.Pair{Product: p.Product, Environment: p.Environment})
+	}
+	return p, err
+}
+
+func (s *Server) runningID(pair api.Pair) (int64, error) {
+	running, err := s.st.RunningDeployments()
+	if err != nil {
+		return 0, err
+	}
+	for _, d := range running {
+		if d.Product == pair.Product && d.Environment == pair.Environment {
+			return d.ID, nil
+		}
+	}
+	return 0, nil
 }
 
 // cancelPlan cancels a ready plan; a plan in any other status is 409.

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+
 	"sync"
 	"time"
 
@@ -84,6 +85,8 @@ type Runner interface {
 
 // Store is what the deployer reads and writes; *store.Store implements it.
 type Store interface {
+	SaveRecovery(d *api.Deployment, reset bool) error
+	PauseDeployment(d *api.Deployment, pause bool) error
 	Plan(id int64) (*api.Plan, error)
 	StartDeploymentWithHold(d *api.Deployment, hold *store.Hold) (id int64, held bool, err error)
 	StartAutomatic(d *api.Deployment) (int64, error)
@@ -126,9 +129,10 @@ type Deployer struct {
 	wg        sync.WaitGroup
 	mu        sync.Mutex
 	done      map[int64]chan struct{} // closed when the deployment finished
-	active    map[int64]bool          // deployments this deployer runs (claimed)
-	forgotten int                     // how many times forget ran
-	waited    bool                    // Wait was called
+	hooks     RecoveryHooks
+	active    map[int64]*control // deployments this deployer runs (claimed)
+	forgotten int                // how many times forget ran
+	waited    bool               // Wait was called
 
 	gate     func(context.Context, *api.Plan) error
 	onFinish func(*api.Deployment) // told of every deployment that finished; nil: nobody
@@ -142,7 +146,7 @@ func New(ctx context.Context, st Store, run Runner, stepTimeout time.Duration, n
 		ctx: ctx, st: st, run: run, stepTimeout: stepTimeout, secretsPath: secrets.DefaultPath,
 		grace: defaultGrace, now: now, log: log,
 		retryMin: time.Second, retryMax: 30 * time.Second,
-		done: map[int64]chan struct{}{}, active: map[int64]bool{},
+		done: map[int64]chan struct{}{}, active: map[int64]*control{},
 	}
 	d.sleep = d.timerSleep
 	return d
@@ -154,9 +158,9 @@ func (d *Deployer) WithGate(check func(context.Context, *api.Plan) error) *Deplo
 	return d
 }
 
-func (d *Deployer) admit(p *api.Plan) error {
+func (d *Deployer) admit(ctx context.Context, p *api.Plan) error {
 	if d.gate != nil {
-		if err := d.gate(d.ctx, p); err != nil {
+		if err := d.gate(ctx, p); err != nil {
 			return &startError{kind: ErrGate, msg: err.Error()}
 		}
 	}
@@ -204,7 +208,7 @@ func (d *Deployer) Wait() {
 // release at once. The deployment returned then carries the hold in
 // HoldSet; it does not when the environment was on hold already.
 func (d *Deployer) Start(planID int64, by string) (*api.Deployment, error) {
-	return d.start(planID, by, false)
+	return d.start(d.ctx, planID, 0, by, false)
 }
 
 // StartAuto is Start for automation: it sets no hold, whatever the plan,
@@ -212,10 +216,10 @@ func (d *Deployer) Start(planID int64, by string) (*api.Deployment, error) {
 // that would start the deployment (hold may be set while automation built
 // its plan).
 func (d *Deployer) StartAuto(planID int64, by string) (*api.Deployment, error) {
-	return d.start(planID, by, true)
+	return d.start(d.ctx, planID, 0, by, true)
 }
 
-func (d *Deployer) start(planID int64, by string, auto bool) (*api.Deployment, error) {
+func (d *Deployer) start(ctx context.Context, planID, oldID int64, by string, auto bool) (*api.Deployment, error) {
 	if d.stopped() {
 		return nil, errStopping
 	}
@@ -223,13 +227,33 @@ func (d *Deployer) start(planID int64, by string, auto bool) (*api.Deployment, e
 	if err != nil {
 		return nil, err
 	}
+	if p.Replaces != 0 && p.Replaces != oldID || oldID != 0 && p.RetryOf != 0 {
+		return nil, ErrStale
+	}
 	if p.Status == "ready" {
-		if err := d.admit(p); err != nil {
+		if oldID != 0 || p.RetryOf != 0 {
+			if d.hooks.Revalidate == nil {
+				return nil, ErrGate
+			}
+			p.Replaces = oldID
+			if err := d.hooks.Revalidate(ctx, p); err != nil {
+				return nil, fmt.Errorf("%w: %w", ErrStale, err)
+			}
+		}
+		if err := d.admit(ctx, p); err != nil {
 			return nil, err
 		}
 	}
 	dep := &api.Deployment{PlanID: planID, Status: statusRunning, Stage: stagePrepare, Started: d.now().UTC(), By: by,
-		Steps: buildSteps(p)}
+		Steps: buildSteps(p), RetryOf: p.RetryOf, Replaces: oldID}
+	if d.hooks.Policy != nil {
+		if policy := d.hooks.Policy(p.Product, p.Environment); policy.Enabled {
+			dep.Recovery = &api.Recovery{Policy: policy, Started: dep.Started, Attempt: 1}
+		}
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	var (
 		hold *store.Hold
 		held bool
@@ -256,7 +280,7 @@ func (d *Deployer) start(planID int64, by string, auto bool) (*api.Deployment, e
 	if d.claim(dep.ID) {
 		run := *dep
 		run.Steps = slices.Clone(dep.Steps)
-		d.launch(&run, p)
+		d.launch(&run, p, false)
 	}
 	if held {
 		dep.HoldSet = &api.Hold{By: hold.By, Reason: hold.Reason}
@@ -276,10 +300,11 @@ func ManualApplyReason(planID int64) string {
 func (d *Deployer) claim(id int64) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.active[id] || d.waited || d.ctx.Err() != nil {
+	if d.active[id] != nil || d.waited || d.ctx.Err() != nil {
 		return false
 	}
-	d.active[id] = true
+	ctx, cancel := context.WithCancel(d.ctx)
+	d.active[id] = &control{ctx: ctx, cancel: cancel, changed: make(chan struct{})}
 	d.wg.Add(1)
 	return true
 }
@@ -287,6 +312,7 @@ func (d *Deployer) claim(id int64) bool {
 // unclaim gives up a claim whose goroutine was not launched.
 func (d *Deployer) unclaim(id int64) {
 	d.mu.Lock()
+	d.active[id].cancel()
 	delete(d.active, id)
 	d.mu.Unlock()
 	d.wg.Done()
@@ -302,6 +328,9 @@ func (d *Deployer) startError(p *api.Plan, err error) error {
 	case errors.Is(err, store.ErrBaseChanged):
 		return &startError{msg: "the environment changed since this plan was built; build a new plan", kind: ErrStale}
 	case errors.Is(err, store.ErrBusy):
+		if errors.Is(err, store.ErrUnconfirmed) {
+			return err
+		}
 		msg := fmt.Sprintf("a deployment is running for %s/%s", p.Product, p.Environment)
 		if running, lerr := d.st.RunningDeployments(); lerr == nil {
 			for _, r := range running {
@@ -316,10 +345,19 @@ func (d *Deployer) startError(p *api.Plan, err error) error {
 }
 
 // launch runs a deployment the caller claimed, in a goroutine.
-func (d *Deployer) launch(dep *api.Deployment, p *api.Plan) {
+func (d *Deployer) launch(dep *api.Deployment, p *api.Plan, restart bool) {
+	c := d.controller(dep.ID)
+	c.mu.Lock()
+	c.rec = dep.Recovery
+	c.mu.Unlock()
 	go func() {
 		defer d.wg.Done()
-		end, finished := d.drive(dep, p)
+		if dep.Recovery != nil {
+			done := make(chan struct{})
+			go func() { defer close(done); d.watch(c, dep.ID, p) }()
+			defer func() { c.cancel(); <-done }()
+		}
+		end, finished := d.drive(dep, p, restart)
 		if finished && d.onFinish != nil {
 			d.onFinish(end)
 		}
@@ -340,11 +378,29 @@ func (d *Deployer) launch(dep *api.Deployment, p *api.Plan) {
 // changed status, the revision was recorded, the deployment ended). The
 // outage is logged once when it begins (ERROR) and once when it is over
 // (INFO).
-func (d *Deployer) drive(dep *api.Deployment, p *api.Plan) (*api.Deployment, bool) {
+func (d *Deployer) drive(dep *api.Deployment, p *api.Plan, restart bool) (*api.Deployment, bool) {
 	tries := 0 // the waits of the current outage; 0: no outage
 	for {
 		r := newRun(d, dep, p)
+		r.restart = restart && dep.Recovery != nil
+		restart = true
 		finished := r.execute()
+		if !finished && d.ctx.Err() == nil && r.control.ctx.Err() != nil {
+			fresh, err := d.st.Deployment(dep.ID)
+			if err == nil {
+				if fresh.Status != statusRunning {
+					return fresh, true
+				}
+				dep = fresh
+				r.dep = dep
+				finished = r.expire()
+			} else {
+				r.storeFailed(err)
+			}
+		}
+		if r.again && !finished && r.failure() == nil && d.ctx.Err() == nil {
+			continue
+		}
 		if tries > 0 && (finished || r.advanced.Load()) {
 			d.log.Info("the store answers again; the deployment continues", "deployment", dep.ID)
 			tries = 0
@@ -419,6 +475,7 @@ func (d *Deployer) timerSleep(w time.Duration) bool {
 func (d *Deployer) forget(id int64, finished bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.active[id].cancel()
 	delete(d.active, id)
 	d.forgotten++
 	if finished {
@@ -449,12 +506,12 @@ func (d *Deployer) Resume() error {
 		dep, err := d.st.Deployment(r.ID)
 		if err == nil {
 			var p *api.Plan
-			if p, err = d.st.Plan(dep.PlanID); err == nil {
-				err = d.admit(p)
+			if p, err = d.st.Plan(dep.PlanID); err == nil && dep.Recovery == nil {
+				err = d.admit(d.ctx, p)
 			}
 			if err == nil {
 				d.log.Info("deployment resumed", "deployment", dep.ID, "plan", p.ID)
-				d.launch(dep, p)
+				d.launch(dep, p, true)
 				continue
 			}
 		}
@@ -484,7 +541,7 @@ func (d *Deployer) Done(id int64) <-chan struct{} {
 			d.mu.Unlock()
 			return ch
 		}
-		if d.active[id] {
+		if d.active[id] != nil {
 			ch := make(chan struct{})
 			d.done[id] = ch
 			d.mu.Unlock()
@@ -504,7 +561,7 @@ func (d *Deployer) Done(id int64) <-chan struct{} {
 		d.mu.Lock()
 		// Unless a deployment ended meanwhile, nobody closed a channel of
 		// this one: register it, its end closes it.
-		if d.forgotten == gen || d.active[id] {
+		if d.forgotten == gen || d.active[id] != nil {
 			ch := d.done[id]
 			if ch == nil {
 				ch = make(chan struct{})

@@ -17,6 +17,8 @@ const ProtocolVersion = 1
 
 // Description is the answer to "onedeploy-<name> describe".
 type Description struct {
+	// Guarded promises a check of container ownership before release and remove.
+	Guarded      bool            `json:"guarded,omitempty"`
 	Protocol     int             `json:"protocol"`
 	Name         string          `json:"name"`
 	Version      string          `json:"version"`
@@ -51,6 +53,7 @@ func Errorf(format string, a ...any) *Error {
 
 // Request is sent on stdin of check, prepare, release, remove and status.
 type Request struct {
+	Guarded     bool   `json:"guarded,omitempty"`
 	Protocol    int    `json:"protocol"`
 	Product     string `json:"product"`
 	Environment string `json:"environment"`
@@ -132,6 +135,8 @@ type Instance struct {
 
 // StatusResponse is written to stdout by "status".
 type StatusResponse struct {
+	// TargetServing counts only instances matching this request, including its digest.
+	TargetServing *int `json:"target_serving,omitempty"`
 	// Digest is the requested digest verified on every converged replica.
 	Digest string `json:"digest,omitempty"`
 	// Present is true when the service has an instance or a completed
@@ -155,4 +160,9 @@ type StatusResponse struct {
 	Converged bool       `json:"converged"`
 	Instances []Instance `json:"instances"`
 	Error     *Error     `json:"error"`
+}
+
+// Absent is positive evidence that no release or partial target remains.
+func (s StatusResponse) Absent() bool {
+	return s.Error == nil && !s.Present && !s.InProgress && !s.Converged && s.Version == "" && s.ConfigHash == "" && len(s.Instances) == 0 && s.Serving == 0
 }

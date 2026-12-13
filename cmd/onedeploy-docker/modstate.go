@@ -40,6 +40,8 @@ type modState struct {
 	Completed *stateRef `json:"completed,omitempty"`
 	// Target is the release in progress of a hash other than Completed's.
 	Target *stateRef `json:"target,omitempty"`
+	// Superseded records only containers still present when their target changed.
+	Superseded map[string]*stateRef `json:"superseded,omitempty"`
 	// Drained is the containers a call drained or began to stop: they do
 	// not serve, whatever docker says of their health.
 	Drained []drainedEntry `json:"drained"`
@@ -100,7 +102,14 @@ func readState(dir string) (modState, error) {
 	if st.Format != stateFormat {
 		return modState{}, fmt.Errorf("%s: format %d is not %d", path, st.Format, stateFormat)
 	}
-	for _, r := range []*stateRef{st.Completed, st.Target} {
+	refs := []*stateRef{st.Completed, st.Target}
+	for id, r := range st.Superseded {
+		if id == "" || r == nil {
+			return modState{}, fmt.Errorf("%s: invalid superseded container", path)
+		}
+		refs = append(refs, r)
+	}
+	for _, r := range refs {
 		if r != nil && (r.Hash == "" || !composeNameRe.MatchString(r.Compose)) {
 			return modState{}, fmt.Errorf("%s: a version without a hash or with a bad compose file name", path)
 		}

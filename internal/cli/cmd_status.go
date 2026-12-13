@@ -30,7 +30,9 @@ environment has a service the desired revision does not place on it;
 "applying" while a deployment runs; "empty" before the first revision; "out
 of sync" otherwise.
 
-With a product and an environment, shows the detail: the head line with
+An active deployment shows its attempt, retry wait or pause. With a
+product and environment, status also shows the last error, retry time,
+time left and progress by unit. Other details include the head line with
 the last verified release, when there is one, and "HOLD (by <name>:
 <reason>)" when the environment is on hold; the line "automation: <outcome>:
 ..." with what automation did last (applied, waiting for an apply,
@@ -132,7 +134,7 @@ func (a *app) printStatusList(list []api.EnvironmentStatus) error {
 		if st.Revision > 0 {
 			rev = strconv.Itoa(st.Revision)
 		}
-		sync := st.Sync
+		sync := st.Sync + recoveryState(st.Recovery)
 		if st.Hold != nil {
 			sync += ", on hold"
 		}
@@ -162,6 +164,9 @@ func printEnvironmentStatus(w io.Writer, st api.EnvironmentStatus) error {
 	tw.line("%s/%s  %s  %s  %s", st.Product, st.Environment, st.Deploy, head, sync)
 	if st.Automation != nil || st.AutomationWaiting != "" || st.Hold != nil {
 		tw.line("  automation: %s", automationLine(st))
+	}
+	if st.Recovery != nil {
+		printRecovery(tw, st.Recovery, true)
 	}
 	slotted := map[string]bool{}
 	for _, ag := range st.Agents {

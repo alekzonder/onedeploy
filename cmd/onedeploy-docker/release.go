@@ -111,6 +111,11 @@ func (rel *releaser) run() error {
 	if err != nil {
 		return err
 	}
+	if rel.req.Guarded {
+		if err := checkOwned(rel.st, cs); err != nil {
+			return err
+		}
+	}
 	if rel.req.Artifact.Digest != "" {
 		rel.imageID, err = rel.e.ImageID(rel.ctx, imageName(rel.req.Artifact))
 		if err != nil {
@@ -189,12 +194,30 @@ func (rel *releaser) writeFiles() error {
 // saveState writes state.json; drained containers that are gone are
 // dropped.
 func (rel *releaser) saveState() error {
+	return rel.saveReplacing(nil)
+}
+
+// Transfer ownership before overwriting Target, including on rollback.
+func (rel *releaser) saveReplacing(old *stateRef) error {
 	var exist map[string]bool
 	if cs, err := rel.e.Containers(rel.ctx, rel.name); err == nil {
 		exist = map[string]bool{}
 		for _, c := range cs {
 			exist[c.ID] = true
+			if rel.req.Guarded && old != nil && c.hash() == old.Hash {
+				if rel.st.Superseded == nil {
+					rel.st.Superseded = map[string]*stateRef{}
+				}
+				rel.st.Superseded[c.ID] = old
+			}
 		}
+		for id := range rel.st.Superseded {
+			if !exist[id] {
+				delete(rel.st.Superseded, id)
+			}
+		}
+	} else if rel.req.Guarded && old != nil {
+		return err
 	}
 	return writeState(rel.req.Dir, rel.st, exist)
 }
@@ -206,12 +229,17 @@ func (rel *releaser) markTarget() error {
 	var want *stateRef
 	if !rel.same {
 		want = &stateRef{Hash: rel.r.Hash, Compose: rel.r.ComposeFile}
+		if rel.req.Guarded {
+			want.Version = rel.req.Artifact.Version
+			want.ImageID = rel.imageID
+		}
 	}
 	if (want == nil) == (rel.st.Target == nil) && (want == nil || *want == *rel.st.Target) {
 		return nil
 	}
+	old := rel.st.Target
 	rel.st.Target = want
-	return rel.saveState()
+	return rel.saveReplacing(old)
 }
 
 // complete records the target as completed, then deletes what no longer
@@ -221,7 +249,7 @@ func (rel *releaser) complete() error {
 		Hash: rel.r.Hash, Compose: rel.r.ComposeFile, Replicas: rel.p.Replicas,
 		ImageID: rel.imageID, Version: rel.req.Artifact.Version, Revision: rel.req.Artifact.Revision,
 	}
-	rel.st.Target, rel.st.Drained = nil, []drainedEntry{}
+	rel.st.Target, rel.st.Drained, rel.st.Superseded = nil, []drainedEntry{}, nil
 	if err := rel.saveState(); err != nil {
 		return err
 	}
@@ -619,6 +647,9 @@ func (rel *releaser) recover(err error) error {
 	}
 	v := rel.classify(cs, completed)
 	switch {
+	case rel.req.Guarded && v.targetServing > 0:
+		// Keep the healthy target replicas and their ownership record for the retry.
+		rel.discard(v.idleTarget)
 	case rel.same: // 1
 		rel.discard(v.idleCreated)
 	case completed != nil && v.completedServing >= completed.Replicas: // 2
@@ -765,8 +796,9 @@ func subtract(cs, minus []container) []container {
 
 // dropTarget records that no release is in progress any more.
 func (rel *releaser) dropTarget() {
+	old := rel.st.Target
 	rel.st.Target = nil
-	if err := rel.saveState(); err != nil {
+	if err := rel.saveReplacing(old); err != nil {
 		fmt.Fprintf(rel.log, "write %s: %v\n", stateFile, err)
 	}
 }

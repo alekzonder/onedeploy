@@ -44,12 +44,17 @@ names another. `onedeploy server validate` checks it.
 | `agent_timeout` | duration | `90s` | An agent silent this long is offline; the heartbeat is a third of it. |
 | `step_timeout` | duration | `15m` | The longest one task of a deployment may take. |
 | `check_timeout` | duration | `2m` | The longest the checks of one plan may take. |
+| `retry.enabled` | boolean | `true` | Retry failed deployment attempts. |
+| `retry.timeout` | duration | `12h` | Time available from the first failure. |
+| `retry.intervals` | nonempty list of durations | `[30s, 1m, 2m, 5m, 10m, 15m]` | Waits after successive failed attempts. The last wait repeats. |
+| `retry.notify_after` | duration | `5m` | Delay before the first warning. |
+| `retry.remind_every` | duration | `1h` | Time between reminders while the problem stays the same. |
 | `notify.enabled` | boolean | `false` | Send [notifications](/notifications) through onenotify. |
 | `notify.command` | name or path | `onenotify` | onenotify: a name looked up in `PATH`, or a path; not found while enabled is a warning. |
 | `notify.config` | path | onenotify's default | onenotify's configuration file (`--config`). |
 | `notify.channels` | list of strings | every enabled channel | The channels to send to (`--channel`). |
 | `notify.tags` | list of strings | none | Tags of every message (`--tag`). |
-| `notify.on` | list of kinds | all seven | The kinds to send: `release-failed`, `plan-ready`, `plan-failed`, `apply-succeeded`, `apply-failed`, `agent-offline`, `agent-online`. |
+| `notify.on` | list of kinds | all nine | The kinds to send: `release-failed`, `plan-ready`, `plan-failed`, `apply-succeeded`, `apply-failed`, `apply-recovering`, `apply-superseded`, `agent-offline`, `agent-online`. |
 | `secrets.provider` | `openbao` | none: no provider | The [secrets](/secrets) provider; without the section a service with secrets cannot be planned. |
 | `secrets.interval` | duration | `60s` | How often the master looks at the latest versions of the secrets the desired revisions name, and reconciles an environment whose secret has a new version. |
 | `secrets.params.addr` | URL | required | OpenBao, `https://` (`http://` to another host is a warning). |
@@ -65,9 +70,37 @@ names another. `onedeploy server validate` checks it.
 | `products.<product>.registry.username` | string | none | The user of the registry of the description; together with `password_file` (`registry.username and registry.password_file go together: give both or neither`). |
 | `products.<product>.registry.password_file` | path | none | That registry's password, on one line; read at start and at `server validate`. |
 | `products.<product>.registry.ca_file` | path | the system's CAs | A PEM CA of that registry's certificate, https only (`registry.ca_file is only for https; <ref> is on a loopback host, reached by http`). |
+| `products.<product>.environments.<environment>.retry.enabled` | boolean | `retry.enabled` | Retry failed deployment attempts. |
+| `products.<product>.environments.<environment>.retry.timeout` | duration | `retry.timeout` | Time available from the first failure. |
+| `products.<product>.environments.<environment>.retry.intervals` | nonempty list of durations | `retry.intervals` | Waits after successive failed attempts. The last wait repeats. |
+| `products.<product>.environments.<environment>.retry.notify_after` | duration | `retry.notify_after` | Delay before the first warning. |
+| `products.<product>.environments.<environment>.retry.remind_every` | duration | `retry.remind_every` | Time between reminders while the problem stays the same. |
 | `products.<product>.environments.<environment>.deploy` | `auto`, `approve` | `approve` | Whether [automation](/automation#auto-and-approve) applies its plans or leaves them for `onedeploy apply`. |
 | `products.<product>.environments.<environment>.after` | environment | none | The environment gets only releases [verified](/automation#after-and-the-verified-release) on this one; no cycles. |
 | `products.<product>.environments.<environment>.require_deploy_config` | boolean | false | Require a [complete deploy-config](/configuration#complete-deploy-config) before deploying. Requires `registry.description`. |
+
+### Deployment retries
+
+Each environment inherits the master settings field by field. An environment
+that specifies `intervals` replaces the whole list. The master saves the
+effective policy when the deployment starts. Changes to the file apply to
+future deployments. For example, to shorten the window for testing and
+disable retries for production, use the following settings.
+
+```yaml
+retry:
+  timeout: 6h
+products:
+  crafter:
+    environments:
+      testing:
+        retry: {timeout: 30m, intervals: [15s, 1m]}
+      production:
+        retry: {enabled: false}
+```
+
+See [deployment recovery](/plan-and-apply#deployment-recovery) for the
+schedule and how to pause a deployment.
 
 ### Complete deploy-config
 

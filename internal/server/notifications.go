@@ -3,6 +3,7 @@ package server
 import (
 	"time"
 
+	"github.com/alekzonder/onedeploy/internal/api"
 	"github.com/alekzonder/onedeploy/internal/intake"
 	"github.com/alekzonder/onedeploy/internal/notify"
 	"github.com/alekzonder/onedeploy/internal/planner"
@@ -107,6 +108,9 @@ func (s *Server) eventDetails(e *reconciler.Event) notify.Details {
 	} else {
 		s.log.Warn("notification: read the deployment", "deployment", e.Deployment.ID, "error", err)
 	}
+	if e.Kind != reconciler.EventApplyFailed || e.Deployment.Recovery != nil {
+		return d
+	}
 	for _, st := range e.Deployment.Steps {
 		if st.Status != "failed" {
 			continue
@@ -127,4 +131,8 @@ func (s *Server) manifestWait(product, reason string) {
 	s.post(notify.KindReleaseFailed, func() notify.Message {
 		return notify.ManifestWait(product, reason, s.cfg.Products[product].Registry.Interval)
 	})
+}
+
+func (s *Server) notifyRecovery(d *api.Deployment, p *api.Plan) {
+	s.post(notify.KindRecovering, func() notify.Message { return notify.Recovery(d, p) })
 }

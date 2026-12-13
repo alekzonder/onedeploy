@@ -160,3 +160,34 @@ func TestStatusWantedComesFromTheRequest(t *testing.T) {
 		t.Fatalf("without an artifact: %+v", resp)
 	}
 }
+
+func TestGuardedPartialRepair(t *testing.T) {
+	f := newFakeEngine()
+	req := shopRequest(t, "1", rollingParams)
+	req.Guarded = true
+	mustOK(t, first(doRelease(t, f, req)), true)
+	f.containers[1].Health = "unhealthy"
+	firstID := f.containers[0].ID
+	if s := doStatus(t, f, req); s.Converged || s.TargetServing == nil || *s.TargetServing != 1 {
+		t.Fatalf("partial %+v", s)
+	}
+	mustOK(t, first(doRelease(t, f, req)), true)
+	if len(f.containers) != 2 || f.containers[0].ID != firstID {
+		t.Fatal("healthy replica replaced")
+	}
+	seed(t, f, withVersion(req, "3"), 4)
+	if resp := remove(t.Context(), f, req, io.Discard); resp.Error == nil || len(f.containers) != 4 {
+		t.Fatalf("unapproved removal %+v", resp)
+	}
+}
+
+func TestGuardedRemoveRejectsUnknownPartial(t *testing.T) {
+	f := newFakeEngine()
+	req := shopRequest(t, "1", rollingParams)
+	req.Guarded = true
+	interrupt(t, f, withVersion(req, "2"), fakeKillPoints["after up"])
+	before := ids(f)
+	if r := remove(t.Context(), f, asked(req), io.Discard); r.Error == nil || before == "" || ids(f) != before {
+		t.Fatalf("unapproved removal %+v, before %q after %q", r, before, ids(f))
+	}
+}

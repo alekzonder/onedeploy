@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/alekzonder/onedeploy/internal/api"
+	"github.com/alekzonder/onedeploy/internal/client"
 	"github.com/alekzonder/onedeploy/internal/state"
 )
 
@@ -27,15 +29,17 @@ var isTerminal = func(r io.Reader) bool {
 
 func (a *app) applyCmd() *cobra.Command {
 	var yes, detach bool
+	var replace int64
 	cmd := &cobra.Command{
-		Use:   "apply <plan> [--yes] [--detach]",
+		Use:   "apply <plan> [--replace ID] [--yes] [--detach]",
 		Short: "Apply a ready plan and follow its deployment",
 		Long: `Applies a plan made by "onedeploy plan": the master starts a deployment that
 carries out exactly the stored plan. First every agent prepares its
 services at once (nothing running is touched; a failure here changes
 nothing and the desired revision stays); then the target becomes the new
 desired revision; then the services are released one agent and one service
-at a time, removed services last. The first failure stops the deployment.
+at a time, removed services last. If enabled, recovery retries failed work under
+the same deployment ID.
 
 The command shows the plan and asks "Apply plan <id> to <product>/<env>?
 [y/N]" (on stderr; the answer is read from stdin) unless --yes is given.
@@ -54,7 +58,12 @@ was not on hold), the command says: the environment is now on hold (manual
 apply of plan <id>): run "onedeploy resume <product> <environment>" to give
 it back to automation.
 
+If another deployment is active, confirm its ID at the prompt. With
+--yes, also give --replace ID to authorize replacing that deployment.
+The master checks the plan again before replacing it.
+
 Flags:
+  --replace ID   confirm which deployment to replace
   --yes      do not ask
   --detach   print the id of the deployment and do not follow its log
 
@@ -64,9 +73,12 @@ Exit codes: 0 the deployment applied (or started, with --detach), 1 it
 failed, the plan is not ready, the answer was not yes or the following
 stopped, 2 a usage or configuration error (also: no --yes and the input is
 not a terminal).`,
-		Example: "  onedeploy apply 57\n  onedeploy apply 57 --yes\n  onedeploy apply 57 --yes --detach",
+		Example: "  onedeploy apply 57\n  onedeploy apply 57 --yes\n  onedeploy apply 57 --yes --replace 44\n  onedeploy apply 57 --yes --detach",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if cmd.Flags().Changed("replace") && replace < 1 {
+				return usageErrorf("--replace must be a number from 1")
+			}
 			id, err := planID(args[0])
 			if err != nil {
 				return err
@@ -78,31 +90,38 @@ not a terminal).`,
 			if err != nil {
 				return err
 			}
-			return a.apply(s, id, yes, detach)
+			return a.apply(s, id, replace, yes, detach)
 		},
 	}
+	cmd.Flags().Int64Var(&replace, "replace", 0, "confirm the deployment to replace (required with --yes for replacement)")
 	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask for a confirmation")
 	cmd.Flags().BoolVar(&detach, "detach", false, "print the id of the deployment and do not follow its log")
 	return cmd
 }
 
 // apply fetches the plan and deploys it.
-func (a *app) apply(s *session, id int64, yes, detach bool) error {
+func (a *app) apply(s *session, id, replace int64, yes, detach bool) error {
 	var p api.Plan
 	if err := s.do(http.MethodGet, fmt.Sprintf("/api/v1/plans/%d", id), nil, &p); err != nil {
 		return err
 	}
-	return a.deploy(s, &p, yes, detach)
+	return a.deploy(s, &p, replace, yes, detach)
 }
 
 // deploy shows the plan, asks unless yes, starts the deployment and, unless
 // detach, follows it to its end. A plan that is not ready is refused
 // without asking. apply, rollback and retry share it.
-func (a *app) deploy(s *session, p *api.Plan, yes, detach bool) error {
+func (a *app) deploy(s *session, p *api.Plan, replace int64, yes, detach bool) error {
 	id := p.ID
 	renderPlan(a.stdout, p)
 	if p.Status != "ready" {
 		return &exitError{code: exitFailed, msg: safe(fmt.Sprintf("plan %d is %s: only a ready plan can be applied", p.ID, p.Status))}
+	}
+	if replace != 0 && replace != p.Replaces {
+		return &exitError{code: exitFailed, msg: fmt.Sprintf("deployment %d is not the active deployment for this plan", replace)}
+	}
+	if yes && p.Replaces != 0 && replace == 0 {
+		return usageErrorf("to replace deployment %d with --yes, give --replace %d", p.Replaces, p.Replaces)
 	}
 	if !yes {
 		if err := a.confirm(p); err != nil {
@@ -110,8 +129,21 @@ func (a *app) deploy(s *session, p *api.Plan, yes, detach bool) error {
 		}
 	}
 	var d api.Deployment
-	if err := s.do(http.MethodPost, fmt.Sprintf("/api/v1/plans/%d/apply", id), nil, &d); err != nil {
-		return err
+	path := fmt.Sprintf("/api/v1/plans/%d/apply", id)
+	if p.Replaces != 0 {
+		path += fmt.Sprintf("?replace=%d", p.Replaces)
+	}
+	if err := s.c.Do(s.ctx, http.MethodPost, path, nil, &d); err != nil {
+		var ce *client.Error
+		if errors.As(err, &ce) && ce.Status == http.StatusConflict {
+			if id, ok := strings.CutPrefix(ce.Location, "/api/v1/plans/"); ok {
+				var fresh api.Plan
+				if _, invalid := planID(id); invalid == nil && s.do(http.MethodGet, ce.Location, nil, &fresh) == nil {
+					renderPlan(a.stdout, &fresh)
+				}
+			}
+		}
+		return s.fail(err)
 	}
 	outf(a.stdout, "deployment %d started\n", d.ID)
 	if d.HoldSet != nil {
@@ -131,6 +163,9 @@ func (a *app) deploy(s *session, p *api.Plan, yes, detach bool) error {
 // confirm asks whether to apply the plan.
 func (a *app) confirm(p *api.Plan) error {
 	q := fmt.Sprintf("Apply plan %d to %s/%s?", p.ID, p.Product, p.Environment)
+	if p.Replaces != 0 {
+		q = fmt.Sprintf("Replace deployment %d? %s", p.Replaces, q)
+	}
 	return a.ask(q, "not applied")
 }
 
@@ -159,6 +194,10 @@ func (a *app) summary(s *session, id int64) error {
 	if d.Status == "applied" {
 		outf(a.stdout, "deployment %d applied: %s/%s is at revision %d\n", d.ID, d.Product, d.Environment, d.Revision)
 		return nil
+	}
+	if d.Status == "superseded" {
+		outf(a.stdout, "deployment %d superseded by deployment %d\n", id, d.ReplacedBy)
+		return &exitError{code: exitFailed}
 	}
 	var failed *api.Step
 	for i := range d.Steps {

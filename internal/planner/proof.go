@@ -65,7 +65,21 @@ func (p *Planner) verifyTarget(ctx context.Context, product, environment string,
 // or a hold is written. A resumed deployment already passed admission and
 // uses its persisted, immutable actions.
 func (p *Planner) CheckStart(ctx context.Context, plan *api.Plan) error {
-	if !p.cfg.Products[plan.Product].Environments[plan.Environment].RequireDeployConfig {
+	env := p.cfg.Products[plan.Product].Environments[plan.Environment]
+	if plan.Status != "applying" {
+		for _, a := range plan.Actions {
+			if a.Instance == "" {
+				if env.Retry.Enabled {
+					return cannotPlan("plan %d has no instance for agent %s; upgrade the agent and build a new plan", plan.ID, a.Agent)
+				}
+				continue
+			}
+			if err := p.sameAgent(a); err != nil {
+				return err
+			}
+		}
+	}
+	if !env.RequireDeployConfig {
 		return nil
 	}
 	if plan.Target == nil || plan.Target.VerifiedRelease == 0 {
@@ -114,7 +128,7 @@ func (p *Planner) checkAction(ctx context.Context, plan *api.Plan, a api.Action,
 		}
 		ctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
-		res, err := p.run.Run(ctx, a.Agent, api.Task{Kind: taskStatus, Product: plan.Product, Environment: plan.Environment,
+		res, err := p.run.Run(ctx, a.Agent, api.Task{Kind: taskStatus, Instance: a.Instance, Product: plan.Product, Environment: plan.Environment,
 			Service: a.Service, Slot: a.Slot, Spec: a.To, TimeoutMS: timeout.Milliseconds()}, nil)
 		if err != nil || !res.OK || res.Status == nil || !res.Status.Converged || !liveMatches(a.To.Artifact, res.Status.Version, res.Status.Digest) {
 			return cannotPlan("service %s on %s no longer matches the plan; build a new plan", name, a.Agent)

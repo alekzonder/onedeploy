@@ -31,10 +31,11 @@ const By = "automation"
 
 // The kinds of an Event.
 const (
-	EventPlanReady      = "plan-ready"
-	EventPlanFailed     = "plan-failed"
-	EventApplySucceeded = "apply-succeeded"
-	EventApplyFailed    = "apply-failed"
+	EventPlanReady       = "plan-ready"
+	EventPlanFailed      = "plan-failed"
+	EventApplySucceeded  = "apply-succeeded"
+	EventApplyFailed     = "apply-failed"
+	EventApplySuperseded = "apply-superseded"
 )
 
 // The outcomes of the last attempt of automation on a pair, as the store
@@ -52,7 +53,7 @@ type Event struct {
 	Kind                 string
 	Product, Environment string
 	Plan                 *api.Plan
-	Deployment           *api.Deployment // apply-succeeded and apply-failed only
+	Deployment           *api.Deployment // terminal deployment events
 	// Text is a one-line English summary a person can read alone.
 	Text string
 }
@@ -68,6 +69,7 @@ type Planner interface {
 // implements it. The end of a deployment comes back through Finished.
 type Deployer interface {
 	StartAuto(planID int64, by string) (*api.Deployment, error)
+	Replace(ctx context.Context, planID, oldID int64, by string, auto bool) (*api.Deployment, error)
 }
 
 // Defaults of the reconciler.
@@ -109,7 +111,8 @@ type Reconciler struct {
 	again   map[api.Pair]bool
 	backoff map[api.Pair]time.Duration
 	timers  map[api.Pair]func()
-	order   map[api.Pair]*sync.Mutex // see announcing
+	passes  map[api.Pair]*sync.Mutex // order resume and worker passes
+	order   map[api.Pair]*sync.Mutex // announce start before completion
 	waiting map[api.Pair]string      // see Waiting
 	recheck map[api.Pair]bool        // see Recheck
 	wake    chan struct{}
@@ -128,7 +131,7 @@ func New(st *store.Store, cfg *config.Config, pl Planner, dp Deployer, onlineAge
 			return func() { t.Stop() }
 		},
 		queued: map[api.Pair]bool{}, running: map[api.Pair]bool{}, again: map[api.Pair]bool{},
-		backoff: map[api.Pair]time.Duration{}, timers: map[api.Pair]func(){}, order: map[api.Pair]*sync.Mutex{},
+		backoff: map[api.Pair]time.Duration{}, timers: map[api.Pair]func(){}, passes: map[api.Pair]*sync.Mutex{}, order: map[api.Pair]*sync.Mutex{},
 		waiting: map[api.Pair]string{}, recheck: map[api.Pair]bool{},
 		wake: make(chan struct{}, 1),
 	}
@@ -247,7 +250,7 @@ func (r *Reconciler) work(ctx context.Context) {
 		if !ok {
 			return
 		}
-		retry := r.safePass(ctx, pair)
+		retry := r.safePass(ctx, pair, false)
 		r.done(pair, retry && ctx.Err() == nil)
 		if r.passed != nil {
 			r.passed(pair)
@@ -259,7 +262,7 @@ func (r *Reconciler) work(ctx context.Context) {
 // panic is logged with the stack, and the pair waits for its next trigger
 // (no retry: a pass that panics would panic again at once). The master
 // never holds a value of a secret, so the stack holds none.
-func (r *Reconciler) safePass(ctx context.Context, pair api.Pair) (retry bool) {
+func (r *Reconciler) safePass(ctx context.Context, pair api.Pair, resuming bool) (retry bool) {
 	defer func() {
 		if v := recover(); v != nil {
 			r.log.Error("automation: the pass panicked; the environment waits for its next trigger",
@@ -267,7 +270,7 @@ func (r *Reconciler) safePass(ctx context.Context, pair api.Pair) (retry bool) {
 			retry = false
 		}
 	}()
-	return r.pass(ctx, pair)
+	return r.pass(ctx, pair, resuming)
 }
 
 // next takes the next pair to reconcile; false when ctx ended.
@@ -429,7 +432,7 @@ func (r *Reconciler) Preview(ctx context.Context, product, environment string) (
 	if err != nil {
 		return nil, nil, err
 	}
-	if busy {
+	if busy != nil {
 		return waiting("a deployment of the environment runs")
 	}
 	n, err := r.pl.Eligible(product, environment)

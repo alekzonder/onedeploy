@@ -48,7 +48,8 @@ type answers struct {
 type build struct {
 	product, environment string
 	target               *state.State
-	agents               []api.Agent             // of the pair, by name
+	agents               []api.Agent // of the pair, by name
+	instances            map[string]string
 	online               map[string]bool         // by agent name
 	placed               map[string][]string     // by service: agent names, sorted
 	units                map[string][]state.Unit // by service: the target's units, in their order
@@ -205,7 +206,7 @@ func (b *build) askOne(ctx context.Context, run TaskRunner, agent string, u stat
 	svc, name := u.Spec, u.Name()
 	task := func(kind string) api.Task {
 		spec := svc
-		return api.Task{Kind: kind, Product: b.product, Environment: b.environment, Service: u.Service,
+		return api.Task{Kind: kind, Instance: b.instances[agent], Product: b.product, Environment: b.environment, Service: u.Service,
 			Slot: u.Slot, Spec: &spec, TimeoutMS: b.timeoutMS}
 	}
 	got := &answers{}

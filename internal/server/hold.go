@@ -91,6 +91,14 @@ func (s *Server) hold(c *call) (any, error) {
 	if err := checkHoldReason(req.Reason); err != nil {
 		return nil, err
 	}
+	paused, changed, err := s.deployer.Pause(pair, c.tok.Name, req.Reason)
+	if err != nil {
+		return nil, err
+	}
+	if paused != nil {
+		c.detail = "deployment paused: " + paused.Recovery.PauseReason
+		return api.HoldResult{DeploymentID: paused.ID, By: paused.Recovery.PauseBy, Reason: paused.Recovery.PauseReason, Already: !changed}, nil
+	}
 	holder, set, err := s.st.PutOnHold(pair.Product, pair.Environment, c.tok.Name, req.Reason)
 	if err != nil {
 		return nil, err
@@ -122,6 +130,34 @@ func (s *Server) resume(c *call) (any, error) {
 	pair, err := s.pair(c)
 	if err != nil {
 		return nil, err
+	}
+	running, err := s.st.RunningDeployments()
+	if err != nil {
+		return nil, err
+	}
+	for i := range running {
+		dep := &running[i]
+		if dep.Product != pair.Product || dep.Environment != pair.Environment || dep.Recovery == nil || dep.Recovery.PausedAt == nil {
+			continue
+		}
+		res := api.ResumeResult{DeploymentID: dep.ID, Hold: !req.Confirm || dep.Recovery.KeepHold}
+		if req.Confirm {
+			err := s.deployer.Unpause(dep, func() {
+				if a, ok := s.auto().(interface {
+					CheckReplacement(context.Context, string, string)
+				}); ok && !res.Hold {
+					ctx, cancel := context.WithTimeout(s.lifetime, s.cfg.CheckTimeout+s.planGrace)
+					defer cancel()
+					a.CheckReplacement(ctx, pair.Product, pair.Environment)
+				}
+			})
+			if err != nil {
+				return nil, err
+			}
+			res.Resumed = true
+			c.detail = "deployment resumed"
+		}
+		return res, nil
 	}
 	if !req.Confirm {
 		es, err := s.st.EnvState(pair.Product, pair.Environment)

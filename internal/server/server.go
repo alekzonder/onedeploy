@@ -181,7 +181,15 @@ func New(cfg *config.Config, st *store.Store, log *slog.Logger, opts ...Option) 
 	s.setUpNotify()
 	s.lifetime, s.endLifetime = context.WithCancel(context.Background())
 	s.deployer = deployer.New(s.lifetime, st, deployRunner{s}, stepTimeout, func() time.Time { return s.queue.Now() }, log).
-		WithSecretsPath(secretsPath(cfg)).WithGate(s.planner().CheckStart)
+		WithSecretsPath(secretsPath(cfg)).WithGate(s.planner().CheckStart).WithRecovery(deployer.RecoveryHooks{
+		Policy: func(product, environment string) api.RetryPolicy {
+			return cfg.Products[product].Environments[environment].Retry
+		},
+		Verify: func(ctx context.Context, p *api.Plan, retry bool) ([]api.Action, []api.UnitProgress, error) {
+			return s.planner().Recovery(ctx, p, retry)
+		},
+		Revalidate: func(ctx context.Context, p *api.Plan) error { return s.planner().Revalidate(ctx, p) }, Notify: s.notifyRecovery, Trigger: s.trigger,
+	})
 	s.setUpAutomation()
 	s.watcher = intake.NewWatcher(st, cfg, log)
 	s.watcher.OnRelease(func(product string, row store.ReleaseRow) { s.releaseAccepted(product, row.Number) })

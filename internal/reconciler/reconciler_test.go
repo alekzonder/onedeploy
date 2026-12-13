@@ -1462,3 +1462,194 @@ services:
 		t.Errorf("%d deployments started, want 1", n)
 	}
 }
+
+func TestLateConvergenceDoesNotPromoteFailedDeployment(t *testing.T) {
+	w := newWorld(t, nil)
+	w.hosts.setFail("1")
+	w.release("1")
+	w.settle()
+	svc := w.desired("testing").State.Services["web"]
+	w.hosts.mu.Lock()
+	w.hosts.run["t"] = map[string]state.Service{"web": svc}
+	w.hosts.mu.Unlock()
+	if err := w.st.ReplaceAgentServices("t", []api.ServiceStatus{{Product: "shop", Environment: "testing", Service: "web", Released: &svc, Module: svc.Module, At: t0}}); err != nil {
+		t.Fatal(err)
+	}
+	w.trigger("testing")
+	if es := w.envState("testing"); es.VerifiedRelease != 0 {
+		t.Fatalf("promoted failed deployment: %+v", es)
+	}
+}
+
+func (c *countingDeployer) Replace(ctx context.Context, planID, oldID int64, by string, auto bool) (*api.Deployment, error) {
+	return c.d.Replace(ctx, planID, oldID, by, auto)
+}
+
+type replacementRecorder struct {
+	Deployer
+	old, plan int64
+}
+
+func (r *replacementRecorder) Replace(_ context.Context, planID, oldID int64, _ string, auto bool) (*api.Deployment, error) {
+	if !auto {
+		return nil, errors.New("expected automatic replacement")
+	}
+	r.old, r.plan = oldID, planID
+	return &api.Deployment{}, nil
+}
+
+func TestReplacementSelection(t *testing.T) {
+	for _, mode := range []string{config.DeployAuto, config.DeployApprove} {
+		t.Run(mode, func(t *testing.T) {
+			w := newWorld(t, map[string]config.Environment{"testing": {Deploy: mode}})
+			w.stop() // Exercise one pass at a time, keeping the recovering deployment active.
+			pair := api.Pair{Product: "shop", Environment: "testing"}
+			w.release("1")
+			p, err := w.pl.Build(t.Context(), "shop", "testing", planner.Source{Kind: planner.SourceAuto}, By)
+			if err != nil {
+				t.Fatal(err)
+			}
+			old := &api.Deployment{PlanID: p.ID, Status: "running", Stage: "prepare", Started: t0, Recovery: &api.Recovery{Attempt: 1, FirstFailure: &t0}}
+			if _, err = w.st.StartAutomatic(old); err != nil {
+				t.Fatal(err)
+			}
+			rec := &replacementRecorder{Deployer: w.cd}
+			w.r.dp = rec
+			pass := func() {
+				t.Helper()
+				if w.r.pass(t.Context(), pair, false) {
+					t.Fatal("unexpected retry")
+				}
+			}
+			pass()
+			if len(w.plans("testing")) != 1 {
+				t.Fatal("same release offered again")
+			}
+			w.release("2")
+			w.setOnline("t", false)
+			pass()
+			same(t, "failed plan", w.eventKinds(), []string{"plan-failed testing"})
+			if rec.old != 0 {
+				t.Fatal("failed plan replaced the current deployment")
+			}
+			w.setOnline("t", true)
+			w.release("3")
+			w.release("4")
+			pass()
+			plans := w.plans("testing")
+			if len(plans) != 3 || plans[0].Source != "release 4" || plans[0].Status != "ready" {
+				t.Fatal(w.plansText("testing"))
+			}
+			if mode == config.DeployAuto {
+				if rec.old != old.ID || rec.plan != plans[0].ID {
+					t.Fatalf("wrong replacement %+v", rec)
+				}
+			} else if rec.old != 0 || !strings.Contains(w.eventTexts()[1], "replaces deployment 1") {
+				t.Fatal(w.eventTexts())
+			}
+			old.Status = "superseded"
+			old.ReplacedBy = 2
+			w.r.Finished(old)
+			same(t, "events", w.eventKinds(), []string{"plan-failed testing", "plan-ready testing", "apply-superseded testing"})
+			if es := w.envState("testing"); es.VerifiedRelease != 0 || es.AutoOutcome == OutcomeDeployFailed {
+				t.Fatal(es)
+			}
+		})
+	}
+}
+
+func TestApprovalRechecksAfter(t *testing.T) {
+	w := newWorld(t, nil)
+	w.stop()
+	w.release("1")
+	w.release("2")
+	if err := w.st.SetVerifiedRelease("shop", "testing", 1); err != nil {
+		t.Fatal(err)
+	}
+	p, err := w.pl.Build(t.Context(), "shop", "production", planner.Source{Kind: planner.SourceAuto}, By)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.st.SetVerifiedRelease("shop", "testing", 2); err != nil {
+		t.Fatal(err)
+	}
+	var changed *planner.ChangedPlanError
+	if err := w.pl.Revalidate(t.Context(), p); !errors.As(err, &changed) {
+		t.Fatalf("expected new approval: %v", err)
+	}
+	fresh, err := w.st.Plan(changed.PlanID)
+	if err != nil || fresh.Source != "release 2" || fresh.Status != "ready" {
+		t.Fatalf("fresh %+v: %v", fresh, err)
+	}
+}
+
+func TestReplacementProofFailureNotifiedOnce(t *testing.T) {
+	w := newWorld(t, nil)
+	w.stop()
+	pair := api.Pair{Product: "shop", Environment: "testing"}
+	src := planner.Source{Kind: planner.SourceAuto, Release: 2, Replaces: 1}
+	for range 2 {
+		if !w.r.prepareFailed(t.Context(), w.r.log, pair, src, w.envState("testing"), planner.ErrRegistry) {
+			t.Fatal("registry outage should be rechecked")
+		}
+	}
+	same(t, "events", w.eventKinds(), []string{"plan-failed testing"})
+	if p := w.plans("testing"); len(p) != 1 || p[0].Source != "release 2" || p[0].Status != "failed" {
+		t.Fatal(p)
+	}
+}
+
+func TestResumeSelectsReplacementBeforeFirstFailure(t *testing.T) {
+	w := newWorld(t, nil)
+	w.stop()
+	pair := api.Pair{Product: "shop", Environment: "testing"}
+	w.release("1")
+	p, err := w.pl.Build(t.Context(), pair.Product, pair.Environment, planner.Source{Kind: planner.SourceAuto}, By)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := &api.Deployment{PlanID: p.ID, Status: "running", Stage: "prepare", Started: t0, Recovery: &api.Recovery{Attempt: 1, PausedAt: &t0}}
+	if _, err := w.st.StartAutomatic(old); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.st.PauseDeployment(old, true); err != nil {
+		t.Fatal(err)
+	}
+	w.release("2")
+	w.release("3")
+	rec := &replacementRecorder{Deployer: w.cd}
+	w.r.dp = rec
+	old.Recovery.PausedAt = nil
+	if err := w.st.PauseDeployment(old, false); err != nil {
+		t.Fatal(err)
+	}
+	w.r.safePass(t.Context(), pair, false)
+	if len(w.plans("testing")) != 1 || rec.old != 0 {
+		t.Fatal("ordinary pass interrupted first attempt")
+	}
+	w.r.CheckReplacement(t.Context(), pair.Product, pair.Environment)
+	plans := w.plans("testing")
+	if len(plans) != 2 || plans[0].Source != "release 3" || rec.old != old.ID || rec.plan != plans[0].ID {
+		t.Fatalf("resume did not replace with latest: %v", w.plansText("testing"))
+	}
+}
+
+func TestApprovalMustPinAgentAfterUpgrade(t *testing.T) {
+	w := newWorld(t, map[string]config.Environment{"production": {Deploy: config.DeployApprove, Retry: api.RetryPolicy{Enabled: true}}})
+	pair := api.Pair{Product: "shop", Environment: "production"}
+	p := &api.Plan{Product: pair.Product, Environment: pair.Environment, Auto: true, Status: planner.StatusReady,
+		Target: &state.State{Product: pair.Product, Environment: pair.Environment, Format: 1}, Actions: []api.Action{{Agent: "p", Service: "web"}}}
+	if _, err := w.st.AddPlan(p); err != nil {
+		t.Fatal(err)
+	}
+	if id, err := w.r.readyPlanOf(pair, p.Target.ContentHash(), 0); err != nil || id != 0 {
+		t.Fatalf("reused a pre-upgrade plan without an agent instance: %d %v", id, err)
+	}
+	p.Actions[0].Instance = "p1"
+	if _, err := w.st.AddPlan(p); err != nil {
+		t.Fatal(err)
+	}
+	if id, err := w.r.readyPlanOf(pair, p.Target.ContentHash(), 0); err != nil || id != p.ID {
+		t.Fatalf("lost fresh approval: %d %v", id, err)
+	}
+}

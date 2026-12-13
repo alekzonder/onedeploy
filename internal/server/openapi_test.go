@@ -228,6 +228,7 @@ func TestOpenAPISchemasMatchTheTypes(t *testing.T) {
 	schemas := openAPIDoc(t)["components"].(map[string]any)["schemas"].(map[string]any)
 	types := map[string]any{
 		"Plan": api.Plan{}, "Action": api.Action{}, "Check": api.Check{}, "Deployment": api.Deployment{},
+		"Recovery": api.Recovery{}, "Attempt": api.Attempt{}, "UnitProgress": api.UnitProgress{}, "RetryPolicy": api.RetryPolicy{},
 		"Step": api.Step{}, "Agent": api.Agent{}, "ServiceStatus": api.ServiceStatus{}, "AuditEntry": api.AuditEntry{},
 		"Task": api.Task{}, "TaskResult": api.TaskResult{}, "SecretRef": api.SecretRef{},
 		"Pair": api.Pair{}, "Hello": api.Hello{}, "HelloResult": api.HelloResult{}, "LogLine": api.LogLine{},

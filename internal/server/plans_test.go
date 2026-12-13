@@ -217,7 +217,8 @@ func TestPlanThatTakesTooLongIsUnavailable(t *testing.T) {
 // and what each runs, with a reason a program can tell apart.
 func TestPlanBehindABusyAgent(t *testing.T) {
 	cfg := testConfig()
-	cfg.CheckTimeout = 20 * time.Millisecond
+	// Allow the real SQLite instance lookups to finish under the race detector.
+	cfg.CheckTimeout = 250 * time.Millisecond
 	e := newEnvWith(t, cfg)
 	run := e.withRunner()
 	run.block["web1"], run.block["web2"] = true, true
@@ -239,7 +240,7 @@ func TestPlanBehindABusyAgent(t *testing.T) {
 	}
 	code, body := e.do("POST", plansPath, e.user, api.PlanRequest{Source: "file", State: devState("12")})
 	got := errorOf(t, body)
-	want := fmt.Sprintf("the plan was not built: no answer within 20ms from: agent web1 (busy with deployment %d: release web), agent web2 (no task running)", d.ID)
+	want := fmt.Sprintf("the plan was not built: no answer within 250ms from: agent web1 (busy with deployment %d: release web), agent web2 (no task running)", d.ID)
 	if code != 503 || got.Error != want || got.Reason != "agents_busy" {
 		t.Errorf("%d %+v\nwant %q", code, got, want)
 	}
@@ -248,7 +249,7 @@ func TestPlanBehindABusyAgent(t *testing.T) {
 	run.mu.Unlock()
 	code, body = e.do("POST", plansPath, e.user, api.PlanRequest{Source: "file", State: devState("12")})
 	got = errorOf(t, body)
-	if code != 503 || got.Error != "the plan was not built: no answer within 20ms from: agent web2 (no task running)" || got.Reason != "agents_silent" {
+	if code != 503 || got.Error != "the plan was not built: no answer within 250ms from: agent web2 (no task running)" || got.Reason != "agents_silent" {
 		t.Errorf("%d %+v", code, got)
 	}
 }

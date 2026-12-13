@@ -78,6 +78,9 @@ func (a *Agent) execute(ctx context.Context, t api.Task, logw io.Writer) api.Tas
 	if strings.HasPrefix(t.Kind, "digest-") {
 		return api.TaskResult{Error: "a digest task requires an artifact digest"}
 	}
+	if t.Instance != "" && t.Instance != a.instance {
+		return api.TaskResult{Error: "the agent instance is not the approved one"}
+	}
 	from := a.local.releasedBefore(t)
 	res, err := a.do(ctx, t, logw)
 	switch {
@@ -158,7 +161,7 @@ func (a *Agent) withSpec(ctx context.Context, t api.Task, pair api.Pair, call mo
 		return api.TaskResult{}, err
 	}
 	changes := t.Kind == "prepare" || t.Kind == "release"
-	if changes && f != nil && f.Module != t.Spec.Module {
+	if (changes || t.Instance != "") && f != nil && f.Module != t.Spec.Module {
 		return api.TaskResult{}, fmt.Errorf("service %s was set up with module %q; remove it before using module %q",
 			t.Service, f.Module, t.Spec.Module)
 	}
@@ -173,8 +176,8 @@ func (a *Agent) withSpec(ctx context.Context, t api.Task, pair api.Pair, call mo
 	if err != nil {
 		return api.TaskResult{}, err
 	}
-	if req.Artifact.Digest != "" && !info.Digests {
-		return api.TaskResult{}, fmt.Errorf("module %q does not support image digests", info.Name)
+	if err := guardRequest(&req, info, t, f, changes); err != nil {
+		return api.TaskResult{}, err
 	}
 	if changes {
 		if err := a.deliverSecrets(ctx, t, a.local.secretsDir(pair, t.Service, t.Slot)); err != nil {
@@ -193,7 +196,12 @@ func (a *Agent) withSpec(ctx context.Context, t api.Task, pair api.Pair, call mo
 		if err != nil {
 			return api.TaskResult{}, err
 		}
-		return api.TaskResult{Status: resp}, moduleError(resp.Error)
+		res := api.TaskResult{Status: resp}
+		if f != nil {
+			res.Recorded = true
+			res.Released = f.Released
+		}
+		return res, moduleError(resp.Error)
 	}
 	if f == nil {
 		f = &serviceFile{Module: t.Spec.Module}
@@ -253,6 +261,14 @@ func (a *Agent) remove(ctx context.Context, t api.Task, pair api.Pair, call modu
 	if err != nil {
 		return api.TaskResult{}, err
 	}
+	if t.Instance != "" {
+		if f == nil {
+			return api.TaskResult{}, nil
+		}
+		if f.Module != t.Module || !matchesRecord(f.Released, t.From) {
+			return api.TaskResult{}, fmt.Errorf("the service is not the one approved for removal")
+		}
+	}
 	if f == nil {
 		_, statErr := os.Stat(dir)
 		if err := os.RemoveAll(dir); err != nil {
@@ -277,6 +293,20 @@ func (a *Agent) remove(ctx context.Context, t api.Task, pair api.Pair, call modu
 	req, err := a.request(pair, t.Service, t.Slot, s)
 	if err != nil {
 		return api.TaskResult{}, err
+	}
+	if err := guardRequest(&req, info, t, f, false); err != nil {
+		return api.TaskResult{}, err
+	}
+	// A failed first release and a prepare-only service both lack a release
+	// record. Only the empty service can safely be cleaned up.
+	if t.Instance != "" && f.Released == nil {
+		status, err := modules.Status(ctx, info, req, call)
+		if err != nil {
+			return api.TaskResult{}, err
+		}
+		if !status.Absent() {
+			return api.TaskResult{}, errors.New("cannot confirm the unfinished target was approved for removal")
+		}
 	}
 	resp, err := modules.Remove(ctx, info, req, call)
 	if err != nil {
@@ -571,4 +601,28 @@ func (a *Agent) deliverLog(ctx context.Context, id int64) error {
 		}
 	}
 	return removeIfThere(a.local.logPath(id))
+}
+
+func matchesRecord(got, want *state.Service) bool {
+	if got == nil || want == nil {
+		return got == want
+	}
+	return got.SameRelease(*want) && got.Artifact.Digest == want.Artifact.Digest
+}
+
+func guardRequest(req *module.Request, info *modules.Info, t api.Task, f *serviceFile, changes bool) error {
+	if req.Artifact.Digest != "" && !info.Digests {
+		return fmt.Errorf("module %q does not support image digests", info.Name)
+	}
+	if t.Instance == "" {
+		return nil
+	}
+	if info.Name == "docker" && !info.Guarded {
+		return fmt.Errorf("upgrade the docker module to verify container ownership")
+	}
+	req.Guarded = info.Guarded
+	if changes && f != nil && f.Released != nil && !matchesRecord(f.Released, t.From) && !matchesRecord(f.Released, t.Spec) {
+		return fmt.Errorf("the recorded release changed; build a new plan")
+	}
+	return nil
 }

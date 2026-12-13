@@ -1002,3 +1002,71 @@ func TestDigestQueriesDoNotTriggerHostReports(t *testing.T) {
 		t.Fatalf("expected only the initial report, got %d", reports)
 	}
 }
+
+func TestGuardedReleaseAndRemoval(t *testing.T) {
+	m := newMaster(t)
+	ta := startAgent(t, m, testConfig(t, t.TempDir()))
+	m.online()
+	duplicate := New(ta.cfg, nil, nil)
+	if err := duplicate.Run(t.Context()); err == nil || !strings.Contains(err.Error(), "cannot lock") {
+		t.Fatalf("second executor: %v", err)
+	}
+	session, err := m.st.AgentSession("web1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := releaseTask("1", nil)
+	task.Instance = "different"
+	if r := m.run(task, nil); r.OK {
+		t.Fatal("release on a different agent")
+	}
+	task.Instance = session.Instance
+	if r := m.run(task, nil); !r.OK {
+		t.Fatal(r.Error)
+	}
+	task.Kind = "status"
+	if r := m.run(task, nil); !r.OK || !r.Recorded || !matchesRecord(r.Released, task.Spec) || !r.Status.Converged {
+		t.Fatalf("status %+v", r)
+	}
+	remove := task
+	remove.Kind, remove.Spec, remove.Module, remove.From = "remove", nil, "fake", spec("2", nil)
+	if r := m.run(remove, nil); r.OK {
+		t.Fatal("removed a different release")
+	}
+	remove.From = task.Spec
+	if r := m.run(remove, nil); !r.OK {
+		t.Fatal(r.Error)
+	}
+	if r := m.run(task, nil); !r.OK || r.Recorded || r.Status.Present {
+		t.Fatalf("removed %+v", r)
+	}
+}
+
+func TestGuardedRemovalOfUnrecordedTarget(t *testing.T) {
+	m := newMaster(t)
+	ta := startAgent(t, m, testConfig(t, t.TempDir()))
+	m.online()
+	session, err := m.st.AgentSession("web1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := releaseTask("1", nil)
+	task.Instance = session.Instance
+	if r := m.run(task, nil); !r.OK {
+		t.Fatal(r.Error)
+	}
+	// The module succeeded but the agent never recorded the release.
+	if err := ta.a.local.writeService(api.Pair{Product: task.Product, Environment: task.Environment}, task.Service, task.Slot, &serviceFile{Module: "fake"}); err != nil {
+		t.Fatal(err)
+	}
+	task.Kind, task.Spec, task.Module = "remove", nil, "fake"
+	if r := m.run(task, nil); r.OK {
+		t.Fatal("removed an unrecorded live target")
+	}
+	if err := os.Remove(filepath.Join(ta.serviceDir(), "released")); err != nil {
+		t.Fatal(err)
+	}
+	if r := m.run(task, nil); !r.OK {
+		t.Fatalf("empty prepared service: %v", r.Error)
+	}
+}

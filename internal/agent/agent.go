@@ -10,8 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/alekzonder/onedeploy/pkg/module"
@@ -111,6 +113,15 @@ func (a *Agent) WithSecrets(r secrets.Reader) *Agent {
 func (a *Agent) Run(ctx context.Context) error {
 	if err := a.local.init(); err != nil {
 		return fmt.Errorf("the state directory: %w", err)
+	}
+	// Only one process may recover the journal and speak for this instance.
+	dir, err := os.Open(a.local.root)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if err := syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return fmt.Errorf("cannot lock the agent state directory: %w", err)
 	}
 	if err := a.local.recoverTasks(); err != nil {
 		return fmt.Errorf("the tasks of the state directory: %w", err)
@@ -328,6 +339,9 @@ func (a *Agent) poll(ctx context.Context) (*api.Task, error) {
 		return nil, nil
 	}
 	// Normalize the wire command before scheduling reports and writing the task marker.
+	if t.Instance != "" {
+		t.Kind = strings.TrimPrefix(t.Kind, "guarded-")
+	}
 	if t.Spec != nil && t.Spec.Artifact.Digest != "" {
 		t.Kind = strings.TrimPrefix(t.Kind, "digest-")
 	}

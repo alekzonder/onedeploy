@@ -225,6 +225,12 @@ func renderPlanBody(w io.Writer, p *api.Plan) {
 		src += fmt.Sprintf(", from revision %d", p.BaseRevision)
 	}
 	outf(w, "plan %d  %s/%s  (%s)  %s\n", p.ID, p.Product, p.Environment, src, strings.ToUpper(p.Status))
+	if p.Replaces != 0 {
+		outf(w, "  replaces deployment %d\n", p.Replaces)
+	}
+	if p.RetryOf != 0 {
+		outf(w, "  retry of deployment %d\n", p.RetryOf)
+	}
 	actions := slices.Clone(p.Actions)
 	slices.SortStableFunc(actions, func(x, y api.Action) int {
 		if c := strings.Compare(x.Agent, y.Agent); c != 0 {

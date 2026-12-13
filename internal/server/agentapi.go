@@ -151,6 +151,9 @@ func (s *Server) pollTask(c *call) (any, error) {
 	if t.Spec != nil && t.Spec.Artifact.Digest != "" {
 		t.Kind = "digest-" + t.Kind
 	}
+	if t.Instance != "" {
+		t.Kind = "guarded-" + t.Kind
+	}
 	return t, nil
 }
 

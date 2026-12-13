@@ -13,9 +13,9 @@ import (
 	"github.com/alekzonder/onedeploy/internal/api"
 )
 
-const deploymentColumns = `id, plan_id, product, environment, status, stage, revision, started, finished, by_name, error`
+const deploymentColumns = `id, plan_id, product, environment, status, stage, revision, started, finished, by_name, error, recovery, replaces, replaced_by, retry_of`
 
-const stepColumns = `seq, stage, agent, service, slot, kind, status, started, finished, error, serves`
+const stepColumns = `seq, stage, agent, service, slot, kind, status, started, finished, error, serves, COALESCE(task_id,0)`
 
 // AddDeployment stores a deployment with its steps, sets d.ID and returns
 // it. It fails with ErrBusy when the pair has a running deployment.
@@ -125,9 +125,25 @@ func (s *Store) startDeployment(d *api.Deployment, hold *Hold, refuseHeld bool) 
 		}
 		return 0, false, fmt.Errorf("plan %d: %w", d.PlanID, ErrBaseChanged)
 	}
+	if err = checkRetry(tx, d); err != nil {
+		return 0, false, err
+	}
+	if err = checkFences(tx, d.Product, d.Environment); err != nil {
+		return 0, false, err
+	}
+	if d.Replaces != 0 {
+		if err = closeReplaced(tx, d); err != nil {
+			return 0, false, err
+		}
+	}
 	id, err = insertDeployment(tx, d)
 	if err != nil {
 		return 0, false, fmt.Errorf("%s: %w", what, err)
+	}
+	if d.Replaces != 0 {
+		if _, err = tx.Exec("UPDATE deployments SET replaced_by=? WHERE id=?", id, d.Replaces); err != nil {
+			return 0, false, err
+		}
 	}
 	if err := movePlan(tx, d.PlanID, "ready", "applying", id); err != nil {
 		return 0, false, err
@@ -155,8 +171,18 @@ func (s *Store) FinishDeployment(d *api.Deployment, planStatus string) error {
 		return fmt.Errorf("%s: %w", what, err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	res, err := tx.Exec(`UPDATE deployments SET status = ?, stage = ?, revision = ?, finished = ?, error = ? WHERE id = ?`,
-		d.Status, d.Stage, d.Revision, formatTimePtr(d.Finished), d.Error, d.ID)
+	if err := confirmAgents(tx, d); err != nil {
+		return err
+	}
+	if err := stopIssued(tx, d); err != nil {
+		return err
+	}
+	raw, err := recoveryJSON(d.Recovery)
+	if err != nil {
+		return err
+	}
+	res, err := tx.Exec(`UPDATE deployments SET status = ?, stage = ?, revision = ?, finished = ?, error = ?, recovery=? WHERE id = ? AND (status='running' OR status=?)`,
+		d.Status, d.Stage, d.Revision, formatTimePtr(d.Finished), d.Error, raw, d.ID, d.Status)
 	if err != nil {
 		return fmt.Errorf("%s: %w", what, err)
 	}
@@ -223,10 +249,14 @@ func (s *Store) StepTasks(deploymentID int64) (map[int]int64, error) {
 // insertDeployment stores a deployment and its steps; ErrBusy when the
 // pair has a running deployment.
 func insertDeployment(tx *sql.Tx, d *api.Deployment) (int64, error) {
-	res, err := tx.Exec(`INSERT INTO deployments(plan_id, product, environment, status, stage, revision, started, finished, by_name, error)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	raw, err := recoveryJSON(d.Recovery)
+	if err != nil {
+		return 0, err
+	}
+	res, err := tx.Exec(`INSERT INTO deployments(plan_id, product, environment, status, stage, revision, started, finished, by_name, error, recovery, replaces, retry_of)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		d.PlanID, d.Product, d.Environment, d.Status, d.Stage, d.Revision, formatTime(d.Started),
-		formatTimePtr(d.Finished), d.By, d.Error)
+		formatTimePtr(d.Finished), d.By, d.Error, raw, d.Replaces, d.RetryOf)
 	if isUnique(err) {
 		return 0, ErrBusy
 	}
@@ -293,15 +323,20 @@ func (s *Store) StepTask(deploymentID int64, seq int) (int64, error) {
 
 func scanDeployment(r scanner) (api.Deployment, error) {
 	var (
-		d        api.Deployment
-		started  string
-		finished sql.NullString
+		d            api.Deployment
+		started, raw string
+		finished     sql.NullString
 	)
 	if err := r.Scan(&d.ID, &d.PlanID, &d.Product, &d.Environment, &d.Status, &d.Stage, &d.Revision,
-		&started, &finished, &d.By, &d.Error); err != nil {
+		&started, &finished, &d.By, &d.Error, &raw, &d.Replaces, &d.ReplacedBy, &d.RetryOf); err != nil {
 		return api.Deployment{}, err
 	}
 	var err error
+	if raw != "" {
+		if err = json.Unmarshal([]byte(raw), &d.Recovery); err != nil {
+			return api.Deployment{}, err
+		}
+	}
 	if d.Started, err = time.Parse(timeFormat, started); err != nil {
 		return api.Deployment{}, fmt.Errorf("deployment %d: started: %w", d.ID, err)
 	}
@@ -324,7 +359,7 @@ func (s *Store) steps(deploymentID int64) ([]api.Step, error) {
 			started, finish sql.NullString
 			serves          sql.NullString
 		)
-		if err := rows.Scan(&st.Seq, &st.Stage, &st.Agent, &st.Service, &st.Slot, &st.Kind, &st.Status, &started, &finish, &st.Error, &serves); err != nil {
+		if err := rows.Scan(&st.Seq, &st.Stage, &st.Agent, &st.Service, &st.Slot, &st.Kind, &st.Status, &started, &finish, &st.Error, &serves, &st.TaskID); err != nil {
 			return nil, err
 		}
 		if st.Started, err = parseTimePtr(started); err != nil {
@@ -348,6 +383,11 @@ func (s *Store) Deployment(id int64) (*api.Deployment, error) {
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read deployment %d: %w", id, err)
+	}
+	if d.Recovery != nil && d.Recovery.Attempt > 1 {
+		if d.Recovery.History, err = s.attempts(id); err != nil {
+			return nil, err
+		}
 	}
 	if d.Steps, err = s.steps(id); err != nil {
 		return nil, err

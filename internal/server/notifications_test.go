@@ -146,3 +146,17 @@ func TestNotifyThroughOnenotify(t *testing.T) {
 		t.Errorf("notify off: %+v", calls)
 	}
 }
+
+func TestRecoveryStatusAndWarning(t *testing.T) {
+	e := newEnv(t)
+	rec := e.recordNotifications()
+	d := &api.Deployment{ID: 4, Product: "crafter", Environment: "testing", Status: "running", Recovery: &api.Recovery{Attempt: 2}}
+	st := environmentSync(syncInput{running: d})
+	if st.Sync != api.SyncApplying || st.DeploymentID != 4 || st.Recovery == nil || st.Recovery.Attempt != 2 {
+		t.Errorf("%+v", st)
+	}
+	e.s.notifyRecovery(d, nil)
+	if msgs := rec.all(); len(msgs) != 1 || msgs[0].Title != "BLOCKED crafter/testing" {
+		t.Fatal(msgs)
+	}
+}

@@ -36,7 +36,7 @@ func version(t *testing.T, s *Store) int {
 func TestOpenCreatesSchema(t *testing.T) {
 	s, path := openTemp(t)
 	v := version(t, s)
-	if v != 6 {
+	if v != 7 {
 		t.Fatalf("version %d", v)
 	}
 	for _, table := range []string{"build_outcomes", "build_reports", "tokens", "releases", "environments", "revisions", "plans",
@@ -263,7 +263,7 @@ func TestMigrationFrom4KeepsTheRows(t *testing.T) {
 	if len(d.Steps) != 1 || d.Steps[0].Slot != "" || len(rows) != 1 || rows[0].Slot != "" {
 		t.Errorf("steps %+v, log %+v", d.Steps, rows)
 	}
-	if v := version(t, st); v != 6 {
+	if v := version(t, st); v != 7 {
 		t.Errorf("version %d", v)
 	}
 	// The new primary key is in force: a plain service and a slot of it live side by side.

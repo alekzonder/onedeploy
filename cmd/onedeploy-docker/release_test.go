@@ -1719,3 +1719,65 @@ func TestReleasePrunesDigestImagesByIdentity(t *testing.T) {
 		t.Fatalf("pruned in-use image: %v", f.calls)
 	}
 }
+
+func TestGuardedRetryKeepsPartialTarget(t *testing.T) {
+	f := newFakeEngine()
+	v1 := shopRequest(t, "1", recreateParams)
+	v1.Guarded = true
+	mustOK(t, first(doRelease(t, f, v1)), true)
+	v2 := withVersion(v1, "2")
+	f.neverHealthy[apiRef+":2"] = true
+	interrupt(t, f, v2, fakeKillPoints["after up"])
+	f.containers[0].Health = "healthy"
+	ready := f.containers[0].ID
+	if resp, _ := doRelease(t, f, v2); resp.Error == nil {
+		t.Fatal("one healthy replica passed")
+	}
+	if s := doStatus(t, f, v2); s.Error != nil || s.Converged || s.TargetServing == nil || *s.TargetServing != 1 {
+		t.Fatalf("status %+v", s)
+	}
+	delete(f.neverHealthy, apiRef+":2")
+	mustOK(t, first(doRelease(t, f, v2)), true)
+	if len(f.containers) != 2 || f.containers[0].ID != ready {
+		t.Fatalf("restarted healthy replica: %s", ids(f))
+	}
+}
+
+func TestGuardedSupersessionSurvivesInterrupt(t *testing.T) {
+	for _, next := range []string{"3", "1"} {
+		t.Run(next, func(t *testing.T) {
+			f := newFakeEngine()
+			a := shopRequest(t, "1", rollingParams)
+			a.Guarded = true
+			mustOK(t, first(doRelease(t, f, a)), true)
+			b := withVersion(a, "2")
+			interrupt(t, f, b, fakeKillPoints["after up"])
+			f.containers[2].Health = "healthy"
+			f.containers[3].Health = "unhealthy"
+			if servingOf(f, "2") != 1 {
+				t.Fatal("expected a partial rollout")
+			}
+			c := withVersion(a, next)
+			point := "after the target is recorded, before up"
+			if next == "1" {
+				point = "in the drain wait"
+			}
+			interrupt(t, f, c, fakeKillPoints[point])
+			if s := doStatus(t, f, c); s.Error != nil || s.Converged {
+				t.Fatalf("status after interruption: %+v %+v", s, s.Error)
+			}
+			if st, err := readState(c.Dir); err != nil || len(st.Superseded) != 2 {
+				t.Fatalf("missing ownership: %+v %v", st.Superseded, err)
+			}
+			if r := first(doRelease(t, f, c)); r.Error != nil {
+				t.Fatal(r.Error)
+			}
+			if st, err := readState(c.Dir); err != nil || len(st.Superseded) != 0 {
+				t.Fatalf("stale ownership: %+v %v", st.Superseded, err)
+			}
+			if s := doStatus(t, f, c); s.Error != nil || !s.Converged || s.InProgress || len(f.containers) != 2 {
+				t.Fatalf("retry: %+v", s)
+			}
+		})
+	}
+}

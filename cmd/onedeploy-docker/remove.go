@@ -46,6 +46,11 @@ func composeDownFile(dir string) string {
 func remove(ctx context.Context, e engine, req module.Request, log io.Writer) module.Response {
 	changed := false
 	name := project(req)
+	if req.Guarded {
+		if err := checkRemoval(ctx, e, req); err != nil {
+			return module.Response{Error: module.Errorf("%v", err)}
+		}
+	}
 	if file := composeDownFile(req.Dir); file != "" {
 		changed = true
 		fmt.Fprintf(log, "compose down %s\n", name)
@@ -85,4 +90,68 @@ func remove(ctx context.Context, e engine, req module.Request, log io.Writer) mo
 		}
 	}
 	return module.Response{Changed: changed}
+}
+
+// A project name alone is not proof that we created a container.
+func checkOwned(st modState, cs []container) error {
+	for _, c := range cs {
+		ref := st.Completed
+		if ref == nil || ref.Hash != c.hash() {
+			ref = st.Target
+		}
+		if ref == nil || ref.Hash != c.hash() {
+			ref = st.Superseded[c.ID]
+		}
+		if ref == nil || ref.Hash != c.hash() || ref.Version != "" && ref.Version != c.version() || ref.ImageID != "" && ref.ImageID != c.ImageID {
+			return fmt.Errorf("container %s does not match the recorded release", c.Name)
+		}
+	}
+	return nil
+}
+
+func checkRemoval(ctx context.Context, e engine, req module.Request) error {
+	st, err := readState(req.Dir)
+	if err != nil {
+		return err
+	}
+	cs, err := e.Containers(ctx, project(req))
+	if err != nil {
+		return err
+	}
+	if err := checkOwned(st, cs); err != nil {
+		return err
+	}
+	if st.unfinished(cs) {
+		return errors.New("cannot confirm the unfinished target was approved for removal")
+	}
+	if st.Completed == nil {
+		return nil
+	}
+	p, err := requestParams(req)
+	if err != nil {
+		return err
+	}
+	r, err := render(req, p)
+	if err != nil {
+		return err
+	}
+	if st.Completed.Hash != r.Hash || st.Completed.Version != req.Artifact.Version {
+		return errors.New("the completed release is not the one approved for removal")
+	}
+	if req.Artifact.Digest != "" && len(cs) > 0 {
+		return verifyImages(ctx, e, req.Artifact, st.Completed.Version, cs)
+	}
+	return nil
+}
+
+func (st modState) unfinished(cs []container) bool {
+	if st.Target != nil {
+		return true
+	}
+	for _, c := range cs {
+		if st.Superseded[c.ID] != nil {
+			return true
+		}
+	}
+	return false
 }

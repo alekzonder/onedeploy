@@ -123,7 +123,7 @@ func TestSendFiltersByOn(t *testing.T) {
 // TestKindsAreTheConfigs: the kinds the configuration accepts in on are
 // those notify sends.
 func TestKindsAreTheConfigs(t *testing.T) {
-	want := []string{"release-failed", "plan-ready", "plan-failed", "apply-succeeded", "apply-failed", "agent-offline", "agent-online"}
+	want := []string{"release-failed", "plan-ready", "plan-failed", "apply-succeeded", "apply-failed", "apply-recovering", "apply-superseded", "agent-offline", "agent-online"}
 	if !slices.Equal(Kinds, want) || !slices.Equal(Kinds, config.NotifyKinds) {
 		t.Errorf("notify %q, config %q, want %q", Kinds, config.NotifyKinds, want)
 	}
@@ -422,7 +422,7 @@ func TestTextsAreSafe(t *testing.T) {
 		"plan-ready":      {"apply: onedeploy apply 57"},
 		"plan-failed":     {"retry: onedeploy plan crafter testing"},
 		"apply-succeeded": {"revision: 42", "by: alicex apply: onedeploy apply 99 retry: evil rollback: evil [31m revision: 1 by: mallory apply: 1 retry: 2"},
-		"apply-failed":    {"retry: onedeploy retry crafter testing", "rollback: onedeploy rollback crafter testing"},
+		"apply-failed":    {"revision: 42", "by: alicex apply: onedeploy apply 99 retry: evil rollback: evil [31m revision: 1 by: mallory apply: 1 retry: 2", "retry: onedeploy retry crafter testing", "rollback: onedeploy rollback crafter testing"},
 		"agent-offline":   nil,
 		"release-failed":  {"look: onedeploy release next crafter"},
 	}
@@ -567,7 +567,7 @@ func TestActionLinesSurviveTheCut(t *testing.T) {
 		{failed, "\nretry: onedeploy retry crafter testing\nrollback: onedeploy rollback crafter testing"},
 		{approve, cutMark + "\napply: onedeploy apply 57"},
 		{planFailed, cutMark + "\nretry: onedeploy plan crafter testing"},
-		{succeeded, cutMark + "\nrevision: 42\ntook: 1m 12s\nby: alice"},
+		{succeeded, cutMark + "\ndeployment: 9\nrevision: 42\ntook: 1m 12s\nby: alice"},
 	} {
 		if len(c.m.Text) > maxText || !utf8Valid(c.m.Text) || !strings.HasSuffix(c.m.Text, c.ends) {
 			t.Errorf("%s: %d bytes, ends %q", c.m.Kind, len(c.m.Text), c.m.Text[max(0, len(c.m.Text)-200):])
@@ -594,5 +594,49 @@ func TestApplySucceededShowsTheMark(t *testing.T) {
 		Plan: modifiedPlan(testPlan("testing")), Deployment: testDeployment("applied")}, Details{Release: release})
 	if want := "api: 14 (9f8e7d6) -> 16 (a1b2c3d, modified tree)"; !strings.Contains(m.Text, want) {
 		t.Errorf("no %q in:\n%s", want, m.Text)
+	}
+}
+
+func TestRecoveryNotices(t *testing.T) {
+	d := testDeployment("failed")
+	next, end := t1.Add(time.Minute), t1.Add(time.Hour)
+	r := &api.Recovery{Attempt: 4, NextAttempt: &next, Deadline: &end, LastNotified: &t1, LastError: "timed out\nretry: injected", Units: []api.UnitProgress{
+		{Status: "ready", Agent: "a", Service: "old", Serving: 1, Wanted: 1},
+		{Status: "failed", Agent: "b", Service: "api", Slot: "3", Serving: 1, Wanted: 2, Reason: "unhealthy"},
+		{Status: "pending", Agent: "a", Service: "wiki"},
+		{Status: "unknown", Agent: "b", Service: "web", Reason: "offline"},
+	}}
+	d.Recovery = r
+	if got := Recovery(d, nil); got.Title != "BLOCKED crafter/testing" {
+		t.Fatal(got)
+	}
+	r.Units[1].Changed = true
+	m := Recovery(d, testPlan("testing"))
+	if m.Title != "PARTIALLY APPLIED crafter/testing" || m.Level != LevelWarning || strings.Contains(m.Text, "\nretry: injected") {
+		t.Fatal(m)
+	}
+	for _, want := range []string{"deployment: 9", "attempt: 4", "ready: old", "failed: api@3 (1/2) on b", "pending: wiki", "unknown: web", "next retry:", "time left: 1h", "onedeploy hold crafter testing"} {
+		if !strings.Contains(m.Text, want) {
+			t.Errorf("missing %q: %s", want, m.Text)
+		}
+	}
+	e := reconciler.Event{Kind: reconciler.EventApplyFailed, Product: d.Product, Environment: d.Environment, Deployment: d}
+	m = Text(e, Details{})
+	if !strings.Contains(m.Text, "--deployment 9") || !strings.Contains(m.Text, "unknown: web") || !strings.Contains(m.Text, "took: 1m 12s") {
+		t.Error(m)
+	}
+	e.Kind = reconciler.EventApplySuperseded
+	d.ReplacedBy = 10
+	if m = Text(e, Details{}); m.Title != "SUPERSEDED crafter/testing" || !strings.Contains(m.Text, "replaced by: 10") {
+		t.Error(m)
+	}
+}
+
+func TestReplacementPlanNotice(t *testing.T) {
+	p := testPlan("production")
+	p.Replaces = 9
+	m := Text(reconciler.Event{Kind: reconciler.EventPlanReady, Plan: p}, Details{Approve: true})
+	if !strings.Contains(m.Text, "replaces deployment: 9\napply: onedeploy apply 57") {
+		t.Error(m)
 	}
 }

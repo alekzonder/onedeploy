@@ -107,8 +107,11 @@ answer
 Any other failure to take the lock (the directory cannot be created, the
 lock file cannot be opened) is answered the same way with its own message;
 on a system without `flock` the SDK answers `locking the service directory
-is not supported on <os>`. `check` and `status` take no lock and are
-answered while a release runs.
+is not supported on <os>`. `check` and ordinary `status` take no lock.
+A `status` request with `guarded: true` takes the same nonblocking lock
+when the service directory exists. A busy lock gives a status error.
+This prevents a release that outlived its agent from being mistaken for
+a completed operation.
 
 The lock belongs to the process: it ends when the process ends, also when it
 is killed, so a module left running by an agent that died is never joined by
@@ -235,6 +238,12 @@ the error it reports names the path of the param and the rule (`unknown key`,
 `must be integer, got string`, `violates minimum`), never the value, because
 a value may be a secret.
 
+A module can advertise `guarded: true` in `describe`. For a guarded request
+it must check ownership before changing or removing containers and refuse
+an unknown container. Upgrade the Docker module together with the agent
+before enabling deployments that require these checks. These fields are
+optional additions to protocol 1.
+
 ### check
 
 Is the artifact there? The request is the usual one; `params` and `secrets`
@@ -339,6 +348,7 @@ after its first release, wrapped:
 | `in_progress` | `true` when a release of another version began and did not finish (it failed or was killed). |
 | `wanted` | How many instances should serve. For a request with an artifact: the replicas of the request's `params`; a request with an artifact describes a whole service, so absent, `null` or `{}` params mean the module's defaults (for docker `1`). For a request without an artifact: the replicas of the release that completed last, `0` when none completed. |
 | `serving` | How many instances serve, by the module's own rule (for docker: running, not drained, healthy or without a healthcheck). |
+| `target_serving` | Optional count of healthy instances matching the requested version, configuration and any pinned digest. This allows partial progress to be reported during recovery. |
 | `converged` | `true` only when the service is exactly what the request describes: the request's artifact, params and secrets are the release that completed last, nothing is in progress, `serving` equals `wanted`, and every instance is of that release and serves. Always `false` for a request without an artifact. |
 | `instances` | One entry per instance; `[]` when there are none, never `null`. |
 | `instances[].id`, `name` | What the module calls the instance. |

@@ -6,8 +6,10 @@
 package planner
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -171,6 +173,9 @@ func (p *Planner) Prepare(ctx context.Context, product, environment string, src 
 	b.checkSecrets(ctx, p.meta, p.secretsPath, src.LatestSecrets, running)
 	b.checkModules()
 	b.checkPlacement()
+	if err := p.pinAgents(b); err != nil {
+		return nil, err
+	}
 	silent := b.ask(ctx, p.run)
 	if err := ctx.Err(); err != nil {
 		return nil, &NoAnswerError{Agents: silent, err: fmt.Errorf("build the plan of %s/%s: %w", product, environment, err)}
@@ -186,7 +191,7 @@ func (p *Planner) Prepare(ctx context.Context, product, environment string, src 
 	plan := &api.Plan{
 		Product: product, Environment: environment, Source: t.source, Target: t.state,
 		Actions: actions, Checks: b.checks(), Created: p.now(), By: by, Auto: src.Kind == SourceAuto,
-		SecretsUnread: b.unread,
+		SecretsUnread: b.unread, RetryOf: t.retryOf, Replaces: src.Replaces,
 	}
 	slices.Sort(b.warnings)
 	plan.Warnings = append(t.warnings, emptyTargetWarning(t.state, plan.Actions)...)
@@ -195,7 +200,7 @@ func (p *Planner) Prepare(ctx context.Context, product, environment string, src 
 		plan.BaseRevision = desired.Number
 	}
 	ok := allOK(plan.Checks)
-	if ok && allNone(plan.Actions) && desired != nil && desired.ContentHash == t.state.ContentHash() {
+	if plan.Replaces == 0 && plan.RetryOf == 0 && ok && allNone(plan.Actions) && desired != nil && desired.ContentHash == t.state.ContentHash() {
 		return nil, nil
 	}
 	plan.Status = StatusFailed
@@ -261,7 +266,11 @@ func allNone(actions []api.Action) bool {
 func (b *build) actions(reports map[string][]api.ServiceStatus) []api.Action {
 	out := []api.Action{}
 	for _, a := range b.agents {
-		out = append(out, b.agentActions(a.Name, reports[a.Name])...)
+		own := b.agentActions(a.Name, reports[a.Name])
+		for i := range own {
+			own[i].Instance = b.instances[a.Name]
+		}
+		out = append(out, own...)
 	}
 	return out
 }
@@ -305,7 +314,7 @@ func removals(released map[key]*api.ServiceStatus) []api.Action {
 	out := make([]api.Action, 0, len(keys))
 	for _, k := range keys {
 		out = append(out, api.Action{Agent: k.agent, Service: k.service, Slot: k.slot, Action: state.Remove,
-			From: released[k].Released})
+			Module: released[k].Module, From: released[k].Released})
 	}
 	return out
 }
@@ -368,4 +377,67 @@ func updateFields(name string, from *state.Service, to state.Service) []string {
 		return fields
 	}
 	return []string{"health"}
+}
+
+// ChangedPlanError points to the checked plan that needs fresh approval.
+type ChangedPlanError struct{ PlanID int64 }
+
+func (e *ChangedPlanError) Error() string {
+	return fmt.Sprintf("the plan changed; review and approve the new plan with onedeploy apply %d", e.PlanID)
+}
+
+// Revalidate repeats the checks at the step boundary. Compare the wire
+// representation so omitted fields have the same meaning after storage.
+func (p *Planner) Revalidate(ctx context.Context, plan *api.Plan) error {
+	var src Source
+	release, fromRelease := ReleaseOf(plan.Source)
+	revision, rollback := RollbackOf(plan.Source)
+	switch {
+	case plan.RetryOf != 0:
+		src = Source{Kind: SourceRetry, Deployment: plan.RetryOf}
+	case plan.Auto:
+		src = Source{Kind: SourceAuto}
+	case fromRelease:
+		if err := p.checkAfter(plan.Product, plan.Environment, release); err != nil {
+			return err
+		}
+		src = Source{Kind: SourceRelease, Release: release}
+	case rollback:
+		src = Source{Kind: SourceRevision, Revision: revision}
+	case plan.Source == "manual" && plan.Target != nil:
+		doc, err := plan.Target.YAML()
+		if err != nil {
+			return err
+		}
+		src = Source{Kind: SourceFile, State: doc}
+	default:
+		return cannotPlan("cannot recheck plan %d", plan.ID)
+	}
+	src.Replaces = plan.Replaces
+	fresh, err := p.Prepare(ctx, plan.Product, plan.Environment, src, plan.By)
+	if err != nil {
+		return err
+	}
+	if fresh == nil || fresh.Status != StatusReady {
+		return cannotPlan("plan %d is no longer ready; build a new plan", plan.ID)
+	}
+	approved, err := json.Marshal(plan.Actions)
+	if err != nil {
+		return err
+	}
+	actions, err := json.Marshal(fresh.Actions)
+	if err != nil {
+		return err
+	}
+	if fresh.Source != plan.Source || fresh.BaseRevision != plan.BaseRevision || fresh.Target.ContentHash() != plan.Target.ContentHash() || !bytes.Equal(approved, actions) {
+		if err := p.Save(fresh); err != nil {
+			return err
+		}
+		return &ChangedPlanError{PlanID: fresh.ID}
+	}
+	if slices.ContainsFunc(plan.Actions, func(a api.Action) bool { return a.Action == state.Remove }) {
+		_, _, err = p.Recovery(ctx, plan, false)
+		return err
+	}
+	return nil
 }

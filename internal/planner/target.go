@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/alekzonder/onedeploy/internal/api"
 	"github.com/alekzonder/onedeploy/internal/release"
 	"github.com/alekzonder/onedeploy/internal/state"
 	"github.com/alekzonder/onedeploy/internal/store"
@@ -28,6 +29,10 @@ const (
 type Source struct {
 	// Kind is auto, latest, release, revision, file or retry.
 	Kind string
+	// Deployment selects a failed deployment for retry.
+	Deployment int64
+	// Replaces binds the plan to a running deployment, even for a no-op.
+	Replaces int64
 	// Release names an explicit release or freezes the eligible release for one automation pass.
 	Release int
 	// Revision is the number of the revision, for Kind revision.
@@ -43,6 +48,7 @@ type Source struct {
 // target is the state a plan leads to, with the text of its source and the
 // warnings found while it was read.
 type target struct {
+	retryOf  int64
 	state    *state.State
 	source   string
 	warnings []string
@@ -75,7 +81,7 @@ func (p *Planner) target(product, environment string, src Source, desired *store
 	case SourceFile:
 		t, err = p.fromFile(product, environment, src.State, desired)
 	case SourceRetry:
-		t, err = p.fromRetry(product, environment)
+		t, err = p.fromRetry(product, environment, src.Deployment)
 	default:
 		return nil, cannotPlan("unknown source %q", src.Kind)
 	}
@@ -393,17 +399,79 @@ func (p *Planner) outdatedFile(product, environment string, n int, desired *stor
 	return fmt.Sprintf("the file was exported from revision %d, the environment is at %d; changed since: %s", n, m, changed), nil
 }
 
-func (p *Planner) fromRetry(product, environment string) (*target, error) {
-	plans, err := p.st.Plans(product, environment, 1)
+func (p *Planner) fromRetry(product, environment string, id int64) (*target, error) {
+	var last *api.Plan
+	if id == 0 {
+		plans, err := p.st.Plans(product, environment, 1)
+		if err != nil {
+			return nil, err
+		}
+		if len(plans) == 0 {
+			return nil, cannotPlan("no plan of %s/%s yet", product, environment)
+		}
+		last = &plans[0]
+		if last.Status != StatusFailed || last.Target == nil {
+			return nil, cannotPlan("nothing to retry: the last plan of %s/%s did not fail", product, environment)
+		}
+		id = last.DeploymentID
+		if id == 0 {
+			id = last.RetryOf
+		}
+	}
+	deps, err := p.st.Deployments(product, environment, 0)
 	if err != nil {
 		return nil, err
 	}
-	if len(plans) == 0 {
-		return nil, cannotPlan("no plan of %s/%s yet", product, environment)
+	for _, d := range deps {
+		if d.Status == "running" {
+			return nil, cannotPlan("deployment %d is running for %s/%s", d.ID, product, environment)
+		}
+		if id == 0 {
+			break
+		}
+		if d.ID == id {
+			if d.Status != "failed" {
+				return nil, cannotPlan("deployment %d did not fail", id)
+			}
+			last, err = p.st.Plan(d.PlanID)
+			if err != nil {
+				return nil, err
+			}
+			break
+		}
+		if d.ID > id && d.Status == "applied" {
+			return nil, cannotPlan("deployment %d was applied since deployment %d; use rollback instead", d.ID, id)
+		}
 	}
-	last := plans[0]
-	if last.Status != StatusFailed || last.Target == nil {
-		return nil, cannotPlan("nothing to retry: the last plan of %s/%s did not fail", product, environment)
+	if last == nil || last.Target == nil || last.DeploymentID != id {
+		return nil, notFound("no failed deployment %d of %s/%s", id, product, environment)
 	}
-	return &target{state: last.Target, source: last.Source}, nil
+	if n, ok := ReleaseOf(last.Source); ok {
+		es, err := p.st.EnvState(product, environment)
+		if err != nil {
+			return nil, err
+		}
+		if es.VerifiedRelease > n {
+			return nil, cannotPlan("release %d is already verified; use rollback instead", es.VerifiedRelease)
+		}
+		if err := p.checkAfter(product, environment, n); err != nil {
+			return nil, err
+		}
+	}
+	return &target{state: last.Target, source: last.Source, retryOf: id}, nil
+}
+
+func (p *Planner) checkAfter(product, environment string, n int) error {
+	after := p.cfg.Products[product].Environments[environment].After
+	if after == "" {
+		return nil
+	}
+	eligible, err := p.Eligible(product, environment)
+	if err != nil {
+		return err
+	}
+	if n != eligible {
+		return cannotPlan("release %d must be verified on %s before %s", n, after, environment)
+	}
+	return nil
 }

@@ -23,10 +23,15 @@ func status(ctx context.Context, e engine, req module.Request, _ io.Writer) modu
 	if err != nil {
 		return fail(err)
 	}
+	if req.Guarded {
+		if err := checkOwned(st, cs); err != nil {
+			return fail(err)
+		}
+	}
 	completed := st.Completed
 	resp := module.StatusResponse{
 		Present:    len(cs) > 0 || completed != nil,
-		InProgress: st.Target != nil,
+		InProgress: st.unfinished(cs),
 		Instances:  make([]module.Instance, 0, len(cs)),
 	}
 	if completed != nil {
@@ -35,20 +40,31 @@ func status(ctx context.Context, e engine, req module.Request, _ io.Writer) modu
 	}
 	// A request that names an artifact describes a whole service: absent
 	// params are the defaults. One without asks only what is there.
-	var p Params
+	var hash string
 	if req.Artifact.Ref != "" {
-		if p, err = requestParams(req); err != nil {
+		p, err := requestParams(req)
+		if err != nil {
 			return fail(err)
 		}
 		resp.Wanted = p.Replicas
+		r, err := render(req, p)
+		if err != nil {
+			return fail(err)
+		}
+		hash = r.Hash
+		resp.TargetServing = new(int)
 	}
-	allCompleted := true
+	var matching []container
+
 	for _, c := range cs {
 		serving := servesBy(st, c)
 		if serving {
 			resp.Serving++
+			if c.hash() == hash && hash != "" && c.version() == req.Artifact.Version {
+				matching = append(matching, c)
+			}
 		}
-		allCompleted = allCompleted && serving && completed != nil && c.hash() == completed.Hash
+
 		resp.Instances = append(resp.Instances, module.Instance{
 			ID:         c.ID,
 			Name:       c.Name,
@@ -62,16 +78,14 @@ func status(ctx context.Context, e engine, req module.Request, _ io.Writer) modu
 		})
 	}
 	sort.Slice(resp.Instances, func(i, j int) bool { return resp.Instances[i].Name < resp.Instances[j].Name })
-	if req.Artifact.Ref != "" && completed != nil && !resp.InProgress && allCompleted && resp.Serving == resp.Wanted {
-		r, err := render(req, p)
-		if err != nil {
+	if hash != "" {
+		if err := verifyImages(ctx, e, req.Artifact, req.Artifact.Version, matching); err != nil {
 			return fail(err)
 		}
-		resp.Converged = r.Hash == completed.Hash
-		if resp.Converged && req.Artifact.Digest != "" {
-			if err := verifyImages(ctx, e, req.Artifact, resp.Version, cs); err != nil {
-				return fail(err)
-			}
+		*resp.TargetServing = len(matching)
+		resp.Converged = completed != nil && !resp.InProgress && completed.Hash == hash &&
+			completed.Version == req.Artifact.Version && len(matching) == resp.Wanted && len(cs) == resp.Wanted
+		if resp.Converged {
 			resp.Digest = req.Artifact.Digest
 		}
 	}
@@ -79,6 +93,9 @@ func status(ctx context.Context, e engine, req module.Request, _ io.Writer) modu
 }
 
 func verifyImages(ctx context.Context, e engine, a module.Artifact, version string, cs []container) error {
+	if len(cs) == 0 || a.Digest == "" {
+		return nil
+	}
 	id, err := e.ImageID(ctx, imageName(a))
 	if err != nil {
 		return err

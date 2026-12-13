@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 
@@ -20,9 +21,27 @@ import (
 // a ready plan of automation.
 const recentPlans = 50
 
+// CheckReplacement runs a pass before resume wakes a waiting deployment.
+func (r *Reconciler) CheckReplacement(ctx context.Context, product, environment string) {
+	pair := api.Pair{Product: product, Environment: environment}
+	if r.safePass(ctx, pair, true) {
+		r.Trigger(product, environment)
+	}
+}
+
+// A resume checks releases accepted during the pause before issuing even
+// the first attempt's remaining steps. Normal passes wait for a failure.
+func canReplace(rec *api.Recovery, resuming bool) bool {
+	return rec != nil && rec.PausedAt == nil && (resuming || rec.FirstFailure != nil)
+}
+
 // pass reconciles the pair once; true asks for another pass after a wait
 // (the agents did not answer, or the store failed).
-func (r *Reconciler) pass(ctx context.Context, pair api.Pair) bool {
+func (r *Reconciler) pass(ctx context.Context, pair api.Pair, resuming bool) bool {
+	// A synchronous resume may overlap the normal worker for this pair.
+	mu := r.pairMutex(pair, r.passes)
+	mu.Lock()
+	defer mu.Unlock()
 	log := r.log.With("product", pair.Product, "environment", pair.Environment)
 	es, err := r.st.EnvState(pair.Product, pair.Environment)
 	if err != nil {
@@ -49,7 +68,7 @@ func (r *Reconciler) pass(ctx context.Context, pair api.Pair) bool {
 		log.Error("automation: list the running deployments", "error", err)
 		return true
 	}
-	if busy {
+	if busy != nil && !canReplace(busy.Recovery, resuming) {
 		keep()
 		log.Debug("automation: a deployment runs")
 		r.setWaiting(pair, "")
@@ -67,11 +86,31 @@ func (r *Reconciler) pass(ctx context.Context, pair api.Pair) bool {
 		r.setWaiting(pair, r.noEligible(pair))
 		return false
 	}
+	src := planner.Source{Kind: planner.SourceAuto, Release: eligible}
+	var oldHash string
+	if busy != nil {
+		old, err := r.st.Plan(busy.PlanID)
+		if err != nil {
+			keep()
+			log.Error("automation: read the recovering plan", "error", err)
+			return true
+		}
+		src.Replaces = busy.ID
+		if old.Target != nil {
+			oldHash = old.Target.ContentHash()
+		}
+		n, ok := planner.ReleaseOf(old.Source)
+		if !ok || eligible <= n {
+			keep()
+			r.setWaiting(pair, "")
+			return false
+		}
+	}
 	pctx, cancel := context.WithTimeout(ctx, r.planBound)
-	plan, err := r.pl.Prepare(pctx, pair.Product, pair.Environment, planner.Source{Kind: planner.SourceAuto, Release: eligible}, By)
+	plan, err := r.pl.Prepare(pctx, pair.Product, pair.Environment, src, By)
 	cancel()
 	if err != nil {
-		retry := r.prepareFailed(ctx, log, pair, err)
+		retry := r.prepareFailed(ctx, log, pair, src, es, err)
 		if retry {
 			keep()
 		}
@@ -79,10 +118,13 @@ func (r *Reconciler) pass(ctx context.Context, pair api.Pair) bool {
 	}
 	r.setWaiting(pair, "")
 	agents := r.online(pair.Product, pair.Environment)
+	if busy != nil && (plan == nil || plan.Target.ContentHash() == oldHash) {
+		return false
+	}
 	if plan == nil {
 		return r.nothingToChange(pair, es, eligible, agents) != nil
 	}
-	if err := r.decide(pair, es, plan, agents, recheck); err != nil {
+	if err := r.decide(ctx, pair, es, plan, agents, recheck); err != nil {
 		if ctx.Err() != nil {
 			return false
 		}
@@ -92,24 +134,24 @@ func (r *Reconciler) pass(ctx context.Context, pair api.Pair) bool {
 	return false
 }
 
-func (r *Reconciler) deploying(pair api.Pair) (bool, error) {
+func (r *Reconciler) deploying(pair api.Pair) (*api.Deployment, error) {
 	running, err := r.st.RunningDeployments()
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	for _, d := range running {
 		if d.Product == pair.Product && d.Environment == pair.Environment {
-			return true, nil
+			return &d, nil
 		}
 	}
-	return false, nil
+	return nil, nil
 }
 
 // prepareFailed handles an error of building the plan: agents that did
 // not answer and failures of the store are tried again after a wait; a
 // target that cannot be planned waits for a trigger. For both of the
 // first Waiting says why.
-func (r *Reconciler) prepareFailed(ctx context.Context, log *slog.Logger, pair api.Pair, err error) bool {
+func (r *Reconciler) prepareFailed(ctx context.Context, log *slog.Logger, pair api.Pair, src planner.Source, es store.EnvState, err error) bool {
 	var na *planner.NoAnswerError
 	var pe *planner.Error
 	switch {
@@ -119,13 +161,20 @@ func (r *Reconciler) prepareFailed(ctx context.Context, log *slog.Logger, pair a
 		log.Info("automation: the agents did not answer; the plan is tried again", "agents", strings.Join(na.Agents, ","))
 		r.setWaiting(pair, r.noAnswer(na.Agents))
 		return true
-	case errors.Is(err, planner.ErrRegistry):
-		r.setWaiting(pair, oneLine(err.Error()))
-		return true
-	case errors.As(err, &pe):
+	case errors.As(err, &pe), errors.Is(err, planner.ErrRegistry):
 		log.Warn("automation: the target cannot be planned", "error", err)
 		r.setWaiting(pair, oneLine(err.Error()))
-		return false
+		// Proof and derivation can fail before the planner has a target to hash.
+		source := planner.ReleaseSource(src.Release)
+		if src.Replaces != 0 && (es.AutoOutcome != OutcomePlanFailed || es.AutoTargetHash != source) {
+			failed := &api.Plan{Product: pair.Product, Environment: pair.Environment, Auto: true, By: By, Source: source, Status: planner.StatusFailed, Replaces: src.Replaces,
+				Checks: []api.Check{{Name: planner.CheckArtifact, Details: []string{oneLine(err.Error())}}}}
+			if saveErr := r.planFailed(pair, es, failed, source, r.online(pair.Product, pair.Environment)); saveErr != nil {
+				log.Error("automation: record invalid replacement", "error", saveErr)
+				return true
+			}
+		}
+		return errors.Is(err, planner.ErrRegistry)
 	}
 	log.Error("automation: build the plan", "error", err)
 	return true
@@ -142,6 +191,10 @@ func (r *Reconciler) prepareFailed(ctx context.Context, log *slog.Logger, pair a
 func (r *Reconciler) nothingToChange(pair api.Pair, es store.EnvState, eligible int, agents string) error {
 	desired, err := r.st.Desired(pair.Product, pair.Environment)
 	if err != nil || desired == nil {
+		return err
+	}
+	// A late task may have converged after a timeout. It cannot verify the failed deployment.
+	if failed, err := r.failedBefore(pair, desired.ContentHash); err != nil || failed {
 		return err
 	}
 	if err := r.supersedeAway(pair, desired.ContentHash); err != nil {
@@ -222,7 +275,7 @@ func (r *Reconciler) judge(pair api.Pair, es store.EnvState, plan *api.Plan, age
 		return verdictFailedBefore, 0, nil
 	case desired != nil && desired.ContentHash == hash && plan.SecretsUnread:
 		return verdictUnread, 0, nil
-	case desired != nil && desired.ContentHash == hash:
+	case plan.Replaces == 0 && desired != nil && desired.ContentHash == hash:
 		return verdictAtTarget, 0, nil
 	case plan.Status == planner.StatusFailed:
 		if sameTarget && es.AutoOutcome == OutcomePlanFailed && es.AutoAgents == agents && !recheck {
@@ -236,7 +289,7 @@ func (r *Reconciler) judge(pair api.Pair, es store.EnvState, plan *api.Plan, age
 	if sameTarget && (es.AutoOutcome == OutcomeWaiting || es.AutoOutcome == OutcomePlanFailed) {
 		// A re-plan of the target may have failed (an outage) while its
 		// ready plan waited: that plan is still the plan of the target.
-		id, err := r.readyPlanOf(pair, hash)
+		id, err := r.readyPlanOf(pair, hash, plan.Replaces)
 		if err != nil {
 			return 0, 0, err
 		}
@@ -248,7 +301,7 @@ func (r *Reconciler) judge(pair api.Pair, es store.EnvState, plan *api.Plan, age
 }
 
 // decide acts on a plan automation built, as judge decides.
-func (r *Reconciler) decide(pair api.Pair, es store.EnvState, plan *api.Plan, agents string, recheck bool) error {
+func (r *Reconciler) decide(ctx context.Context, pair api.Pair, es store.EnvState, plan *api.Plan, agents string, recheck bool) error {
 	v, _, err := r.judge(pair, es, plan, agents, recheck)
 	if err != nil {
 		return err
@@ -283,7 +336,7 @@ func (r *Reconciler) decide(pair api.Pair, es store.EnvState, plan *api.Plan, ag
 		return err
 	}
 	if v == verdictApply {
-		return r.start(pair, plan)
+		return r.start(ctx, pair, plan)
 	}
 	release, _ := planner.ReleaseOf(plan.Source)
 	if err := r.st.SetAutoAttempt(pair.Product, pair.Environment, store.AutoAttempt{
@@ -327,13 +380,24 @@ func (r *Reconciler) noteAtTarget(pair api.Pair, es store.EnvState, plan *api.Pl
 // start applies a ready plan. A start refused because the world changed
 // (hold, a running deployment, a stale plan) is no failure: whatever
 // changed it triggers a pass of its own.
-func (r *Reconciler) start(pair api.Pair, plan *api.Plan) error {
+func (r *Reconciler) start(ctx context.Context, pair api.Pair, plan *api.Plan) error {
 	// The plan is announced only once it really starts; the end of its
 	// deployment is announced after it (see Finished).
-	mu := r.announcing(pair)
+	mu := r.pairMutex(pair, r.order)
 	mu.Lock()
 	defer mu.Unlock()
-	_, err := r.dp.StartAuto(plan.ID, By)
+	var err error
+	if plan.Replaces != 0 {
+		ctx, cancel := context.WithTimeout(ctx, r.planBound)
+		defer cancel()
+		_, err = r.dp.Replace(ctx, plan.ID, plan.Replaces, By, true)
+		if errors.Is(err, store.ErrBusy) || errors.Is(err, deployer.ErrStale) {
+			r.setWaiting(pair, oneLine(err.Error()))
+			return err
+		}
+	} else {
+		_, err = r.dp.StartAuto(plan.ID, By)
+	}
 	switch {
 	case errors.Is(err, deployer.ErrGate):
 		r.setWaiting(pair, oneLine(err.Error()))
@@ -377,7 +441,7 @@ func (r *Reconciler) planFailed(pair api.Pair, es store.EnvState, plan *api.Plan
 }
 
 // failedBefore reports whether the last deployment of the pair applied a
-// plan of automation with this target and failed: its end may not be
+// plan with this target and failed: its end may not be
 // noted yet (Finished runs after the deployment stopped running).
 func (r *Reconciler) failedBefore(pair api.Pair, hash string) (bool, error) {
 	last, err := r.st.Deployments(pair.Product, pair.Environment, 1)
@@ -388,18 +452,22 @@ func (r *Reconciler) failedBefore(pair api.Pair, hash string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return p.Auto && p.Target != nil && p.Target.ContentHash() == hash, nil
+	return p.Target != nil && p.Target.ContentHash() == hash, nil
 }
 
 // readyPlanOf is the ready plan of automation with the target that waits
 // for the pair; 0 when none.
-func (r *Reconciler) readyPlanOf(pair api.Pair, hash string) (int64, error) {
+func (r *Reconciler) readyPlanOf(pair api.Pair, hash string, replaces int64) (int64, error) {
 	plans, err := r.st.Plans(pair.Product, pair.Environment, recentPlans)
 	if err != nil {
 		return 0, err
 	}
 	for _, p := range plans {
-		if p.Auto && p.Status == planner.StatusReady && p.Target != nil && p.Target.ContentHash() == hash {
+		if p.Auto && p.Replaces == replaces && p.Status == planner.StatusReady && p.Target != nil && p.Target.ContentHash() == hash {
+			// Pre-upgrade offers lack instance pins. CheckStart would refuse them.
+			if r.cfg.Products[pair.Product].Environments[pair.Environment].Retry.Enabled && slices.ContainsFunc(p.Actions, func(a api.Action) bool { return a.Instance == "" }) {
+				continue
+			}
 			return p.ID, nil
 		}
 	}
@@ -428,6 +496,12 @@ func (r *Reconciler) Finished(d *api.Deployment) {
 	ev := Event{Kind: EventApplySucceeded, Product: d.Product, Environment: d.Environment, Plan: plan, Deployment: d,
 		Text: fmt.Sprintf("%s/%s: deployment %d of plan %d (%s) applied: revision %d", d.Product, d.Environment, d.ID, plan.ID,
 			plan.Source, d.Revision)}
+	if d.Status == "superseded" {
+		ev.Kind = EventApplySuperseded
+		ev.Text = fmt.Sprintf("%s/%s: deployment %d superseded by deployment %d", d.Product, d.Environment, d.ID, d.ReplacedBy)
+		r.emit(ev)
+		return
+	}
 	if d.Status != "applied" {
 		ev.Kind = EventApplyFailed
 		ev.Text = fmt.Sprintf("%s/%s: deployment %d of plan %d (%s) failed in %s: %s; retry with: onedeploy retry %s %s",
@@ -439,22 +513,19 @@ func (r *Reconciler) Finished(d *api.Deployment) {
 			log.Error("automation: note the end of a deployment", "error", err)
 		}
 	}
-	mu := r.announcing(api.Pair{Product: d.Product, Environment: d.Environment})
+	mu := r.pairMutex(api.Pair{Product: d.Product, Environment: d.Environment}, r.order)
 	mu.Lock()
 	defer mu.Unlock()
 	r.emit(ev)
 }
 
-// announcing is the lock that orders the events of a pair: the start of
-// a plan of automation is announced before the end of its deployment. It
-// is held only while a deployment is started and an event sent.
-func (r *Reconciler) announcing(pair api.Pair) *sync.Mutex {
+func (r *Reconciler) pairMutex(pair api.Pair, locks map[api.Pair]*sync.Mutex) *sync.Mutex {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	mu := r.order[pair]
+	mu := locks[pair]
 	if mu == nil {
 		mu = &sync.Mutex{}
-		r.order[pair] = mu
+		locks[pair] = mu
 	}
 	return mu
 }
@@ -519,6 +590,9 @@ func (r *Reconciler) emit(e Event) {
 // readyText is "<pair>: plan 12 for release 14 is ready: 2 to update;
 // <next>".
 func readyText(p *api.Plan, next string) string {
+	if p.Replaces != 0 {
+		next = fmt.Sprintf("replaces deployment %d; %s", p.Replaces, next)
+	}
 	return fmt.Sprintf("%s/%s: plan %d for %s is ready: %s; %s", p.Product, p.Environment, p.ID, p.Source, changes(p), next)
 }
 

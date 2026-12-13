@@ -59,7 +59,8 @@ master keeps the logs for log.max_age (90 days by default) after the
 deployment ended; an older log is answered with "the log of deployment
 <id> was removed after <max_age>".
 
-With -f the command follows the log until the deployment finished, as
+With -f the command follows one deployment through all attempts and pauses
+until it ends (applied, failed or superseded), as
 "onedeploy apply" does. Stopping it (Ctrl-C) stops only the following: the
 deployment goes on. A lost connection to the master is retried for a while
 from where the log stood.

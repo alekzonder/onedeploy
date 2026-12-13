@@ -28,6 +28,10 @@ as always. The holder is the name of your token. An environment on hold
 already stays as it is, with its first holder and reason: the command says
 so and exits 0.
 
+With retries enabled, this also pauses an active deployment at the next
+step boundary. Work already issued can finish. The remaining retry time and reminders freeze
+immediately. A repeated hold leaves the pause unchanged.
+
 Applying by hand a plan that is not automation's (plan -f, --release or
 --revision, rollback, retry) puts the environment on hold by itself, with
 the reason "manual apply of plan <id>": otherwise automation would take the
@@ -69,6 +73,10 @@ configuration error.`,
 			if err := decodeAnswer(raw, &res); err != nil {
 				return err
 			}
+			if res.DeploymentID != 0 {
+				outf(a.stdout, "deployment %d paused (%s)\n", res.DeploymentID, holdText(res.By, res.Reason))
+				return nil
+			}
 			verb := "is"
 			if res.Already {
 				verb = "was already"
@@ -90,7 +98,10 @@ func (a *app) resumeCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "resume <product> <environment> [--yes]",
 		Short: "Give an environment on hold back to automation",
-		Long: `Takes an environment off hold, so that automation plans and applies for it
+		Long: `Resumes a paused deployment. A separate automation hold stays in place
+until you run resume again after the manual deployment.
+
+Otherwise takes an environment off hold, so that automation plans and applies for it
 again. First the command shows what automation will do once resumed, by
 the rules of its passes, with the plan it would act on (rendered as
 "onedeploy plan" does), in one line after "automation: ":
@@ -172,10 +183,13 @@ func (a *app) resume(s *session, product, environment string, yes bool, output s
 			}
 			return nil
 		}
-		if output != outputJSON {
+		question := fmt.Sprintf("resume automation of %s?", pair)
+		if res.DeploymentID != 0 {
+			question = fmt.Sprintf("resume deployment %d of %s?", res.DeploymentID, pair)
+		} else if output != outputJSON {
 			will = a.showPreview(res)
 		}
-		if err := a.ask(fmt.Sprintf("resume automation of %s?", pair), "not resumed"); err != nil {
+		if err := a.ask(question, "not resumed"); err != nil {
 			return err
 		}
 	}
@@ -188,6 +202,11 @@ func (a *app) resume(s *session, product, environment string, yes bool, output s
 		will = res.Automation.Text
 	}
 	switch {
+	case res.Resumed && res.DeploymentID != 0:
+		outf(a.stdout, "deployment %d resumed\n", res.DeploymentID)
+		if res.Hold {
+			outf(a.stdout, "automation stays on hold. After the deployment, run onedeploy resume %s %s\n", product, environment)
+		}
 	case res.Resumed && will != "":
 		outf(a.stdout, "automation of %s resumed: %s\n", pair, will)
 	case res.Resumed:

@@ -34,6 +34,7 @@ const (
 // The kinds that are not events of automation (those are the
 // reconciler's Event kinds).
 const (
+	KindRecovering    = "apply-recovering"
 	KindReleaseFailed = "release-failed"
 	KindAgentOffline  = "agent-offline"
 	KindAgentOnline   = "agent-online"
@@ -42,7 +43,7 @@ const (
 // Kinds are every kind of notification, in the order of the
 // documentation; notify.on of the configuration names some of them.
 var Kinds = []string{KindReleaseFailed, reconciler.EventPlanReady, reconciler.EventPlanFailed,
-	reconciler.EventApplySucceeded, reconciler.EventApplyFailed, KindAgentOffline, KindAgentOnline}
+	reconciler.EventApplySucceeded, reconciler.EventApplyFailed, KindRecovering, reconciler.EventApplySuperseded, KindAgentOffline, KindAgentOnline}
 
 // maxText is the longest text, in bytes.
 const maxText = 4000
@@ -119,6 +120,9 @@ func Text(e reconciler.Event, d Details) Message {
 		for _, w := range planWarnings(e.Plan) {
 			b.line("warning: %s", w)
 		}
+		if e.Plan != nil && e.Plan.Replaces != 0 {
+			b.foot("replaces deployment: %d", e.Plan.Replaces)
+		}
 		if d.Approve && e.Plan != nil {
 			b.foot("apply: onedeploy apply %d", e.Plan.ID)
 		} else {
@@ -135,15 +139,82 @@ func Text(e reconciler.Event, d Details) Message {
 		b.source(e.Plan, d.Release)
 		b.deployment(e.Deployment)
 		return b.message(e.Kind, LevelOK, "APPLIED "+pair)
-	case reconciler.EventApplyFailed:
-		b.failure(e.Deployment, d.StepLog)
+	case reconciler.EventApplySuperseded:
 		b.source(e.Plan, d.Release)
-		b.foot("retry: onedeploy retry %s %s", e.Product, e.Environment)
+		b.deployment(e.Deployment)
+		if e.Deployment != nil {
+			b.foot("replaced by: %d", e.Deployment.ReplacedBy)
+		}
+		return b.message(e.Kind, LevelInfo, "SUPERSEDED "+pair)
+	case reconciler.EventApplyFailed:
+		if dep := e.Deployment; dep != nil && dep.Recovery != nil {
+			b.multi("error: ", dep.Error)
+			b.progress(dep.Recovery)
+			b.deployment(dep)
+			b.foot("retry: onedeploy retry %s %s --deployment %d", e.Product, e.Environment, dep.ID)
+		} else {
+			b.failure(e.Deployment, d.StepLog)
+			b.deployment(e.Deployment)
+			b.foot("retry: onedeploy retry %s %s", e.Product, e.Environment)
+		}
+		b.source(e.Plan, d.Release)
 		b.foot("rollback: onedeploy rollback %s %s", e.Product, e.Environment)
 		return b.message(e.Kind, LevelError, "APPLY FAILED "+pair)
 	}
 	b.line("%s", e.Text)
 	return b.message(e.Kind, LevelInfo, strings.ToUpper(e.Kind)+" "+pair)
+}
+
+// Recovery reports one persisted warning. Only confirmed changes count as progress.
+func Recovery(d *api.Deployment, p *api.Plan) Message {
+	var b text
+	r := d.Recovery
+	b.source(p, nil)
+	b.line("deployment: %d", d.ID)
+	b.progress(r)
+	if r.NextAttempt != nil {
+		b.foot("next retry: %s", r.NextAttempt.UTC().Format("2006-01-02 15:04:05 UTC"))
+	} else {
+		b.foot("retry in progress")
+	}
+	if r.Deadline != nil && r.LastNotified != nil {
+		b.foot("time left: %s", Took(max(0, r.Deadline.Sub(*r.LastNotified))))
+	}
+	b.foot("pause: onedeploy hold %s %s", d.Product, d.Environment)
+	title := "BLOCKED "
+	if slices.ContainsFunc(r.Units, func(u api.UnitProgress) bool { return u.Changed }) {
+		title = "PARTIALLY APPLIED "
+	}
+	return b.message(KindRecovering, LevelWarning, title+d.Product+"/"+d.Environment)
+}
+
+func (b *text) progress(r *api.Recovery) {
+	b.line("attempt: %d", r.Attempt)
+	if r.LastError != "" {
+		b.multi("last error: ", r.LastError)
+	}
+	// Put problems first so a long list of healthy units cannot hide them.
+	for _, status := range []string{"failed", "unknown", "pending", "ready"} {
+		for _, u := range r.Units {
+			if u.Status != status {
+				continue
+			}
+			name := state.UnitName(u.Service, u.Slot)
+			if u.Version != "" {
+				name += " " + u.Version
+			}
+			if u.Wanted > 0 {
+				name += fmt.Sprintf(" (%d/%d)", u.Serving, u.Wanted)
+			}
+			reason := ""
+			if u.Reason != "" {
+				reason = " — " + u.Reason
+			} else if status == "ready" && !u.Changed {
+				reason = " (unchanged)"
+			}
+			b.line("%s: %s on %s%s", status, name, u.Agent, reason)
+		}
+	}
 }
 
 // Image is an image of a set of the registry, as the master read it.
@@ -466,6 +537,7 @@ func (b *text) deployment(d *api.Deployment) {
 	if d == nil {
 		return
 	}
+	b.foot("deployment: %d", d.ID)
 	if d.Revision > 0 {
 		b.foot("revision: %d", d.Revision)
 	}

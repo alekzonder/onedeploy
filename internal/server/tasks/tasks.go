@@ -278,7 +278,7 @@ func (e *taskFailed) Error() string { return e.reason }
 // *taskFailed of the reason when failure is nil). When the task had already
 // ended, its stored result is returned instead, without an error.
 func (q *Queue) fail(id int64, reason string, failure error) (api.TaskResult, error) {
-	first, err := q.complete(id, api.TaskResult{OK: false, Error: reason})
+	first, err := q.complete(id, api.TaskResult{OK: false, Error: reason}, false)
 	if err != nil {
 		return api.TaskResult{}, err
 	}
@@ -294,8 +294,12 @@ func (q *Queue) fail(id int64, reason string, failure error) (api.TaskResult, er
 
 // complete is the one way a task ends in the queue: it stores the result
 // and, when this write came first, hands it to every waiter of the task.
-func (q *Queue) complete(id int64, r api.TaskResult) (bool, error) {
-	first, err := q.st.FinishTask(id, r)
+func (q *Queue) complete(id int64, r api.TaskResult, confirmed bool) (bool, error) {
+	finish := q.st.FinishTask
+	if !confirmed {
+		finish = q.st.FailTask
+	}
+	first, err := finish(id, r)
 	if err != nil || !first {
 		return false, err
 	}
@@ -453,6 +457,6 @@ func (q *Queue) Log(taskID int64, first int, lines []api.LogLine) error {
 // delivery, or a result of a task already ended, changes nothing and is not
 // an error. An unknown task is store.ErrNotFound.
 func (q *Queue) Finish(taskID int64, r api.TaskResult) error {
-	_, err := q.complete(taskID, r)
+	_, err := q.complete(taskID, r, true)
 	return err
 }

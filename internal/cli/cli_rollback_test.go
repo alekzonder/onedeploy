@@ -3,7 +3,10 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/alekzonder/onedeploy/internal/api"
@@ -78,6 +81,9 @@ func TestCLIRollbackUsage(t *testing.T) {
 		{"rollback", "crafter", "--yes"},
 		{"rollback", "Crab", "testing", "--yes"},
 		{"retry", "crafter", "--yes"},
+		{"retry", "crafter", "testing", "--deployment", "0", "--yes"},
+		{"rollback", "crafter", "testing", "--replace", "-1", "--yes"},
+		{"apply", "1", "--replace", "0", "--yes"},
 		{"rollback", "crafter", "testing"},
 		{"retry", "crafter", "testing"},
 	}
@@ -165,5 +171,51 @@ func TestCLIAudit(t *testing.T) {
 		if code, _, _ := e.exec("", args...); code != 2 {
 			t.Errorf("%q: %d", args, code)
 		}
+	}
+}
+
+func TestRetryDeployment(t *testing.T) {
+	e := newCLIEnv(t)
+	e.agent("host-a", map[string]string{"role": "web"})
+	e.run.results["release host-a/dev"] = api.TaskResult{Error: "failed"}
+	if e.applyDoc(devAt14, 1) != 1 {
+		t.Fatal("wanted failure")
+	}
+	delete(e.run.results, "release host-a/dev")
+	if code, _, errs := e.exec(devAt15, "plan", "crafter", "testing", "-f", "-"); code != 0 {
+		t.Fatal(errs)
+	}
+	if code, out, errs := e.exec("", "retry", "crafter", "testing", "--deployment", "1", "--yes"); code != 0 || !strings.Contains(out, "retry of deployment 1") {
+		t.Fatalf("%d %s %s", code, errs, out)
+	}
+}
+
+func TestApplyConfirmsReplacementAndShowsChangedPlan(t *testing.T) {
+	var attempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.RequestURI() {
+		case "GET /api/v1/plans/1":
+			_ = json.NewEncoder(w).Encode(api.Plan{ID: 1, Status: "ready", Replaces: 44})
+		case "POST /api/v1/plans/1/apply?replace=44":
+			attempts.Add(1)
+			w.Header().Set("Location", "/api/v1/plans/2")
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(api.Error{Error: "changed"})
+		case "GET /api/v1/plans/2":
+			_ = json.NewEncoder(w).Encode(api.Plan{ID: 2, Status: "ready", Replaces: 44})
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("ONEDEPLOY_SERVER", srv.URL)
+	t.Setenv("ONEDEPLOY_TOKEN", "od_test")
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	e := &cliEnv{t: t}
+	if code, out, _ := e.exec("", "apply", "1", "--yes"); code == 0 || attempts.Load() != 0 || !strings.Contains(out, "replaces deployment 44") {
+		t.Fatalf("%d: %s", code, out)
+	}
+	if code, out, errs := e.exec("", "apply", "1", "--yes", "--replace", "44"); code != 1 || attempts.Load() != 1 || !strings.Contains(out, "onedeploy apply 2") {
+		t.Fatalf("%d: %s %s", code, out, errs)
 	}
 }

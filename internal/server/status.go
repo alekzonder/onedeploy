@@ -74,6 +74,7 @@ func environmentSync(in syncInput) api.EnvironmentStatus {
 	switch {
 	case in.running != nil:
 		out.Sync, out.DeploymentID = api.SyncApplying, in.running.ID
+		out.Recovery = in.running.Recovery
 	case desired == nil:
 		out.Sync = api.SyncEmpty
 	case synced:

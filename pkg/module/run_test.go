@@ -262,6 +262,10 @@ func TestRunLocksTheServiceDirectory(t *testing.T) {
 		code, out, _ := run(other, req, cmd)
 		lockedOut(t, cmd, code, out, dir)
 	}
+	guarded := fmt.Sprintf(`{"protocol":1,"dir":%q,"guarded":true}`, dir)
+	if code, out, _ := run(other, guarded, "status"); code != 0 || !strings.Contains(out, "another process") {
+		t.Fatalf("guarded status during release: %d %q", code, out)
+	}
 	for _, cmd := range []string{"status", "check"} {
 		if code, _, errs := run(other, req, cmd); code != 0 {
 			t.Errorf("%s: exit %d, err %q", cmd, code, errs)

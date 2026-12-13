@@ -69,6 +69,15 @@ func Run(m Module, args []string, stdin io.Reader, stdout, stderr io.Writer) int
 			return unsupported(m, cmd, stderr)
 		}
 		return serve(m.Description, stdin, stdout, stderr, noLock, func(ctx context.Context, req Request, log io.Writer) StatusResponse {
+			// A release may have outlived its agent. A guarded status must wait
+			// for its lock to be free before reporting a stable observation.
+			if req.Guarded {
+				unlock, err := lockDir(req.Dir, false)
+				if err != nil {
+					return StatusResponse{Instances: []Instance{}, Error: Errorf("%v", err)}
+				}
+				defer unlock()
+			}
 			resp := m.Status(ctx, req, log)
 			if resp.Instances == nil {
 				resp.Instances = []Instance{} // "no instances", never null

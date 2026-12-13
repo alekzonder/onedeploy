@@ -22,7 +22,7 @@ func (a *app) deploymentsCmd() *cobra.Command {
 		Short: "List deployments; show one with its steps",
 		Long: `Lists the deployments the master keeps, newest first, of every environment,
 of one product or of one environment: the id, the product/environment, the
-plan it applied, its status (running, applied or failed), the stage it is
+plan it applied, its status (running, applied, failed or superseded), the stage it is
 in or failed in (prepare or release), the revision it recorded ("-" when
 none: it failed while preparing), who applied it, when it started and when
 it finished.
@@ -89,7 +89,11 @@ func (a *app) printDeployments(list []api.Deployment) error {
 	tw := newTable(a.stdout)
 	tw.row("ID", "ENVIRONMENT", "PLAN", "STATUS", "STAGE", "REVISION", "BY", "STARTED", "FINISHED")
 	for _, d := range list {
-		tw.row(d.ID, d.Product+"/"+d.Environment, d.PlanID, d.Status, orDash(d.Stage), revisionText(d.Revision), d.By,
+		status := d.Status
+		if d.Status == "running" {
+			status += recoveryState(d.Recovery)
+		}
+		tw.row(d.ID, d.Product+"/"+d.Environment, d.PlanID, status, orDash(d.Stage), revisionText(d.Revision), d.By,
 			timeText(d.Started), timePtrText(d.Finished))
 	}
 	return tw.flush()
@@ -117,7 +121,9 @@ func (a *app) deploymentsShowCmd() *cobra.Command {
 		Short: "Show a deployment with its steps",
 		Long: `Shows a deployment: the environment, the plan, the status and the stage, the
 revision it recorded, who applied it and when, the error when it failed;
-then its steps in order: the stage, the kind (prepare, release or
+then each attempt with its steps and task IDs. A running deployment can
+be waiting for a retry or paused. The detail includes its last error,
+next retry, time left and progress by unit. Each step shows the stage, the kind (prepare, release or
 remove), the agent and the service ("<service>@<slot>" for a slot of a
 service with keep_versions), the status (pending, running, done,
 failed or skipped), what serves after a failed release (previous, target,
@@ -177,14 +183,91 @@ func (a *app) printDeployment(d *api.Deployment) error {
 	if d.Error != "" {
 		outf(a.stdout, "  error: %s\n", d.Error)
 	}
-	if len(d.Steps) == 0 {
-		fmt.Fprintln(a.stdout, "  no steps")
-		return nil
-	}
 	tw := newTable(a.stdout)
-	tw.row("SEQ", "STAGE", "KIND", "AGENT", "SERVICE", "STATUS", "SERVES", "ERROR")
-	for _, st := range d.Steps {
-		tw.row(st.Seq, st.Stage, st.Kind, st.Agent, state.UnitName(st.Service, st.Slot), st.Status, orDash(st.Serves), orDash(st.Error))
+	if d.RetryOf != 0 {
+		tw.line("  retry of %d", d.RetryOf)
 	}
+	if d.Replaces != 0 {
+		tw.line("  replaces %d", d.Replaces)
+	}
+	if d.ReplacedBy != 0 {
+		tw.line("  replaced by %d", d.ReplacedBy)
+	}
+	if r := d.Recovery; r != nil {
+		for _, h := range r.History {
+			tw.line("  attempt %d, started %s, finished %s, error: %s", h.Number, timeText(h.Started), timeText(h.Finished), h.Error)
+			printSteps(tw, h.Steps)
+		}
+		printRecovery(tw, r, d.Status == "running")
+	}
+	printSteps(tw, d.Steps)
 	return tw.flush()
+}
+
+func printSteps(tw *table, steps []api.Step) {
+	if len(steps) == 0 {
+		tw.line("  no steps")
+		return
+	}
+	tw.row("SEQ", "STAGE", "KIND", "AGENT", "SERVICE", "STATUS", "SERVES", "ERROR", "TASK")
+	for _, st := range steps {
+		task := "-"
+		if st.TaskID != 0 {
+			task = strconv.FormatInt(st.TaskID, 10)
+		}
+		tw.row(st.Seq, st.Stage, st.Kind, st.Agent, state.UnitName(st.Service, st.Slot), st.Status, orDash(st.Serves), orDash(st.Error), task)
+	}
+}
+
+func recoveryState(r *api.Recovery) string {
+	switch {
+	case r == nil:
+		return ""
+	case r.PausedAt != nil:
+		return ", paused"
+	case r.Checking:
+		return ", checking retry"
+	case r.NextAttempt != nil:
+		return ", waiting for retry"
+	default:
+		return fmt.Sprintf(", attempt %d", r.Attempt)
+	}
+}
+
+func printRecovery(tw *table, r *api.Recovery, running bool) {
+	tw.line("  attempt %d, started %s", r.Attempt, timeText(r.Started))
+	if r.AttemptFinished != nil {
+		tw.line("  attempt finished %s", timeText(*r.AttemptFinished))
+	}
+	if r.Checking && running {
+		tw.line("  checking live status before retry")
+	}
+	if r.LastError != "" {
+		tw.line("  last error: %s", r.LastError)
+	}
+	now := time.Now()
+	if running && r.PausedAt != nil {
+		now = *r.PausedAt
+		tw.line("  paused %s (%s)", timeText(now), holdText(r.PauseBy, r.PauseReason))
+		if r.KeepHold {
+			tw.line("  automation stays on hold after resuming this deployment")
+		}
+	}
+	if running && r.NextAttempt != nil {
+		if r.PausedAt != nil {
+			tw.line("  next retry in %s", max(0, r.NextAttempt.Sub(now)))
+		} else {
+			tw.line("  next retry %s UTC", timeText(*r.NextAttempt))
+		}
+	}
+	if running && r.Deadline != nil {
+		tw.line("  time left %s", max(0, r.Deadline.Sub(now).Round(time.Second)))
+	}
+	for _, u := range r.Units {
+		replicas := "-"
+		if u.Wanted > 0 {
+			replicas = fmt.Sprintf("%d/%d", u.Serving, u.Wanted)
+		}
+		tw.row("    "+u.Status, u.Agent, state.UnitName(u.Service, u.Slot), orDash(u.Version), replicas, u.Reason)
+	}
 }

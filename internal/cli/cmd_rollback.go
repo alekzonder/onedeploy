@@ -12,8 +12,9 @@ import (
 func (a *app) rollbackCmd() *cobra.Command {
 	var to int
 	var yes, detach bool
+	var replace int64
 	cmd := &cobra.Command{
-		Use:   "rollback <product> <environment> [--to N] [--yes] [--detach]",
+		Use:   "rollback <product> <environment> [--to N] [--replace ID] [--yes] [--detach]",
 		Short: "Plan the return to a past revision, apply it and follow it",
 		Long: `Asks the master for a plan whose target is the content of a past revision of
 the environment, shows it, asks for a confirmation, applies it and follows
@@ -42,7 +43,12 @@ input must be a terminal. Stopping the command (Ctrl-C) while it follows
 stops only the following: the deployment goes on, and "onedeploy logs <id>
 -f" follows it again.
 
+If another deployment is active, confirm its ID at the prompt. With
+--yes, also give --replace ID to authorize replacing that deployment.
+The master checks the plan again before replacing it.
+
 Flags:
+  --replace ID   confirm which deployment to replace
   --to N     roll back to revision N (a number from 1)
   --yes      do not ask
   --detach   print the id of the deployment and do not follow its log
@@ -56,17 +62,22 @@ plan failed its checks, the answer was not yes or the following stopped,
 terminal).`,
 		Example: `  onedeploy rollback crafter production
   onedeploy rollback crafter production --to 40
+  onedeploy rollback crafter testing --yes --replace 44
   onedeploy rollback crafter testing --yes --detach`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if cmd.Flags().Changed("replace") && replace < 1 {
+				return usageErrorf("--replace must be a number from 1")
+			}
 			if cmd.Flags().Changed("to") && to < 1 {
 				return usageErrorf("--to %d: must be a revision number from 1", to)
 			}
 			req := api.PlanRequest{Source: "rollback", Revision: to}
-			return a.planAndDeploy(cmd.Context(), args[0], args[1], req, yes, detach)
+			return a.planAndDeploy(cmd.Context(), args[0], args[1], req, replace, yes, detach)
 		},
 	}
 	cmd.Flags().IntVar(&to, "to", 0, "roll back to this revision (default: the master picks the last one that worked)")
+	cmd.Flags().Int64Var(&replace, "replace", 0, "confirm the deployment to replace (required with --yes for replacement)")
 	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask for a confirmation")
 	cmd.Flags().BoolVar(&detach, "detach", false, "print the id of the deployment and do not follow its log")
 	return cmd
@@ -74,7 +85,7 @@ terminal).`,
 
 // planAndDeploy asks for the plan of the request and deploys it; "nothing
 // to change" is printed and is a success.
-func (a *app) planAndDeploy(ctx context.Context, product, environment string, req api.PlanRequest, yes, detach bool) error {
+func (a *app) planAndDeploy(ctx context.Context, product, environment string, req api.PlanRequest, replace int64, yes, detach bool) error {
 	if err := checkNames(product, environment); err != nil {
 		return err
 	}
@@ -97,5 +108,5 @@ func (a *app) planAndDeploy(ctx context.Context, product, environment string, re
 		a.printNothingToChange(product+"/"+environment, nothing)
 		return nil
 	}
-	return a.deploy(s, p, yes, detach)
+	return a.deploy(s, p, replace, yes, detach)
 }

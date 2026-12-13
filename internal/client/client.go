@@ -47,10 +47,11 @@ func (c *Client) SetHeader(name, value string) {
 
 // Error is an answer of the master that is not a success.
 type Error struct {
-	Status  int    // the HTTP status
-	Message string // the master's message
-	Reason  string // the master's reason (api.Error.Reason); empty when none
-	Body    []byte // the whole answer, for fields beyond the message
+	Location string // relative location of a fresh plan on conflict
+	Status   int    // the HTTP status
+	Message  string // the master's message
+	Reason   string // the master's reason (api.Error.Reason); empty when none
+	Body     []byte // the whole answer, for fields beyond the message
 }
 
 func (e *Error) Error() string { return fmt.Sprintf("%s (HTTP %d)", e.Message, e.Status) }
@@ -146,7 +147,9 @@ func (c *Client) Send(ctx context.Context, method, path, contentType string, bod
 		return fmt.Errorf("%s %s: read the answer: %w", method, path, err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return answerError(resp.StatusCode, data)
+		e := answerError(resp.StatusCode, data)
+		e.Location = resp.Header.Get("Location")
+		return e
 	}
 	switch raw := out.(type) {
 	case *[]byte:

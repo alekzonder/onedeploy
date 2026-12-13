@@ -229,3 +229,17 @@ func TestPinsApplyToReleaseSources(t *testing.T) {
 		t.Errorf("file: version %s, warnings %q", v, p.Warnings)
 	}
 }
+
+func TestRevalidateChangedActions(t *testing.T) {
+	f := newFixture(t)
+	f.agent(t, "a", map[string]string{"role": "web"}, fakeModule())
+	f.release(t, "1")
+	p := f.build(t, Source{Kind: SourceAuto})
+	if err := f.p.Revalidate(t.Context(), p); err != nil {
+		t.Fatal(err)
+	}
+	f.agent(t, "b", map[string]string{"role": "web"}, fakeModule())
+	if err := f.p.Revalidate(t.Context(), p); err == nil {
+		t.Fatal("approved extra host")
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/alekzonder/onedeploy/internal/api"
 	"github.com/alekzonder/onedeploy/internal/store"
@@ -289,5 +290,54 @@ func TestStatusShowsHoldAndPins(t *testing.T) {
 	if code != 200 || len(all) != 2 || all[1].Environment != "testing" || all[1].Hold == nil || all[1].Pins["dev"] != "12" ||
 		all[1].VerifiedRelease != 4 || all[0].Hold != nil || all[0].Pins != nil {
 		t.Errorf("list: %d %s", code, body)
+	}
+}
+
+func TestHoldRunningDeployment(t *testing.T) {
+	for _, manual := range []bool{false, true} {
+		e := newEnv(t)
+		runner := e.withDeployRunner()
+		runner.holdAll()
+		h := helloOf("web1", crafterTesting)
+		h.Instance = "web-host"
+		if err := e.st.UpsertAgent(h, e.clock.Now()); err != nil {
+			t.Fatal(err)
+		}
+		envs := e.s.cfg.Products["crafter"].Environments
+		env := envs["testing"]
+		env.Retry = api.RetryPolicy{Enabled: true, Timeout: time.Hour, Intervals: []time.Duration{time.Minute}, NotifyAfter: time.Minute, RemindEvery: time.Hour}
+		envs["testing"] = env
+		p, err := e.st.Plan(e.readyPlan(0, "12"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.Actions[0].Instance = h.Instance
+		p.Auto = !manual
+		id, err := e.st.AddPlan(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		code, body := e.apply(id)
+		if code != 202 {
+			t.Fatalf("apply: %d %s", code, body)
+		}
+		var dep api.Deployment
+		decode(t, body, &dep)
+		select {
+		case <-runner.waiting:
+		case <-time.After(5 * time.Second):
+			t.Fatal("no step started")
+		}
+		e.hold(e.user, "drain", api.HoldResult{DeploymentID: dep.ID, By: "alice", Reason: "drain"})
+		e.hold(e.user, "again", api.HoldResult{DeploymentID: dep.ID, By: "alice", Reason: "drain", Already: true})
+		if q := e.resume(false); !q.Hold || q.DeploymentID != dep.ID || q.Resumed {
+			t.Fatal(q)
+		}
+		if a := e.resume(true); !a.Resumed || a.Hold != manual || a.DeploymentID != dep.ID {
+			t.Fatal(a)
+		}
+		if st := e.envState(); st.Hold != manual {
+			t.Fatal(st)
+		}
 	}
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/alekzonder/onedeploy/internal/api"
 	"github.com/alekzonder/onedeploy/internal/deployer"
+	"github.com/alekzonder/onedeploy/internal/planner"
 	"github.com/alekzonder/onedeploy/internal/server/config"
 	"github.com/alekzonder/onedeploy/internal/store"
 )
@@ -50,7 +51,25 @@ func (s *Server) applyPlan(c *call) (any, error) {
 		return nil, err
 	}
 	c.pair = &api.Pair{Product: p.Product, Environment: p.Environment}
-	d, err := s.deployer.Start(p.ID, c.tok.Name)
+	var d *api.Deployment
+	if q := c.r.URL.Query(); q.Has("replace") {
+		old, errID := positive("replace", q.Get("replace"))
+		if errID != nil {
+			return nil, errID
+		}
+		if len(q["replace"]) != 1 || p.RetryOf != 0 {
+			return nil, errorf(http.StatusBadRequest, "replace needs one deployment and cannot be used with retry")
+		}
+		ctx, cancel := context.WithTimeout(c.r.Context(), s.cfg.CheckTimeout+s.planGrace)
+		defer cancel()
+		d, err = s.deployer.Replace(ctx, p.ID, int64(old), c.tok.Name, false)
+	} else {
+		d, err = s.deployer.Start(p.ID, c.tok.Name)
+	}
+	var changed *planner.ChangedPlanError
+	if errors.As(err, &changed) {
+		c.w.Header().Set("Location", fmt.Sprintf("/api/v1/plans/%d", changed.PlanID))
+	}
 	switch {
 	case errors.Is(err, deployer.ErrGate), errors.Is(err, deployer.ErrNotReady), errors.Is(err, deployer.ErrStale), errors.Is(err, store.ErrBusy):
 		return nil, errorf(http.StatusConflict, "%s", err.Error())
@@ -63,6 +82,9 @@ func (s *Server) applyPlan(c *call) (any, error) {
 	}
 	c.status = http.StatusAccepted
 	c.detail = fmt.Sprintf("deployment %d of plan %d started", d.ID, p.ID)
+	if d.Replaces != 0 {
+		c.detail += fmt.Sprintf("; replaced deployment %d", d.Replaces)
+	}
 	if d.HoldSet != nil {
 		c.detail += "; hold set: " + d.HoldSet.Reason
 	}

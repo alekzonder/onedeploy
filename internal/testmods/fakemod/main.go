@@ -94,15 +94,18 @@ func begin(cmd string, req module.Request, log io.Writer) (p params, failure *mo
 	if err := module.DecodeParams(req.Params, &p); err != nil {
 		return p, module.Errorf("%v", err)
 	}
-	if err := os.MkdirAll(req.Dir, 0o755); err != nil {
-		return p, module.Errorf("%v", err)
+	// A verification after remove must not recreate the service directory.
+	if _, err := os.Stat(req.Dir); cmd != "status" || !os.IsNotExist(err) {
+		if err := os.MkdirAll(req.Dir, 0o755); err != nil {
+			return p, module.Errorf("%v", err)
+		}
+		f, err := os.OpenFile(filepath.Join(req.Dir, "calls"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if err != nil {
+			return p, module.Errorf("%v", err)
+		}
+		fmt.Fprintf(f, "%s %s %s\n", cmd, unit, req.Artifact.Version)
+		f.Close()
 	}
-	f, err := os.OpenFile(filepath.Join(req.Dir, "calls"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-	if err != nil {
-		return p, module.Errorf("%v", err)
-	}
-	fmt.Fprintf(f, "%s %s %s\n", cmd, unit, req.Artifact.Version)
-	f.Close()
 	if p.Grandchild {
 		hb := exec.Command(os.Args[0], "heartbeat", filepath.Join(req.Dir, "heartbeat"))
 		if err := hb.Start(); err != nil {

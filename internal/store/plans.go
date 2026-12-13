@@ -10,7 +10,7 @@ import (
 	"github.com/alekzonder/onedeploy/internal/api"
 )
 
-const planColumns = `id, product, environment, source, status, base_revision, target, actions, checks, warnings, created, by_name, deployment_id, auto`
+const planColumns = `id, product, environment, source, status, base_revision, target, actions, checks, warnings, created, by_name, deployment_id, auto, retry_of, replaces`
 
 // AddPlan stores a plan, sets p.ID and returns it. A zero Created is the
 // store's clock.
@@ -44,10 +44,10 @@ func (s *Store) AddPlan(p *api.Plan) (int64, error) {
 		p.Created = s.now()
 	}
 	p.Created = p.Created.UTC().Truncate(time.Second)
-	res, err := s.db.Exec(`INSERT INTO plans(product, environment, source, status, base_revision, target, actions, checks, warnings, created, by_name, deployment_id, auto)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	res, err := s.db.Exec(`INSERT INTO plans(product, environment, source, status, base_revision, target, actions, checks, warnings, created, by_name, deployment_id, auto, retry_of, replaces)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		p.Product, p.Environment, p.Source, p.Status, p.BaseRevision, target, cols[0], cols[1], cols[2],
-		formatTime(p.Created), p.By, nullInt64(p.DeploymentID), p.Auto)
+		formatTime(p.Created), p.By, nullInt64(p.DeploymentID), p.Auto, p.RetryOf, p.Replaces)
 	if err != nil {
 		return 0, fmt.Errorf("%s: %w", what, err)
 	}
@@ -64,7 +64,7 @@ func scanPlan(r scanner) (api.Plan, error) {
 		depl                                      sql.NullInt64
 	)
 	if err := r.Scan(&p.ID, &p.Product, &p.Environment, &p.Source, &p.Status, &p.BaseRevision,
-		&target, &actions, &checks, &warnings, &create, &p.By, &depl, &p.Auto); err != nil {
+		&target, &actions, &checks, &warnings, &create, &p.By, &depl, &p.Auto, &p.RetryOf, &p.Replaces); err != nil {
 		return api.Plan{}, err
 	}
 	what := fmt.Sprintf("plan %d", p.ID)

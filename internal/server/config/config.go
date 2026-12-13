@@ -16,6 +16,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/alekzonder/onedeploy/internal/api"
 	"github.com/alekzonder/onedeploy/internal/configfile"
 	"github.com/alekzonder/onedeploy/internal/names"
 	"github.com/alekzonder/onedeploy/internal/registry"
@@ -54,7 +55,7 @@ const (
 // NotifyKinds are the kinds of notifications, the values of notify.on;
 // an absent on is all of them.
 var NotifyKinds = []string{"release-failed", "plan-ready", "plan-failed", "apply-succeeded", "apply-failed",
-	"agent-offline", "agent-online"}
+	"apply-recovering", "apply-superseded", "agent-offline", "agent-online"}
 
 // Deploy modes of an environment.
 const (
@@ -205,12 +206,14 @@ type Registry struct {
 
 // Environment is one environment of a product.
 type Environment struct {
+	Retry               api.RetryPolicy
 	RequireDeployConfig bool
 	Deploy              string // auto or approve
 	After               string // another environment of the same product
 }
 
 type rawConfig struct {
+	Retry        rawRetry    `yaml:"retry"`
 	Listen       string      `yaml:"listen"`
 	TLS          *TLS        `yaml:"tls"`
 	Paths        rawPaths    `yaml:"paths"`
@@ -226,9 +229,10 @@ type rawConfig struct {
 		Release      yaml.Node    `yaml:"release"`
 		Registry     *rawRegistry `yaml:"registry"`
 		Environments map[string]struct {
-			Deploy              string `yaml:"deploy"`
-			After               string `yaml:"after"`
-			RequireDeployConfig bool   `yaml:"require_deploy_config"`
+			Retry               rawRetry `yaml:"retry"`
+			Deploy              string   `yaml:"deploy"`
+			After               string   `yaml:"after"`
+			RequireDeployConfig bool     `yaml:"require_deploy_config"`
 		} `yaml:"environments"`
 	} `yaml:"products"`
 }
@@ -518,6 +522,10 @@ func (c *Config) Warnings() []string {
 }
 
 func (c *Config) setProducts(raw *rawConfig, dir string) error {
+	retry, err := raw.Retry.policy(defaultRetry())
+	if err != nil {
+		return err
+	}
 	c.Products = map[string]Product{}
 	for _, pn := range slices.Sorted(maps.Keys(raw.Products)) {
 		rp := raw.Products[pn]
@@ -544,7 +552,11 @@ func (c *Config) setProducts(raw *rawConfig, dir string) error {
 			if re.RequireDeployConfig && reg.Description == "" {
 				return fmt.Errorf("product %q, environment %q: require_deploy_config needs registry.description", pn, en)
 			}
-			e := Environment{Deploy: re.Deploy, After: re.After, RequireDeployConfig: re.RequireDeployConfig}
+			policy, err := re.Retry.policy(retry)
+			if err != nil {
+				return fmt.Errorf("product %q, environment %q: %w", pn, en, err)
+			}
+			e := Environment{Retry: policy, Deploy: re.Deploy, After: re.After, RequireDeployConfig: re.RequireDeployConfig}
 			switch e.Deploy {
 			case "":
 				e.Deploy = DeployApprove

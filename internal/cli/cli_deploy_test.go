@@ -353,3 +353,73 @@ func TestDeploymentAndLogNameTheUnit(t *testing.T) {
 		t.Errorf("apply: %d\n%s", code, out)
 	}
 }
+
+func TestCLIRecovery(t *testing.T) {
+	at := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	end, next := at.Add(time.Hour), at.Add(time.Minute)
+	rec := &api.Recovery{
+		Attempt: 2, PausedAt: &at, PauseBy: "alice", PauseReason: "migration",
+		LastError: "agent offline", Deadline: &end, NextAttempt: &next,
+		Units:   []api.UnitProgress{{Status: "failed", Agent: "a", Service: "dev", Slot: "2", Serving: 1, Wanted: 2}},
+		History: []api.Attempt{{Number: 1, Error: "bad image", Steps: []api.Step{{TaskID: 111}}}},
+	}
+	var status, show bytes.Buffer
+	if err := printEnvironmentStatus(&status, api.EnvironmentStatus{DeploymentID: 44, Recovery: rec, Hold: &api.Hold{By: "bob", Reason: "manual retry"}}); err != nil {
+		t.Fatal(err)
+	}
+	a := app{stdout: &show}
+	if err := a.printDeployment(&api.Deployment{ID: 44, RetryOf: 35, Recovery: rec, Status: "running", Steps: []api.Step{{TaskID: 222}}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{status.String(), show.String()} {
+		for _, want := range []string{"attempt 2", "agent offline", "paused", "migration", "next retry in 1m", "time left 1h", "failed", "dev@2", "1/2"} {
+			if !strings.Contains(s, want) {
+				t.Errorf("missing %q in %s", want, s)
+			}
+		}
+	}
+	if !strings.Contains(status.String(), "manual retry") {
+		t.Error(status.String())
+	}
+	for _, want := range []string{"attempt 1", "bad image", "111", "222", "retry of 35"} {
+		if !strings.Contains(show.String(), want) {
+			t.Errorf("missing %q in %s", want, show.String())
+		}
+	}
+}
+
+func TestCLIRecoveryFollowAndResume(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/products/crafter/environments/testing/resume":
+			_ = json.NewEncoder(w).Encode(api.ResumeResult{DeploymentID: 44, Resumed: true, Hold: true})
+		case "/api/v1/deployments/44/log":
+			var page api.DeploymentLog
+			switch r.URL.Query().Get("after") {
+			case "0":
+				page.Lines = []api.DeploymentLogLine{{Seq: 1, Text: "attempt 1 failed"}, {Seq: 2, Text: "paused"}}
+			case "2":
+				page.Lines = []api.DeploymentLogLine{{Seq: 3, Text: "resumed"}, {Seq: 4, Text: "attempt 2 applied"}}
+				page.Finished = true
+			default:
+				http.Error(w, "bad cursor", http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(page)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ts.Close()
+	t.Setenv("ONEDEPLOY_SERVER", ts.URL)
+	t.Setenv("ONEDEPLOY_TOKEN", "od_test")
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	var out, errs bytes.Buffer
+	if code := Execute([]string{"logs", "44", "-f"}, strings.NewReader(""), &out, &errs); code != 0 || withoutTimes(out.String()) != "T  attempt 1 failed\nT  paused\nT  resumed\nT  attempt 2 applied\n" {
+		t.Fatalf("logs: %d %q %q", code, out.String(), errs.String())
+	}
+	out.Reset()
+	if code := Execute([]string{"resume", "crafter", "testing", "--yes"}, strings.NewReader(""), &out, &errs); code != 0 || !strings.Contains(out.String(), "deployment 44 resumed\nautomation stays on hold") {
+		t.Fatalf("resume: %d %q %q", code, out.String(), errs.String())
+	}
+}

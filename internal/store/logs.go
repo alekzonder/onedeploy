@@ -197,7 +197,7 @@ func (s *Store) DeleteLogsBefore(t time.Time) (int64, error) {
 func (s *Store) DeleteTasksBefore(t time.Time) (int64, error) {
 	cutoff := formatTime(t)
 	return s.deleteBatches("delete old tasks", `DELETE FROM tasks WHERE id IN (SELECT id FROM tasks
-		WHERE status IN ('`+TaskDone+`', '`+TaskFailed+`') AND finished IS NOT NULL AND finished < ?
+		WHERE unconfirmed=0 AND status IN ('`+TaskDone+`', '`+TaskFailed+`') AND finished IS NOT NULL AND finished < ?
 		AND (deployment_id IS NULL OR deployment_id IN (`+finishedBefore+`)) LIMIT ?)`, cutoff, cutoff)
 }
 

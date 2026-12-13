@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/alekzonder/onedeploy/internal/api"
 	"github.com/alekzonder/onedeploy/pkg/module"
@@ -323,5 +324,77 @@ func TestRollbackPicksWithoutComparingKept(t *testing.T) {
 	p := e.rollbackPlan(0)
 	if p.Source != "rollback to 1" || devVersion(p) != "7" {
 		t.Fatalf("plan: source %q, version %q", p.Source, devVersion(p))
+	}
+}
+
+func TestRetryCannotUndoLaterSuccess(t *testing.T) {
+	e := newEnv(t)
+	e.withRunner()
+	run := e.withDeployRunner()
+	e.register("web1", crafterTesting)
+	failed := e.deploy(run, "1", true)
+	e.deploy(run, "2", false)
+	code, body := e.do("POST", plansPath, e.user, map[string]any{"source": "retry", "deployment": failed.ID})
+	if code != 422 || !strings.Contains(string(body), "rollback") {
+		t.Fatalf("%d %s", code, body)
+	}
+}
+
+func TestRetryAlreadyRecovered(t *testing.T) {
+	e := newEnv(t)
+	runner := e.withRunner()
+	run := e.withDeployRunner()
+	e.register("web1", crafterTesting)
+	failed := e.deploy(run, "1", true)
+	svc := mustState(t, devState("1")).Services["dev"]
+	if err := e.st.ReplaceAgentServices("web1", []api.ServiceStatus{{Product: "crafter", Environment: "testing", Service: "dev", Module: svc.Module, Released: &svc, At: e.clock.Now()}}); err != nil {
+		t.Fatal(err)
+	}
+	runner.set("web1", "dev", &module.StatusResponse{Present: true, Converged: true, Version: "1"})
+	d := e.applyRequest(run, api.PlanRequest{Source: "retry", Deployment: failed.ID}, false)
+	if d.Status != "applied" || d.RetryOf != failed.ID || d.Revision != failed.Revision || len(d.Steps) != 0 {
+		t.Fatalf("unexpected retry %+v", d)
+	}
+}
+
+func TestRollbackConfirmsReplacement(t *testing.T) {
+	e := newEnv(t)
+	e.withRunner()
+	run := e.withDeployRunner()
+	e.register("web1", crafterTesting)
+	e.deploy(run, "1", false)
+	e.deploy(run, "2", false)
+	now := e.clock.Now()
+	deadline := now.Add(time.Hour)
+	old := &api.Deployment{PlanID: e.readyPlan(2, "3"), Status: "running", Stage: "prepare", Started: now,
+		Recovery: &api.Recovery{Attempt: 1, Started: now, FirstFailure: &now, PausedAt: &now, Deadline: &deadline, NextAttempt: &deadline,
+			Policy: api.RetryPolicy{Enabled: true, Timeout: time.Hour, Intervals: []time.Duration{time.Minute}, RemindEvery: time.Hour}}}
+	if _, err := e.st.StartDeployment(old); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.s.deployer.Resume(); err != nil {
+		t.Fatal(err)
+	}
+	p := e.rollbackPlan(1)
+	if p.Replaces != old.ID {
+		t.Fatalf("missing replacement id: %+v", p)
+	}
+	if code, _ := e.apply(p.ID); code != 409 {
+		t.Fatalf("unconfirmed replacement: %d", code)
+	}
+	if code, _ := e.do("POST", plansPath, e.user, api.PlanRequest{Source: "retry", Deployment: old.ID}); code != 422 {
+		t.Fatalf("retry of active deployment: %d", code)
+	}
+	path := fmt.Sprintf("/api/v1/plans/%d/apply?replace=%d", p.ID, old.ID)
+	code, body := e.do("POST", path, e.user, nil)
+	if code != 202 {
+		t.Fatalf("%d: %s", code, body)
+	}
+	var d api.Deployment
+	decode(t, body, &d)
+	e.finished(d.ID)
+	previous, err := e.st.Deployment(old.ID)
+	if err != nil || d.Replaces != old.ID || previous.Status != "superseded" || previous.ReplacedBy != d.ID {
+		t.Fatalf("replacement %+v previous %+v err %v", d, previous, err)
 	}
 }

@@ -134,7 +134,12 @@ func newWorld(t *testing.T) *world {
 // newWorldTimeout is newWorld with the master's agent_timeout.
 func newWorldTimeout(t *testing.T, timeout string) *world {
 	t.Helper()
-	w := newMasterYAML(t, "info", shopBody("testing: { deploy: approve }", ""), "", timeout)
+	testing := "testing: { deploy: approve }"
+	if timeout == offlineAgentTimeout {
+		// The scripted release fails immediately and exercises legacy rollback.
+		testing = "testing: { deploy: approve, retry: { enabled: false } }"
+	}
+	w := newMasterYAML(t, "info", shopBody(testing, ""), "", timeout)
 	// The master runs automation; these tests plan and apply by hand, so
 	// both environments are on hold from the start (automation is covered
 	// by TestE2EAutomation) and the plans name their source (--release
@@ -783,7 +788,7 @@ func TestE2EAutomation(t *testing.T) {
 	// debug: the master logs every pass that decides to do nothing, which
 	// is how the test knows automation had its turn before it asserts that
 	// nothing happened.
-	w := newMaster(t, "debug", "testing: { deploy: auto }")
+	w := newMaster(t, "debug", "testing: { deploy: auto, retry: {timeout: 2s, intervals: [100ms, 500ms]} }")
 	w.startAgent("t", "shop/testing")
 	w.startAgent("p", "shop/production")
 	w.waitFor("agents t and p online", func() bool {
