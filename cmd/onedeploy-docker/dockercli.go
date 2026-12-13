@@ -63,6 +63,7 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 
 // repository is the image name without its tag.
 func repository(image string) string {
+	image, _, _ = strings.Cut(image, "@")
 	if i := strings.LastIndex(image, ":"); i > strings.LastIndex(image, "/") {
 		return image[:i]
 	}
@@ -102,6 +103,7 @@ func missing(stderr string) bool {
 
 // inspectJSON is the part of "docker inspect" of a container the module reads.
 type inspectJSON struct {
+	Image        string    `json:"Image"`
 	ID           string    `json:"Id"`
 	Name         string    `json:"Name"`
 	Created      time.Time `json:"Created"`
@@ -142,6 +144,7 @@ func (d dockerCLI) Containers(ctx context.Context, project string) ([]container,
 			ID:        r.ID,
 			Name:      strings.TrimPrefix(r.Name, "/"),
 			Image:     r.Config.Image,
+			ImageID:   r.Image,
 			Labels:    r.Config.Labels,
 			State:     r.State.Status,
 			Health:    "none",
@@ -201,6 +204,18 @@ func (d dockerCLI) Remove(ctx context.Context, id string) error {
 		return failure("docker rm "+id, stderr, err)
 	}
 	return nil
+}
+
+func (d dockerCLI) ImageID(ctx context.Context, image string) (string, error) {
+	out, stderr, err := d.run(ctx, "", nil, "image", "inspect", "--format", "{{.Id}}", "--", image)
+	if err != nil {
+		return "", failure("docker image inspect "+image, stderr, err)
+	}
+	id := strings.TrimSpace(out)
+	if !digestRe.MatchString(id) {
+		return "", fmt.Errorf("cannot read image ID for %s", image)
+	}
+	return id, nil
 }
 
 func (d dockerCLI) Pull(ctx context.Context, image string, log io.Writer) error {
@@ -298,6 +313,15 @@ func (d dockerCLI) inspectPulled(ctx context.Context, image string) (remoteImage
 		return remoteImage{}, fmt.Errorf("cannot read docker image inspect: %w", err)
 	}
 	img := remoteImage{Labels: doc.Config.Labels}
+	if _, digest, ok := strings.Cut(image, "@"); ok {
+		for _, rd := range doc.RepoDigests {
+			if rd == image {
+				img.Digest = digest
+				break
+			}
+		}
+		return img, nil
+	}
 	repo := repository(image)
 	for _, rd := range doc.RepoDigests {
 		name, digest, ok := strings.Cut(rd, "@")
@@ -308,10 +332,9 @@ func (d dockerCLI) inspectPulled(ctx context.Context, image string) (remoteImage
 	return img, nil
 }
 
-// LocalImages lists the local tags of ref, newest first; untagged images
-// are left out.
+// LocalImages lists tags and digest-only references, newest first.
 func (d dockerCLI) LocalImages(ctx context.Context, ref string) ([]string, error) {
-	out, stderr, err := d.run(ctx, "", nil, "image", "ls", "--format", "{{.Tag}} {{.CreatedAt}}", "--", ref)
+	out, stderr, err := d.run(ctx, "", nil, "image", "ls", "--digests", "--format", "{{.Tag}} {{.Digest}} {{.CreatedAt}}", "--", ref)
 	if err != nil {
 		return nil, failure("docker image ls "+ref, stderr, err)
 	}
@@ -321,15 +344,23 @@ func (d dockerCLI) LocalImages(ctx context.Context, ref string) ([]string, error
 	}
 	var images []local
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-		tag, created, ok := strings.Cut(strings.TrimSpace(line), " ")
-		if !ok || tag == "<none>" {
+		tag, rest, _ := strings.Cut(strings.TrimSpace(line), " ")
+		digest, created, ok := strings.Cut(rest, " ")
+		if !ok {
 			continue
+		}
+		image := ref + ":" + tag
+		if tag == "<none>" {
+			if !digestRe.MatchString(digest) {
+				continue
+			}
+			image = ref + "@" + digest
 		}
 		t, err := time.Parse("2006-01-02 15:04:05 -0700 MST", created)
 		if err != nil {
 			return nil, fmt.Errorf("cannot read docker image ls: %q: %w", line, err)
 		}
-		images = append(images, local{image: ref + ":" + tag, created: t})
+		images = append(images, local{image: image, created: t})
 	}
 	sort.SliceStable(images, func(i, j int) bool { return images[i].created.After(images[j].created) })
 	names := make([]string, len(images))
@@ -339,15 +370,32 @@ func (d dockerCLI) LocalImages(ctx context.Context, ref string) ([]string, error
 	return names, nil
 }
 
-// UsedImages lists the image of every container of the host.
+// docker ps can print a mutable tag even when another reference points to
+// the same image. Inspect every container for the ID it actually uses.
 func (d dockerCLI) UsedImages(ctx context.Context) (map[string]bool, error) {
-	out, stderr, err := d.run(ctx, "", nil, "ps", "-a", "--format", "{{.Image}}")
+	out, stderr, err := d.run(ctx, "", nil, "ps", "-a", "-q", "--no-trunc")
 	if err != nil {
 		return nil, failure("docker ps", stderr, err)
 	}
+	ids := strings.Fields(out)
 	used := map[string]bool{}
-	for _, image := range strings.Fields(out) {
-		used[image] = true
+	if len(ids) == 0 {
+		return used, nil
+	}
+	args := []string{"container", "inspect", "--format", "{{.Image}}", "--"}
+	out, stderr, err = d.run(ctx, "", nil, append(args, ids...)...)
+	if err != nil {
+		return nil, failure("docker container inspect", stderr, err)
+	}
+	images := strings.Fields(out)
+	if len(images) != len(ids) {
+		return nil, errors.New("incomplete docker container inspect result")
+	}
+	for _, id := range images {
+		if !digestRe.MatchString(id) {
+			return nil, errors.New("cannot read container image ID")
+		}
+		used[id] = true
 	}
 	return used, nil
 }

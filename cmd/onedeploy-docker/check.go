@@ -29,7 +29,7 @@ func check(ctx context.Context, e engine, req module.Request, log io.Writer) mod
 	if err != nil {
 		return module.CheckResponse{Error: module.Errorf("%v", err)}
 	}
-	image := req.Artifact.Ref + ":" + req.Artifact.Version
+	image := imageName(req.Artifact)
 	fmt.Fprintf(log, "inspect %s\n", image)
 	img, err := e.Inspect(ctx, image)
 	switch {
@@ -37,6 +37,9 @@ func check(ctx context.Context, e engine, req module.Request, log io.Writer) mod
 		return module.CheckResponse{Missing: true, Error: module.Errorf("image %s does not exist", image)}
 	case err != nil:
 		return module.CheckResponse{Error: module.Errorf("cannot read %s: %v", image, err)}
+	}
+	if d := req.Artifact.Digest; d != "" && img.Digest != d {
+		return module.CheckResponse{Error: module.Errorf("image %s: unexpected digest %q", image, img.Digest)}
 	}
 	return module.CheckResponse{
 		Artifact: &module.Artifact{

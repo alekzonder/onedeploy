@@ -28,6 +28,38 @@ when the file has the top-level keys `format` and `artifacts`; a release
 without `artifacts` must be named with `--kind release`, otherwise it is read
 as a product file and the error is about unknown keys.
 
+## Complete deploy-config
+
+For [strict environments](/configuration#complete-deploy-config), the
+description image published last by onebuilder carries both
+`/.onedeploy.yaml` and the JSON label `io.onebuilder.release.v1`.
+The label names the clean source revision (`revision`, a full Git ID)
+and an `images` array sorted by `ref`. Each entry has the registry
+repository `ref`, a string `version` and the registry manifest `digest`
+(`sha256:` and 64 lowercase hex digits). Include each active image
+exactly once, including fixed versions. Shared images may serve
+several services. An unchanged image can come from an older commit.
+
+The master checks the description, version tags, labels and digests.
+It uses the versions declared in this image even while service
+`latest` tags are moving. It records the proof with the release in
+SQLite (schema 6). A repeated description version is idempotent.
+A changed digest under the same version is rejected. The master verifies
+the recorded tags again before deployment. An earlier approved release
+can proceed while the following build is incomplete.
+
+When every environment is strict, the registry is the only source.
+For a mix of ordinary and strict environments, ordinary environments
+can still use legacy releases until the first verified manifest.
+After that, removing the label cannot restore legacy intake.
+Unverified history never becomes eligible for a strict environment.
+The standard report and timeout rules below apply to legacy intake only.
+
+`release next` and `status` show the reason and start time for a pending
+manifest. The next-release API includes this text in `manifest_wait`.
+A report can explain a failed build, but neither an absent report
+nor a late report overrides a valid manifest.
+
 ## A complete example
 
 This is `examples/release.yaml`:
@@ -363,6 +395,10 @@ report again`. A `publisher` token may send only this, and only for its own
 product.
 
 ## When a release is made
+
+The following timing rules apply to the default mode. With a
+[complete deploy-config](#complete-deploy-config), verification of the
+manifest determines readiness and the wait controls warnings only.
 
 With `release: auto` the master makes a release by itself after a look
 that read the set, when the set is ready (not equal to the last release,

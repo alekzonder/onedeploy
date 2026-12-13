@@ -31,12 +31,16 @@ var envKeyRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 var (
 	imageNameRe = regexp.MustCompile(`^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)*(?::[0-9]+)?/)?` +
 		`[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*$`)
+	digestRe   = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 	imageTagRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
 )
 
 // checkImage refuses a ref or version that docker would not read as an
 // image name and tag.
 func checkImage(a module.Artifact) error {
+	if a.Digest != "" && !digestRe.MatchString(a.Digest) {
+		return fmt.Errorf("artifact.digest must be a sha256 digest")
+	}
 	if !imageNameRe.MatchString(a.Ref) {
 		return fmt.Errorf("artifact.ref %q is not a valid image name", a.Ref)
 	}
@@ -44,6 +48,13 @@ func checkImage(a module.Artifact) error {
 		return fmt.Errorf("artifact.version %q is not a valid image tag", a.Version)
 	}
 	return nil
+}
+
+func imageName(a module.Artifact) string {
+	if a.Digest != "" {
+		return a.Ref + "@" + a.Digest
+	}
+	return a.Ref + ":" + a.Version
 }
 
 // rendered is the files of one service's compose project.
@@ -99,7 +110,10 @@ func render(req module.Request, p Params) (rendered, error) {
 	// The revision belongs to the image version and may be unknown at one
 	// time and known at another; it must not recreate containers.
 	envFile := envFileName(env)
-	forHash, err := composeText(req, p, envFile, "", "")
+	// Existing tag-based releases keep their hash. Image identity is checked separately.
+	config := req
+	config.Artifact.Digest = ""
+	forHash, err := composeText(config, p, envFile, "", "")
 	if err != nil {
 		return rendered{}, err
 	}
@@ -187,7 +201,7 @@ func composeText(req module.Request, p Params, envFile, revision, hash string) (
 	}
 
 	app := map[string]any{
-		"image":             req.Artifact.Ref + ":" + req.Artifact.Version,
+		"image":             imageName(req.Artifact),
 		"restart":           "unless-stopped",
 		"env_file":          []any{map[string]any{"path": "./" + envFile, "format": "raw"}},
 		"stop_grace_period": dur(p.StopGrace),

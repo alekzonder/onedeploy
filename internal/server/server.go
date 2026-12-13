@@ -181,11 +181,12 @@ func New(cfg *config.Config, st *store.Store, log *slog.Logger, opts ...Option) 
 	s.setUpNotify()
 	s.lifetime, s.endLifetime = context.WithCancel(context.Background())
 	s.deployer = deployer.New(s.lifetime, st, deployRunner{s}, stepTimeout, func() time.Time { return s.queue.Now() }, log).
-		WithSecretsPath(secretsPath(cfg))
+		WithSecretsPath(secretsPath(cfg)).WithGate(s.planner().CheckStart)
 	s.setUpAutomation()
 	s.watcher = intake.NewWatcher(st, cfg, log)
 	s.watcher.OnRelease(func(product string, row store.ReleaseRow) { s.releaseAccepted(product, row.Number) })
 	s.watcher.OnUnusable(s.releaseFailed)
+	s.watcher.OnManifestWait(s.manifestWait)
 	s.routes = s.routeTable()
 	return s
 }

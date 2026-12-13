@@ -2589,6 +2589,10 @@
         "type": "object",
         "description": "An artifact of a service in a state.",
         "properties": {
+          "digest": {
+            "type": "string",
+            "description": "The immutable image digest required for this version."
+          },
           "ref": {
             "type": "string",
             "description": "Where the artifact is, such as an image reference without a tag."
@@ -3240,6 +3244,10 @@
         "type": "object",
         "description": "A deploy module installed on a host (module protocol).",
         "properties": {
+          "digests": {
+            "type": "boolean",
+            "description": "The module selects images by digest and verifies live image identity."
+          },
           "protocol": {
             "type": "integer",
             "description": "The module protocol version."
@@ -3643,6 +3651,10 @@
             "format": "date-time",
             "description": "When the set shown was read; absent before the first look."
           },
+          "manifest_wait": {
+            "type": "string",
+            "description": "The reason a complete deploy-config is pending and when the wait started."
+          },
           "registry_error": {
             "type": "string",
             "description": "Why the newest look failed; the set shown is then the one read before."
@@ -3891,6 +3903,10 @@
         "type": "object",
         "description": "An earlier version of a service with keep_versions that runs beside the current one.",
         "properties": {
+          "digest": {
+            "type": "string",
+            "description": "The immutable image digest required for this earlier version."
+          },
           "version": {
             "type": "string",
             "description": "The version of the artifact."
@@ -4015,6 +4031,10 @@
         "type": "object",
         "description": "The state of one environment: every service and how it is deployed.",
         "properties": {
+          "verified_release": {
+            "type": "integer",
+            "description": "The release verified by the master. Omitted from YAML state files."
+          },
           "format": {
             "type": "integer",
             "description": "The format of the document: 1."
@@ -4067,6 +4087,10 @@
         "type": "object",
         "description": "A module's answer to status.",
         "properties": {
+          "digest": {
+            "type": "string",
+            "description": "The requested image digest verified on every converged instance."
+          },
           "present": {
             "type": "boolean"
           },
@@ -4202,9 +4226,14 @@
               "prepare",
               "release",
               "remove",
-              "status"
+              "status",
+              "digest-check",
+              "digest-prepare",
+              "digest-release",
+              "digest-remove",
+              "digest-status"
             ],
-            "description": "The module command."
+            "description": "The module command, prefixed with digest- when the task requires image verification."
           },
           "product": {
             "type": "string"

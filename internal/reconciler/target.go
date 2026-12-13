@@ -68,7 +68,7 @@ func (r *Reconciler) pass(ctx context.Context, pair api.Pair) bool {
 		return false
 	}
 	pctx, cancel := context.WithTimeout(ctx, r.planBound)
-	plan, err := r.pl.Prepare(pctx, pair.Product, pair.Environment, planner.Source{Kind: planner.SourceAuto}, By)
+	plan, err := r.pl.Prepare(pctx, pair.Product, pair.Environment, planner.Source{Kind: planner.SourceAuto, Release: eligible}, By)
 	cancel()
 	if err != nil {
 		retry := r.prepareFailed(ctx, log, pair, err)
@@ -118,6 +118,9 @@ func (r *Reconciler) prepareFailed(ctx context.Context, log *slog.Logger, pair a
 	case errors.As(err, &na):
 		log.Info("automation: the agents did not answer; the plan is tried again", "agents", strings.Join(na.Agents, ","))
 		r.setWaiting(pair, r.noAnswer(na.Agents))
+		return true
+	case errors.Is(err, planner.ErrRegistry):
+		r.setWaiting(pair, oneLine(err.Error()))
 		return true
 	case errors.As(err, &pe):
 		log.Warn("automation: the target cannot be planned", "error", err)
@@ -332,6 +335,9 @@ func (r *Reconciler) start(pair api.Pair, plan *api.Plan) error {
 	defer mu.Unlock()
 	_, err := r.dp.StartAuto(plan.ID, By)
 	switch {
+	case errors.Is(err, deployer.ErrGate):
+		r.setWaiting(pair, oneLine(err.Error()))
+		return err
 	case errors.Is(err, store.ErrHeld), errors.Is(err, store.ErrBusy), errors.Is(err, deployer.ErrStale), errors.Is(err, deployer.ErrNotReady):
 		r.log.Info("automation: the plan was not applied: the environment changed", "product", pair.Product,
 			"environment", pair.Environment, "plan", plan.ID, "reason", err.Error())

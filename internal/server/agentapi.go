@@ -147,6 +147,10 @@ func (s *Server) pollTask(c *call) (any, error) {
 		c.status = http.StatusNoContent
 		return nil, nil
 	}
+	// An older agent must reject the command even if it ignores new JSON fields.
+	if t.Spec != nil && t.Spec.Artifact.Digest != "" {
+		t.Kind = "digest-" + t.Kind
+	}
 	return t, nil
 }
 

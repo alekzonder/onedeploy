@@ -67,6 +67,33 @@ names another. `onedeploy server validate` checks it.
 | `products.<product>.registry.ca_file` | path | the system's CAs | A PEM CA of that registry's certificate, https only (`registry.ca_file is only for https; <ref> is on a loopback host, reached by http`). |
 | `products.<product>.environments.<environment>.deploy` | `auto`, `approve` | `approve` | Whether [automation](/automation#auto-and-approve) applies its plans or leaves them for `onedeploy apply`. |
 | `products.<product>.environments.<environment>.after` | environment | none | The environment gets only releases [verified](/automation#after-and-the-verified-release) on this one; no cycles. |
+| `products.<product>.environments.<environment>.require_deploy_config` | boolean | false | Require a [complete deploy-config](/configuration#complete-deploy-config) before deploying. Requires `registry.description`. |
+
+### Complete deploy-config
+
+Set `require_deploy_config: true` for each environment that must receive only
+a complete [versioned manifest](/release-document#complete-deploy-config).
+Use onebuilder 0.4.0 or later with `release_manifest: true` on its final Docker
+build. Upgrade the master, agents and Docker modules together before switching
+on the option. Keep existing products on the default until their builder is ready.
+
+```yaml
+products:
+  crafter:
+    release: auto
+    registry:
+      description: registry.example.org/crafter/deploy-config
+      wait: 20m
+    environments:
+      testing: {deploy: auto, require_deploy_config: true}
+      production: {deploy: approve, after: testing, require_deploy_config: true}
+```
+
+With this configuration `registry.wait` controls the warning delay.
+No timeout, report or manual approval can substitute for the manifest.
+A previous release without proof stays in history. Existing containers
+remain in place until an eligible plan is applied. Explicit approval in
+production still applies.
 
 ## agent.yaml
 

@@ -28,7 +28,7 @@ const (
 type Source struct {
 	// Kind is auto, latest, release, revision, file or retry.
 	Kind string
-	// Release is the number of the release, for Kind release.
+	// Release names an explicit release or freezes the eligible release for one automation pass.
 	Release int
 	// Revision is the number of the revision, for Kind revision.
 	Revision int
@@ -51,13 +51,21 @@ type target struct {
 // target reads the target of the source. desired is the desired revision
 // of the pair; nil before the first.
 func (p *Planner) target(product, environment string, src Source, desired *store.RevisionRow) (*target, error) {
+	cfg := p.cfg.Products[product].Environments[environment]
+	if cfg.RequireDeployConfig && src.Kind == SourceFile {
+		return nil, cannotPlan("%s/%s requires a verified deploy-config; a state file cannot be applied", product, environment)
+	}
 	var (
 		t   *target
 		err error
 	)
 	switch src.Kind {
 	case SourceAuto:
-		t, err = p.fromAuto(product, environment)
+		if src.Release > 0 {
+			t, err = p.fromRelease(product, environment, src.Release)
+		} else {
+			t, err = p.fromAuto(product, environment)
+		}
 	case SourceLatest:
 		t, err = p.fromLatest(product, environment)
 	case SourceRelease:
@@ -73,6 +81,15 @@ func (p *Planner) target(product, environment string, src Source, desired *store
 	}
 	if err != nil {
 		return nil, err
+	}
+	if cfg.RequireDeployConfig && cfg.After != "" && src.Kind != SourceRevision && src.Kind != SourceRetry {
+		n, err := p.Eligible(product, environment)
+		if err != nil {
+			return nil, err
+		}
+		if n == 0 || n != t.state.VerifiedRelease {
+			return nil, cannotPlan("the release must be verified on %s before %s", cfg.After, environment)
+		}
 	}
 	t.state.Revision, t.state.Source = 0, t.source
 	switch src.Kind {
@@ -91,14 +108,21 @@ func (p *Planner) target(product, environment string, src Source, desired *store
 // the product, for one with after the last release verified on that
 // environment.
 func (p *Planner) Eligible(product, environment string) (int, error) {
-	if after := p.cfg.Products[product].Environments[environment].After; after != "" {
+	cfg := p.cfg.Products[product].Environments[environment]
+	if after := cfg.After; after != "" {
 		es, err := p.st.EnvState(product, after)
 		if err != nil {
 			return 0, err
 		}
+		if cfg.RequireDeployConfig && es.VerifiedRelease > 0 {
+			row, err := p.st.Release(product, es.VerifiedRelease)
+			if err != nil || row == nil || row.Proof == nil {
+				return 0, err
+			}
+		}
 		return es.VerifiedRelease, nil
 	}
-	row, err := p.st.LatestRelease(product)
+	row, err := p.latest(product, environment)
 	if err != nil || row == nil {
 		return 0, err
 	}
@@ -180,8 +204,15 @@ func numberAfter(source, prefix string) (int, bool) {
 	return n, true
 }
 
+func (p *Planner) latest(product, environment string) (*store.ReleaseRow, error) {
+	if p.cfg.Products[product].Environments[environment].RequireDeployConfig {
+		return p.st.LatestProvenRelease(product, 0)
+	}
+	return p.st.LatestRelease(product)
+}
+
 func (p *Planner) fromLatest(product, environment string) (*target, error) {
-	row, err := p.st.LatestRelease(product)
+	row, err := p.latest(product, environment)
 	if err != nil {
 		return nil, err
 	}
@@ -213,9 +244,30 @@ func (p *Planner) derive(row *store.ReleaseRow, environment string) (*target, er
 	if err != nil {
 		return nil, err
 	}
-	st, err := state.Derive(rel, row.Number, environment, pins)
+	strict := p.cfg.Products[row.Product].Environments[environment].RequireDeployConfig
+	overrides := pins
+	if strict {
+		if row.Proof == nil {
+			return nil, cannotPlan("release %d has no verified deploy-config", row.Number)
+		}
+		overrides = nil
+	}
+	st, err := state.Derive(rel, row.Number, environment, overrides)
 	if err != nil {
 		return nil, cannotPlan("release %d of %s: %v", row.Number, row.Product, err)
+	}
+	if strict {
+		st.VerifiedRelease = row.Number
+		for name, svc := range st.Services {
+			if v, ok := pins[name]; ok && v != svc.Artifact.Version {
+				return nil, cannotPlan("pin of service %s conflicts with verified release %d; remove the pin", name, row.Number)
+			}
+			svc.Artifact.Digest = row.Proof.Digests[svc.Artifact.Ref]
+			if svc.Artifact.Digest == "" {
+				return nil, cannotPlan("service %s has no verified digest", name)
+			}
+			st.Services[name] = svc
+		}
 	}
 	return &target{
 		state:    st,
@@ -264,6 +316,12 @@ func (p *Planner) fromRevision(product, environment string, number int) (*target
 	}
 	if row == nil {
 		return nil, notFound("revision %d of %s/%s does not exist", number, product, environment)
+	}
+	if p.cfg.Products[product].Environments[environment].RequireDeployConfig {
+		row.State.VerifiedRelease, err = p.revisionRelease(row)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return &target{state: row.State, source: RollbackSource(number)}, nil
 }

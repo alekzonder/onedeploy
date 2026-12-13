@@ -97,6 +97,12 @@ func TestJournalBadLine(t *testing.T) {
 // A release the agent finds interrupted when it starts is journaled as
 // failed, so that `agent history` shows it; a check is not journaled.
 func TestRecoverJournalsAnInterruptedRelease(t *testing.T) {
+	for _, kind := range []string{"release", "digest-release"} {
+		t.Run(kind, func(t *testing.T) { checkInterruptedRelease(t, kind) })
+	}
+}
+
+func checkInterruptedRelease(t *testing.T, kind string) {
 	dir := t.TempDir()
 	l := local{root: dir}
 	if err := l.init(); err != nil {
@@ -107,7 +113,10 @@ func TestRecoverJournalsAnInterruptedRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	rel := releaseTask("2", nil)
-	rel.ID, rel.DeploymentID = 7, 3
+	rel.ID, rel.DeploymentID, rel.Kind = 7, 3, kind
+	if kind == "digest-release" {
+		rel.Spec.Artifact.Digest = "sha256:" + strings.Repeat("a", 64)
+	}
 	chk := api.Task{ID: 8, Kind: "check", Product: "crafter", Environment: "testing", Service: "web", Spec: spec("2", nil)}
 	for _, task := range []api.Task{rel, chk} {
 		if err := l.markRunning(task); err != nil {

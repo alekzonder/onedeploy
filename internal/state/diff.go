@@ -81,10 +81,13 @@ func changedFields(a, b Service) []string {
 	if a.Artifact.Ref != b.Artifact.Ref || a.Artifact.Version != b.Artifact.Version {
 		fields = append(fields, "version")
 	}
+	if a.Artifact.Digest != b.Artifact.Digest {
+		fields = append(fields, "digest")
+	}
 	if a.KeepVersions != b.KeepVersions {
 		fields = append(fields, "keep_versions")
 	}
-	if !slices.Equal(a.KeptVersions(), b.KeptVersions()) {
+	if !sameKept(a.Kept, b.Kept) {
 		fields = append(fields, "kept")
 	}
 	if len(secretChanges(a.Secrets, b.Secrets)) > 0 {

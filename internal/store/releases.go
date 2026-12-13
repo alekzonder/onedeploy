@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -22,8 +23,16 @@ const (
 	MadeByPush     = "push"     // a release document pushed to the master
 )
 
+// Proof binds the release to the registry manifests verified at intake.
+type Proof struct {
+	Version           string            `json:"version"`
+	DescriptionDigest string            `json:"description_digest"`
+	Digests           map[string]string `json:"digests"`
+}
+
 // ReleaseRow is a row of releases.
 type ReleaseRow struct {
+	Proof             *Proof
 	Product           string
 	Number            int
 	Revision, Digest  string
@@ -34,17 +43,17 @@ type ReleaseRow struct {
 	By                string    // the token of create and push; empty for the master's own
 }
 
-const releaseColumns = `product, number, revision, digest, subject, created, received, status, reason, doc, made_by, by_name`
+const releaseColumns = `product, number, revision, digest, subject, created, received, status, reason, doc, made_by, by_name, proof`
 
 func scanRelease(r scanner) (ReleaseRow, error) {
 	var (
 		row               ReleaseRow
 		created, received string
-		doc               string
+		doc, proof        string
 		status, reason    string // the columns stay; always "accepted" and ""
 	)
 	if err := r.Scan(&row.Product, &row.Number, &row.Revision, &row.Digest, &row.Subject,
-		&created, &received, &status, &reason, &doc, &row.MadeBy, &row.By); err != nil {
+		&created, &received, &status, &reason, &doc, &row.MadeBy, &row.By, &proof); err != nil {
 		return ReleaseRow{}, err
 	}
 	var err error
@@ -53,6 +62,12 @@ func scanRelease(r scanner) (ReleaseRow, error) {
 	}
 	if row.Received, err = time.Parse(timeFormat, received); err != nil {
 		return ReleaseRow{}, fmt.Errorf("release %s %d: received: %w", row.Product, row.Number, err)
+	}
+	if proof != "" {
+		row.Proof = &Proof{}
+		if err := json.Unmarshal([]byte(proof), row.Proof); err != nil {
+			return ReleaseRow{}, fmt.Errorf("read release proof: %w", err)
+		}
 	}
 	row.Doc = []byte(doc)
 	return row, nil
@@ -63,15 +78,71 @@ func scanRelease(r scanner) (ReleaseRow, error) {
 // empty for the master's own). The same digest again returns the existing
 // row and added=false.
 func (s *Store) AddRelease(rel *release.Release, doc []byte, madeBy, by string) (row ReleaseRow, added bool, err error) {
+	return s.addRelease(rel, doc, madeBy, by, nil, false)
+}
+
+// AddProvenRelease writes the registry proof and document in one transaction.
+func (s *Store) AddProvenRelease(rel *release.Release, doc []byte, madeBy, by string, proof *Proof) (row ReleaseRow, added bool, err error) {
+	return s.addRelease(rel, doc, madeBy, by, proof, true)
+}
+
+var ErrProofRequired = errors.New("release push cannot supply a verified deploy-config")
+
+func (s *Store) addRelease(rel *release.Release, doc []byte, madeBy, by string, proof *Proof, guarded bool) (row ReleaseRow, added bool, err error) {
 	digest := rel.Digest()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return ReleaseRow{}, false, fmt.Errorf("store the release of %s: %w", rel.Product, err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if guarded && proof == nil {
+		var proven bool
+		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM releases WHERE product=? AND proof <> '')", rel.Product).Scan(&proven); err != nil {
+			return row, false, err
+		}
+		if proven {
+			return row, false, ErrProofRequired
+		}
+	}
+	if proof != nil {
+		if rel.Description == nil || madeBy == MadeByPush {
+			return row, false, errors.New("invalid source of deploy-config proof")
+		}
+		for ref, a := range rel.Artifacts {
+			d := proof.Digests[ref]
+			if d == "" {
+				return row, false, fmt.Errorf("missing digest for %s", ref)
+			}
+			_, err := tx.Exec("INSERT OR IGNORE INTO proven_tags(product,ref,version,digest) VALUES (?,?,?,?)", rel.Product, ref, a.Version, d)
+			if err != nil {
+				return row, false, err
+			}
+			if changed, err := tagChanged(tx, rel.Product, ref, a.Version, d); err != nil {
+				return row, false, err
+			} else if changed {
+				return row, false, fmt.Errorf("%s:%s changed digest", ref, a.Version)
+			}
+		}
+		copyProof := *proof
+		copyProof.Version = rel.Description.Version
+		proof = &copyProof
+		prior, e := scanRelease(tx.QueryRow(`SELECT `+releaseColumns+` FROM releases WHERE product=? AND proof <> '' AND json_extract(proof,'$.version')=?`, rel.Product, proof.Version))
+		if e == nil {
+			if prior.Proof.DescriptionDigest != proof.DescriptionDigest {
+				return row, false, fmt.Errorf("deploy-config %s changed digest", proof.Version)
+			}
+			return prior, false, nil
+		}
+		if !errors.Is(e, sql.ErrNoRows) {
+			return row, false, e
+		}
+	}
 	existing, err := scanRelease(tx.QueryRow(`SELECT `+releaseColumns+` FROM releases WHERE product = ? AND digest = ? AND status = ?`,
 		rel.Product, digest, releaseAccepted))
 	if err == nil {
+		if proof != nil && existing.Proof == nil {
+			return row, false, errors.New("an unverified copy of this release already exists")
+		}
 		return existing, false, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
@@ -80,7 +151,7 @@ func (s *Store) AddRelease(rel *release.Release, doc []byte, madeBy, by string) 
 	row = ReleaseRow{
 		Product: rel.Product, Revision: rel.Revision, Digest: digest, Subject: rel.Subject,
 		Created: rel.Created.UTC(), Received: s.now().UTC().Truncate(time.Second),
-		Doc: doc, MadeBy: madeBy, By: by,
+		Doc: doc, Proof: proof, MadeBy: madeBy, By: by,
 	}
 	if row.Number, err = insertRelease(tx, row); err != nil {
 		return ReleaseRow{}, false, fmt.Errorf("store the release of %s: %w", rel.Product, err)
@@ -98,9 +169,17 @@ func insertRelease(tx *sql.Tx, row ReleaseRow) (int, error) {
 	if err := tx.QueryRow(`SELECT COALESCE(MAX(number), 0) + 1 FROM releases WHERE product = ?`, row.Product).Scan(&n); err != nil {
 		return 0, err
 	}
-	_, err := tx.Exec(`INSERT INTO releases(`+releaseColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	var raw []byte
+	if row.Proof != nil {
+		var err error
+		raw, err = json.Marshal(row.Proof)
+		if err != nil {
+			return 0, err
+		}
+	}
+	_, err := tx.Exec(`INSERT INTO releases(`+releaseColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		row.Product, n, row.Revision, row.Digest, row.Subject, row.Created.UTC().Format(timeFormat),
-		row.Received.UTC().Format(timeFormat), releaseAccepted, "", string(row.Doc), row.MadeBy, row.By)
+		row.Received.UTC().Format(timeFormat), releaseAccepted, "", string(row.Doc), row.MadeBy, row.By, string(raw))
 	return n, err
 }
 
@@ -174,4 +253,23 @@ func sqlLimit(limit int) int {
 		return -1
 	}
 	return limit
+}
+
+// LatestProvenRelease selects the newest verified description up to through (zero for no ceiling).
+func (s *Store) LatestProvenRelease(product string, through int) (*ReleaseRow, error) {
+	return s.oneRelease("the latest proven release of "+product, `SELECT `+releaseColumns+` FROM releases WHERE product=? AND proof <> '' AND (?=0 OR number<=?) ORDER BY number DESC LIMIT 1`, product, through, through)
+}
+
+func tagChanged(q interface{ QueryRow(string, ...any) *sql.Row }, product, ref, version, digest string) (bool, error) {
+	var changed bool
+	err := q.QueryRow("SELECT EXISTS(SELECT 1 FROM proven_tags WHERE product=? AND ref=? AND version=? AND digest<>?)", product, ref, version, digest).Scan(&changed)
+	return changed, err
+}
+
+func (s *Store) TagChanged(product, ref, version, digest string) (bool, error) {
+	return tagChanged(s.db, product, ref, version, digest)
+}
+
+func (s *Store) ProvenRelease(product, version string) (*ReleaseRow, error) {
+	return s.oneRelease("deploy-config "+version, `SELECT `+releaseColumns+` FROM releases WHERE product=? AND proof <> '' AND json_extract(proof,'$.version')=?`, product, version)
 }

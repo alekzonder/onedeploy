@@ -230,18 +230,16 @@ func TestDockerCLIUsedImages(t *testing.T) {
 	if err != nil || len(got) != 0 {
 		t.Fatalf("%v %v", got, err)
 	}
-	// Two containers of one image, one of another, one whose tag is gone (docker prints the id).
-	touch(t, filepath.Join(world, "used-images"), apiRef+":14\n"+apiRef+":14\n"+apiRef+":12\n539eeeb89479\n")
-	got, err = d.UsedImages(context.Background())
-	if err != nil {
-		t.Fatal(err)
+	one, two := "sha256:"+strings.Repeat("a", 64), "sha256:"+strings.Repeat("b", 64)
+	touch(t, filepath.Join(world, "used-images"), one+"\n"+one+"\n"+two+"\n")
+	got, err = d.UsedImages(t.Context())
+	if err != nil || len(got) != 2 || !got[one] || !got[two] {
+		t.Fatalf("used images: %v %v", got, err)
 	}
-	if len(got) != 3 || !got[apiRef+":14"] || !got[apiRef+":12"] || !got["539eeeb89479"] {
-		t.Fatalf("got %v", got)
-	}
-	calls := dockerCalls(t, world)
-	if c := calls[len(calls)-1]; c != "ps -a --format {{.Image}}" {
-		t.Fatalf("call %q", c)
+	callIndex(t, dockerCalls(t, world), "container inspect --format {{.Image}} -- 1 2 3")
+	touch(t, filepath.Join(world, "used-images"), "bad-id\n")
+	if _, err := d.UsedImages(t.Context()); err == nil {
+		t.Fatal("accepted invalid image identity")
 	}
 	touch(t, filepath.Join(world, "fail-ps"), "")
 	if _, err := d.UsedImages(context.Background()); err == nil || err.Error() != "docker ps failed: Error response from daemon: ps failed in the fake" {
@@ -251,19 +249,21 @@ func TestDockerCLIUsedImages(t *testing.T) {
 
 func TestDockerCLILocalImages(t *testing.T) {
 	world := fakeDocker(t)
-	touch(t, filepath.Join(world, "images"), "12 2026-11-02 10:00:00 +0000 UTC\n"+
-		"14 2026-12-01 09:30:00 +0000 UTC\n"+
-		"<none> 2026-12-02 09:30:00 +0000 UTC\n"+
-		"13 2026-11-20 08:00:00 +0300 MSK\n")
+	digest := "sha256:" + strings.Repeat("c", 64)
+	touch(t, filepath.Join(world, "images"), "12 <none> 2026-11-02 10:00:00 +0000 UTC\n"+
+		"14 "+digest+" 2026-12-01 09:30:00 +0000 UTC\n"+
+		"<none> <none> 2026-12-02 09:30:00 +0000 UTC\n"+
+		"<none> "+digest+" 2026-12-03 09:30:00 +0000 UTC\n"+
+		"13 <none> 2026-11-20 08:00:00 +0300 MSK\n")
 	got, err := dockerCLI{bin: "docker"}.LocalImages(context.Background(), apiRef)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := apiRef + ":14 " + apiRef + ":13 " + apiRef + ":12"
+	want := apiRef + "@" + digest + " " + apiRef + ":14 " + apiRef + ":13 " + apiRef + ":12"
 	if strings.Join(got, " ") != want {
 		t.Fatalf("got %q", got)
 	}
-	if c := dockerCalls(t, world); c[0] != "image ls --format {{.Tag}} {{.CreatedAt}} -- "+apiRef {
+	if c := dockerCalls(t, world); c[0] != "image ls --digests --format {{.Tag}} {{.Digest}} {{.CreatedAt}} -- "+apiRef {
 		t.Fatalf("calls %q", c)
 	}
 }
@@ -379,4 +379,20 @@ func TestDockerCLIComposeVersion(t *testing.T) {
 	if v, err := d.ComposeVersion(context.Background()); err != nil || v != "2.29.7" {
 		t.Fatalf("%q %v", v, err)
 	}
+}
+
+func TestDockerCLIImageIdentity(t *testing.T) {
+	world := fakeDocker(t)
+	touch(t, filepath.Join(world, "containers"), "")
+	d := dockerCLI{bin: "docker"}
+	cs, err := d.Containers(t.Context(), "shop_prod_api")
+	if err != nil || len(cs) == 0 {
+		t.Fatalf("inspect: %v %+v", err, cs)
+	}
+	image := apiRef + "@sha256:" + strings.Repeat("a", 64)
+	id, err := d.ImageID(t.Context(), image)
+	if err != nil || cs[0].ImageID != id {
+		t.Fatalf("container image %q, resolved %q, error %v", cs[0].ImageID, id, err)
+	}
+	callIndex(t, dockerCalls(t, world), "image inspect --format {{.Id}} -- "+image)
 }

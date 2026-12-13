@@ -472,3 +472,28 @@ func TestKeptCountsInEqualAndHash(t *testing.T) {
 		t.Error("without kept the two hashes differ")
 	}
 }
+
+func TestDigestIdentity(t *testing.T) {
+	s := State{Format: Format, Product: "shop", Environment: "prod", VerifiedRelease: 2, Services: map[string]Service{
+		"web": {Module: "docker", Artifact: Artifact{Ref: "app", Version: "2", Digest: "sha256:" + strings.Repeat("a", 64)}, KeepVersions: 1, Kept: []Kept{{Version: "1", Digest: "sha256:" + strings.Repeat("b", 64)}}},
+	}}
+	data, err := s.YAML()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := Parse(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := parsed.Services["web"]
+	if parsed.VerifiedRelease != 0 || !svc.Equal(s.Services["web"]) || svc.Units("web")[1].Spec.Artifact.Digest != s.Services["web"].Kept[0].Digest {
+		t.Fatalf("round trip: %s", data)
+	}
+	svc.Kept[0].Digest = ""
+	if parsed.ContentHash() == s.ContentHash() || svc.Equal(s.Services["web"]) {
+		t.Fatal("kept digest ignored")
+	}
+	if _, err := Parse(bytes.ReplaceAll(data, []byte("sha256:"), []byte("sha1:"))); err == nil {
+		t.Fatal("invalid digest accepted")
+	}
+}

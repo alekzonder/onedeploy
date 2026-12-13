@@ -389,6 +389,9 @@ func (r *Reconciler) noEligible(pair api.Pair) string {
 	if after := r.cfg.Products[pair.Product].Environments[pair.Environment].After; after != "" {
 		return "no release has been verified on " + after + " yet"
 	}
+	if r.cfg.Products[pair.Product].Environments[pair.Environment].RequireDeployConfig {
+		return "waiting for a verified deploy-config"
+	}
 	return "no release of " + pair.Product + " has been accepted yet"
 }
 

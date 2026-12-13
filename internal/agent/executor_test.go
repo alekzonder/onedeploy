@@ -495,3 +495,17 @@ func TestRemoveOfASlotIsRefusedWhenTheModuleHasNoSlots(t *testing.T) {
 		t.Errorf("the module was called: %v", err)
 	}
 }
+
+func TestDigestTaskRequiresCapability(t *testing.T) {
+	m := newMaster(t)
+	ta := startAgent(t, m, testConfig(t, t.TempDir()))
+	m.online()
+	task := releaseTask("1", nil)
+	task.Spec.Artifact.Digest = "sha256:" + strings.Repeat("a", 64)
+	if r := m.run(task, nil); r.OK || !strings.Contains(r.Error, "does not support image digests") {
+		t.Fatalf("unsupported module: %+v", r)
+	}
+	if _, err := os.Stat(ta.serviceDir() + ".json"); !os.IsNotExist(err) {
+		t.Fatalf("service file changed: %v", err)
+	}
+}

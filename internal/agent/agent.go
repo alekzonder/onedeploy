@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/alekzonder/onedeploy/pkg/module"
@@ -325,6 +326,10 @@ func (a *Agent) poll(ctx context.Context) (*api.Task, error) {
 	}
 	if t.ID == 0 {
 		return nil, nil
+	}
+	// Normalize the wire command before scheduling reports and writing the task marker.
+	if t.Spec != nil && t.Spec.Artifact.Digest != "" {
+		t.Kind = strings.TrimPrefix(t.Kind, "digest-")
 	}
 	return &t, nil
 }

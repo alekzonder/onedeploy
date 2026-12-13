@@ -11,6 +11,7 @@ import (
 	"io"
 	"maps"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,6 +30,7 @@ const Format = 1
 type Artifact struct {
 	Ref      string `yaml:"ref" json:"ref"`
 	Version  string `yaml:"version" json:"version"`
+	Digest   string `yaml:"digest,omitempty" json:"digest,omitempty"`
 	Revision string `yaml:"revision,omitempty" json:"revision,omitempty"` // the commit it was built from
 	Modified bool   `yaml:"modified,omitempty" json:"modified,omitempty"` // built from a tree with uncommitted changes
 }
@@ -80,6 +82,8 @@ func (a *Artifact) UnmarshalYAML(n *yaml.Node) error {
 		switch k.Value {
 		case "ref":
 			dst = &a.Ref
+		case "digest":
+			dst = &a.Digest
 		case "revision":
 			dst = &a.Revision
 		case "modified":
@@ -109,6 +113,7 @@ func (a *Artifact) UnmarshalYAML(n *yaml.Node) error {
 // beside the current one.
 type Kept struct {
 	Version  string `yaml:"version" json:"version"`
+	Digest   string `yaml:"digest,omitempty" json:"digest,omitempty"`
 	Revision string `yaml:"revision,omitempty" json:"revision,omitempty"` // the commit it was built from
 	Modified bool   `yaml:"modified,omitempty" json:"modified,omitempty"` // built from a tree with uncommitted changes
 }
@@ -127,6 +132,8 @@ func (k *Kept) UnmarshalYAML(n *yaml.Node) error {
 				return fmt.Errorf("line %d: kept version must be a quoted string, got %q", v.Line, v.Value)
 			}
 			k.Version = v.Value
+		case "digest":
+			k.Digest = v.Value
 		case "revision":
 			if err := v.Decode(&k.Revision); err != nil {
 				return err
@@ -150,6 +157,9 @@ func (k *Kept) UnmarshalYAML(n *yaml.Node) error {
 func (k Kept) MarshalYAML() (any, error) {
 	n := &yaml.Node{Kind: yaml.MappingNode, Style: yaml.FlowStyle}
 	n.Content = append(n.Content, spec.PlainNode("version"), spec.QuotedNode(k.Version))
+	if k.Digest != "" {
+		n.Content = append(n.Content, spec.PlainNode("digest"), spec.PlainNode(k.Digest))
+	}
 	if k.Revision != "" {
 		n.Content = append(n.Content, spec.PlainNode("revision"), spec.PlainNode(k.Revision))
 	}
@@ -211,12 +221,13 @@ type Service struct {
 
 // State is the desired state of one product in one environment.
 type State struct {
-	Format      int                `yaml:"format" json:"format"`
-	Product     string             `yaml:"product" json:"product"`
-	Environment string             `yaml:"environment" json:"environment"`
-	Revision    int                `yaml:"revision,omitempty" json:"revision,omitempty"`
-	Source      string             `yaml:"source,omitempty" json:"source,omitempty"` // "release 118" | "manual" | "rollback to 40"
-	Services    map[string]Service `yaml:"services" json:"services"`
+	VerifiedRelease int                `yaml:"-" json:"verified_release,omitempty"` // master provenance, never read from a state file
+	Format          int                `yaml:"format" json:"format"`
+	Product         string             `yaml:"product" json:"product"`
+	Environment     string             `yaml:"environment" json:"environment"`
+	Revision        int                `yaml:"revision,omitempty" json:"revision,omitempty"`
+	Source          string             `yaml:"source,omitempty" json:"source,omitempty"` // "release 118" | "manual" | "rollback to 40"
+	Services        map[string]Service `yaml:"services" json:"services"`
 }
 
 // Parse reads and validates a state document; unknown keys are errors.
@@ -304,7 +315,12 @@ func (s *State) validate() error {
 	return nil
 }
 
+var digestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
 func (s Service) validate() error {
+	if d := s.Artifact.Digest; d != "" && !digestRE.MatchString(d) {
+		return errors.New("invalid artifact digest")
+	}
 	if err := names.Check("module", s.Module); err != nil {
 		return err
 	}
@@ -340,6 +356,9 @@ func (s Service) validateKept() error {
 		seen[k.Version] = true
 	}
 	for _, k := range s.Kept {
+		if k.Digest != "" && !digestRE.MatchString(k.Digest) {
+			return errors.New("invalid kept digest")
+		}
 		if k.Version == s.Artifact.Version {
 			return fmt.Errorf("kept version %q is the version of the artifact", k.Version)
 		}
@@ -395,9 +414,13 @@ func (s *State) hash(withoutKept bool) string {
 func (s Service) Equal(o Service) bool {
 	return s.Module == o.Module &&
 		s.Artifact.Ref == o.Artifact.Ref && s.Artifact.Version == o.Artifact.Version &&
-		s.KeepVersions == o.KeepVersions && slices.Equal(s.KeptVersions(), o.KeptVersions()) &&
+		s.Artifact.Digest == o.Artifact.Digest && s.KeepVersions == o.KeepVersions && sameKept(s.Kept, o.Kept) &&
 		mapsEqual(s.Where, o.Where) && mapsEqual(s.Secrets, o.Secrets) &&
 		params.Equal(s.Params, o.Params)
+}
+
+func sameKept(a, b []Kept) bool {
+	return slices.EqualFunc(a, b, func(x, y Kept) bool { return x.Version == y.Version && x.Digest == y.Digest })
 }
 
 // SameRelease reports whether two services are the same release on a host:
@@ -409,6 +432,8 @@ func (s Service) Equal(o Service) bool {
 // while Equal and ContentHash keep covering where (a change of where alone
 // is a new revision of the desired state).
 func (s Service) SameRelease(o Service) bool {
+	// A new digest constraint is verified live, without forcing a restart.
+	s.Artifact.Digest, o.Artifact.Digest = "", ""
 	s.Where, o.Where = nil, nil
 	s.KeepVersions, o.KeepVersions = 0, 0
 	s.Kept, o.Kept = nil, nil
@@ -419,6 +444,7 @@ func (s Service) SameRelease(o Service) bool {
 // services, as Diff names them, without where, keep_versions and kept;
 // empty when SameRelease.
 func ReleaseFields(name string, from, to Service) []string {
+	from.Artifact.Digest, to.Artifact.Digest = "", ""
 	from.Where, to.Where = nil, nil
 	from.KeepVersions, to.KeepVersions = 0, 0
 	from.Kept, to.Kept = nil, nil
@@ -442,9 +468,13 @@ func mapsEqual[V comparable](a, b map[string]V) bool {
 // content is the form that equality and the hash are based on, built of the
 // value types params.Canonical accepts.
 func (s Service) content() map[string]any {
+	artifact := map[string]any{"ref": s.Artifact.Ref, "version": s.Artifact.Version}
+	if s.Artifact.Digest != "" {
+		artifact["digest"] = s.Artifact.Digest
+	}
 	m := map[string]any{
 		"module":   s.Module,
-		"artifact": map[string]any{"ref": s.Artifact.Ref, "version": s.Artifact.Version},
+		"artifact": artifact,
 	}
 	if s.KeepVersions > 0 {
 		m["keep_versions"] = json.Number(strconv.Itoa(s.KeepVersions))
@@ -453,6 +483,9 @@ func (s Service) content() map[string]any {
 		kept := make([]any, len(s.Kept))
 		for i, k := range s.Kept {
 			kept[i] = k.Version
+			if k.Digest != "" {
+				kept[i] = map[string]any{"version": k.Version, "digest": k.Digest}
+			}
 		}
 		m["kept"] = kept
 	}

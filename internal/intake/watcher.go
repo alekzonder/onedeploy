@@ -69,9 +69,10 @@ func SourceOf(product string, r config.Registry) Source {
 // at a product with release: auto it makes the release when the decision
 // has a rule, and tells of a set that cannot make a release (OnUnusable).
 type Watcher struct {
-	st  *store.Store
-	cfg *config.Config
-	log *slog.Logger
+	onManifestWait func(product, reason string)
+	st             *store.Store
+	cfg            *config.Config
+	log            *slog.Logger
 
 	onRelease  func(product string, row store.ReleaseRow) // see OnRelease; nil: none
 	onUnusable func(product string, set *Set)             // see OnUnusable; nil: none
@@ -120,8 +121,10 @@ func NewWatcher(st *store.Store, cfg *config.Config, log *slog.Logger) *Watcher 
 	w.life, w.endLife = context.WithCancel(context.Background())
 	for name, p := range cfg.Products {
 		if p.Registry.Description != "" {
+			src := SourceOf(name, p.Registry)
+			src.Manifest, _ = manifestPolicy(p)
 			w.products[name] = &watch{product: name, reg: p.Registry, auto: p.Release == config.ReleaseAuto,
-				reader: NewReader(SourceOf(name, p.Registry)), wake: make(chan struct{}, 1)}
+				reader: NewReader(src), wake: make(chan struct{}, 1)}
 		}
 	}
 	return w
@@ -340,6 +343,14 @@ func (w *Watcher) lookAt(ctx context.Context, p *watch, fresh time.Duration) {
 	if ctx.Err() != nil {
 		return // the master stops
 	}
+	if p.reader.src.Manifest {
+		if err == nil {
+			err = w.requireManifest(p, set)
+		}
+		if e := w.recordWait(cctx, p, set, err); e != nil {
+			w.log.Error("save deploy-config wait", "product", p.product, "error", e)
+		}
+	}
 	w.record(p, set, err)
 	if err == nil && p.auto {
 		w.act(p)
@@ -363,7 +374,7 @@ func (w *Watcher) act(p *watch) {
 	switch {
 	case d.State == StateReady && d.Rule != "":
 		w.autoRelease(p, l.Set, d)
-	case d.State == StateUnusable:
+	case d.State == StateUnusable && !p.reader.src.Manifest:
 		w.unusable(p, l.Set)
 	}
 }
@@ -465,6 +476,20 @@ func (w *Watcher) judge(p *watch) (Look, Decision, *store.ReleaseRow, error) {
 			return l, Decision{}, nil, fmt.Errorf("release %d of %s: %w", last.Number, p.product, err)
 		}
 	}
+	if p.reader.src.Manifest && l.Set != nil && l.Err != "" {
+		return l, Decision{State: StateWaiting, Reason: "registry unavailable: " + l.Err}, last, nil
+	}
+	if l.Set != nil && l.Set.Proof != nil && l.Set.State == SetReady {
+		prior, err := w.st.ProvenRelease(p.product, l.Set.Description.Version)
+		if err != nil {
+			return l, Decision{}, nil, err
+		}
+		if prior != nil {
+			last = prior
+			return l, Decision{State: StateNothingNew}, last, nil
+		}
+		return l, Decision{State: StateReady, Rule: RuleRegistry, Text: "complete deploy-config " + l.Set.Description.Version}, last, nil
+	}
 	if in.Outcomes, err = w.st.BuildOutcomes(p.product); err != nil {
 		return l, Decision{}, nil, err
 	}
@@ -503,6 +528,14 @@ func (w *Watcher) Create(product, key, by string) (store.ReleaseRow, Decision, e
 	case d.State != StateReady:
 		return store.ReleaseRow{}, d, refuse(ErrCannotBeMade, "%s", d.Line())
 	}
+	if l.Set.Proof != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), CheckTimeout)
+		defer cancel()
+		current, err := p.reader.Read(ctx)
+		if err != nil || current.State != SetReady || current.Proof == nil || current.Proof.DescriptionDigest != l.Set.Proof.DescriptionDigest {
+			return store.ReleaseRow{}, d, refuse(ErrSetChanged, "deploy-config changed or unavailable")
+		}
+	}
 	row, err := w.release(product, l.Set, d, store.MadeByCreate, by)
 	return row, d, err
 }
@@ -513,6 +546,9 @@ func (w *Watcher) Create(product, key, by string) (store.ReleaseRow, Decision, e
 // the report used; the OnRelease function told.
 func (w *Watcher) release(product string, set *Set, d Decision, madeBy, by string) (store.ReleaseRow, error) {
 	var revision, subject string
+	if set.Proof != nil {
+		revision = set.Description.Revision
+	}
 	if d.Rule == RuleReport && d.Report != nil {
 		revision, subject = d.Report.Revision, d.Report.Subject
 	}
@@ -528,7 +564,13 @@ func (w *Watcher) release(product string, set *Set, d Decision, madeBy, by strin
 	if _, err := release.Parse(doc); err != nil {
 		return store.ReleaseRow{}, fmt.Errorf("the release of %s made from the registry: %w", product, err)
 	}
-	row, added, err := w.st.AddRelease(rel, doc, madeBy, by)
+	var row store.ReleaseRow
+	var added bool
+	if strict, _ := manifestPolicy(w.cfg.Products[product]); strict {
+		row, added, err = w.st.AddProvenRelease(rel, doc, madeBy, by, set.Proof)
+	} else {
+		row, added, err = w.st.AddRelease(rel, doc, madeBy, by)
+	}
 	if err != nil {
 		return store.ReleaseRow{}, err
 	}

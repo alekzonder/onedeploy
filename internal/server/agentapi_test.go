@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/alekzonder/onedeploy/internal/api"
+	"github.com/alekzonder/onedeploy/internal/state"
 	"github.com/alekzonder/onedeploy/internal/store"
 	"github.com/alekzonder/onedeploy/pkg/module"
 )
@@ -586,5 +587,18 @@ func TestStatusReportWithSlots(t *testing.T) {
 		if got := errorOf(t, body); code != 400 || !strings.Contains(got.Error, c.want) {
 			t.Errorf("%d %q, want 400 %q", code, got.Error, c.want)
 		}
+	}
+}
+
+func TestDigestTaskRequiresNewAgent(t *testing.T) {
+	e := newEnv(t)
+	e.hello()
+	task := checkTask
+	task.Spec = &state.Service{Module: "docker", Artifact: state.Artifact{Ref: "example.com/shop/dev", Version: "1", Digest: "sha256:" + strings.Repeat("a", 64)}}
+	if _, err := e.s.queue.Add("web1", task); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.poll(); got.Kind != "digest-check" || got.Spec.Artifact.Digest != task.Spec.Artifact.Digest {
+		t.Fatalf("task: %+v", got)
 	}
 }

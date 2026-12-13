@@ -18,6 +18,7 @@ func description() module.Description {
 		Description:  "Runs a service as a docker compose project with a rolling update",
 		ParamsSchema: paramsSchema,
 		Slots:        true,
+		Digests:      true,
 	}
 }
 

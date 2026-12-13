@@ -534,7 +534,7 @@ func TestReleaseKeepsImagesInUse(t *testing.T) {
 	f.local[apiRef] = []string{apiRef + ":16", apiRef + ":15", apiRef + ":14", apiRef + ":13", apiRef + ":12", apiRef + ":11"}
 	// The container of another compose project: the slot of version 12.
 	f.containers = append(f.containers, &fakeContainer{
-		container: container{ID: "slot12", Name: "shop_prod_api-static_12-app-1", Image: apiRef + ":12", State: "running"},
+		container: container{ID: "slot12", Name: "shop_prod_api-static_12-app-1", Image: apiRef + ":12", ImageID: apiRef + ":12", State: "running"},
 		project:   "shop_prod_api-static_12",
 	})
 	req := shopRequest(t, "14", rollingParams)
@@ -1675,5 +1675,47 @@ func TestReleaseRule4TargetAnswersFromOneLook(t *testing.T) {
 	wantServes(t, resp, module.ServesTarget)
 	if got := f.reads - readsAtLastChange; got != 1 {
 		t.Fatalf("%d looks at the containers after the failure, want 1", got)
+	}
+}
+
+func TestDigestMigrationRecovery(t *testing.T) {
+	f := newFakeEngine()
+	req := shopRequest(t, "1", recreateParams)
+	mustOK(t, first(doRelease(t, f, req)), true)
+	req.Artifact.Digest = "sha256:" + strings.Repeat("a", 64)
+	previous := imageName(req.Artifact)
+	for _, c := range f.containers {
+		c.ImageID = previous
+	}
+	if r := doStatus(t, f, req); !r.Converged || r.Digest != req.Artifact.Digest {
+		t.Fatalf("migration status: %+v", r)
+	}
+	st, err := readState(req.Dir)
+	if err != nil || st.Completed.ImageID != "" {
+		t.Fatalf("status changed recovery state: %+v, %v", st, err)
+	}
+	// Approval runs release once to record the existing containers.
+	mustOK(t, first(doRelease(t, f, req)), false)
+	req.Artifact.Version = "2"
+	req.Artifact.Digest = "sha256:" + strings.Repeat("b", 64)
+	f.exits[imageName(req.Artifact)] = true
+	wantServes(t, first(doRelease(t, f, req)), module.ServesPrevious)
+	if len(f.containers) != 2 || f.containers[0].Image != previous || f.containers[1].Image != previous {
+		t.Fatalf("recovery did not use %s", previous)
+	}
+}
+
+func TestReleasePrunesDigestImagesByIdentity(t *testing.T) {
+	f := newFakeEngine()
+	req := shopRequest(t, "1", `{"keep_images":0}`)
+	req.Artifact.Digest = "sha256:" + strings.Repeat("a", 64)
+	kept := apiRef + "@sha256:" + strings.Repeat("b", 64)
+	old := apiRef + "@sha256:" + strings.Repeat("c", 64)
+	f.local[apiRef] = []string{imageName(req.Artifact), kept, old}
+	f.containers = append(f.containers, &fakeContainer{project: "other", container: container{Image: apiRef + ":legacy", ImageID: kept, State: "exited"}})
+	mustOK(t, first(doRelease(t, f, req)), true)
+	callIndex(t, f.calls, "rmi "+old)
+	if slices.Contains(f.calls, "rmi "+kept) || slices.Contains(f.calls, "rmi "+imageName(req.Artifact)) {
+		t.Fatalf("pruned in-use image: %v", f.calls)
 	}
 }

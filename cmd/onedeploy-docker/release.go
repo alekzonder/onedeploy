@@ -58,6 +58,7 @@ type releaser struct {
 	r       rendered // the target
 	st      modState
 	changed bool
+	imageID string
 	// same is set when the target is the version that completed last: a
 	// re-release, a rescale or a repair.
 	same    bool
@@ -109,6 +110,17 @@ func (rel *releaser) run() error {
 	cs, err := rel.e.Containers(rel.ctx, rel.name)
 	if err != nil {
 		return err
+	}
+	if rel.req.Artifact.Digest != "" {
+		rel.imageID, err = rel.e.ImageID(rel.ctx, imageName(rel.req.Artifact))
+		if err != nil {
+			return err
+		}
+		for _, c := range cs {
+			if c.hash() == r.Hash && !rel.matchesImage(c) {
+				return fmt.Errorf("container %s does not match %s", c.Name, imageName(rel.req.Artifact))
+			}
+		}
 	}
 	rel.looked = true
 	if cs, err = rel.removeLeftovers(cs); err != nil {
@@ -207,7 +219,7 @@ func (rel *releaser) markTarget() error {
 func (rel *releaser) complete() error {
 	rel.st.Completed = &stateRef{
 		Hash: rel.r.Hash, Compose: rel.r.ComposeFile, Replicas: rel.p.Replicas,
-		Version: rel.req.Artifact.Version, Revision: rel.req.Artifact.Revision,
+		ImageID: rel.imageID, Version: rel.req.Artifact.Version, Revision: rel.req.Artifact.Revision,
 	}
 	rel.st.Target, rel.st.Drained = nil, []drainedEntry{}
 	if err := rel.saveState(); err != nil {
@@ -300,6 +312,10 @@ func (rel *releaser) waitHealthy(want []container) error {
 	}
 }
 
+func (rel *releaser) matchesImage(c container) bool {
+	return rel.imageID == "" || (c.ImageID == rel.imageID && c.version() == rel.req.Artifact.Version)
+}
+
 // pending is the names of the containers of want that are not ready yet.
 // One that stopped or restarted fails the wait and is recorded in failed.
 func (rel *releaser) pending(want, cs []container) ([]string, error) {
@@ -319,6 +335,8 @@ func (rel *releaser) pending(want, cs []container) ([]string, error) {
 		case c.State == "restarting" || c.Restarts > w.Restarts:
 			rel.failed[c.ID] = true
 			return nil, fmt.Errorf("container %s restarted: its state is %s", c.Name, c.State)
+		case !rel.matchesImage(c):
+			return nil, fmt.Errorf("container %s does not match the requested image digest", c.Name)
 		case !rel.ready(c):
 			pending = append(pending, c.Name)
 		}
@@ -615,6 +633,10 @@ func (rel *releaser) recover(err error) error {
 		serves, _ := rel.servesOf(cs)
 		rel.after = &afterFailure{serves: serves, text: fmt.Sprintf(
 			"; the new version serves with all %d instances, the next release call removes the rest", v.targetServing)}
+	case completed != nil && rel.imageID != "" && completed.ImageID == "":
+		rel.discard(v.idleTarget)
+		rel.dropTarget()
+		return fmt.Errorf("%w; cannot restart the previous version without a verified digest%s", err, rel.describe())
 	case v.serving > 0 && completed != nil && rel.p.Rollout.Strategy == "recreate": // 4
 		return rel.startCompleted(err, cs)
 	case v.serving > 0 && completed != nil: // 4
@@ -645,7 +667,7 @@ func (rel *releaser) classify(cs []container, completed *stateRef) failureView {
 	var v failureView
 	for _, c := range cs {
 		isCompleted := completed != nil && c.hash() == completed.Hash
-		isTarget := c.hash() == rel.r.Hash
+		isTarget := c.hash() == rel.r.Hash && rel.matchesImage(c)
 		if !isCompleted {
 			v.others = append(v.others, c)
 		}
@@ -677,6 +699,13 @@ func (rel *releaser) exists(name string) bool {
 	return err == nil
 }
 
+func (rel *releaser) waitPrevious(created []container) error {
+	previous := *rel
+	previous.imageID = rel.st.Completed.ImageID
+	previous.req.Artifact.Version = rel.st.Completed.Version
+	return previous.waitHealthy(created)
+}
+
 // rollBack brings the completed version up beside the containers that
 // serve, as a release rolls forward, then removes everything else. When it
 // does not come up, what it created and does not serve goes.
@@ -699,7 +728,7 @@ func (rel *releaser) rollBack(err error, cs []container) error {
 		e = fmt.Errorf("only %d of the %d containers wanted exist after compose up", len(created), c.Replicas)
 	}
 	if e == nil {
-		e = rel.waitHealthy(created)
+		e = rel.waitPrevious(created)
 	}
 	rel.dropTarget()
 	if e != nil {
@@ -762,7 +791,7 @@ func (rel *releaser) startCompleted(err error, cs []container) error {
 	if e == nil {
 		// What was created is waited for even when it is too few: it
 		// serves what it can.
-		e = rel.waitHealthy(created)
+		e = rel.waitPrevious(created)
 	}
 	if e == nil && len(created) < c.Replicas {
 		e = fmt.Errorf("only %d of the %d containers wanted exist after compose up", len(created), c.Replicas)
@@ -818,7 +847,7 @@ func (rel *releaser) servesOf(cs []container) (serves, text string) {
 		if completed != nil && c.hash() == completed.Hash {
 			completedServing++
 		}
-		if c.hash() == rel.r.Hash {
+		if c.hash() == rel.r.Hash && rel.matchesImage(c) {
 			targetServing++
 		}
 	}
@@ -874,7 +903,7 @@ func servingText(byVersion map[string]int, total int) string {
 // these images. It never fails the release.
 func (rel *releaser) pruneImages() {
 	ref := rel.req.Artifact.Ref
-	running := ref + ":" + rel.req.Artifact.Version
+	running := imageName(rel.req.Artifact)
 	images, err := rel.e.LocalImages(rel.ctx, ref)
 	if err != nil {
 		fmt.Fprintf(rel.log, "list the images of %s: %v\n", ref, err)
@@ -889,7 +918,15 @@ func (rel *releaser) pruneImages() {
 		return
 	}
 	for i, image := range images {
-		if i < rel.p.KeepImages || image == running || used[image] {
+		if i < rel.p.KeepImages || image == running {
+			continue
+		}
+		id, err := rel.e.ImageID(rel.ctx, image)
+		if err != nil {
+			fmt.Fprintf(rel.log, "keep image %s: %v\n", image, err)
+			continue
+		}
+		if used[id] {
 			continue
 		}
 		fmt.Fprintf(rel.log, "remove image %s\n", image)

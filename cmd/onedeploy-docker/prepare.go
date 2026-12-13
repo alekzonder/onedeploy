@@ -35,7 +35,7 @@ func prepare(ctx context.Context, e engine, req module.Request, log io.Writer) m
 	if err != nil {
 		return module.Response{Error: module.Errorf("%v", err)}
 	}
-	image := req.Artifact.Ref + ":" + req.Artifact.Version
+	image := imageName(req.Artifact)
 	fmt.Fprintf(log, "pull %s\n", image)
 	if err := e.Pull(ctx, image, log); err != nil {
 		return module.Response{Error: module.Errorf("%v", err)}

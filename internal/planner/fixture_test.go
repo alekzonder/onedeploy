@@ -82,7 +82,7 @@ func (r *fakeRunner) Run(ctx context.Context, agent string, t api.Task, _ func([
 	case "check":
 		art := t.Spec.Artifact
 		return api.TaskResult{OK: true, Check: &module.CheckResponse{
-			Artifact: &module.Artifact{Ref: art.Ref, Version: art.Version, Revision: art.Revision},
+			Artifact: &module.Artifact{Ref: art.Ref, Version: art.Version, Revision: art.Revision, Digest: art.Digest},
 		}}, nil
 	case "status":
 		return api.TaskResult{OK: true, Status: &module.StatusResponse{}}, nil

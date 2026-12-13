@@ -26,6 +26,8 @@ type Description struct {
 	// side by side: it takes a request with a slot. A module that does not
 	// say so is never sent one.
 	Slots bool `json:"slots,omitempty"`
+	// Digests promises immutable artifact selection and live identity checks.
+	Digests bool `json:"digests,omitempty"`
 }
 
 // Artifact names what a service runs.
@@ -130,6 +132,8 @@ type Instance struct {
 
 // StatusResponse is written to stdout by "status".
 type StatusResponse struct {
+	// Digest is the requested digest verified on every converged replica.
+	Digest string `json:"digest,omitempty"`
 	// Present is true when the service has an instance or a completed
 	// release on the host.
 	Present bool `json:"present"`

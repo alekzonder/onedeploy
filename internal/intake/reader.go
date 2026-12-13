@@ -17,6 +17,7 @@ const maxRevision = 200
 // Source is where the set of a product is read: the description image and
 // the credentials of its registry.
 type Source struct {
+	Manifest     bool
 	Product      string
 	Description  string // host[:port]/path of the description image
 	Username     string
@@ -113,7 +114,15 @@ func (r *Reader) read(ctx context.Context, next map[string]*seen) (*Set, error) 
 	}
 	set.Description = desc
 	if s != nil {
-		for _, ref := range r.description(set, s, &p) {
+		refs := r.description(set, s, &p)
+		if raw, ok := s.labels[manifestLabel]; ok && r.src.Manifest && set.Spec != nil {
+			if err := r.readManifest(ctx, set, s, raw, next, &p); err != nil {
+				return nil, err
+			}
+			set.State, set.Reason = p.verdict()
+			return set, nil
+		}
+		for _, ref := range refs {
 			im, _, err := r.image(ctx, ref, false, next, &p)
 			if err != nil {
 				return nil, err

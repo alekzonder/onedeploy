@@ -976,3 +976,29 @@ func TestAgentKeepsTheLogItCouldNotDeliver(t *testing.T) {
 	}
 	waitFor(t, "the kept log is removed", func() bool { _, err := os.Stat(logFile); return os.IsNotExist(err) })
 }
+
+func TestDigestQueriesDoNotTriggerHostReports(t *testing.T) {
+	m := newMaster(t)
+	cfg := testConfig(t, t.TempDir())
+	cfg.StatusInterval = time.Hour
+	startAgent(t, m, cfg)
+	m.online()
+	task := releaseTask("1", nil)
+	task.Spec.Artifact.Digest = "sha256:" + strings.Repeat("a", 64)
+	task.DeploymentID = 0
+	for _, kind := range []string{"check", "status", "check"} {
+		task.Kind = kind
+		if r := m.run(task, nil); r.OK || !strings.Contains(r.Error, "does not support image digests") {
+			t.Fatal(r)
+		}
+	}
+	reports := 0
+	for _, call := range m.callLog() {
+		if call == "POST /api/v1/agent/status" {
+			reports++
+		}
+	}
+	if reports != 1 {
+		t.Fatalf("expected only the initial report, got %d", reports)
+	}
+}

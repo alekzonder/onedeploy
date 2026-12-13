@@ -5,7 +5,7 @@
 #   remote/<ref>        the tag exists in the registry ("/" and ":" as "_")
 #   containers          the compose project shop_prod_api has two containers
 #   images              the output of "docker image ls"
-#   used-images         the output of "docker ps -a --format {{.Image}}"
+#   used-images         image IDs from docker container inspect
 # and knobs, files whose presence changes its behaviour:
 #   no-buildx           "docker buildx" is not installed
 #   registry-denied     the registry refuses to answer: the login expired
@@ -50,14 +50,19 @@ case "$1" in
 ps)
   fail ps
   case "$*" in
-  *"--format {{.Image}}"*) if [ -e "$D/used-images" ]; then cat "$D/used-images"; fi ;;
+  *"--no-trunc"*) if [ -e "$D/used-images" ]; then awk '{print NR}' "$D/used-images"; fi ;;
   *) if [ -e "$D/containers" ]; then printf '6aa378993c87\n2aa43c6948e2\n'; fi ;;
   esac
+  ;;
+container)
+  fail container
+  cat "$D/used-images"
   ;;
 inspect)
   cat <<'EOF'
 [
     {
+        "Image": "sha256:18875a159d1065129e5fc13fc9057ced44987a49702813fa6ad9cf6eafedef07",
         "Id": "6aa378993c8747ff88dc114885e0151cf0183dc826d3e244c55a6e2b6aa926e8",
         "Created": "2026-12-03T03:56:42.329137159Z",
         "Name": "/shop_prod_api-app-1",
@@ -227,6 +232,10 @@ image)
   rm) fail image-rm; echo "Untagged: $4" ;;
   inspect)
     ref="$6"
+    if [ "$4" = '{{.Id}}' ]; then
+      echo 'sha256:18875a159d1065129e5fc13fc9057ced44987a49702813fa6ad9cf6eafedef07'
+      exit 0
+    fi
     cat <<EOF
 {"Id":"sha256:18875a159d1065129e5fc13fc9057ced44987a49702813fa6ad9cf6eafedef07","RepoTags":["$ref"],"RepoDigests":["${ref%:*}@sha256:18875a159d1065129e5fc13fc9057ced44987a49702813fa6ad9cf6eafedef07"],"Config":{"Labels":{"org.opencontainers.image.revision":"deadbeef","org.opencontainers.image.version":"1"}}}
 EOF

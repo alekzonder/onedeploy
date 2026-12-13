@@ -55,6 +55,9 @@ func (s *Server) setPin(c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if s.cfg.Products[pair.Product].Environments[pair.Environment].RequireDeployConfig {
+		return nil, errorf(http.StatusConflict, "%s/%s requires a verified deploy-config; pins cannot override its versions", pair.Product, pair.Environment)
+	}
 	var req api.PinRequest
 	if err := c.decode(&req); err != nil {
 		return nil, err

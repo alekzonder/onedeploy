@@ -205,8 +205,9 @@ type Registry struct {
 
 // Environment is one environment of a product.
 type Environment struct {
-	Deploy string // auto or approve
-	After  string // another environment of the same product
+	RequireDeployConfig bool
+	Deploy              string // auto or approve
+	After               string // another environment of the same product
 }
 
 type rawConfig struct {
@@ -225,8 +226,9 @@ type rawConfig struct {
 		Release      yaml.Node    `yaml:"release"`
 		Registry     *rawRegistry `yaml:"registry"`
 		Environments map[string]struct {
-			Deploy string `yaml:"deploy"`
-			After  string `yaml:"after"`
+			Deploy              string `yaml:"deploy"`
+			After               string `yaml:"after"`
+			RequireDeployConfig bool   `yaml:"require_deploy_config"`
 		} `yaml:"environments"`
 	} `yaml:"products"`
 }
@@ -539,7 +541,10 @@ func (c *Config) setProducts(raw *rawConfig, dir string) error {
 			if err := names.Check("environment", en); err != nil {
 				return fmt.Errorf("product %q: %w", pn, err)
 			}
-			e := Environment{Deploy: re.Deploy, After: re.After}
+			if re.RequireDeployConfig && reg.Description == "" {
+				return fmt.Errorf("product %q, environment %q: require_deploy_config needs registry.description", pn, en)
+			}
+			e := Environment{Deploy: re.Deploy, After: re.After, RequireDeployConfig: re.RequireDeployConfig}
 			switch e.Deploy {
 			case "":
 				e.Deploy = DeployApprove

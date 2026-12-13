@@ -152,6 +152,10 @@ func (b *build) moduleOK(a api.Agent, name string, svc state.Service) bool {
 		b.detail(CheckState, "service %s on %s: module %s is not installed", name, a.Name, svc.Module)
 		return false
 	}
+	if svc.Artifact.Digest != "" && !d.Digests {
+		b.detail(CheckState, "service %s on %s: module %s does not verify image digests", name, a.Name, svc.Module)
+		return false
+	}
 	p := svc.Params
 	if p == nil {
 		p = params.Map{}
@@ -205,8 +209,12 @@ func (b *build) askOne(ctx context.Context, run TaskRunner, agent string, u stat
 			Slot: u.Slot, Spec: &spec, TimeoutMS: b.timeoutMS}
 	}
 	got := &answers{}
-	res, err := run.Run(ctx, agent, task(taskCheck), nil)
-	got.check, got.missing = b.checkAnswer(agent, u, svc, res, err)
+	var res api.TaskResult
+	var err error
+	if u.Current || b.target.VerifiedRelease == 0 || svc.Artifact.Digest != "" {
+		res, err = run.Run(ctx, agent, task(taskCheck), nil)
+		got.check, got.missing = b.checkAnswer(agent, u, svc, res, err)
+	}
 	// The status is asked about what the plan would release: a target
 	// without a revision gets the one the check found (checkRevisions
 	// fills the target the same way).
@@ -215,6 +223,9 @@ func (b *build) askOne(ctx context.Context, run TaskRunner, agent string, u stat
 	}
 	res, err = run.Run(ctx, agent, task(taskStatus), nil)
 	got.status = b.statusAnswer(agent, name, res, err)
+	if s := got.status; s != nil && s.Converged && !liveMatches(svc.Artifact, s.Version, s.Digest) {
+		b.detail(CheckArtifact, "service %s on %s: live version or digest does not match the target", name, agent)
+	}
 	b.mu.Lock()
 	b.answers[key{agent, u.Service, u.Slot}] = got
 	b.mu.Unlock()
@@ -239,7 +250,7 @@ func (b *build) checkAnswer(agent string, u state.Unit, svc state.Service, res a
 		b.mu.Unlock()
 	}
 	switch {
-	case res.Check != nil && res.Check.Missing && !u.Current:
+	case res.Check != nil && res.Check.Missing && !u.Current && b.target.VerifiedRelease == 0:
 		return nil, true
 	case res.Check != nil && res.Check.Missing:
 		msg := fmt.Sprintf("the artifact %s:%s does not exist", svc.Artifact.Ref, svc.Artifact.Version)
@@ -256,6 +267,9 @@ func (b *build) checkAnswer(agent string, u state.Unit, svc state.Service, res a
 	case res.Check == nil:
 		b.detail(CheckArtifact, "service %s on %s: the agent sent no answer", name, agent)
 		return nil, false
+	}
+	if svc.Artifact.Digest != "" && (res.Check.Artifact == nil || res.Check.Artifact.Digest != svc.Artifact.Digest) {
+		b.detail(CheckArtifact, "service %s on %s: the agent did not confirm the verified digest", name, agent)
 	}
 	return res.Check, false
 }

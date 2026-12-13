@@ -22,8 +22,11 @@ Plans and deployments of automation carry the name `automation` where a
 person's carry the name of their token (`by automation` in `plans`,
 `deployments` and `history`).
 
-Releases, which automation takes to the environments, come from three
-places, and automation treats them all alike:
+With [require_deploy_config](/configuration#complete-deploy-config), only a
+verified release is eligible. A report, a timeout and a pushed document
+cannot stand in for the manifest. Pins cannot change its versions.
+
+By default, automation treats releases from three sources alike:
 
 - the master makes them itself, with `release: auto` in
   [server.yaml](/server#products), of the images the builder pushed to the

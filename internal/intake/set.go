@@ -9,6 +9,7 @@ import (
 
 	"github.com/alekzonder/onedeploy/internal/release"
 	"github.com/alekzonder/onedeploy/internal/spec"
+	"github.com/alekzonder/onedeploy/internal/store"
 )
 
 // The contract with onebuilder: the file of the description image and the
@@ -38,6 +39,7 @@ type Image struct {
 // Set is what one look at the registry read of a product: the description
 // image and the images its services follow.
 type Set struct {
+	Proof       *store.Proof
 	Product     string
 	Description Image
 	Images      []Image    // the followed images, sorted by Ref

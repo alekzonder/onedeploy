@@ -1710,3 +1710,31 @@ func TestAFailedNoteIsRepeated(t *testing.T) {
 		t.Errorf("a: %+v", rows["a"])
 	}
 }
+
+func TestGateBeforeStartOrResume(t *testing.T) {
+	f := newFixture(t)
+	id := f.plan(0, create("a", "web", "1"))
+	f.d.WithGate(func(context.Context, *api.Plan) error { return errors.New("unverified") })
+	for _, start := range []func(int64, string) (*api.Deployment, error){f.d.Start, f.d.StartAuto} {
+		if _, err := start(id, "alice"); !errors.Is(err, ErrGate) {
+			t.Fatalf("gate: %v", err)
+		}
+	}
+	if runs, err := f.st.RunningDeployments(); err != nil || len(runs) != 0 {
+		t.Fatalf("%v %v", runs, err)
+	}
+	p, err := f.st.Plan(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dep := &api.Deployment{PlanID: id, Status: statusRunning, Stage: stagePrepare, Started: t0, Steps: buildSteps(p)}
+	if _, err := f.st.StartAutomatic(dep); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.d.Resume(); err == nil {
+		t.Fatal("resumed unverified plan")
+	}
+	if len(f.run.added()) != 0 {
+		t.Fatal("queued work")
+	}
+}

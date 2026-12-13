@@ -31,8 +31,11 @@ var schema4 string
 //go:embed schema5.sql
 var schema5 string
 
+//go:embed schema6.sql
+var schema6 string
+
 // migrations[i] brings the database to version i+1.
-var migrations = []string{schema1, schema2, schema3, schema4, schema5}
+var migrations = []string{schema1, schema2, schema3, schema4, schema5, schema6}
 
 // ErrOldDatabase is returned by Open for a database written by onedeploy
 // 0.1.0 (schema versions 1 to 3): nothing is migrated.

@@ -217,3 +217,20 @@ func TestPinUnknownEnvironment(t *testing.T) {
 		}
 	}
 }
+
+func TestStrictPinsCanOnlyBeRemoved(t *testing.T) {
+	e := newEnv(t)
+	if code, body := e.do("PUT", pinsPath+"/web", e.user, api.PinRequest{Version: "1"}); code != 200 {
+		t.Fatalf("%d %s", code, body)
+	}
+	envs := e.s.cfg.Products["crafter"].Environments
+	cfg := envs["testing"]
+	cfg.RequireDeployConfig = true
+	envs["testing"] = cfg
+	if code, body := e.do("PUT", pinsPath+"/web", e.user, api.PinRequest{Version: "2"}); code != 409 {
+		t.Fatalf("%d %s", code, body)
+	}
+	if code, body := e.do("DELETE", pinsPath+"/web", e.user, nil); code != 200 {
+		t.Fatalf("%d %s", code, body)
+	}
+}

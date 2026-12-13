@@ -273,6 +273,7 @@ func (f *fakeEngine) ComposeUp(ctx context.Context, dir, project, file string, s
 			ID:        fmt.Sprintf("id%04d", f.ids),
 			Name:      fmt.Sprintf("%s-app-%d", project, number),
 			Image:     unescape.Replace(app.Image),
+			ImageID:   app.Image,
 			Labels:    labels,
 			State:     "running",
 			Health:    "none",
@@ -447,6 +448,8 @@ func (f *fakeEngine) Remove(ctx context.Context, id string) error {
 	return nil
 }
 
+func (f *fakeEngine) ImageID(_ context.Context, image string) (string, error) { return image, nil }
+
 func (f *fakeEngine) Pull(_ context.Context, image string, _ io.Writer) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -484,7 +487,7 @@ func (f *fakeEngine) UsedImages(_ context.Context) (map[string]bool, error) {
 	}
 	used := map[string]bool{}
 	for _, c := range f.containers {
-		used[c.Image] = true
+		used[c.ImageID] = true
 	}
 	return used, nil
 }

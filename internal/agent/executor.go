@@ -75,6 +75,9 @@ func cutError(s string) string {
 // execute carries out one task and returns its result; the module's stderr
 // goes to logw. A release or a remove is written to the journal.
 func (a *Agent) execute(ctx context.Context, t api.Task, logw io.Writer) api.TaskResult {
+	if strings.HasPrefix(t.Kind, "digest-") {
+		return api.TaskResult{Error: "a digest task requires an artifact digest"}
+	}
 	from := a.local.releasedBefore(t)
 	res, err := a.do(ctx, t, logw)
 	switch {
@@ -169,6 +172,9 @@ func (a *Agent) withSpec(ctx context.Context, t api.Task, pair api.Pair, call mo
 	req, err := a.request(pair, t.Service, t.Slot, t.Spec)
 	if err != nil {
 		return api.TaskResult{}, err
+	}
+	if req.Artifact.Digest != "" && !info.Digests {
+		return api.TaskResult{}, fmt.Errorf("module %q does not support image digests", info.Name)
 	}
 	if changes {
 		if err := a.deliverSecrets(ctx, t, a.local.secretsDir(pair, t.Service, t.Slot)); err != nil {
@@ -337,7 +343,7 @@ func (a *Agent) request(pair api.Pair, service, slot string, s *state.Service) (
 	if err != nil {
 		return req, fmt.Errorf("params of service %s: %w", service, err)
 	}
-	req.Artifact = module.Artifact{Ref: s.Artifact.Ref, Version: s.Artifact.Version, Revision: s.Artifact.Revision}
+	req.Artifact = module.Artifact{Ref: s.Artifact.Ref, Version: s.Artifact.Version, Revision: s.Artifact.Revision, Digest: s.Artifact.Digest}
 	req.Params = p
 	return req, nil
 }

@@ -72,6 +72,7 @@ func (d *drainedEntry) UnmarshalJSON(b []byte) error {
 
 // stateRef is one version of the service.
 type stateRef struct {
+	ImageID  string `json:"image_id,omitempty"` // set only after a digest-locked release
 	Hash     string `json:"hash"`
 	Compose  string `json:"compose"`
 	Replicas int    `json:"replicas,omitempty"`

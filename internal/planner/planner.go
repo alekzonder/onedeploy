@@ -36,6 +36,7 @@ var (
 	// ErrCannotPlan: the source cannot be planned (no release, a bad or
 	// foreign file, nothing to retry, …).
 	ErrCannotPlan = errors.New("cannot be planned")
+	ErrRegistry   = errors.New("cannot verify deploy-config in the registry")
 )
 
 // Error is an error of Build that is the caller's, not the master's: its
@@ -140,6 +141,18 @@ func (p *Planner) Prepare(ctx context.Context, product, environment string, src 
 	if err != nil {
 		return nil, err
 	}
+	if p.cfg.Products[product].Environments[environment].RequireDeployConfig {
+		if err := p.verifyTarget(ctx, product, environment, t.state); err != nil {
+			return nil, err
+		}
+		if desired != nil {
+			n, err := p.revisionRelease(desired)
+			if err != nil {
+				return nil, err
+			}
+			desired.State.VerifiedRelease = n
+		}
+	}
 	reports, err := p.st.AgentServices(product, environment)
 	if err != nil {
 		return nil, err
@@ -162,14 +175,17 @@ func (p *Planner) Prepare(ctx context.Context, product, environment string, src 
 	if err := ctx.Err(); err != nil {
 		return nil, &NoAnswerError{Agents: silent, err: fmt.Errorf("build the plan of %s/%s: %w", product, environment, err)}
 	}
-	b.dropGone(reports)
+	if t.state.VerifiedRelease == 0 {
+		b.dropGone(reports)
+	}
 	b.checkRevisions()
 	if reports, err = p.st.AgentServices(product, environment); err != nil {
 		return nil, err
 	}
+	actions := b.actions(reports)
 	plan := &api.Plan{
 		Product: product, Environment: environment, Source: t.source, Target: t.state,
-		Actions: b.actions(reports), Checks: b.checks(), Created: p.now(), By: by, Auto: src.Kind == SourceAuto,
+		Actions: actions, Checks: b.checks(), Created: p.now(), By: by, Auto: src.Kind == SourceAuto,
 		SecretsUnread: b.unread,
 	}
 	slices.Sort(b.warnings)
@@ -313,12 +329,19 @@ func (b *build) action(agent string, u state.Unit, from *state.Service) (api.Act
 	switch {
 	case got.status.Converged && from != nil && from.SameRelease(to):
 		act.Action = state.None
+		// Record the pinned recovery configuration even when the live image already matches.
+		if to.Artifact.Digest != "" && from.Artifact.Digest != to.Artifact.Digest {
+			act.Action, act.Fields, act.Downtime = state.Update, []string{"digest"}, false
+		}
 	case got.status.Converged:
 		act.Action, act.Fields = state.Update, recordFields(name, from, to)
 	case !got.status.Present:
 		act.Action, act.From = state.Create, nil
 	default:
 		act.Action, act.Fields = state.Update, updateFields(name, from, to)
+	}
+	if b.target.VerifiedRelease != 0 && !u.Current && to.Artifact.Digest == "" && act.Action != state.None {
+		b.detail(CheckArtifact, "service %s on %s: cannot recreate a kept slot without a verified digest", name, agent)
 	}
 	return act, true
 }

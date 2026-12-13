@@ -78,7 +78,7 @@ func (s Service) Units(name string) []Unit {
 	units := []Unit{{Service: name, Slot: SlotName(s.Artifact.Version), Current: true, Spec: current}}
 	for _, k := range s.Kept {
 		spec := current
-		spec.Artifact = Artifact{Ref: s.Artifact.Ref, Version: k.Version, Revision: k.Revision, Modified: k.Modified}
+		spec.Artifact = Artifact{Ref: s.Artifact.Ref, Version: k.Version, Revision: k.Revision, Modified: k.Modified, Digest: k.Digest}
 		units = append(units, Unit{Service: name, Slot: SlotName(k.Version), Spec: spec})
 	}
 	return units

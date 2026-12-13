@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"sort"
 
@@ -67,6 +68,25 @@ func status(ctx context.Context, e engine, req module.Request, _ io.Writer) modu
 			return fail(err)
 		}
 		resp.Converged = r.Hash == completed.Hash
+		if resp.Converged && req.Artifact.Digest != "" {
+			if err := verifyImages(ctx, e, req.Artifact, resp.Version, cs); err != nil {
+				return fail(err)
+			}
+			resp.Digest = req.Artifact.Digest
+		}
 	}
 	return resp
+}
+
+func verifyImages(ctx context.Context, e engine, a module.Artifact, version string, cs []container) error {
+	id, err := e.ImageID(ctx, imageName(a))
+	if err != nil {
+		return err
+	}
+	for _, c := range cs {
+		if version != a.Version || c.version() != a.Version || c.ImageID != id {
+			return fmt.Errorf("container %s does not match version %s and digest %s", c.Name, a.Version, a.Digest)
+		}
+	}
+	return nil
 }

@@ -517,3 +517,19 @@ func TestLogMaxAge(t *testing.T) {
 		t.Errorf("FormatAge %s %s", FormatAge(90*24*time.Hour), FormatAge(36*time.Hour))
 	}
 }
+
+func TestRequireDeployConfig(t *testing.T) {
+	const env = "    environments:\n      testing: {require_deploy_config: true}\n      prod: {}\n"
+	const head = "tls: off\nproducts:\n  p:\n"
+	if _, err := Load(write(t, head+env)); err == nil || !strings.Contains(err.Error(), "registry.description") {
+		t.Fatalf("want missing registry.description, got %v", err)
+	}
+	cfg, err := Load(write(t, head+"    registry: {description: registry.example.org/p/config}\n"+env))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := cfg.Products["p"].Environments
+	if !e["testing"].RequireDeployConfig || e["prod"].RequireDeployConfig {
+		t.Fatal(e)
+	}
+}

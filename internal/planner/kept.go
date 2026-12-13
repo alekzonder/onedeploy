@@ -28,7 +28,7 @@ func keptOf(target state.Service, base *state.Service, released func(version str
 		return out
 	}
 	a := base.Artifact
-	candidates := append([]state.Kept{{Version: a.Version, Revision: a.Revision, Modified: a.Modified}}, base.Kept...)
+	candidates := append([]state.Kept{{Version: a.Version, Digest: a.Digest, Revision: a.Revision, Modified: a.Modified}}, base.Kept...)
 	for _, c := range candidates {
 		if len(out) == target.KeepVersions {
 			break
@@ -73,6 +73,11 @@ func (p *Planner) keep(t *target, kind string, desired *store.RevisionRow, repor
 			continue
 		}
 		svc.Kept = keptOf(svc, base, released)
+		if t.state.VerifiedRelease != 0 && desired != nil && desired.State.VerifiedRelease == 0 {
+			for i := range svc.Kept {
+				svc.Kept[i].Digest = ""
+			}
+		}
 		t.state.Services[name] = svc
 	}
 	return warnings

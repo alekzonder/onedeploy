@@ -52,7 +52,7 @@ func (s *Server) applyPlan(c *call) (any, error) {
 	c.pair = &api.Pair{Product: p.Product, Environment: p.Environment}
 	d, err := s.deployer.Start(p.ID, c.tok.Name)
 	switch {
-	case errors.Is(err, deployer.ErrNotReady), errors.Is(err, deployer.ErrStale), errors.Is(err, store.ErrBusy):
+	case errors.Is(err, deployer.ErrGate), errors.Is(err, deployer.ErrNotReady), errors.Is(err, deployer.ErrStale), errors.Is(err, store.ErrBusy):
 		return nil, errorf(http.StatusConflict, "%s", err.Error())
 	case errors.Is(err, store.ErrNotFound):
 		return nil, errorf(http.StatusNotFound, "there is no plan %d", p.ID)

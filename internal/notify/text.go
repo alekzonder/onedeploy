@@ -618,3 +618,16 @@ func cutTo(s string, limit int, mark string) string {
 	}
 	return s[:n] + mark
 }
+
+// ManifestWait shares the release-failed subscription with the corresponding recovery.
+func ManifestWait(product, reason string, interval time.Duration) Message {
+	var b text
+	if reason == "" {
+		b.line("The complete deploy-config is available again.")
+		return b.message(KindReleaseFailed, LevelOK, "DEPLOY-CONFIG READY "+product)
+	}
+	b.multi("reason: ", reason)
+	b.foot("next check in %s", interval)
+	b.foot("look: onedeploy release next %s", product)
+	return b.message(KindReleaseFailed, LevelWarning, "RELEASE WAITING "+product)
+}

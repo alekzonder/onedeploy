@@ -122,3 +122,9 @@ func (s *Server) eventDetails(e *reconciler.Event) notify.Details {
 	}
 	return d
 }
+
+func (s *Server) manifestWait(product, reason string) {
+	s.post(notify.KindReleaseFailed, func() notify.Message {
+		return notify.ManifestWait(product, reason, s.cfg.Products[product].Registry.Interval)
+	})
+}

@@ -30,6 +30,7 @@ var (
 	// ErrStale: the environment changed since the plan was built; the plan
 	// is now stale.
 	ErrStale = errors.New("the plan is stale")
+	ErrGate  = errors.New("deployment admission failed")
 )
 
 // errStopping is the error of Start once the deployer's lifetime ended.
@@ -129,6 +130,7 @@ type Deployer struct {
 	forgotten int                     // how many times forget ran
 	waited    bool                    // Wait was called
 
+	gate     func(context.Context, *api.Plan) error
 	onFinish func(*api.Deployment) // told of every deployment that finished; nil: nobody
 }
 
@@ -144,6 +146,21 @@ func New(ctx context.Context, st Store, run Runner, stepTimeout time.Duration, n
 	}
 	d.sleep = d.timerSleep
 	return d
+}
+
+// WithGate sets the master's admission check for every deployment.
+func (d *Deployer) WithGate(check func(context.Context, *api.Plan) error) *Deployer {
+	d.gate = check
+	return d
+}
+
+func (d *Deployer) admit(p *api.Plan) error {
+	if d.gate != nil {
+		if err := d.gate(d.ctx, p); err != nil {
+			return &startError{kind: ErrGate, msg: err.Error()}
+		}
+	}
+	return nil
 }
 
 // WithSecretsPath sets the template the prepare and release tasks build
@@ -205,6 +222,11 @@ func (d *Deployer) start(planID int64, by string, auto bool) (*api.Deployment, e
 	p, err := d.st.Plan(planID)
 	if err != nil {
 		return nil, err
+	}
+	if p.Status == "ready" {
+		if err := d.admit(p); err != nil {
+			return nil, err
+		}
 	}
 	dep := &api.Deployment{PlanID: planID, Status: statusRunning, Stage: stagePrepare, Started: d.now().UTC(), By: by,
 		Steps: buildSteps(p)}
@@ -428,6 +450,9 @@ func (d *Deployer) Resume() error {
 		if err == nil {
 			var p *api.Plan
 			if p, err = d.st.Plan(dep.PlanID); err == nil {
+				err = d.admit(p)
+			}
+			if err == nil {
 				d.log.Info("deployment resumed", "deployment", dep.ID, "plan", p.ID)
 				d.launch(dep, p)
 				continue

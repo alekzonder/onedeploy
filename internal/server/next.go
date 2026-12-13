@@ -50,6 +50,11 @@ func (s *Server) nextRelease(c *call) (any, error) {
 	}
 	n := api.NextRelease{Product: product, Mode: mode, State: d.State, Held: d.Held, Line: d.Line(),
 		RegistryError: l.Err, Images: []api.NextImage{}}
+	if wait, err := s.st.ManifestWait(product); err != nil {
+		return nil, err
+	} else if wait.Reason != "" {
+		n.ManifestWait = fmt.Sprintf("deploy-config since %s UTC: %s", wait.Since.UTC().Format("2006-01-02 15:04:05"), wait.Reason)
+	}
 	var lastRel *release.Release
 	if last != nil {
 		n.Last = last.Number

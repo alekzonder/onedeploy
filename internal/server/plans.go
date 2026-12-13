@@ -202,6 +202,8 @@ func (s *Server) buildError(err error, bound time.Duration) error {
 func planError(err error, bound time.Duration) error {
 	var pe *planner.Error
 	switch {
+	case errors.Is(err, planner.ErrRegistry):
+		return errorf(http.StatusServiceUnavailable, "%s", err)
 	case errors.As(err, &pe) && errors.Is(err, planner.ErrNotFound):
 		return errorf(http.StatusNotFound, "%s", pe.Error())
 	case errors.As(err, &pe) && errors.Is(err, planner.ErrCannotPlan):

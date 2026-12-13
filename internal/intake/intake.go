@@ -38,6 +38,10 @@ func Accept(st *store.Store, cfg *config.Config, product string, doc []byte, by 
 	if _, ok := cfg.Products[product]; !ok {
 		return store.ReleaseRow{}, false, fmt.Errorf("unknown product %s", product)
 	}
+	anyStrict, all := manifestPolicy(cfg.Products[product])
+	if all {
+		return row, false, &UnusableError{Reason: store.ErrProofRequired.Error()}
+	}
 	rel, err := release.Parse(doc)
 	if err != nil {
 		return store.ReleaseRow{}, false, &UnusableError{Reason: err.Error()}
@@ -45,7 +49,14 @@ func Accept(st *store.Store, cfg *config.Config, product string, doc []byte, by 
 	if rel.Product != product {
 		return store.ReleaseRow{}, false, &UnusableError{Reason: fmt.Sprintf("the release is of product %s, not of %s", rel.Product, product)}
 	}
-	return st.AddRelease(rel, doc, store.MadeByPush, by)
+	if !anyStrict {
+		return st.AddRelease(rel, doc, store.MadeByPush, by)
+	}
+	row, added, err = st.AddProvenRelease(rel, doc, store.MadeByPush, by, nil)
+	if errors.Is(err, store.ErrProofRequired) {
+		err = &UnusableError{Reason: err.Error()}
+	}
+	return row, added, err
 }
 
 // Detail is the audit detail of what Accept did.

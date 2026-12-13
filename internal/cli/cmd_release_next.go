@@ -74,7 +74,11 @@ usage or configuration error.`,
 			printNextTable(a.stdout, n)
 			outf(a.stdout, "\n")
 			printRegistryError(a.stdout, n)
-			outf(a.stdout, "%s\n", n.Line)
+			if n.ManifestWait != "" {
+				outf(a.stdout, "%s\n", safe(n.ManifestWait))
+			} else {
+				outf(a.stdout, "%s\n", n.Line)
+			}
 			if n.State == nextReady {
 				anyway := ""
 				if n.Held != "" {
@@ -287,7 +291,14 @@ func pad(s string, w int) string {
 func (a *app) hintNewVersions(s *session, product string) {
 	var n api.NextRelease
 	path := nextPath(product) + "?" + url.Values{"remembered": {"true"}}.Encode()
-	if err := s.c.Do(s.ctx, http.MethodGet, path, nil, &n); err != nil || !n.New {
+	if err := s.c.Do(s.ctx, http.MethodGet, path, nil, &n); err != nil {
+		return
+	}
+	if n.ManifestWait != "" {
+		outf(a.stderr, "%s: %s\n", product, safe(n.ManifestWait))
+		return
+	}
+	if !n.New {
 		return
 	}
 	if n.Last == 0 {

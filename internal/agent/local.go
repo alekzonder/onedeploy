@@ -322,7 +322,11 @@ func (l local) journalInterrupted(id int64) {
 		return
 	}
 	var t api.Task
-	if json.Unmarshal(data, &t) != nil || (t.Kind != "release" && t.Kind != "remove") || checkNames(t) != nil {
+	if json.Unmarshal(data, &t) != nil {
+		return
+	}
+	t.Kind = strings.TrimPrefix(t.Kind, "digest-")
+	if (t.Kind != "release" && t.Kind != "remove") || checkNames(t) != nil {
 		return
 	}
 	_ = appendJournal(l.root, journalEntry(t, l.releasedBefore(t), api.TaskResult{Error: errInterrupted}))

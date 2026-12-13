@@ -453,6 +453,8 @@ type NextImage struct {
 // NextRelease is the set of a product in the registry judged against its
 // last release: what a release made now would be.
 type NextRelease struct {
+	// ManifestWait explains a pending complete deploy-config, including the start time.
+	ManifestWait string `json:"manifest_wait,omitempty"`
 	// Product is the product.
 	Product string `json:"product"`
 	// Mode is the release mode of the product: auto or approve.

@@ -104,6 +104,9 @@ func call(ctx context.Context, info *Info, cmd string, req module.Request, resp 
 	if err := info.CompatError(); err != nil {
 		return err
 	}
+	if req.Artifact.Digest != "" && !info.Digests {
+		return fmt.Errorf("module %q does not support image digests", info.Name)
+	}
 	req.Protocol = info.Protocol
 	req.TimeoutMS = c.Timeout.Milliseconds()
 	input, err := json.Marshal(req)
