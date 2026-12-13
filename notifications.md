@@ -331,3 +331,13 @@ echo "a test from the master" | onenotify --config=/etc/onenotify/config.yaml se
 it cannot find. The events of automation are also in the master's log, one
 line each (`msg=event`), whether or not notifications are on; see
 [automation](/automation#events).
+
+
+## Waiting for deploy-config
+
+For products with [strict environments](/configuration#complete-deploy-config),
+the `release-failed` subscription also carries `RELEASE WAITING <product>`
+when a manifest is overdue by `registry.wait`. It includes the reason,
+the poll interval and the command to inspect the set. The master remembers
+the wait across restarts. A changed reason can generate a new warning.
+After a warning it sends `DEPLOY-CONFIG READY <product>` once on recovery.

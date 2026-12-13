@@ -94,6 +94,7 @@ services:
 | `artifact` | mapping | yes | What runs: `ref` and `version` are required. |
 | `artifact.ref` | string | yes | Where the artifact is (for docker the image name without a tag). Not empty, no whitespace or control characters, not starting with `-`. |
 | `artifact.version` | string, quoted | yes | Its version. An unquoted `14` or `7.4` is an error; the rules of `ref` apply. |
+| `artifact.digest` | string | no | Immutable image identity, `sha256:` followed by 64 lower-case hex digits. It counts in the state hash. A digest written in a file cannot prove that the master verified a release. |
 | `artifact.revision` | string | no | The commit the artifact was built from. Informational: it does not count when states are compared. |
 | `artifact.modified` | boolean | no | `true` when the artifact was built from a working tree with uncommitted changes; left out means not. Informational: it does not count when states are compared, and a module never sees it. Anything but `true` or `false` is an error. |
 | `keep_versions` | integer, 0 to 20 | no | How many earlier versions run beside the current one, see [keep_versions](#keep_versions). Absent or `0`: only the current version. |
@@ -148,6 +149,7 @@ first, at most `keep_versions` of them. Each entry is a mapping:
 | Key | Type | Required | Meaning |
 |---|---|---|---|
 | `version` | string, quoted | yes | The version of the artifact (the `ref` is that of `artifact`). The rules of `artifact.version` apply. |
+| `digest` | string | no | The digest of this earlier version, with the same format as `artifact.digest`. Each slot has its own identity. |
 | `revision` | string | no | The commit it was built from. Informational, like `artifact.revision`. |
 | `modified` | boolean | no | Built from a tree with uncommitted changes. Informational, like `artifact.modified`. |
 
@@ -208,7 +210,7 @@ again is the same state with the same content hash.
 | A name breaks the [name rules](/product-file#names) | `state: environment name "Testing": must match ...` |
 | A service lacks module, artifact ref or version | `state: service "probe" needs module, artifact.ref and artifact.version` |
 | `artifact.modified` is not `true` or `false` | `state: line 9: artifact modified must be true or false, got "yes-please"` |
-| `artifact` has a key other than `ref`, `version`, `revision`, `modified` | `state: line 9: artifact: unknown key "digest"` |
+| `artifact` has a key other than `ref`, `version`, `digest`, `revision`, `modified` | `state: line 9: artifact: unknown key "colour"` |
 | `artifact.version` is not a quoted string | `state: line 12: artifact version must be a quoted string, got "14"` |
 | A secret name breaks the rules | `state: service "dev": secret name "Db": must match ^[a-z][a-z0-9_]*$` |
 | `keep_versions` is below 0 or above 20 | `state: service "dev-static": keep_versions must be between 0 and 20, got 21` |
@@ -221,7 +223,7 @@ again is the same state with the same content hash.
 | A `kept` version is not a quoted string | `state: line 14: kept version must be a quoted string, got "7"` |
 | `modified` of an entry of `kept` is not `true` or `false` | `state: line 14: kept modified must be true or false, got "yes"` |
 | An entry of `kept` is not a mapping | `state: line 14: an entry of kept must be a mapping` |
-| An entry of `kept` has a key other than `version`, `revision`, `modified` | `state: line 14: kept: unknown key "colour"` |
+| An entry of `kept` has a key other than `version`, `digest`, `revision`, `modified` | `state: line 14: kept: unknown key "colour"` |
 | A secret version is not a non-negative integer | `state: line 15: version of secret "db_password" must be a non-negative integer` |
 | `.inf` or `.nan` in params | `state: line 14: params.port: .inf and .nan are not allowed` |
 | A scalar in params would be changed by YAML (`0x10`, `True`, ...) | `state: line 14: params.port: write "0x10" in quotes (only plain decimal numbers are delivered as written)` |
@@ -317,8 +319,8 @@ change per service, sorted by name, with an action:
 | `update` | another version, and other versions in `kept` | `~ dev-static  7 (1a2b3c4) -> 8 (9f8e7d6), kept 7, 6 (was 6, 5)` |
 | `none` | the service is in both and is the same | `= dev  14 (9f8e7d6)` |
 
-An `update` lists what changed, sorted: `keep_versions`, `kept` (the
-versions of `kept` or their order), `module`, `version` (the `ref` or the
+An `update` lists changed fields in sorted order, including `digest`,
+`keep_versions`, `kept` (versions, digests or order), `module`, `version` (the `ref` or the
 `version` of the artifact), `secrets` (a name added, removed or with another
 version), `where`, and `params.<key>` for every top-level key of `params` that
 differs. In the summary, a version is shown with the first seven characters
@@ -332,8 +334,8 @@ from the release: a pinned or fixed version, whose commit the plan takes
 from what its module reports in the check, shows that commit without the
 mark, also when the image was built from a modified tree.
 
-What counts as "the same": module, artifact `ref` and `version`,
-`keep_versions`, the versions of `kept` in their order, `where`, secrets with
+Equality compares the module, artifact `ref`, `version` and `digest`,
+`keep_versions`, the versions and digests of `kept` in their order, `where`, secrets with
 their versions and params. It does not count: the `revision` and the
 `modified` mark of the artifact and of the entries of `kept`, the `revision`
 and `source` of the state, the order of keys or of the services, and nothing

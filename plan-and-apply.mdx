@@ -29,6 +29,37 @@ The desired revision is what the environment should be; what runs is what
 the agents report. `onedeploy status` compares the two (see
 [history](/history#status-of-an-environment)).
 
+## When the environment requires deploy-config
+
+With `require_deploy_config: true`, the master only plans releases it
+verified in the registry. A pushed document, even one that names a
+description, cannot establish that link. In a product with both kinds of
+environment, the strict ones skip releases without proof. The usual
+`after` and `approve` rules still apply. An explicit release for an
+environment with `after` must match the release verified upstream.
+
+The master checks the versioned tags of the description and all its
+images against the stored digests when planning and again before starting
+a deployment. If the registry is unavailable, automation waits and tries
+again. You can apply an existing ready plan when the registry recovers.
+A newer service `latest` alone does not invalidate an approval.
+
+- Build a new plan after enabling the option. Plans made without proof,
+  state files and new pins are refused. Remove any existing pin that
+  overrides a release version.
+- Retry and rollback work from a previously verified plan or revision
+  while its exact images remain available. Older revisions remain in
+  history without gaining proof.
+- On the first deployment, a matching live image can show an update of
+  `digest`. The agent records the pinned image for recovery without
+  restarting healthy containers. Every agent must confirm the digest and version of each
+  current image before an unchanged release can advance through `after`.
+  The master checks unchanged units again when applying a saved plan.
+- A kept slot uses the digest from the previous verified revision.
+  A legacy slot without proof may stay in place until normal rotation.
+  If a host would need to recreate it, the plan fails and identifies
+  the slot and agent.
+
 ## Where the target comes from
 
 | How you ask | Source of the plan | Target |

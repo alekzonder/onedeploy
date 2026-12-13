@@ -34,6 +34,24 @@ Docker 29. It talks to docker through the `docker` command line only.
 How to call the module by hand is in [Getting started](/getting-started#deploy-a-service-by-hand-with-the-docker-module);
 the protocol it speaks is in [the module protocol](/module-protocol).
 
+## Images selected by digest
+
+When the request includes `artifact.digest`, the Docker module checks and
+pulls `ref@sha256:…` and writes that exact reference into Compose. The
+version remains in the labels and config hash. The digest is checked
+separately so an existing healthy release can stay in place.
+
+The module resolves the local image ID with `docker image inspect` on
+the digest reference. It compares that ID with the `Image` field of each
+container during rollout and when reporting convergence. A matching tag
+or config label alone cannot establish identity. If Docker cannot resolve
+the image ID, verification fails.
+
+After a successful release by digest, the module saves the verified
+`image_id` in the completed entry of `state.json`. During a failed rollout
+by digest, the module can restart a previous release recorded this way.
+It refuses to restart an older release from a mutable tag.
+
 ## Params
 
 Unknown params are errors. `onedeploy validate --modules <dir>` checks the
@@ -704,7 +722,7 @@ when a release completes. `state.json`:
 | Field | Meaning |
 |---|---|
 | `format` | `1`. A file with another format, or with an unknown key, is refused. |
-| `completed` | The last release that finished: the config `hash`, its `compose` file, the number of `replicas` (at least 1), the `version` and the `revision` (omitted when unknown). Missing before the first release. This is what is started again after a failed release, and what `status` reports. |
+| `completed` | The last release that finished: the config `hash`, its `compose` file, the number of `replicas` (at least 1), the `version`, the `revision` (omitted when unknown) and the verified `image_id` for a release by digest. Missing before the first release. This is what is started again after a failed release, and what `status` reports. |
 | `target` | The release in progress when it brings a version other than the completed one; missing otherwise. It is set before the first container starts and dropped when the release completes or has been rolled back. |
 | `drained` | The containers that were drained or whose stop began: `id` is the full container id, `at` the time the drain command returned. An entry without `at` was written before the command ran; the next call runs the command in that container again. They do not count as serving, whatever docker says. Entries of containers that no longer exist are dropped. |
 
@@ -714,19 +732,19 @@ module: what runs is what docker says.
 ## keep_images
 
 After a release completes, the module lists the local images of the
-artifact's `ref` (newest first by creation time, untagged ones left out),
+artifact's `ref` (newest first by creation time, including digest-only references),
 keeps the first `keep_images`, the one just released and every image a
 container of the host still uses, and runs `docker image rm` on the rest.
 `keep_images: 0` keeps only the released image and the ones in use.
 
-The list counts all local tags of the `ref`, whichever service uses them and
+The list counts all local tags and digest-only references of the `ref`, whichever service uses them and
 whatever the tag is: a tag such as `latest` that something else pulled takes
 one of the `keep_images` places. Services and slots of one `ref` share its
 local images. That is why an image in use is never touched: the kept versions
 of a `keep_versions` service and another service of the same `ref` keep
 theirs, however low `keep_images` is, and nothing about them is logged. An
-image is in use while any container names it, a stopped one too
-(`docker ps -a`); once the last such container is gone, the next release of
+image is in use while any container references its immutable image ID, even
+when stopped. Once the last such container is gone, the next release of
 a service of the `ref` removes the image if it is beyond the first
 `keep_images`.
 
@@ -741,9 +759,9 @@ logged. Neither fails the release.
 
 | Command | What it does |
 |---|---|
-| `check` | Validates the params and renders the files, then asks the registry about `<ref>:<version>` without pulling it (`docker buildx imagetools inspect`; without buildx: `docker manifest inspect`, then a pull and `docker image inspect`). Answers with the digest and the commit from the image label `org.opencontainers.image.revision`. A missing tag is `missing: true` (together with an error message); a refusal of the registry (`denied`, `unauthorized`) is an error, never "missing". `downtime` is `true` for `rollout.strategy: recreate`. `release_timeout_ms` is `2 × rollout.timeout + rollout.settle + 2 × (drain.wait + stop_grace) + 60s`: a rollout and a roll back may each wait for health, drain and stop, and docker needs time of its own. Warnings, which stop nothing: `params` has no `healthcheck`; a network of `networks` does not exist on this host; `drain.command` is set and `drain.wait` is not above the healthcheck's `interval × retries`; the compose plugin is older than 2.30.0. |
-| `prepare` | Checks the secret files and the params, then `docker pull <ref>:<version>`. Touches nothing that runs. |
-| `status` | Reads `state.json` and lists every container of the project, also stopped ones: id, name, version, config hash, state, health, whether it serves (running, not drained, healthy or without a healthcheck), start time, restarts. `version`, `revision` and `config_hash` are those of `completed`; `in_progress` is `true` when `state.json` has a `target`; `wanted` is `replicas` of the request's params when the request names an artifact (no params, `null` or `{}` mean the default, `1`), and `replicas` of `completed` when it does not; `converged` is `true` when the request renders to the config hash of `completed`, there is no `target`, every container is of that hash and serves, and as many serve as wanted. `present` is true when there is a container or a completed release. An unreadable `state.json` is an error. |
+| `check` | Validates the params and renders the files, then asks the registry about `<ref>:<version>` or the requested `<ref>@<digest>` without pulling it (`docker buildx imagetools inspect`; without buildx: `docker manifest inspect`, then a pull and `docker image inspect`). Answers with the digest and the commit from the image label `org.opencontainers.image.revision`. A missing tag is `missing: true` (together with an error message); a refusal of the registry (`denied`, `unauthorized`) is an error, never "missing". `downtime` is `true` for `rollout.strategy: recreate`. `release_timeout_ms` is `2 × rollout.timeout + rollout.settle + 2 × (drain.wait + stop_grace) + 60s`: a rollout and a roll back may each wait for health, drain and stop, and docker needs time of its own. Warnings, which stop nothing: `params` has no `healthcheck`; a network of `networks` does not exist on this host; `drain.command` is set and `drain.wait` is not above the healthcheck's `interval × retries`; the compose plugin is older than 2.30.0. |
+| `prepare` | Checks the secret files and the params, then `docker pull <ref>:<version>` or `docker pull <ref>@<digest>` when a digest is required. Touches nothing that runs. |
+| `status` | Reads `state.json` and lists every container of the project, also stopped ones: id, name, version, config hash, state, health, whether it serves (running, not drained, healthy or without a healthcheck), start time, restarts. `version`, `revision` and `config_hash` are those of `completed`; `in_progress` is `true` when `state.json` has a `target`; `wanted` is `replicas` of the request's params when the request names an artifact (no params, `null` or `{}` mean the default, `1`), and `replicas` of `completed` when it does not; `converged` is `true` when the request renders to the config hash of `completed`, there is no `target`, every container is of that hash and serves, and as many serve as wanted. With a digest, every container must also pass the live image check. `present` is true when there is a container or a completed release. An unreadable `state.json` is an error. |
 | `remove` | `docker compose down --remove-orphans` with any compose file of the service (a failure is logged, the next steps run anyway), then stops (`stop_grace`) and removes any container of the project that is left, then deletes the compose files, the env files and `state.json`, in that order. It does not drain, and keeps the service directory with its `.lock`, the secrets and the images. Without anything to remove it answers `changed: false`. |
 
 ## Who is trusted

@@ -166,7 +166,7 @@ same fields:
 | `artifact.ref` | string | Where the artifact is: for docker the image name without a tag. |
 | `artifact.version` | string | The version to run. |
 | `artifact.revision` | string, may be missing | The commit the artifact was built from. |
-| `artifact.digest` | string, may be missing | The digest of the artifact, as `check` returned it. |
+| `artifact.digest` | string, may be missing | An immutable image digest required by the master. Only modules advertising `digests` receive it. |
 | `params` | JSON | The params of the service for this environment, already merged. Their content is the module's business and is checked against its `params_schema`. |
 | `dir` | string | Required, an absolute path: the service's own directory. The module keeps its files here, and only here. It may not exist yet. |
 | `secrets_dir` | string | The directory of the service's secret files, see [Secret files](#secret-files). An absolute path, required when `secrets` is not empty. |
@@ -176,6 +176,11 @@ same fields:
 The SDK ignores fields it does not know, so a newer onedeploy can talk to an
 older module; adding a field is not a new protocol version. A field added to
 an answer is omitted when its zero value means "not said".
+
+The master sends tasks that require a digest with a `digest-` prefix on
+the task kind. Older agents reject the unknown task. The agent checks the
+module capability and calls the usual module command, such as `release`.
+The module protocol remains version 1.
 
 #### Secret files
 
@@ -222,6 +227,7 @@ No stdin. The answer:
 | `version` | The version of the module. |
 | `description` | One line for `onedeploy module list`. |
 | `params_schema` | A JSON Schema for `params`. With none, or `null`, any params are accepted. `validate --modules` uses it. |
+| `digests` | Optional. Set to `true` when the module checks, prepares and releases the requested digest and verifies it on every live instance in `status`. Requests without a digest work as before. |
 | `slots` | `true` when the module runs several versions of a service side by side, that is, takes a request with a `slot`. Omitted when `false`. A module that does not say it is never sent a `slot`, and a service with `keep_versions` is not released to a host through it. |
 
 The schema is checked by [the schema validator of onedeploy](/getting-started#validate-the-documents);
@@ -329,6 +335,7 @@ after its first release, wrapped:
 |---|---|
 | `present` | Whether the service exists on the host: it has at least one instance, or a release of it completed. |
 | `version`, `revision`, `config_hash` | Those of the release the module completed last, whatever runs now. Omitted when none completed. |
+| `digest` | The requested digest, returned only when the service has converged and the module verified that digest on every running instance. |
 | `in_progress` | `true` when a release of another version began and did not finish (it failed or was killed). |
 | `wanted` | How many instances should serve. For a request with an artifact: the replicas of the request's `params`; a request with an artifact describes a whole service, so absent, `null` or `{}` params mean the module's defaults (for docker `1`). For a request without an artifact: the replicas of the release that completed last, `0` when none completed. |
 | `serving` | How many instances serve, by the module's own rule (for docker: running, not drained, healthy or without a healthcheck). |
