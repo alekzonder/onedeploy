@@ -154,18 +154,19 @@ An environment is reconciled when:
 - the master starts (every environment, after the deployments a stopped
   master left running are resumed).
 
-Nothing else reconciles on a timer, except a plan whose agents did not
-answer (below). One environment is reconciled by one pass at a time: a trigger
-during a pass makes one more pass after it. An environment where a
-deployment runs is left alone until it ends.
+One environment is reconciled by one pass at a time. A trigger during
+a pass makes one more pass after it. During [deployment recovery](/plan-and-apply#deployment-recovery)
+a newer eligible release can replace a running deployment. With `approve`
+the operator confirms the replacement. Until then the master keeps trying
+the approved release even if the environment named by `after` has moved on.
 
 ## When something fails
 
-- **A deployment of automation fails** (in prepare or in release): that
-  target is never tried again by itself, also after a restart of the
-  master. The next attempt comes with a new target (a new release, a pin,
-  a new version of a secret) or from a person: `onedeploy retry`,
-  `onedeploy rollback`, or a plan applied by hand.
+- **An attempt fails**. The master retries under the same ID until the
+  configured deadline. A plan for a newer release that fails checks
+  leaves this recovery running.
+- **The deployment ends as failed**. Automation waits for a new target
+  or a manual `retry`, `rollback` or apply.
 - **A plan of automation for a new target fails its checks** (nothing was
   done on the hosts): it is built again only when the target or the set of
   online agents of the environment changes, or when the secrets check sees
@@ -189,7 +190,7 @@ deployment runs is left alone until it ends.
 
 ## What automation does not do
 
-Automation acts on a new target only. When its target is the desired
+After a deployment succeeds, automation acts on a new target only. When its target is the desired
 revision the environment has already, it builds nothing, stores no plan,
 starts nothing and tells nobody, also when the plan would not be "nothing
 to change":
@@ -222,6 +223,10 @@ is not automation's puts the environment on hold by itself (`manual apply
 of plan <id>`), so that automation does not take it back to its release at
 once. Hold is checked again when automation starts a deployment, in the
 same step: a hold set while automation was building its plan wins.
+
+An explicit hold also pauses a deployment that has retries enabled.
+Resume that deployment first and check `status` for a separate hold on
+automation. When no deployment is paused,
 [`onedeploy resume`](/cli#onedeploy-resume) says what automation will do
 once the environment is given back, by the same rules as its passes, and
 asks first: apply the plan it shows (`deploy: auto`), leave it ready for a
@@ -244,7 +249,7 @@ auto`.
 
 Automation reports what it does as events, written to the master's log
 (INFO, `msg=event`), one line each: `plan-ready`, `plan-failed`,
-`apply-succeeded` and `apply-failed` (the last two for every deployment,
+`apply-succeeded`, `apply-failed` and `apply-superseded` (the last three for every deployment,
 also one a person applied):
 
 ```text
@@ -257,8 +262,7 @@ crafter/testing: plan 16 for release 16 failed its checks (secrets); retry with:
 
 When notify is enabled, each event is also sent as a
 [notification](/notifications) through onenotify, with the changed
-services, the source, and for a failure the step, its error and the last
-lines of its log; an agent that goes offline or comes back is notified
+services, the source, and any remaining problems; an agent that goes offline or comes back is notified
 too, and so is, with `release: auto`, a set in the registry that cannot
 make a release (`release-failed`, before automation of the environments
 has anything to do).

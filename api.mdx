@@ -316,7 +316,7 @@ The body names where the target comes from (see [the sources](/plan-and-apply#wh
 | `release` | `release`: the number |
 | `revision` | `revision`: the number |
 | `file` | `state`: the state document as a YAML string |
-| `retry` | none |
+| `retry` | optional `deployment`, a positive ID of a failed deployment of this environment. Omit for the latest failed plan when it is still the newest plan. |
 | `rollback` | `revision`: optional |
 
 `latest_secrets: true` asks for the latest versions of the secrets instead
@@ -371,9 +371,26 @@ slot of a version of a service that runs several versions side by side
 (`keep_versions`), next to its `service`. It is absent for an ordinary
 service, so nothing changes for one.
 
-The deployment's `status` ends as `applied` or `failed`; a failed one names
-its `stage` and `error`, and its failed step the `serves` the module
-reported.
+The deployment stays `running` through waits and pauses. The log cursor
+continues across attempts. It ends as `applied`, `failed` or `superseded`.
+The deployment and environment status expose `recovery` when available.
+It carries the effective policy (durations in nanoseconds), attempt number,
+`started`, `attempt_finished`, `checking` during retry checks, `first_failure`,
+`last_error`, `next_attempt`, `deadline`, per-unit
+results and notice state. Subtract the current time from the deadline
+for the remaining window. While paused, use `paused_at` instead for both
+the deadline and the next retry. `pause_by` and `pause_reason` describe
+the pause. Each unit names its agent, service, optional slot, version,
+replica counts and status (`ready`, `failed`, `pending` or `unknown`).
+The individual deployment carries current `steps`, including `task_id`
+when issued, and previous attempts with their steps in `recovery.history`.
+
+A plan with `replaces: 44` requires explicit confirmation via
+`POST /api/v1/plans/{id}/apply?replace=44`. If the actions have changed, a 409 response can return a fresh plan URL
+in `Location` for review and a new confirmation. A successful replacement
+links the old and new deployments via `replaced_by` and `replaces`.
+A manual retry links back to the failed deployment with `retry_of`.
+See [recovery](/plan-and-apply#deployment-recovery).
 
 Applying a plan that is not automation's (`auto` false: not built by
 automation nor from the source `auto`) puts the environment on
@@ -413,7 +430,9 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -d '{"confirm":false}' \
 
 `hold` puts the environment on hold with the token's name as the holder and
 the `reason` (may be empty; at most 256 characters, no control characters).
-On an environment on hold already nothing changes: the answer gives the
+A hold also pauses an active deployment with retries enabled. The answer includes
+`deployment_id` for a deployment pause. Repeating the hold keeps the
+original pause. For an existing automation hold, the answer gives the
 first holder and reason with `already: true`:
 
 ```json
@@ -422,7 +441,12 @@ first holder and reason with `already: true`:
 
 `resume` with `confirm: false` changes nothing and is not audited, also when
 it is refused (an unknown environment is 404, unaudited, as for any read).
-On an environment on hold, `automation` says what automation will do once
+If a deployment is paused, the preview identifies its `deployment_id`.
+Confirmation resumes that deployment first. A separate automation hold
+leaves `hold: true` even with `resumed: true`. Call resume again after
+the manual deployment to return the environment to automation.
+
+Otherwise, on an environment on hold, `automation` says what automation will do once
 it is resumed, by the rules of its passes: `action` and the same in one
 line, `text`. `plan` is the plan it would act on (not stored), `null` when
 there is none to show:
@@ -515,6 +539,12 @@ Listings answer `[]` when they are empty, never `null`.
 
 ### The agents' side
 
+A planned action can pin the agent `instance` and `module`. Such tasks use
+a `guarded-` prefix before any `digest-` prefix so an older agent rejects
+them. The task may include `from`, the prior service. A result can include
+`recorded` and `released` to compare agent records with fresh status.
+See [module status](/module-protocol#status).
+
 An agent first sends its hello (`POST /api/v1/agent/hello`: its name, version,
 the protocol it speaks, its instance, the pairs it serves, its labels and
 modules); the answer holds the heartbeat, the master's protocol and a new
@@ -549,9 +579,9 @@ replaces (the agent says hello again after a 409 or a lost connection) is an
 ordinary reconnect. A hello without it, while that session was live (seen
 within a heartbeat), comes from another process with the same instance: the
 master logs `the session of agent web-2 was replaced while it was live` at
-WARN. Once after an agent restart is normal; two processes that share one
-agent's name, token and state directory keep replacing each other's session
-and log it again and again.
+WARN. Once after an agent restart is normal; repeated warnings may indicate two agents
+with copies of the same identity. The agent takes an exclusive lock on its
+state directory to prevent concurrent use on the same host.
 
 The **instance** is a random id the agent made once and keeps in its state
 directory. A hello with another instance than the agent's current one (a

@@ -171,9 +171,11 @@ heartbeat of its last call replaces a session the master still counts as
 live: the master logs `the session of agent web-1 was replaced while it was
 live` at WARN, once, which is harmless. An ordinary reconnect of a running
 agent sends its session along and is logged only at DEBUG (`the agent says
-hello again`). When the WARN repeats, two
-processes share one state directory (one instance) and keep replacing each
-other's session.
+hello again`). Repeated warnings can mean that two agents have copies
+of the same instance ID. The agent takes an exclusive, nonblocking lock
+on its state directory before recovering tasks. A second process using
+that directory fails to start with `cannot lock the agent state directory`.
+Check for another running agent before restarting it.
 
 ## What an agent serves
 

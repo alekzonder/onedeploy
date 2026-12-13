@@ -784,7 +784,7 @@ onedeploy plans cancel 57
 ### onedeploy apply
 
 ```
-onedeploy apply <plan> [--yes] [--detach]
+onedeploy apply <plan> [--replace ID] [--yes] [--detach]
 ```
 
 Applies a plan made by "onedeploy plan": the master starts a deployment that
@@ -792,7 +792,10 @@ carries out exactly the stored plan. First every agent prepares its
 services at once (nothing running is touched; a failure here changes
 nothing and the desired revision stays); then the target becomes the new
 desired revision; then the services are released one agent and one service
-at a time, removed services last. The first failure stops the deployment.
+at a time, removed services last. A failure starts [recovery](/plan-and-apply#deployment-recovery)
+when retries are enabled. Replacing a running deployment requires
+confirmation of the ID shown in the plan. With `--yes` pass `--replace ID`
+as well. The command exits 1 if another deployment supersedes this one.
 
 The command shows the plan and asks `Apply plan <id> to <product>/<env>?
 [y/N]` (on stderr; the answer is read from stdin) unless --yes is given.
@@ -822,6 +825,7 @@ A client command: the master and the token come from [the usual places](#connect
 
 | Flag | Meaning |
 |---|---|
+| `--replace ID` | confirm which deployment this plan replaces, required with `--yes` for replacement |
 | `--detach` | print the id of the deployment and do not follow its log |
 | `--yes` | do not ask for a confirmation |
 
@@ -836,7 +840,7 @@ onedeploy apply 57 --yes --detach
 ### onedeploy rollback
 
 ```
-onedeploy rollback <product> <environment> [--to N] [--yes] [--detach]
+onedeploy rollback <product> <environment> [--to N] [--replace ID] [--yes] [--detach]
 ```
 
 Asks the master for a plan whose target is the content of a past revision of
@@ -870,6 +874,7 @@ A client command: the master and the token come from [the usual places](#connect
 
 | Flag | Meaning |
 |---|---|
+| `--replace ID` | confirm which deployment this plan replaces, required with `--yes` for replacement |
 | `--detach` | print the id of the deployment and do not follow its log |
 | `--to int` | roll back to this revision (default: the master picks the last one that worked) |
 | `--yes` | do not ask for a confirmation |
@@ -885,7 +890,7 @@ onedeploy rollback crafter testing --yes --detach
 ### onedeploy retry
 
 ```
-onedeploy retry <product> <environment> [--yes] [--detach]
+onedeploy retry <product> <environment> [--deployment ID] [--yes] [--detach]
 ```
 
 Asks the master for a new plan with the target of the last plan of the
@@ -896,9 +901,11 @@ target that failed because of a host can be retried once the host is
 fixed. When the last plan did not fail, the command fails with "nothing to
 retry".
 
-When the target is what the environment already has, no plan is made and
-the command prints "nothing to change". A plan that failed its checks is
-shown and not applied.
+Use `--deployment ID` to select a failed deployment even after a later
+plan. The master refuses a retry during an active deployment or after
+a later successful deployment. A confirmed retry starts a new deployment
+with its own window and a link to the original. It can verify a restored
+target without restarting healthy services.
 
 The command asks `Apply plan <id> to <product>/<env>? [y/N]` (on stderr;
 the answer is read from stdin) unless --yes is given; without --yes the
@@ -910,6 +917,7 @@ A client command: the master and the token come from [the usual places](#connect
 
 | Flag | Meaning |
 |---|---|
+| `--deployment ID` | retry this failed deployment of the environment |
 | `--detach` | print the id of the deployment and do not follow its log |
 | `--yes` | do not ask for a confirmation |
 
@@ -917,6 +925,7 @@ Exit codes: 0 the deployment applied (or started, with --detach) or there is not
 
 ```sh
 onedeploy retry crafter production
+onedeploy retry crafter testing --deployment 44
 onedeploy retry crafter testing --yes --detach
 ```
 
@@ -1018,6 +1027,10 @@ onedeploy pins crafter production --output json
 onedeploy hold <product> <environment> [--reason text]
 ```
 
+When retries are enabled, pauses the active deployment at the next step boundary. Its deadline,
+retry wait and reminders freeze when the master accepts the hold.
+This also works if a manual deployment already holds automation.
+
 Puts an environment on hold: automation builds and applies no plans for it.
 Releases are still accepted and shown, and manual plans and applies work
 as always. The holder is the name of your token. An environment on hold
@@ -1057,7 +1070,10 @@ onedeploy hold crafter testing
 onedeploy resume <product> <environment> [--yes]
 ```
 
-Takes an environment off hold, so that automation plans and applies for it
+Resumes a paused deployment. A separate automation hold stays in place
+until you run `resume` again after the manual deployment.
+
+Otherwise takes an environment off hold, so that automation plans and applies for it
 again. First the command shows what automation will do once resumed, by
 the rules of its passes (see [hold and pins](/automation#hold-and-pins)),
 with the plan it would act on (rendered as `onedeploy plan` does), in one
@@ -1120,6 +1136,10 @@ onedeploy resume crafter testing --yes
 ```
 onedeploy status [product [environment]]
 ```
+
+A running deployment shows its attempt, wait or pause. The detail
+includes the last error, time left, next retry and progress by unit.
+An explicit pause and a separate automation hold each show their reason.
 
 Without arguments, lists every environment the master knows; with a product,
 the environments of that product: the deploy mode, the desired revision and
@@ -1282,7 +1302,7 @@ onedeploy deployments [product [environment]]
 
 Lists the deployments the master keeps, newest first, of every environment,
 of one product or of one environment: the id, the product/environment, the
-plan it applied, its status (running, applied or failed), the stage it is
+plan it applied, its status (running, applied, failed or superseded), the stage it is
 in or failed in (prepare or release), the revision it recorded ("-" when
 none: it failed while preparing), who applied it, when it started and when
 it finished.
@@ -1312,7 +1332,8 @@ onedeploy deployments show <id>
 
 Shows a deployment: the environment, the plan, the status and the stage, the
 revision it recorded, who applied it and when, the error when it failed;
-then its steps in order: the stage, the kind (prepare, release or
+then each attempt with its task IDs, steps and results. Links show which
+deployment this one retries, replaces or was replaced by. Each step shows the stage, the kind (prepare, release or
 remove), the agent and the service (`<service>@<slot>` for a slot of a
 service with `keep_versions`), the status (pending, running, done,
 failed or skipped), what serves after a failed release (previous, target,
@@ -1353,7 +1374,8 @@ with
 the log of deployment 12 was removed after 90d
 ```
 
-With -f the command follows the log until the deployment finished, as
+With -f the command follows the same deployment through retries and pauses
+until it ends, as
 "onedeploy apply" does. Stopping it (Ctrl-C) stops only the following: the
 deployment goes on. A lost connection to the master is retried for a while
 from where the log stood.

@@ -463,8 +463,9 @@ knows of the agent's services, before the agent's next report: a plan made
 right after the deployment (automation with the next release waiting) then
 keeps the version just released instead of removing its slot.
 
-The **first failure stops the deployment**: the steps not yet run are
-`skipped`. `onedeploy deployments show <id>` shows the steps:
+A failed step stops the current attempt. The remaining steps are
+`skipped`. With retries disabled, the deployment ends here. This example
+shows a failed deployment from before retries were introduced.
 
 ```console
 $ onedeploy deployments show 4
@@ -486,7 +487,7 @@ SEQ  STAGE    KIND     AGENT  SERVICE  STATUS   SERVES    ERROR
 
 | | Values |
 |---|---|
-| Status of a deployment | `running`, `applied`, `failed` |
+| Status of a deployment | `running`, `applied`, `failed`, `superseded` |
 | Stage | `prepare`, `release`: where it is, or where it failed |
 | Kind of a step | `prepare`, `release`, `remove` |
 | Status of a step | `pending`, `running`, `done`, `failed`, `skipped` |
@@ -494,14 +495,78 @@ SEQ  STAGE    KIND     AGENT  SERVICE  STATUS   SERVES    ERROR
 Each step is one task of an agent and may take at most `step_timeout`; a
 `release` step takes the module's own `release_timeout_ms` instead, when the
 module's `check` gave one (the docker module computes it from its rollout
-params). One deployment runs per environment at a time; applying another
-plan meanwhile is refused with `deployment 4 is running for shop/testing`.
+params). One deployment runs per environment at a time; a second
+plan requires explicit confirmation to replace the first.
 The deployment does not depend on the command that started it: Ctrl-C of
 `apply` stops only the following, and `onedeploy logs <id> -f` follows it
 again. A master that stops leaves it running and continues it at its next
 start (see [the master](/server#stopping-and-restarting)).
 
+### Deployment recovery
+
+When upgrading from 0.5, install the new agent and Docker module on every
+host before updating the master. Back up the master database before it
+migrates. Deployments already running keep their previous behavior.
+In environments with recovery enabled, plans need to identify the approved
+agent instances. Rebuild manual plans created by older masters. Automation
+offers a fresh plan for approval when it encounters an old offer without
+those identities.
+
+New deployments retry by default. A failed plan still ends before deployment.
+For a deployment, the first failure starts a 12-hour window. The master waits
+30 seconds after the first failed attempt, then 1, 2, 5, 10 and 15 minutes
+after successive failures. It keeps waiting 15 minutes between attempts
+until the deadline. A different error or partial progress leaves that
+deadline unchanged. Time spent retrying or restarting the master counts.
+After a restart the master skips missed waits and runs at most one due
+attempt. See [settings](/configuration#deployment-retries).
+
+Each attempt uses the same deployment, plan, artifacts, digest evidence,
+secret versions and placement. The master checks fresh agent status before
+retrying and repeats only the work the target still needs. A previously
+healthy replica can be repaired within the approved target. A change to
+placement or an additional removal needs a new plan. The same deployment
+records at most one desired revision. Only a fresh check of the full target,
+including every replica and every removal, permits `applied` and promotion
+through `after`.
+
+```sh
+onedeploy status crafter testing
+onedeploy deployments show 44
+onedeploy logs 44 -f
+onedeploy hold crafter testing --reason "replace a failed disk"
+onedeploy resume crafter testing
+```
+
+A deployment stays `running` through waits and pauses. The detail shows
+the attempt, last error, time left, next retry and progress by unit.
+An explicit hold freezes the window, wait and reminders immediately.
+An issued task can finish. Resume continues with the remaining time. If a
+manual deployment already held automation, resume the deployment first and
+run `resume` again after it ends to return the environment to automation.
+
+At the deadline the deployment fails. Healthy services keep running. A
+late success cannot promote the release. A lost reply can leave an operation
+unresolved even after timeout. Check its agent and task ID, restore contact
+and make sure the old executor has stopped before retrying. Confirmation
+cannot override an unresolved conflicting operation. If a removal is
+blocked because the previous release never completed, inspect the agent
+journal and the service on that host. Complete the interrupted rollout
+before planning its removal. The Docker module refuses to delete an
+unfinished target whose identity the approved plan cannot establish.
+
+During recovery a newer eligible release can replace the deployment.
+In `auto` the master considers the latest one. In `approve` the existing
+approval covers retries of the same target only. Review the new plan and
+confirm the displayed deployment ID. With `--yes`, pass `--replace 44` to
+`apply` or `rollback`. A failed check leaves the original deployment in
+place. If the actions change, review a fresh plan before confirming again.
+The old deployment ends as `superseded` and links to the new ID. Each has
+its own clock. Failure of the replacement never resumes its predecessor.
+
 ### What a failure leaves behind
+
+The following describes a deployment that ended as `failed`.
 
 - **A failure in prepare** changes nothing: no revision is recorded, the
   desired revision stays, nothing that runs was touched. Fix the cause and
@@ -575,9 +640,16 @@ only in `kept` (a version removed by hand) does not count as different.
 
 ```sh
 onedeploy retry crafter testing
+onedeploy retry crafter testing --deployment 44
 ```
 
-`retry` plans again the target of the newest plan of the environment, which
+Use `--deployment` to select a failed deployment after another plan was
+created. A running deployment or a later successful deployment prevents
+this retry. Use `rollback` to return to an earlier revision. Confirming a
+retry starts a linked deployment with a fresh window. If the target
+already runs, a fresh verification can suffice.
+
+Without that option, `retry` plans again the target of the newest plan of the environment, which
 must have failed, its checks or its deployment (otherwise `nothing to retry:
 the last plan of crafter/testing did not fail`). It takes that target as it
 was stored, including the commits the first plan filled in, and keeps its
@@ -722,8 +794,11 @@ command says so:
 the environment is now on hold (manual apply of plan 57): run "onedeploy resume crafter production" to give it back to automation
 ```
 
-An environment on hold stays on hold, with its first holder and reason,
-until `resume`. `resume` shows the plan automation would build now and asks
+With retries enabled, an explicit hold also pauses the active deployment.
+A separate manual automation hold survives resuming that deployment.
+See [deployment recovery](#deployment-recovery).
+
+When no deployment is paused, `resume` shows the plan automation would build now and asks
 for a confirmation, also on an environment with `deploy: auto`; after a yes
 it clears hold and automation reconciles the environment. `onedeploy
 status` shows `HOLD (by alice: db migration)` and marks pinned services

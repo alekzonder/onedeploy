@@ -267,9 +267,11 @@ heartbeat of its last call replaces a session the master still counts as
 live: the master logs `the session of agent web-1 was replaced while it was
 live` at WARN, once, which is harmless. An ordinary reconnect of a running
 agent sends its session along and is logged only at DEBUG (`the agent says
-hello again`). When the WARN repeats, two
-processes share one state directory (one instance) and keep replacing each
-other's session.
+hello again`). Repeated warnings can mean that two agents have copies
+of the same instance ID. The agent takes an exclusive, nonblocking lock
+on its state directory before recovering tasks. A second process using
+that directory fails to start with `cannot lock the agent state directory`.
+Check for another running agent before restarting it.
 
 ## What an agent serves
 
@@ -763,7 +765,7 @@ The body names where the target comes from (see [the sources](/plan-and-apply#wh
 | `release` | `release`: the number |
 | `revision` | `revision`: the number |
 | `file` | `state`: the state document as a YAML string |
-| `retry` | none |
+| `retry` | optional `deployment`, a positive ID of a failed deployment of this environment. Omit for the latest failed plan when it is still the newest plan. |
 | `rollback` | `revision`: optional |
 
 `latest_secrets: true` asks for the latest versions of the secrets instead
@@ -818,9 +820,26 @@ slot of a version of a service that runs several versions side by side
 (`keep_versions`), next to its `service`. It is absent for an ordinary
 service, so nothing changes for one.
 
-The deployment's `status` ends as `applied` or `failed`; a failed one names
-its `stage` and `error`, and its failed step the `serves` the module
-reported.
+The deployment stays `running` through waits and pauses. The log cursor
+continues across attempts. It ends as `applied`, `failed` or `superseded`.
+The deployment and environment status expose `recovery` when available.
+It carries the effective policy (durations in nanoseconds), attempt number,
+`started`, `attempt_finished`, `checking` during retry checks, `first_failure`,
+`last_error`, `next_attempt`, `deadline`, per-unit
+results and notice state. Subtract the current time from the deadline
+for the remaining window. While paused, use `paused_at` instead for both
+the deadline and the next retry. `pause_by` and `pause_reason` describe
+the pause. Each unit names its agent, service, optional slot, version,
+replica counts and status (`ready`, `failed`, `pending` or `unknown`).
+The individual deployment carries current `steps`, including `task_id`
+when issued, and previous attempts with their steps in `recovery.history`.
+
+A plan with `replaces: 44` requires explicit confirmation via
+`POST /api/v1/plans/{id}/apply?replace=44`. If the actions have changed, a 409 response can return a fresh plan URL
+in `Location` for review and a new confirmation. A successful replacement
+links the old and new deployments via `replaced_by` and `replaces`.
+A manual retry links back to the failed deployment with `retry_of`.
+See [recovery](/plan-and-apply#deployment-recovery).
 
 Applying a plan that is not automation's (`auto` false: not built by
 automation nor from the source `auto`) puts the environment on
@@ -860,7 +879,9 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -d '{"confirm":false}' \
 
 `hold` puts the environment on hold with the token's name as the holder and
 the `reason` (may be empty; at most 256 characters, no control characters).
-On an environment on hold already nothing changes: the answer gives the
+A hold also pauses an active deployment with retries enabled. The answer includes
+`deployment_id` for a deployment pause. Repeating the hold keeps the
+original pause. For an existing automation hold, the answer gives the
 first holder and reason with `already: true`:
 
 ```json
@@ -869,7 +890,12 @@ first holder and reason with `already: true`:
 
 `resume` with `confirm: false` changes nothing and is not audited, also when
 it is refused (an unknown environment is 404, unaudited, as for any read).
-On an environment on hold, `automation` says what automation will do once
+If a deployment is paused, the preview identifies its `deployment_id`.
+Confirmation resumes that deployment first. A separate automation hold
+leaves `hold: true` even with `resumed: true`. Call resume again after
+the manual deployment to return the environment to automation.
+
+Otherwise, on an environment on hold, `automation` says what automation will do once
 it is resumed, by the rules of its passes: `action` and the same in one
 line, `text`. `plan` is the plan it would act on (not stored), `null` when
 there is none to show:
@@ -962,6 +988,12 @@ Listings answer `[]` when they are empty, never `null`.
 
 ### The agents' side
 
+A planned action can pin the agent `instance` and `module`. Such tasks use
+a `guarded-` prefix before any `digest-` prefix so an older agent rejects
+them. The task may include `from`, the prior service. A result can include
+`recorded` and `released` to compare agent records with fresh status.
+See [module status](/module-protocol#status).
+
 An agent first sends its hello (`POST /api/v1/agent/hello`: its name, version,
 the protocol it speaks, its instance, the pairs it serves, its labels and
 modules); the answer holds the heartbeat, the master's protocol and a new
@@ -996,9 +1028,9 @@ replaces (the agent says hello again after a 409 or a lost connection) is an
 ordinary reconnect. A hello without it, while that session was live (seen
 within a heartbeat), comes from another process with the same instance: the
 master logs `the session of agent web-2 was replaced while it was live` at
-WARN. Once after an agent restart is normal; two processes that share one
-agent's name, token and state directory keep replacing each other's session
-and log it again and again.
+WARN. Once after an agent restart is normal; repeated warnings may indicate two agents
+with copies of the same identity. The agent takes an exclusive lock on its
+state directory to prevent concurrent use on the same host.
 
 The **instance** is a random id the agent made once and keeps in its state
 directory. A hello with another instance than the agent's current one (a
@@ -1244,18 +1276,19 @@ An environment is reconciled when:
 - the master starts (every environment, after the deployments a stopped
   master left running are resumed).
 
-Nothing else reconciles on a timer, except a plan whose agents did not
-answer (below). One environment is reconciled by one pass at a time: a trigger
-during a pass makes one more pass after it. An environment where a
-deployment runs is left alone until it ends.
+One environment is reconciled by one pass at a time. A trigger during
+a pass makes one more pass after it. During [deployment recovery](/plan-and-apply#deployment-recovery)
+a newer eligible release can replace a running deployment. With `approve`
+the operator confirms the replacement. Until then the master keeps trying
+the approved release even if the environment named by `after` has moved on.
 
 ## When something fails
 
-- **A deployment of automation fails** (in prepare or in release): that
-  target is never tried again by itself, also after a restart of the
-  master. The next attempt comes with a new target (a new release, a pin,
-  a new version of a secret) or from a person: `onedeploy retry`,
-  `onedeploy rollback`, or a plan applied by hand.
+- **An attempt fails**. The master retries under the same ID until the
+  configured deadline. A plan for a newer release that fails checks
+  leaves this recovery running.
+- **The deployment ends as failed**. Automation waits for a new target
+  or a manual `retry`, `rollback` or apply.
 - **A plan of automation for a new target fails its checks** (nothing was
   done on the hosts): it is built again only when the target or the set of
   online agents of the environment changes, or when the secrets check sees
@@ -1279,7 +1312,7 @@ deployment runs is left alone until it ends.
 
 ## What automation does not do
 
-Automation acts on a new target only. When its target is the desired
+After a deployment succeeds, automation acts on a new target only. When its target is the desired
 revision the environment has already, it builds nothing, stores no plan,
 starts nothing and tells nobody, also when the plan would not be "nothing
 to change":
@@ -1312,6 +1345,10 @@ is not automation's puts the environment on hold by itself (`manual apply
 of plan <id>`), so that automation does not take it back to its release at
 once. Hold is checked again when automation starts a deployment, in the
 same step: a hold set while automation was building its plan wins.
+
+An explicit hold also pauses a deployment that has retries enabled.
+Resume that deployment first and check `status` for a separate hold on
+automation. When no deployment is paused,
 [`onedeploy resume`](/cli#onedeploy-resume) says what automation will do
 once the environment is given back, by the same rules as its passes, and
 asks first: apply the plan it shows (`deploy: auto`), leave it ready for a
@@ -1334,7 +1371,7 @@ auto`.
 
 Automation reports what it does as events, written to the master's log
 (INFO, `msg=event`), one line each: `plan-ready`, `plan-failed`,
-`apply-succeeded` and `apply-failed` (the last two for every deployment,
+`apply-succeeded`, `apply-failed` and `apply-superseded` (the last three for every deployment,
 also one a person applied):
 
 ```text
@@ -1347,8 +1384,7 @@ crafter/testing: plan 16 for release 16 failed its checks (secrets); retry with:
 
 When notify is enabled, each event is also sent as a
 [notification](/notifications) through onenotify, with the changed
-services, the source, and for a failure the step, its error and the last
-lines of its log; an agent that goes offline or comes back is notified
+services, the source, and any remaining problems; an agent that goes offline or comes back is notified
 too, and so is, with `release: auto`, a set in the registry that cannot
 make a release (`release-failed`, before automation of the environments
 has anything to do).
@@ -2189,7 +2225,7 @@ onedeploy plans cancel 57
 ### onedeploy apply
 
 ```
-onedeploy apply <plan> [--yes] [--detach]
+onedeploy apply <plan> [--replace ID] [--yes] [--detach]
 ```
 
 Applies a plan made by "onedeploy plan": the master starts a deployment that
@@ -2197,7 +2233,10 @@ carries out exactly the stored plan. First every agent prepares its
 services at once (nothing running is touched; a failure here changes
 nothing and the desired revision stays); then the target becomes the new
 desired revision; then the services are released one agent and one service
-at a time, removed services last. The first failure stops the deployment.
+at a time, removed services last. A failure starts [recovery](/plan-and-apply#deployment-recovery)
+when retries are enabled. Replacing a running deployment requires
+confirmation of the ID shown in the plan. With `--yes` pass `--replace ID`
+as well. The command exits 1 if another deployment supersedes this one.
 
 The command shows the plan and asks `Apply plan <id> to <product>/<env>?
 [y/N]` (on stderr; the answer is read from stdin) unless --yes is given.
@@ -2227,6 +2266,7 @@ A client command: the master and the token come from [the usual places](#connect
 
 | Flag | Meaning |
 |---|---|
+| `--replace ID` | confirm which deployment this plan replaces, required with `--yes` for replacement |
 | `--detach` | print the id of the deployment and do not follow its log |
 | `--yes` | do not ask for a confirmation |
 
@@ -2241,7 +2281,7 @@ onedeploy apply 57 --yes --detach
 ### onedeploy rollback
 
 ```
-onedeploy rollback <product> <environment> [--to N] [--yes] [--detach]
+onedeploy rollback <product> <environment> [--to N] [--replace ID] [--yes] [--detach]
 ```
 
 Asks the master for a plan whose target is the content of a past revision of
@@ -2275,6 +2315,7 @@ A client command: the master and the token come from [the usual places](#connect
 
 | Flag | Meaning |
 |---|---|
+| `--replace ID` | confirm which deployment this plan replaces, required with `--yes` for replacement |
 | `--detach` | print the id of the deployment and do not follow its log |
 | `--to int` | roll back to this revision (default: the master picks the last one that worked) |
 | `--yes` | do not ask for a confirmation |
@@ -2290,7 +2331,7 @@ onedeploy rollback crafter testing --yes --detach
 ### onedeploy retry
 
 ```
-onedeploy retry <product> <environment> [--yes] [--detach]
+onedeploy retry <product> <environment> [--deployment ID] [--yes] [--detach]
 ```
 
 Asks the master for a new plan with the target of the last plan of the
@@ -2301,9 +2342,11 @@ target that failed because of a host can be retried once the host is
 fixed. When the last plan did not fail, the command fails with "nothing to
 retry".
 
-When the target is what the environment already has, no plan is made and
-the command prints "nothing to change". A plan that failed its checks is
-shown and not applied.
+Use `--deployment ID` to select a failed deployment even after a later
+plan. The master refuses a retry during an active deployment or after
+a later successful deployment. A confirmed retry starts a new deployment
+with its own window and a link to the original. It can verify a restored
+target without restarting healthy services.
 
 The command asks `Apply plan <id> to <product>/<env>? [y/N]` (on stderr;
 the answer is read from stdin) unless --yes is given; without --yes the
@@ -2315,6 +2358,7 @@ A client command: the master and the token come from [the usual places](#connect
 
 | Flag | Meaning |
 |---|---|
+| `--deployment ID` | retry this failed deployment of the environment |
 | `--detach` | print the id of the deployment and do not follow its log |
 | `--yes` | do not ask for a confirmation |
 
@@ -2322,6 +2366,7 @@ Exit codes: 0 the deployment applied (or started, with --detach) or there is not
 
 ```sh
 onedeploy retry crafter production
+onedeploy retry crafter testing --deployment 44
 onedeploy retry crafter testing --yes --detach
 ```
 
@@ -2423,6 +2468,10 @@ onedeploy pins crafter production --output json
 onedeploy hold <product> <environment> [--reason text]
 ```
 
+When retries are enabled, pauses the active deployment at the next step boundary. Its deadline,
+retry wait and reminders freeze when the master accepts the hold.
+This also works if a manual deployment already holds automation.
+
 Puts an environment on hold: automation builds and applies no plans for it.
 Releases are still accepted and shown, and manual plans and applies work
 as always. The holder is the name of your token. An environment on hold
@@ -2462,7 +2511,10 @@ onedeploy hold crafter testing
 onedeploy resume <product> <environment> [--yes]
 ```
 
-Takes an environment off hold, so that automation plans and applies for it
+Resumes a paused deployment. A separate automation hold stays in place
+until you run `resume` again after the manual deployment.
+
+Otherwise takes an environment off hold, so that automation plans and applies for it
 again. First the command shows what automation will do once resumed, by
 the rules of its passes (see [hold and pins](/automation#hold-and-pins)),
 with the plan it would act on (rendered as `onedeploy plan` does), in one
@@ -2525,6 +2577,10 @@ onedeploy resume crafter testing --yes
 ```
 onedeploy status [product [environment]]
 ```
+
+A running deployment shows its attempt, wait or pause. The detail
+includes the last error, time left, next retry and progress by unit.
+An explicit pause and a separate automation hold each show their reason.
 
 Without arguments, lists every environment the master knows; with a product,
 the environments of that product: the deploy mode, the desired revision and
@@ -2687,7 +2743,7 @@ onedeploy deployments [product [environment]]
 
 Lists the deployments the master keeps, newest first, of every environment,
 of one product or of one environment: the id, the product/environment, the
-plan it applied, its status (running, applied or failed), the stage it is
+plan it applied, its status (running, applied, failed or superseded), the stage it is
 in or failed in (prepare or release), the revision it recorded ("-" when
 none: it failed while preparing), who applied it, when it started and when
 it finished.
@@ -2717,7 +2773,8 @@ onedeploy deployments show <id>
 
 Shows a deployment: the environment, the plan, the status and the stage, the
 revision it recorded, who applied it and when, the error when it failed;
-then its steps in order: the stage, the kind (prepare, release or
+then each attempt with its task IDs, steps and results. Links show which
+deployment this one retries, replaces or was replaced by. Each step shows the stage, the kind (prepare, release or
 remove), the agent and the service (`<service>@<slot>` for a slot of a
 service with `keep_versions`), the status (pending, running, done,
 failed or skipped), what serves after a failed release (previous, target,
@@ -2758,7 +2815,8 @@ with
 the log of deployment 12 was removed after 90d
 ```
 
-With -f the command follows the log until the deployment finished, as
+With -f the command follows the same deployment through retries and pauses
+until it ends, as
 "onedeploy apply" does. Stopping it (Ctrl-C) stops only the following: the
 deployment goes on. A lost connection to the master is retried for a while
 from where the log stood.
@@ -2999,12 +3057,17 @@ names another. `onedeploy server validate` checks it.
 | `agent_timeout` | duration | `90s` | An agent silent this long is offline; the heartbeat is a third of it. |
 | `step_timeout` | duration | `15m` | The longest one task of a deployment may take. |
 | `check_timeout` | duration | `2m` | The longest the checks of one plan may take. |
+| `retry.enabled` | boolean | `true` | Retry failed deployment attempts. |
+| `retry.timeout` | duration | `12h` | Time available from the first failure. |
+| `retry.intervals` | nonempty list of durations | `[30s, 1m, 2m, 5m, 10m, 15m]` | Waits after successive failed attempts. The last wait repeats. |
+| `retry.notify_after` | duration | `5m` | Delay before the first warning. |
+| `retry.remind_every` | duration | `1h` | Time between reminders while the problem stays the same. |
 | `notify.enabled` | boolean | `false` | Send [notifications](/notifications) through onenotify. |
 | `notify.command` | name or path | `onenotify` | onenotify: a name looked up in `PATH`, or a path; not found while enabled is a warning. |
 | `notify.config` | path | onenotify's default | onenotify's configuration file (`--config`). |
 | `notify.channels` | list of strings | every enabled channel | The channels to send to (`--channel`). |
 | `notify.tags` | list of strings | none | Tags of every message (`--tag`). |
-| `notify.on` | list of kinds | all seven | The kinds to send: `release-failed`, `plan-ready`, `plan-failed`, `apply-succeeded`, `apply-failed`, `agent-offline`, `agent-online`. |
+| `notify.on` | list of kinds | all nine | The kinds to send: `release-failed`, `plan-ready`, `plan-failed`, `apply-succeeded`, `apply-failed`, `apply-recovering`, `apply-superseded`, `agent-offline`, `agent-online`. |
 | `secrets.provider` | `openbao` | none: no provider | The [secrets](/secrets) provider; without the section a service with secrets cannot be planned. |
 | `secrets.interval` | duration | `60s` | How often the master looks at the latest versions of the secrets the desired revisions name, and reconciles an environment whose secret has a new version. |
 | `secrets.params.addr` | URL | required | OpenBao, `https://` (`http://` to another host is a warning). |
@@ -3020,9 +3083,37 @@ names another. `onedeploy server validate` checks it.
 | `products.<product>.registry.username` | string | none | The user of the registry of the description; together with `password_file` (`registry.username and registry.password_file go together: give both or neither`). |
 | `products.<product>.registry.password_file` | path | none | That registry's password, on one line; read at start and at `server validate`. |
 | `products.<product>.registry.ca_file` | path | the system's CAs | A PEM CA of that registry's certificate, https only (`registry.ca_file is only for https; <ref> is on a loopback host, reached by http`). |
+| `products.<product>.environments.<environment>.retry.enabled` | boolean | `retry.enabled` | Retry failed deployment attempts. |
+| `products.<product>.environments.<environment>.retry.timeout` | duration | `retry.timeout` | Time available from the first failure. |
+| `products.<product>.environments.<environment>.retry.intervals` | nonempty list of durations | `retry.intervals` | Waits after successive failed attempts. The last wait repeats. |
+| `products.<product>.environments.<environment>.retry.notify_after` | duration | `retry.notify_after` | Delay before the first warning. |
+| `products.<product>.environments.<environment>.retry.remind_every` | duration | `retry.remind_every` | Time between reminders while the problem stays the same. |
 | `products.<product>.environments.<environment>.deploy` | `auto`, `approve` | `approve` | Whether [automation](/automation#auto-and-approve) applies its plans or leaves them for `onedeploy apply`. |
 | `products.<product>.environments.<environment>.after` | environment | none | The environment gets only releases [verified](/automation#after-and-the-verified-release) on this one; no cycles. |
 | `products.<product>.environments.<environment>.require_deploy_config` | boolean | false | Require a [complete deploy-config](/configuration#complete-deploy-config) before deploying. Requires `registry.description`. |
+
+### Deployment retries
+
+Each environment inherits the master settings field by field. An environment
+that specifies `intervals` replaces the whole list. The master saves the
+effective policy when the deployment starts. Changes to the file apply to
+future deployments. For example, to shorten the window for testing and
+disable retries for production, use the following settings.
+
+```yaml
+retry:
+  timeout: 6h
+products:
+  crafter:
+    environments:
+      testing:
+        retry: {timeout: 30m, intervals: [15s, 1m]}
+      production:
+        retry: {enabled: false}
+```
+
+See [deployment recovery](/plan-and-apply#deployment-recovery) for the
+schedule and how to pause a deployment.
 
 ### Complete deploy-config
 
@@ -5234,8 +5325,11 @@ answer
 Any other failure to take the lock (the directory cannot be created, the
 lock file cannot be opened) is answered the same way with its own message;
 on a system without `flock` the SDK answers `locking the service directory
-is not supported on <os>`. `check` and `status` take no lock and are
-answered while a release runs.
+is not supported on <os>`. `check` and ordinary `status` take no lock.
+A `status` request with `guarded: true` takes the same nonblocking lock
+when the service directory exists. A busy lock gives a status error.
+This prevents a release that outlived its agent from being mistaken for
+a completed operation.
 
 The lock belongs to the process: it ends when the process ends, also when it
 is killed, so a module left running by an agent that died is never joined by
@@ -5362,6 +5456,12 @@ the error it reports names the path of the param and the rule (`unknown key`,
 `must be integer, got string`, `violates minimum`), never the value, because
 a value may be a secret.
 
+A module can advertise `guarded: true` in `describe`. For a guarded request
+it must check ownership before changing or removing containers and refuse
+an unknown container. Upgrade the Docker module together with the agent
+before enabling deployments that require these checks. These fields are
+optional additions to protocol 1.
+
 ### check
 
 Is the artifact there? The request is the usual one; `params` and `secrets`
@@ -5466,6 +5566,7 @@ after its first release, wrapped:
 | `in_progress` | `true` when a release of another version began and did not finish (it failed or was killed). |
 | `wanted` | How many instances should serve. For a request with an artifact: the replicas of the request's `params`; a request with an artifact describes a whole service, so absent, `null` or `{}` params mean the module's defaults (for docker `1`). For a request without an artifact: the replicas of the release that completed last, `0` when none completed. |
 | `serving` | How many instances serve, by the module's own rule (for docker: running, not drained, healthy or without a healthcheck). |
+| `target_serving` | Optional count of healthy instances matching the requested version, configuration and any pinned digest. This allows partial progress to be reported during recovery. |
 | `converged` | `true` only when the service is exactly what the request describes: the request's artifact, params and secrets are the release that completed last, nothing is in progress, `serving` equals `wanted`, and every instance is of that release and serves. Always `false` for a request without an artifact. |
 | `instances` | One entry per instance; `[]` when there are none, never `null`. |
 | `instances[].id`, `name` | What the module calls the instance. |
@@ -6303,7 +6404,7 @@ file often holds a password. It writes them atomically (a temporary file,
 then a rename); `state.json` is also synced to disk before and after the
 rename, so a power loss never leaves a half-written one. `remove` deletes
 only files with the names below. The directory also holds `.lock`, the lock
-that `pkg/module` takes for `prepare`, `release` and `remove` (see
+that `pkg/module` takes for `prepare`, `release`, `remove` and guarded `status` (see
 [the module protocol](/module-protocol#one-process-at-a-time)); it is not one
 of the module's files and `remove` leaves it.
 
@@ -6343,6 +6444,7 @@ when a release completes. `state.json`:
 | `format` | `1`. A file with another format, or with an unknown key, is refused. |
 | `completed` | The last release that finished: the config `hash`, its `compose` file, the number of `replicas` (at least 1), the `version`, the `revision` (omitted when unknown) and the verified `image_id` for a release by digest. Missing before the first release. This is what is started again after a failed release, and what `status` reports. |
 | `target` | The release in progress when it brings a version other than the completed one; missing otherwise. It is set before the first container starts and dropped when the release completes or has been rolled back. |
+| `superseded` | Optional records for surviving containers of a replaced, unfinished rollout, keyed by container ID. The module checks their identities on the next guarded operation and clears these records after a successful release. |
 | `drained` | The containers that were drained or whose stop began: `id` is the full container id, `at` the time the drain command returned. An entry without `at` was written before the command ran; the next call runs the command in that container again. They do not count as serving, whatever docker says. Entries of containers that no longer exist are dropped. |
 
 `state.json` has no secrets and is not a source of truth for anyone but the
@@ -6501,7 +6603,7 @@ notify:
   config: ""                # onenotify's --config; empty: its default
   channels: []              # empty: every enabled channel of onenotify
   tags: [deploy]
-  on: [release-failed, plan-ready, plan-failed, apply-succeeded, apply-failed, agent-offline, agent-online]
+  on: [release-failed, plan-ready, plan-failed, apply-succeeded, apply-failed, apply-recovering, apply-superseded, agent-offline, agent-online]
 ```
 
 | Key | Meaning | Default |
@@ -6511,7 +6613,7 @@ notify:
 | `notify.config` | onenotify's configuration file, relative to the directory of server.yaml | onenotify's default |
 | `notify.channels` | the channels to send to (`--channel`, repeated) | every enabled channel |
 | `notify.tags` | tags of every message (`--tag`, repeated) | none |
-| `notify.on` | the kinds to send, from the table below; an unknown kind is an error that names it (`release-rejected`, which an earlier version sent, is one) | all seven |
+| `notify.on` | the kinds to send, from the table below; an unknown kind is an error that names it (`release-rejected`, which an earlier version sent, is one) | all nine |
 
 When notify is enabled and the command cannot be found, `onedeploy server
 validate` and the start of the master say so as a warning (`notify.command
@@ -6527,6 +6629,8 @@ installed`); the master starts anyway.
 | `plan-failed` | `error` | `PLAN FAILED crafter/testing` | a plan of automation failed its checks; once per target (see [automation](/automation#when-something-fails)) |
 | `apply-succeeded` | `ok` | `APPLIED crafter/testing` | a deployment applied, of automation or of a person |
 | `apply-failed` | `error` | `APPLY FAILED crafter/testing` | a deployment failed, of automation or of a person |
+| `apply-recovering` | `warning` | `PARTIALLY APPLIED crafter/testing` or `BLOCKED crafter/testing` | a deployment is still recovering |
+| `apply-superseded` | `info` | `SUPERSEDED crafter/testing` | a new deployment replaced this one |
 | `agent-offline` | `warning` | `AGENT OFFLINE host-b` | an agent was silent for `agent_timeout` |
 | `agent-online` | `ok` | `AGENT ONLINE host-b` | an agent that was offline calls again |
 
@@ -6660,6 +6764,7 @@ dev: 12 (4c1a0b2) -> 14 (9f8e7d6)
 old: 12 (4c1a0b2) -> -
 worker: record of 14 is refreshed
 source: release 118 (a1b2c3d fix login redirect)
+deployment: 9
 revision: 42
 took: 1m 12s
 by: alice
@@ -6668,7 +6773,45 @@ by: alice
 `took` is the time from the start of the deployment to its end; `by` is the
 token that applied the plan, `automation` for automation.
 
+### apply-recovering and apply-superseded
+
+If you use an explicit `notify.on` list, add both kinds to receive these
+messages. The first warning comes `retry.notify_after` after the first
+failure, even during an attempt. A material change of progress or reason
+triggers an update. Otherwise the master waits `retry.remind_every`.
+Pauses stop reminders. A deployment that ends before the first warning
+sends only its final outcome.
+
+```text
+[deploy-01] PARTIALLY APPLIED crafter/testing
+
+source: release 118
+deployment: 44
+attempt: 4
+last error: health check timed out
+failed: dev 14 (1/2) on host-b — unhealthy
+unknown: api on host-c — offline
+pending: worker 14 on host-b
+ready: static@14 (1/1) on host-a
+next retry: 2026-12-03 10:08:30 UTC
+time left: 11h 55m
+pause: onedeploy hold crafter testing
+```
+
+A replacement plan names the active deployment in `replaces deployment`
+before the apply command. Confirm that ID when you approve the plan.
+
+Only confirmed progress on an approved change counts, including part of
+the target replica set. Image preparation and unchanged healthy services
+alone yield `BLOCKED`. A replacement ends the old deployment with
+`SUPERSEDED`, its ID and duration, and `replaced by: 45`.
+
 ### apply-failed
+
+The master sends this only on terminal failure. A recovering deployment
+reports its attempt, remaining problems, duration and a command such as
+`onedeploy retry crafter testing --deployment 44`. Deployments without
+recovery information use the step log as shown below.
 
 ```text
 [deploy-01] APPLY FAILED crafter/testing
@@ -6699,6 +6842,10 @@ log of the step:
 applied: dev on host-a
 not applied: dev on host-b, remove old on host-a
 source: release 118 (a1b2c3d fix login redirect)
+deployment: 9
+revision: 42
+took: 1m 12s
+by: alice
 retry: onedeploy retry crafter testing
 rollback: onedeploy rollback crafter testing
 ```
@@ -7276,8 +7423,9 @@ knows of the agent's services, before the agent's next report: a plan made
 right after the deployment (automation with the next release waiting) then
 keeps the version just released instead of removing its slot.
 
-The **first failure stops the deployment**: the steps not yet run are
-`skipped`. `onedeploy deployments show <id>` shows the steps:
+A failed step stops the current attempt. The remaining steps are
+`skipped`. With retries disabled, the deployment ends here. This example
+shows a failed deployment from before retries were introduced.
 
 ```console
 $ onedeploy deployments show 4
@@ -7299,7 +7447,7 @@ SEQ  STAGE    KIND     AGENT  SERVICE  STATUS   SERVES    ERROR
 
 | | Values |
 |---|---|
-| Status of a deployment | `running`, `applied`, `failed` |
+| Status of a deployment | `running`, `applied`, `failed`, `superseded` |
 | Stage | `prepare`, `release`: where it is, or where it failed |
 | Kind of a step | `prepare`, `release`, `remove` |
 | Status of a step | `pending`, `running`, `done`, `failed`, `skipped` |
@@ -7307,14 +7455,78 @@ SEQ  STAGE    KIND     AGENT  SERVICE  STATUS   SERVES    ERROR
 Each step is one task of an agent and may take at most `step_timeout`; a
 `release` step takes the module's own `release_timeout_ms` instead, when the
 module's `check` gave one (the docker module computes it from its rollout
-params). One deployment runs per environment at a time; applying another
-plan meanwhile is refused with `deployment 4 is running for shop/testing`.
+params). One deployment runs per environment at a time; a second
+plan requires explicit confirmation to replace the first.
 The deployment does not depend on the command that started it: Ctrl-C of
 `apply` stops only the following, and `onedeploy logs <id> -f` follows it
 again. A master that stops leaves it running and continues it at its next
 start (see [the master](/server#stopping-and-restarting)).
 
+### Deployment recovery
+
+When upgrading from 0.5, install the new agent and Docker module on every
+host before updating the master. Back up the master database before it
+migrates. Deployments already running keep their previous behavior.
+In environments with recovery enabled, plans need to identify the approved
+agent instances. Rebuild manual plans created by older masters. Automation
+offers a fresh plan for approval when it encounters an old offer without
+those identities.
+
+New deployments retry by default. A failed plan still ends before deployment.
+For a deployment, the first failure starts a 12-hour window. The master waits
+30 seconds after the first failed attempt, then 1, 2, 5, 10 and 15 minutes
+after successive failures. It keeps waiting 15 minutes between attempts
+until the deadline. A different error or partial progress leaves that
+deadline unchanged. Time spent retrying or restarting the master counts.
+After a restart the master skips missed waits and runs at most one due
+attempt. See [settings](/configuration#deployment-retries).
+
+Each attempt uses the same deployment, plan, artifacts, digest evidence,
+secret versions and placement. The master checks fresh agent status before
+retrying and repeats only the work the target still needs. A previously
+healthy replica can be repaired within the approved target. A change to
+placement or an additional removal needs a new plan. The same deployment
+records at most one desired revision. Only a fresh check of the full target,
+including every replica and every removal, permits `applied` and promotion
+through `after`.
+
+```sh
+onedeploy status crafter testing
+onedeploy deployments show 44
+onedeploy logs 44 -f
+onedeploy hold crafter testing --reason "replace a failed disk"
+onedeploy resume crafter testing
+```
+
+A deployment stays `running` through waits and pauses. The detail shows
+the attempt, last error, time left, next retry and progress by unit.
+An explicit hold freezes the window, wait and reminders immediately.
+An issued task can finish. Resume continues with the remaining time. If a
+manual deployment already held automation, resume the deployment first and
+run `resume` again after it ends to return the environment to automation.
+
+At the deadline the deployment fails. Healthy services keep running. A
+late success cannot promote the release. A lost reply can leave an operation
+unresolved even after timeout. Check its agent and task ID, restore contact
+and make sure the old executor has stopped before retrying. Confirmation
+cannot override an unresolved conflicting operation. If a removal is
+blocked because the previous release never completed, inspect the agent
+journal and the service on that host. Complete the interrupted rollout
+before planning its removal. The Docker module refuses to delete an
+unfinished target whose identity the approved plan cannot establish.
+
+During recovery a newer eligible release can replace the deployment.
+In `auto` the master considers the latest one. In `approve` the existing
+approval covers retries of the same target only. Review the new plan and
+confirm the displayed deployment ID. With `--yes`, pass `--replace 44` to
+`apply` or `rollback`. A failed check leaves the original deployment in
+place. If the actions change, review a fresh plan before confirming again.
+The old deployment ends as `superseded` and links to the new ID. Each has
+its own clock. Failure of the replacement never resumes its predecessor.
+
 ### What a failure leaves behind
+
+The following describes a deployment that ended as `failed`.
 
 - **A failure in prepare** changes nothing: no revision is recorded, the
   desired revision stays, nothing that runs was touched. Fix the cause and
@@ -7388,9 +7600,16 @@ only in `kept` (a version removed by hand) does not count as different.
 
 ```sh
 onedeploy retry crafter testing
+onedeploy retry crafter testing --deployment 44
 ```
 
-`retry` plans again the target of the newest plan of the environment, which
+Use `--deployment` to select a failed deployment after another plan was
+created. A running deployment or a later successful deployment prevents
+this retry. Use `rollback` to return to an earlier revision. Confirming a
+retry starts a linked deployment with a fresh window. If the target
+already runs, a fresh verification can suffice.
+
+Without that option, `retry` plans again the target of the newest plan of the environment, which
 must have failed, its checks or its deployment (otherwise `nothing to retry:
 the last plan of crafter/testing did not fail`). It takes that target as it
 was stored, including the commits the first plan filled in, and keeps its
@@ -7535,8 +7754,11 @@ command says so:
 the environment is now on hold (manual apply of plan 57): run "onedeploy resume crafter production" to give it back to automation
 ```
 
-An environment on hold stays on hold, with its first holder and reason,
-until `resume`. `resume` shows the plan automation would build now and asks
+With retries enabled, an explicit hold also pauses the active deployment.
+A separate manual automation hold survives resuming that deployment.
+See [deployment recovery](#deployment-recovery).
+
+When no deployment is paused, `resume` shows the plan automation would build now and asks
 for a confirmation, also on an environment with `deploy: auto`; after a yes
 it clears hold and automation reconciles the environment. `onedeploy
 status` shows `HOLD (by alice: db migration)` and marks pinned services
@@ -8722,12 +8944,13 @@ All keys of both configuration files are also on one page,
 | `agent_timeout` | an agent silent this long is offline | `90s` |
 | `step_timeout` | one task of a deployment | `15m` |
 | `check_timeout` | the checks of one plan | `2m` |
+| `retry` | [Deployment retries](/configuration#deployment-retries). Each environment can override individual fields. | enabled for 12 hours from the first failure |
 | `notify.enabled` | send [notifications](/notifications) through onenotify; without the section nothing is sent | `false` |
 | `notify.command` | onenotify: a name in `PATH` or a path; not found while enabled is a warning | `onenotify` |
 | `notify.config` | onenotify's configuration file (`--config`), relative to this file | onenotify's default |
 | `notify.channels` | onenotify's channels to send to | every enabled channel |
 | `notify.tags` | tags of every message | none |
-| `notify.on` | the kinds to send: `release-failed`, `plan-ready`, `plan-failed`, `apply-succeeded`, `apply-failed`, `agent-offline`, `agent-online`; an unknown kind is an error (`release-rejected` is no kind any more) | all seven |
+| `notify.on` | the kinds to send: `release-failed`, `plan-ready`, `plan-failed`, `apply-succeeded`, `apply-failed`, `apply-recovering`, `apply-superseded`, `agent-offline`, `agent-online`; an unknown kind is an error (`release-rejected` is no kind any more) | all nine |
 | `secrets.provider` | the secrets provider: `openbao`, the only one. Without a `secrets` section there is no provider, and a service with secrets cannot be planned | none |
 | `secrets.interval` | how often the master looks at the latest versions of the secrets of every environment without hold (those of its desired revision and of the plan automation works on); it reconciles an environment when what it sees changed since its last look, or when the secrets provider answers again after it did not and the environment's last plan failed its checks (see [secrets](/secrets#versions) and [what starts a pass](/automation#what-starts-a-pass)) | `60s` |
 | `secrets.params.addr` | the URL of OpenBao, `https://` (an `http://` address of another host is a warning: the token travels in clear) | required |

@@ -1,6 +1,6 @@
 ---
 title: Notifications
-description: How the master tells people what happens through onenotify - the notify section of server.yaml, the seven kinds of notifications with their texts, what is never sent, and how to test the setup.
+description: How the master tells people what happens through onenotify - the notify section of server.yaml, the nine kinds of notifications with their texts, what is never sent, and how to test the setup.
 ---
 
 The master tells people what happens: a set of images in the registry
@@ -32,7 +32,7 @@ notify:
   config: ""                # onenotify's --config; empty: its default
   channels: []              # empty: every enabled channel of onenotify
   tags: [deploy]
-  on: [release-failed, plan-ready, plan-failed, apply-succeeded, apply-failed, agent-offline, agent-online]
+  on: [release-failed, plan-ready, plan-failed, apply-succeeded, apply-failed, apply-recovering, apply-superseded, agent-offline, agent-online]
 ```
 
 | Key | Meaning | Default |
@@ -42,7 +42,7 @@ notify:
 | `notify.config` | onenotify's configuration file, relative to the directory of server.yaml | onenotify's default |
 | `notify.channels` | the channels to send to (`--channel`, repeated) | every enabled channel |
 | `notify.tags` | tags of every message (`--tag`, repeated) | none |
-| `notify.on` | the kinds to send, from the table below; an unknown kind is an error that names it (`release-rejected`, which an earlier version sent, is one) | all seven |
+| `notify.on` | the kinds to send, from the table below; an unknown kind is an error that names it (`release-rejected`, which an earlier version sent, is one) | all nine |
 
 When notify is enabled and the command cannot be found, `onedeploy server
 validate` and the start of the master say so as a warning (`notify.command
@@ -58,6 +58,8 @@ installed`); the master starts anyway.
 | `plan-failed` | `error` | `PLAN FAILED crafter/testing` | a plan of automation failed its checks; once per target (see [automation](/automation#when-something-fails)) |
 | `apply-succeeded` | `ok` | `APPLIED crafter/testing` | a deployment applied, of automation or of a person |
 | `apply-failed` | `error` | `APPLY FAILED crafter/testing` | a deployment failed, of automation or of a person |
+| `apply-recovering` | `warning` | `PARTIALLY APPLIED crafter/testing` or `BLOCKED crafter/testing` | a deployment is still recovering |
+| `apply-superseded` | `info` | `SUPERSEDED crafter/testing` | a new deployment replaced this one |
 | `agent-offline` | `warning` | `AGENT OFFLINE host-b` | an agent was silent for `agent_timeout` |
 | `agent-online` | `ok` | `AGENT ONLINE host-b` | an agent that was offline calls again |
 
@@ -191,6 +193,7 @@ dev: 12 (4c1a0b2) -> 14 (9f8e7d6)
 old: 12 (4c1a0b2) -> -
 worker: record of 14 is refreshed
 source: release 118 (a1b2c3d fix login redirect)
+deployment: 9
 revision: 42
 took: 1m 12s
 by: alice
@@ -199,7 +202,45 @@ by: alice
 `took` is the time from the start of the deployment to its end; `by` is the
 token that applied the plan, `automation` for automation.
 
+### apply-recovering and apply-superseded
+
+If you use an explicit `notify.on` list, add both kinds to receive these
+messages. The first warning comes `retry.notify_after` after the first
+failure, even during an attempt. A material change of progress or reason
+triggers an update. Otherwise the master waits `retry.remind_every`.
+Pauses stop reminders. A deployment that ends before the first warning
+sends only its final outcome.
+
+```text
+[deploy-01] PARTIALLY APPLIED crafter/testing
+
+source: release 118
+deployment: 44
+attempt: 4
+last error: health check timed out
+failed: dev 14 (1/2) on host-b — unhealthy
+unknown: api on host-c — offline
+pending: worker 14 on host-b
+ready: static@14 (1/1) on host-a
+next retry: 2026-12-03 10:08:30 UTC
+time left: 11h 55m
+pause: onedeploy hold crafter testing
+```
+
+A replacement plan names the active deployment in `replaces deployment`
+before the apply command. Confirm that ID when you approve the plan.
+
+Only confirmed progress on an approved change counts, including part of
+the target replica set. Image preparation and unchanged healthy services
+alone yield `BLOCKED`. A replacement ends the old deployment with
+`SUPERSEDED`, its ID and duration, and `replaced by: 45`.
+
 ### apply-failed
+
+The master sends this only on terminal failure. A recovering deployment
+reports its attempt, remaining problems, duration and a command such as
+`onedeploy retry crafter testing --deployment 44`. Deployments without
+recovery information use the step log as shown below.
 
 ```text
 [deploy-01] APPLY FAILED crafter/testing
@@ -230,6 +271,10 @@ log of the step:
 applied: dev on host-a
 not applied: dev on host-b, remove old on host-a
 source: release 118 (a1b2c3d fix login redirect)
+deployment: 9
+revision: 42
+took: 1m 12s
+by: alice
 retry: onedeploy retry crafter testing
 rollback: onedeploy rollback crafter testing
 ```

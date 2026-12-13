@@ -684,7 +684,7 @@ file often holds a password. It writes them atomically (a temporary file,
 then a rename); `state.json` is also synced to disk before and after the
 rename, so a power loss never leaves a half-written one. `remove` deletes
 only files with the names below. The directory also holds `.lock`, the lock
-that `pkg/module` takes for `prepare`, `release` and `remove` (see
+that `pkg/module` takes for `prepare`, `release`, `remove` and guarded `status` (see
 [the module protocol](/module-protocol#one-process-at-a-time)); it is not one
 of the module's files and `remove` leaves it.
 
@@ -724,6 +724,7 @@ when a release completes. `state.json`:
 | `format` | `1`. A file with another format, or with an unknown key, is refused. |
 | `completed` | The last release that finished: the config `hash`, its `compose` file, the number of `replicas` (at least 1), the `version`, the `revision` (omitted when unknown) and the verified `image_id` for a release by digest. Missing before the first release. This is what is started again after a failed release, and what `status` reports. |
 | `target` | The release in progress when it brings a version other than the completed one; missing otherwise. It is set before the first container starts and dropped when the release completes or has been rolled back. |
+| `superseded` | Optional records for surviving containers of a replaced, unfinished rollout, keyed by container ID. The module checks their identities on the next guarded operation and clears these records after a successful release. |
 | `drained` | The containers that were drained or whose stop began: `id` is the full container id, `at` the time the drain command returned. An entry without `at` was written before the command ran; the next call runs the command in that container again. They do not count as serving, whatever docker says. Entries of containers that no longer exist are dropped. |
 
 `state.json` has no secrets and is not a source of truth for anyone but the

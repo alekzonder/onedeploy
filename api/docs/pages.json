@@ -131,7 +131,7 @@
       "route": "/notifications",
       "title": "Notifications",
       "url": "https://alekzonder.github.io/onedeploy/notifications",
-      "description": "How the master tells people what happens through onenotify - the notify section of server.yaml, the seven kinds of notifications with their texts, what is never sent, and how to test the setup."
+      "description": "How the master tells people what happens through onenotify - the notify section of server.yaml, the nine kinds of notifications with their texts, what is never sent, and how to test the setup."
     },
     {
       "contentType": "doc",

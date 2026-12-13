@@ -92,12 +92,13 @@ All keys of both configuration files are also on one page,
 | `agent_timeout` | an agent silent this long is offline | `90s` |
 | `step_timeout` | one task of a deployment | `15m` |
 | `check_timeout` | the checks of one plan | `2m` |
+| `retry` | [Deployment retries](/configuration#deployment-retries). Each environment can override individual fields. | enabled for 12 hours from the first failure |
 | `notify.enabled` | send [notifications](/notifications) through onenotify; without the section nothing is sent | `false` |
 | `notify.command` | onenotify: a name in `PATH` or a path; not found while enabled is a warning | `onenotify` |
 | `notify.config` | onenotify's configuration file (`--config`), relative to this file | onenotify's default |
 | `notify.channels` | onenotify's channels to send to | every enabled channel |
 | `notify.tags` | tags of every message | none |
-| `notify.on` | the kinds to send: `release-failed`, `plan-ready`, `plan-failed`, `apply-succeeded`, `apply-failed`, `agent-offline`, `agent-online`; an unknown kind is an error (`release-rejected` is no kind any more) | all seven |
+| `notify.on` | the kinds to send: `release-failed`, `plan-ready`, `plan-failed`, `apply-succeeded`, `apply-failed`, `apply-recovering`, `apply-superseded`, `agent-offline`, `agent-online`; an unknown kind is an error (`release-rejected` is no kind any more) | all nine |
 | `secrets.provider` | the secrets provider: `openbao`, the only one. Without a `secrets` section there is no provider, and a service with secrets cannot be planned | none |
 | `secrets.interval` | how often the master looks at the latest versions of the secrets of every environment without hold (those of its desired revision and of the plan automation works on); it reconciles an environment when what it sees changed since its last look, or when the secrets provider answers again after it did not and the environment's last plan failed its checks (see [secrets](/secrets#versions) and [what starts a pass](/automation#what-starts-a-pass)) | `60s` |
 | `secrets.params.addr` | the URL of OpenBao, `https://` (an `http://` address of another host is a warning: the token travels in clear) | required |
